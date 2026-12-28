@@ -119,6 +119,25 @@ static void test_info_stops_at_the_first_refused_command(void)
     }
 }
 
+/* Kills: the element's execution error passed on as UNSUPPORTED, which is how
+ * the eFuse tier answers PROV_INFO and how tfwprov knows that tier. */
+static void test_info_never_answers_as_the_efuse_tier(void)
+{
+    uint8_t rev[4], cfg[32], data[32], lock[2] = { 0xEEu, 0xEEu };
+
+    pattern(data, 0x40u);
+    tfw_model_force_status(0x0Fu);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_prov_info(rev, cfg, lock));
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, lock[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, lock[1]);
+    /* The same error keeps its status in every other command, and so do the
+     * element's other errors in this one. */
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_prov_write_config(2u, data));
+    tfw_model_force_status(0x03u);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_prov_info(rev, cfg, lock));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_model_is_awake());
+}
+
 /* ---------------------------------------------------- tfw_prov_write_config */
 
 /* Kills: the range bound moved by one either way, the protected bound moved,
@@ -369,6 +388,7 @@ int main(void)
     RUN_TEST(test_info_tells_the_two_lock_bytes_apart);
     RUN_TEST(test_info_on_a_silent_bus_is_a_nack_and_sends_nothing);
     RUN_TEST(test_info_stops_at_the_first_refused_command);
+    RUN_TEST(test_info_never_answers_as_the_efuse_tier);
     RUN_TEST(test_write_config_takes_blocks_2_and_3_only);
     RUN_TEST(test_write_config_writes_the_block_it_names);
     RUN_TEST(test_lock_takes_the_two_zones_and_a_crc_only);

@@ -15,7 +15,7 @@ The layout is decided in [the claims-layout ADR](adr-claims-layout.md):
 version 3 of the claims set, below. An image built
 with `ALIAS_UCCS_V3=1` mints version 3, with `"fw"` and `"app"` as layers of
 their own and the root as oemid and hwmodel. No image names a boot stage,
-because no platform hands its hash over; slice 6, the secure side, is left. This
+because no platform hands its hash over; the secure side is left. This
 page maps the row to the code and names what is left.
 
 ## What the evidence carries
@@ -31,7 +31,7 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   certificate template (`src/caps/alias_tmpl_v1.c`). Claims: nonce (10),
   ueid (256), measurements (273). Pinned byte for byte by `TFWV_UCCS`
   (`testdata/uccs_vectors.h`) in `test/unit/test_uccs.c`.
-- **Version 2**, on `HSM=1` images. `TFW_UCCS_V2_LEN` 252 bytes,
+- **Version 2**, on `HSM=1` images built without `ALIAS_UCCS_V3=1`. `TFW_UCCS_V2_LEN` 252 bytes,
   `TFW_UCCS_VERSION` 2 (`src/caps/uccs_v2.h`), built by `tfw_uccs_encode_v2`
   (`src/caps/uccs_v2.c`) for `src/caps/alias_tmpl_v2.c`. Version 1's claims
   plus eat_profile (265) and submods (266), whose one entry `"a6"` is the
@@ -45,20 +45,47 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   `tfw_alias_hwmodel`: go-xkms's board number `TFW_HWMODEL_BOARD`, big-endian,
   then the crypto tier, per the go-xkms EAT profile section 3) and measurements (273):
   one CoSWID whose evidence file item holds one file-entry per layer, `"fw"`
-  always and `"app"` when the image links an application. eat_profile is not
+  always and `"app"` when the image links an application. An image with no
+  application has no `"app"` entry. An application that supplies no evidence
+  (it is not running, or `tfw_app_evidence` failed) keeps its entry, with 32
+  zero bytes. The CoSWID's `tag-id` is the image's own and its
+  `software-version` (13) is the image's `VERSION`; the build writes both to
+  `alias_v3_id.h`. eat_profile is not
   written yet: the go-xkms EAT profile names its identifier (section 1) and
   requires the claim (section 5), but refuses this set's software-version
   (below). Pinned by `TFWV_UCCS_V3_FW`
   (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
-  `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
+  `test/unit/test_uccs_v3.c`, both with the 5-character version `0.5.1`; the
+  certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
-  `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1`, the
-  ESP-IDF build, `HSM=1`, and a tier that links no alias certificate builder.
+  On an `HSM=1` image the set also carries submods (266), version 2's `"a6"`:
+  the digest of the security-event record, which the mint takes once per
+  certificate (`tfw_alias_tmpl_take` in `src/caps/alias_tmpl_v3.c`). Pinned by
+  `TFWV_UCCS_V3_FW_HSM` (213 bytes) and `TFWV_UCCS_V3_FW_APP_HSM` (258 bytes),
+  and their certificates by `TFWV_ALIAS_V3_FW_HSM_CERT` and
+  `TFWV_ALIAS_V3_FW_APP_HSM_CERT`. The build names the layer set's numbers:
+  `src/caps/alias_tmpl_v3.h`, or `alias_tmpl_v3_app.h` with an application,
+  and the `_hsm` counterpart of each with the record.
+  `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1` and a tier
+  that links no alias certificate builder.
+  `make tz-firmware`, `tz-size-check`, `tfm-secure` and `tfm-secure-dev` refuse
+  it too.
 
 Each length is a constant per image, not a bound: the certificate template
 bakes the DER lengths around the extension into flash. Versions 1 and 2 stay
 at or under 255 bytes (`src/caps/uccs.h`, `src/caps/uccs_v2.h`); version 3's
-length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`).
+length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`), set by the
+image's layers and the length of its version.
+
+### The reference CoSWID
+
+`make firmware` with `ALIAS_UCCS_V3=1` writes the image's reference CoSWID
+beside it, `<image>.coswid`, and `make coswid-ref` writes it on its own
+(`mk/release.mk`, `scripts/ref_coswid.py`). It carries the evidence's `tag-id`
+and `software-version`, and one payload file-entry per layer. The `"app"`
+digest is `APP_EVIDENCE_REF`, 64 hex digits the application's `app.mk` names;
+an image whose application names none is refused, because its reference would
+lack a layer the evidence has. Version 1 and 2 images have no reference CoSWID.
 
 ### Layer by layer
 
@@ -66,9 +93,9 @@ length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`).
 |---|---|---|
 | Boot stage (tfw-boot, ESP32 layer 0, the vendor ROM/secure boot) | absent | absent: no platform hands its hash over (next section) |
 | Firmware | the 32-byte SHA-256 in claim 273's one file `"app"`, only when no application supplies evidence | its own file-entry `"fw"` |
-| Application | `tfw_app_evidence` (`src/core/app_runner.c`) replaces the firmware hash in the same file | its own file-entry `"app"` |
+| Application | `tfw_app_evidence` (`src/core/app_runner.c`) replaces the firmware hash in the same file | its own file-entry `"app"`; no entry when the image links no application, 32 zero bytes when the application supplies no evidence |
 | Further layers (TrustZone secure side, M7 on i.MX 95, OP-TEE TA) | absent | absent |
-| Security-event record (A6) | version 2 only: submods `"a6"` | refused at build time (`HSM=1`) |
+| Security-event record (A6), on `HSM=1` images | version 2 only: submods `"a6"` | submods `"a6"` |
 
 In versions 1 and 2 the firmware and the application share one file under one
 name, so a Verifier cannot tell from the claims set which of the two the 32
@@ -103,6 +130,91 @@ A port whose earlier stage does hand a hash over adds the field
 `board-check.py` looks for, then `"boot"` to its layer set, and a vector for
 that set.
 
+### MCUboot's measurements under TF-M
+
+May a partition outside TF-M's tree read what MCUboot (BL2) measured? Not from
+the boot data; from TF-M's Measured Boot service, yes. This is read from the
+sources at the pins in `scripts/tfm-pins.sh`. It has not been run: no build
+here turns the service on.
+
+| Way | Answer | Where, in TF-M's source |
+|---|---|---|
+| `tfm_core_get_boot_data()`, the boot data the secure partition manager hands to a partition | refused with `PSA_ERROR_INVALID_ARGUMENT` | `secure_fw/spm/core/tfm_boot_data.c`: `access_policy_table` is a constant list of `TFM_SP_INITIAL_ATTESTATION`, `TFM_SP_FWU`, `TFM_SP_MEASURED_BOOT` and `TFM_SP_DPE`, and `tfm_core_check_boot_data_access_policy` refuses every other partition. Adding ours is a patch to TF-M |
+| `tfm_measured_boot_read_measurement()`, the service `TFM_MEASURED_BOOT` | allowed to a partition that lists the service in its manifest's `dependencies` | `secure_fw/spm/core/spm_ipc.c`: `tfm_spm_check_authorization`; in tf-m-extras, `partitions/measured_boot/measured_boot.c`: `is_read_access_prohibited` refuses no slot |
+| `psa_fwu_query()`, the Firmware Update service | no measurement of a running image: `candidate_digest` is the staged one's | `secure_fw/partitions/firmware_update/bootloader/mcuboot/tfm_mcuboot_fwu.c`: `get_second_image_digest` |
+
+BL2 fills one slot per image (`boot_save_shared_data` in
+`bl2/src/shared_data.c`, the slots in `platform/include/tfm_boot_measurement.h`,
+the names in `platform/ext/common/tfm_boot_measurement.c`):
+
+| Image | Slot | Component name |
+|---|---|---|
+| 0, secure | `BOOT_MEASUREMENT_SLOT_RT_0` | `RT_0` |
+| 1, non-secure | `BOOT_MEASUREMENT_SLOT_RT_1` | `RT_1` |
+
+Two properties of the service bind whoever reads it:
+
+- **The value is not the image hash.** The service extends a slot that starts
+  as zeros (`collect_shared_measurements`, `extend_measurement_value`), so with
+  SHA-256 a slot holds `SHA-256(32 zero bytes || image hash)`. A reference
+  value is computed the same way from the signed image.
+- **A slot can change after boot.** BL2 leaves its slots unlocked, and the
+  service takes `TFM_MEASURED_BOOT_EXTEND` from the non-secure side too
+  (`non_secure_clients` in `tfm_measured_boot.yaml`). So a partition reads its
+  slots at start, before the non-secure image runs. An extended slot loses its
+  component name (`extend_metadata`).
+
+`src/tz/tfm/dice_boot_record.c` checks one answer of the service: it gives the
+value of the slot that names the component asked for, and refuses one that
+names another or none, or whose value is not 32 bytes. No image links it.
+Until the partition calls the service, a development build signs the fixed
+firmware measurement of `src/tz/tfm/dice_inputs_dev.c`. The call needs:
+
+- in `scripts/tfm-build.sh`: tf-m-extras at its pin, with
+  `partitions/measured_boot/measured_boot_manifest_list.yaml` in the manifest
+  lists and `partitions/measured_boot` in the partition paths;
+  `TFM_PARTITION_MEASURED_BOOT=ON`, `MEASURED_BOOT_HASH_ALG=SHA256`,
+  `MCUBOOT_DATA_SHARING=ON` and
+  `CONFIG_TFM_BOOT_STORE_ENCODED_MEASUREMENTS=OFF`. With that last one on, its
+  default, BL2 writes the attestation service's records and no slot
+  (`bl2/CMakeLists.txt`: `TFM_MEASURED_BOOT_API`);
+- in `src/tz/tfm/tfw_dice.yaml`: `TFM_MEASURED_BOOT` in `dependencies`;
+- in `test/tfm/ns_dice_smoke/`: another way to the expected firmware
+  measurement. The smoke image has it compiled in, and an image cannot hold its
+  own measurement. The digest of the ATTEST_CSR request, which the wire test
+  compares, depends on it too;
+- the run on QEMU `mps2-an521` that shows the evidence carries the signed
+  non-secure image's measurement (`make integration-test-tfm-wire`).
+
+### Version 3 on ESP-IDF
+
+`make esp32-build` takes `ALIAS_UCCS_V3=1` on the `hmac-p256` tier, the one
+ESP32 tier that links the alias certificate builder. The layers are `"fw"` and,
+with an application, `"app"`.
+
+- **The reference** is `trusted-firmware.coswid` in the image's build directory.
+  Its `"fw"` is the SHA-256 at the end of the sealed image, the one layer 0
+  measures and hands over (`boot/hal/esp32/l0_seal.py`), and not a HEX's
+  measurement: sealing grows a segment, so the image ESP-IDF writes has another
+  digest. `scripts/ref_coswid.py --sealed-image` refuses an image that is not
+  sealed, one whose digest does not match its bytes, and one of another build.
+  `make coswid-ref` measures a HEX and refuses these boards.
+- **The tag-id** is drawn over ESP-IDF's own inputs, because the make build's
+  flags do not describe them. After `idf.py reconfigure` and before anything
+  compiles, `scripts/ref_coswid.py --esp-idf-build` digests the sdkconfig, the
+  compile commands, the link's flags, the sources and headers they name,
+  ESP-IDF's components and the toolchain. Each path is named by the root it is
+  under, never by where that root lies, so two checkouts of one tree draw one
+  tag-id. An input under no known root stops the build.
+- **The check on a device** is `wirecheck -reference`: it asks `ATTEST_CERT`
+  for a certificate over a fresh nonce and requires the claims set to name the
+  image's layers with the reference's tag-id, version and digests.
+  `make esp32-qemu-test` runs it on the esp32c3 against the example application.
+
+`scripts/test_esp32_port.py` (class `Version3`) holds the build's steps, the
+tag-id and the reference without ESP-IDF. The build's variables are in
+[the ESP32-P4 design](../esp32-p4/architecture.md#26-version-3-of-the-claims-set).
+
 ### The type of the hardware root
 
 The device knows its root: the crypto tier (`TFW_CRYPTO_NONE`,
@@ -129,7 +241,7 @@ endorsement, which is go-xkms's.
   a `DeviceLayerSet`: each `Layer` (name and measurement), `OEMID` and
   `HWModel`. It refuses versions 1 and 2.
 - `tfw.SecurityEventDigest` (`sdk/go/appevidence.go`) returns the
-  version-2 `"a6"` submodule digest.
+  `"a6"` submodule digest of a version-2 or version-3 set.
 
 ## Requirements
 
@@ -166,7 +278,8 @@ must join the two. Requirement numbers are those of "Requirements".
 | 7 | host | `test/unit/test_uccs_v3.c`: `test_v3_length_heads_follow_the_layer_set`, `test_v1_is_unchanged`, `test_v2_is_unchanged` | none until a layer set is added | each length equals its constant; versions 1 and 2 do not change |
 | 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
 | 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
-| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | when a refusal is lifted, that image joins the simulator round | a refused build fails before it compiles |
+| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | none until a refusal is lifted; then that image's own build test, and its simulator round | a refused build fails before it compiles |
+| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | the simulator round, to come with slice 2 of [plan 1555](../plans/1555.md): the MPS2 image runs under QEMU and answers `ATTEST_CERT` | the image links the version-3 template and carries its tag-id; in the round, the certificate's `"a6"` digest equals the digest of the device's own record |
 
 The host tier runs in `make host-test`, `make sdk-test` and
 `make scripts-test`. No bench run is needed for requirements 1 to 3: the
@@ -181,8 +294,8 @@ silicon can measure.
   v0.70.25-alpha it refuses the `software-version` (13) that version 3's CoSWID
   carries. RFC 9393 section 2.4 requires the item, so it stays and the
   profile's revision 2 takes it (go-xkms#2933). The rest of the set verifies
-  there. This is slice 8.
-- **Further layers** (requirement 5). This is slice 6: the TrustZone secure side
+  there. This is slice 3 of [plan 1555](../plans/1555.md).
+- **Further layers** (requirement 5), slices 4 and 6: the TrustZone secure side
   (`"s"`) on the boards under TF-M, from the boot record MCUboot hands to the
   secure world, each set still a fixed length per image. The i.MX 95's M7
   (`"m7"`) and the OP-TEE TA (`"ta"`) are reported by the platform that starts
@@ -190,10 +303,16 @@ silicon can measure.
   layer set in `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
   `test/unit/test_uccs_v3.c` and the test on QEMU that the measurement is the
   secure image's.
-- **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
+- **Builds version 3 refuses**: `TFM_NS=1` (slice 6).
+  `TZ=1` stays refused: that image links no alias certificate builder, so it has
+  no claims set.
+- **A real image's round** (test strategy, requirements 1 to 3 and 8): slice 2.
+  The version-3 MPS2 image with the event record is built and linked; its round
+  under QEMU is still to come with that slice.
 
-Slice 6 waits for the boot record (plan 608, question 7) and slice 8 for the
-go-xkms release that takes `software-version`; neither waits on the other.
+Slice 6 waits for the DICE partition to read what MCUboot measured
+("MCUboot's measurements under TF-M") and slice 3 for the go-xkms release that
+takes `software-version`; neither waits on the other.
 The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
 the pull request of whichever slice lands last. A decision that a layer is not
 in the row changes the SPEC row and the requirement first.

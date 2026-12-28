@@ -1,6 +1,6 @@
 # Host SDK — engineering reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · SPEC row: `host-sdk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · SPEC row: `host-sdk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Design rationale lives in `architecture.md`. This is the surface, grouped, and what a caller must know to use it correctly.
@@ -31,7 +31,7 @@ repository owns is named as theirs, not marked unmet here.
 | 12 | Consumed by go-trusted-platform at `v0.3.0-alpha` | What it owns | met, this repository's half: the tag `sdk/go/v0.3.0-alpha` is cut; the import is go-trusted-platform's | `ROADMAP.md` (`host-sdk`) |
 | 13 | A TCP transport beside serial: the device dials, the host listens | `ethernet-transport` | met | `sdk/go/tcp.go` (`Listen`, `NewListener`, `Listener.Accept`, `TCPDevice`) |
 | 14 | 90 % unit statement coverage in every package | test standard | met | `make sdk-coverage` (`mk/go.mk`, `go-cover-floor`) fails a package under 90 %, unit tests only, no simulator |
-| 15 | Integration through the CLI: every verb on every link the device serves | `integration-testing.md` §1, §9 | met: one case table per command family, each case run on serial and on TCP; on TCP a verb outside the Ethernet allow-list must be refused | `sdk/go/cmd/tfwctl/e2e_links_test.go` (`TestE2ELinksAuth`, `TestE2ELinksAttestation`, `TestE2ELinksCore`, `TestE2ELinksApp` (`app`, and `app-cmd` on the example application's image), `TestE2ELinksOTAControl`, `TestE2ELinksGPIO`, `TestE2ELinksEEPROM`, `TestE2ELinksI2C`, `TestE2ELinksSPI`, `TestE2ELinksOneWire`, `TestE2ELinksAnalogPWMTonePulse`, `TestE2ELinksScheduler`, `TestE2ELinksNetcfg`, `TestE2ELinksHSM` (the seven `hsm-*` verbs on the element image); `ethAdmits` mirrors `tfw_link_eth_allows` in `src/proto/link_eth.h`, and `TestE2ELinksAllowList` compares the two); `make sdk-test` runs them against `tfwsim` |
+| 15 | Integration through the CLI: every verb on every link the device serves | `integration-testing.md` §1, §9 | met: one case table per command family, each case run on serial and on TCP; on TCP a verb outside the Ethernet allow-list must be refused | `sdk/go/cmd/tfwctl/e2e_links_test.go` (`TestE2ELinksAuth`, `TestE2ELinksAttestation`, `TestE2ELinksCore`, `TestE2ELinksApp` (`app`, and `app-cmd` on the example application's image), `TestE2ELinksOTAControl`, `TestE2ELinksOTAControlState` (`ota-activate` and `ota-confirm` on the soft image, refused `BAD_STATE` with nothing staged and no trial), `TestE2ELinksGPIO`, `TestE2ELinksEEPROM`, `TestE2ELinksI2C`, `TestE2ELinksSPI`, `TestE2ELinksOneWire`, `TestE2ELinksAnalogPWMTonePulse`, `TestE2ELinksScheduler`, `TestE2ELinksNetcfg`, `TestE2ELinksHSM` (the seven `hsm-*` verbs on the element image); `ethAdmits` mirrors `tfw_link_eth_allows` in `src/proto/link_eth.h`, and `TestE2ELinksAllowList` compares the two); `make sdk-test` runs them against `tfwsim` |
 
 ## Exported surface
 
@@ -68,7 +68,9 @@ answers only its allow-list (`docs/ethernet-transport/api.md`).
 readers `AliasUCCS(der []byte) ([]byte, error)` and
 `ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error)`.
 
-**Auth session** (element tier) —
+**Auth session** (an image that links it, which the board and the tier decide
+together, `TFW_FEATURE_AUTH_SESSION`; `Caps.Has(FeatureAuthSession)` answers for
+the device) —
 `AuthChallenge(ctx) ([]byte, error)`, `AuthResponse(ctx, signer crypto.Signer,
 nonce, serial []byte) error`. `signer` is the standard library's own
 `crypto.Signer`: this package never holds or generates the operator private
@@ -113,8 +115,10 @@ the pure `SecurityEventDigest`.
 ids), `Feature*` (capability bitmap bits), `Alg*` (algorithm-set bits),
 `Status*` (wire status codes), `Board*` (the board id `CAPS` reports, `docs/boards/board-id-registry.md`), `App*`, `OTA*`
 (`OTAIdle` … `OTAFailed`, `OTAActivateAtReset`, `OTAActivateResetNow`),
-`Slot*` (`SlotDeviceID`, `SlotUDS`; the slot flags `SlotFellBack`,
-`SlotRefused`, `SlotTrial`), `SOF`, `SeqNone`, `MaxPayload` (64),
+`HSM*` (the signals, verdicts, state flags and record kinds),
+`Slot*` (the element slots `SlotDeviceID`, `SlotUDS`, `SlotImageSigning`,
+`SlotSecureBootKey`; the slot flags `SlotFellBack`, `SlotRefused`,
+`SlotTrial`), `SOF`, `SeqNone`, `MaxPayload` (64),
 `EEPROMChunk` (8), `EEPROMReservedEnd` (0x140), `I2CReservedAddr` (0x60),
 `I2CClockMin`, `I2CClockMax`, `AttestNonceLen` (16), `AliasNonceLen` (32),
 `AuthNonceLen` (16), `EvidenceLen` (164), `CSRSigLen`,
@@ -165,9 +169,11 @@ Package `tfwsim` — the test harness that starts the simulators for a Go test
   tolerated in both directions — that's what lets a fleet run mixed firmware.
   `Caps` still returns the parsed `*Caps` alongside the error, because what the
   device said about itself is worth logging when a host refuses to talk to it.
-- **`AnalogRead` returns the raw ADC count (0..1023), never a calibrated
-  value.** Calibration is a property of the sensor and its wiring, which the
-  device cannot know, so it belongs to the host program.
+- **`AnalogRead` returns the raw ADC count, never a calibrated value.** The
+  range is the converter's: 0..1023 on the AVR's 10 bits, 0..4095 on the
+  12 bits of the Cortex-M and ESP32 ports. Calibration is a property of the
+  sensor and its wiring, which the device cannot know, so it belongs to the
+  host program.
 - **Status codes and command ids extend; they never renumber.** `Status.String`
   on an unrecognised value returns `"unrecognised status N"` rather than
   erroring — forward compatibility from the old side of a version skew.
@@ -258,10 +264,10 @@ Unit coverage by file: `codec_test.go` (round trips, corruption, resync,
 `TestDecodeSurvivesArbitraryBytes` fuzz-style), `crc_test.go`, `errors_test.go`
 (every type's message and sentinel match/non-match), `caps_test.go` (the
 14-byte legacy reply, pin paging, protocol-major mismatch), `provision_test.go`,
-`attest_test.go`, `fuzz_test.go` (`go test -fuzz`, codec only — no I/O to fuzz
-against).
+`attest_test.go`, `fuzz_test.go` (`go test -fuzz`: the frame decoder and the
+reply parsers).
 
-`cmd/tfwctl/e2e_firmware_test.go` holds the cross-implementation scenarios: each
+`sdk/go/cmd/tfwctl/e2e_firmware_test.go` holds the cross-implementation scenarios: each
 starts `build/host/tfwsim` through `sdk/go/internal/peer` and runs one `tfwctl`
 verb against the actual C firmware, refusals included; `make hw-test` runs the
 same scenarios against a board on `PORT`. The DICE, AUTH, attest-csr, OTA and

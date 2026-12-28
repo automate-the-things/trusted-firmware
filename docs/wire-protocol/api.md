@@ -310,9 +310,9 @@ One byte, carried in every response and event.
 | value | name | meaning |
 |---|---|---|
 | 0 | `TFW_OK` | success |
-| 1 | `TFW_ERR_CRC` | frame CRC mismatch |
+| 1 | `TFW_ERR_CRC` | frame CRC mismatch. A request that arrived intact gets it too: from `OTA_INFO`, `OTA_ACTIVATE` and `OTA_CONFIRM` when the platform block they read is damaged; on the ESP32, from `OTA_INFO` and `OTA_ACTIVATE` when `tfw_floor` is damaged or cannot be read; and from a command that uses a secure element (`ATTEST`, `AUTH_RESPONSE`, the provisioning commands) when the exchange with the element fails its CRC. Only a bad frame counts in `SYS_INFO`'s `err_crc` |
 | 2 | `TFW_ERR_FRAMING` | `OTA_END` before every declared byte arrived, or a malformed answer from a secure element. Never the answer to a bad frame: an implausible LEN gets no reply and counts in `SYS_INFO`'s `err_format`, and a frame that stops arriving is dropped with no reply |
-| 3 | `TFW_ERR_TOO_LONG` | a reply or a secure element's answer does not fit its buffer, or `tfw-boot` got a `PING` longer than `TFW_MAX_PAYLOAD`. A request whose LEN exceeds `TFW_MAX_LEN` gets no reply |
+| 3 | `TFW_ERR_TOO_LONG` | a reply or a secure element's answer does not fit its buffer. A request whose LEN exceeds `TFW_MAX_LEN` gets no reply |
 | 4 | `TFW_ERR_UNKNOWN_CMD` | no table entry for this command id |
 | 5 | `TFW_ERR_BAD_ARGC` | payload length wrong for this command |
 | 6 | `TFW_ERR_BAD_PIN` | pin index out of range for this board |

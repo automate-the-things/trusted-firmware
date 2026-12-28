@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -98,20 +88,10 @@ func newDeviceKey(point []byte, slot uint8, cn string) (*DeviceKey, error) {
 // else, so a record written here says what the device said about its root of
 // trust rather than what the backend would like to be true about it.
 func (b *Backend) keyAttributes() *types.KeyAttributes {
-	// Not fatal, and deliberately so -- see the identical fail-safe-to-
-	// unattested comment where AttestLevel is first read in NewBackend. This
-	// branch is defensive: ListKeys cannot reach it today, because
+	// The unknown-tier case is defensive: ListKeys cannot reach it, because
 	// hasDeviceKey refuses a crypto tier this host cannot classify first. A
-	// future caller that does reach it gets a record whose level has
-	// degraded to Unattested, which is the safe direction, and this only
-	// says so out loud.
-	level, err := b.AttestLevel()
-	if err != nil {
-		b.logger.Warn("device reports a crypto tier this host cannot classify",
-			"crypto_tier", uint8(b.caps.CryptoTier),
-			"error", err,
-		)
-	}
+	// caller that does reach it gets a record whose level is Unattested.
+	level := b.attestLevelLogged()
 	return &types.KeyAttributes{
 		CN: b.config.KeyCN,
 		// The registered name, so attributes listed here route Key and

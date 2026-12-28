@@ -5,6 +5,7 @@
 # and opener, and its 7-day grace for a Go module release: no network, no sleep.
 
 import datetime
+import http.client
 import importlib.util
 import io
 import json
@@ -126,6 +127,17 @@ class FetchRetry(unittest.TestCase):
         o = self.opener(http_error(429), ConnectionResetError(104, "reset"), Answer(b"ok"))
         self.assertEqual(dc.fetch("https://go.dev/VERSION?m=text")[0], "ok")
         self.assertEqual(o.call_count, 3)
+
+    def test_an_answer_cut_short_is_retried(self):
+        o = self.opener(http.client.IncompleteRead(b"go1"), Answer(b"ok"))
+        self.assertEqual(dc.fetch("https://go.dev/VERSION?m=text")[0], "ok")
+        self.assertEqual(o.call_count, 2)
+
+    def test_an_answer_that_is_not_text_fails_at_once(self):
+        o = self.opener(Answer(b"\xff\xfe"), Answer(b"ok"))
+        with self.assertRaisesRegex(dc.LookupFailed, "not UTF-8 text"):
+            dc.fetch("https://go.dev/VERSION?m=text")
+        self.assertEqual(o.call_count, 1)
 
     def test_404_fails_at_once(self):
         o = self.opener(http_error(404), Answer(b"ok"))
@@ -272,6 +284,14 @@ class GoAnswer(unittest.TestCase):
         self.assertEqual(rep.behind, 0)
         self.assertIn("FAILED  go:", out)
         self.assertNotIn("  ok      go ", out)
+
+    def test_a_debian_answer_with_no_codename_fails_and_the_run_goes_on(self):
+        with mock.patch.object(dc, "fetch", side_effect=lambda url, *a, **k: (
+                "go1.27.5\n" if url.startswith("https://go.dev/") else "<html>\n", {})):
+            rep, out = dc.toolchain(), self.out.getvalue()
+        self.assertEqual((rep.failed, rep.behind), (1, 0))
+        self.assertIn("FAILED  base image: https://deb.debian.org/", out)
+        self.assertIn("  ok      trivy ", out)
 
     def test_an_empty_answer_fails_and_the_run_goes_on(self):
         rep, out = self.toolchain("")

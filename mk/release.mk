@@ -56,6 +56,10 @@ FWHASH_SIZE ?= $(FLASH_TOTAL)
 # reference with one would match against nothing. An image that mints version 1 or 2 (the
 # default, ALIAS_UCCS_V3=0) has no reference CoSWID: its evidence carries a fixed tag-id and an
 # "app" entry no reference matches, so the target refuses rather than publish one beside it.
+# An ESP-IDF board has no HEX and no target here: make esp32-build writes its reference beside the
+# sealed image, $(ESP_OUT)/trusted-firmware.coswid, with "fw" the SHA-256 layer 0 measures
+# (ESP_V3_AFTER_SEAL, mk/arch/esp32-targets.mk), and coswid-ref on such a board stops with
+# firmware's own message, which names esp32-build.
 REF_COSWID ?= python3 -B scripts/ref_coswid.py
 .PHONY: coswid-ref
 ifeq ($(ALIAS_UCCS_V3),1)

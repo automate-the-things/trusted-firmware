@@ -40,7 +40,8 @@ we wrote ships its xkms integration as an adapter module in its own repository.
 So this backend lives in
 `trusted-firmware`, in the `xkms/` module, and sits above both of its
 dependencies: it imports go-xkms (Layer 3, pinned in `xkms/go.mod`) and
-`sdk/go` (Layer 0). Nothing imports it except through go-xkms's registry. It is a
+`sdk/go` (Layer 0). `quicbaasd` registers it in its composition (go-quicbaas row
+`hardware-backend-composition`), and nothing else imports it. It is a
 module of its own, not part of `sdk/go`, because go-xkms and go-trusted-platform
 import `sdk/go` and it must stay free of in-house dependencies.
 

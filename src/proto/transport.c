@@ -148,12 +148,14 @@ void tfw_transport_poll(tfw_transport_t *t)
              * informative than silence, and the host's own timeout covers the
              * case where it is unusable. */
             t->in_frame = 0u;
+            /* What OTA_AUTH holds ends here whatever bit 7 says: the frame may
+             * have been a request. */
+            tfw_dispatch_refused(tfw_frame_op(&t->framer));
             /* A response or an event is not answered here either, for the
              * reason handle() gives. The rule reads the OP as received: if bit
              * 7 is what was corrupted, a request goes unanswered and the host
              * times out, or a response is answered. */
             if (!(tfw_frame_op(&t->framer) & TFW_OP_RESPONSE_BIT)) {
-                tfw_dispatch_refused(tfw_frame_op(&t->framer));
                 reply_status(t, tfw_frame_seq(&t->framer), tfw_frame_op(&t->framer),
                              TFW_ERR_CRC);
             }

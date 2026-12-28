@@ -219,7 +219,9 @@ static void start(uint8_t pin, uint16_t hz, const char *msg)
     uint8_t      before[72], after[72];
     tfw_status_t exp;
 
-    if (pin != TONE_PIN)            { exp = TFW_ERR_UNSUPPORTED; }
+    if (pin >= PIN_COUNT_328P)      { exp = TFW_ERR_BAD_PIN; }
+    else if (pin <= 1u)             { exp = TFW_ERR_RESERVED_PIN; }
+    else if (pin != TONE_PIN)       { exp = TFW_ERR_UNSUPPORTED; }
     else if (m_connected[unit_of(TONE_PIN)]) { exp = TFW_ERR_BUSY; }
     else if (hz != 0u && hz < MIN_HZ) { exp = TFW_ERR_RANGE; }
     else                            { exp = TFW_OK; m_hz = hz; }

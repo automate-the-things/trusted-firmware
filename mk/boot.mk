@@ -1211,13 +1211,13 @@ BOOT_ROW  := $(BOARD):$(BOOT_TIER):$(BOOT_MEASURE):$(BOOT_SIG):$(BOOT_OTA):$(BOO
 BOOT_FITS := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # A literal comma, which $(if) would otherwise read as its argument separator.
 BOOT_COMMA := ,
-# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs lock bits make lock-check can read, or its UDS could never be shown to be locked.
+# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs lock bits make lock-check can read, or its UDS could never be shown to be locked: LB1 and LB2 at bits 0 and 1, where the part has them, so that no BOOT_LOCK_PROGRAMMED from a command line turns ARCH_LOCK_OPEN's guard to other bits.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
 ifeq ($(filter $(BOARD):soft:%,$(BOOT_SUPPORTED)),)
 $(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPORTED (mk/boot.mk), so no tfw-boot of its own holds a UDS in flash$(if $(BOOT_FITS),. Its rows are: $(BOOT_FITS)). See docs/device-provisioning/user.md)
 endif
-ifeq ($(and $(filter %:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter %:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),)
-$(error boot-provision-uds: REFUSED. boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board, so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
+ifeq ($(and $(filter 0:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter 1:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),)
+$(error boot-provision-uds: REFUSED. boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board (0:LB1 and 1:LB2, their bits in every AVR lock byte), so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
 endif
 endif
 BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
@@ -1268,12 +1268,27 @@ $(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE
 endif
 endif
 endif
+# The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. Refused whatever the goal is, since an application's own target can have boot-flash as a prerequisite. The rule pins them against an app.mk that sets either for one target.
+ifneq ($(filter-out file undefined,$(origin BOOT_EESAVE_FUSE) $(origin BOOT_EESAVE_BIT)),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
+endif
+BOOT_EESAVE_GOALS := boot-flash boot-flash-uds boot-provision-uds board-restore
+# By another name first: in the rule, the variable's own name is already the value app.mk gave the target. override, or a command line that sets these names would win.
+override BOOT_EESAVE_PROFILE_FUSE := $(BOOT_EESAVE_FUSE)
+override BOOT_EESAVE_PROFILE_BIT  := $(BOOT_EESAVE_BIT)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_FUSE := $(BOOT_EESAVE_PROFILE_FUSE)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 
 # On AVR the recipe reads EESAVE before the chip erase and refuses an erase that would take the EEPROM; see ARCH_BOOT_FLASH in mk/arch/$(ARCH).mk.
 boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
+# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked.
+BOOT_FLASH_ISP ?=
+ifneq ($(BOOT_FLASH_ISP),)
+boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
+endif
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(ARCH_BOOT_FLASH)
 
@@ -1295,25 +1310,52 @@ BOOT_UDS_LAST_STEP = \
   printf '  Last, once the signed application is on it: program the lock bits %s by hand (docs/device-provisioning/user.md, step 9), then make lock-check BOARD=%s ISP_PROG=%q ISP_PORT=%q\n' \
     '$(BOOT_LOCK_NAMES)' '$(BOARD)' $(call BOOT_SHQ,$(ISP_PROG)) $(call BOOT_SHQ,$(ISP_PORT))
 
-# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is. The bench key's private half is on a bench, so a part that trusts it is not a released part.
+# The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
+BOOT_ISP_LOCAL = \
+  if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
+    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
+  fi
+
+# BOOT_PUBKEY's 64 bytes against the bench key's, in $$tmp/bench.pub. The bench key's private half is on a bench, so a part that trusts it is not a released part.
+BOOT_NOT_BENCH = \
+  cmp -s "$$tmp/pub" "$$tmp/bench.pub"; \
+  case $$? in \
+    1) ;; \
+    0) echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is the bench key's public half, development only; nothing was flashed" >&2; exit 1;; \
+    *) echo "$@: could not compare BOOT_PUBKEY=$$BOOT_PUBKEY with the bench key; nothing was flashed" >&2; exit 1;; esac
+
+# The EESAVE fuse, read back once the UDS is on the part: BOOT_EEPROM_RESTORE=1 flashes a part without it, and the next chip erase would take that part's EEPROM.
+BOOT_EESAVE_HELD = \
+  fuse=$$($(ARCH_ISP) -q -q -U $(BOOT_EESAVE_FUSE):r:-:h) || fuse=""; \
+  case "$$fuse" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
+    *) echo "$@: NOT PROVISIONED: could not read $(BOOT_EESAVE_FUSE) back: avrdude printed '$$fuse'" >&2; exit 1;; esac; \
+  if [ $$(( (fuse >> $(BOOT_EESAVE_BIT)) & 1 )) -ne 0 ]; then \
+    echo "$@: REFUSED, and NOT PROVISIONED. tfw-boot is on the part and EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse)." >&2; \
+    echo "  A released part keeps its EEPROM through a chip erase. Program EESAVE, then run make $@ again:" >&2; \
+    echo "    $(ARCH_ISP) -U $(BOOT_EESAVE_FUSE):w:$$(printf '0x%02x' $$(( fuse & ~(1 << $(BOOT_EESAVE_BIT)) & 0xff ))):m" >&2; \
+    exit 1; \
+  fi
+
+# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is.
 ## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
 boot-provision-uds: $(BOOT_TARGET).elf
-	@set -o pipefail; $(BOOT_UDS_TMP); \
+	@set -o pipefail; $(BOOT_ISP_LOCAL); \
+	 if [ ! -f "$$BENCH_PUBKEY" ]; then \
+	   echo "$@: REFUSED. BENCH_PUBKEY names no file (\"$$BENCH_PUBKEY\"): it is the bench key's public half in PEM, which BOOT_PUBKEY must not be." >&2; \
+	   echo "  On the bench: openssl pkey -in <the bench key> -pubout -out <file>. Nothing was drawn or written" >&2; exit 1; \
+	 fi; \
+	 $(BOOT_UDS_TMP); \
 	 if [ "$$(tr -d '\r' < "$$BOOT_PUBKEY" | grep -e '-----BEGIN')" != '-----BEGIN PUBLIC KEY-----' ]; then \
 	   echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is not one PEM PUBLIC KEY; a private key is never read here" >&2; exit 1; \
 	 fi; \
 	 $(call P256_PUB,-pubin < "$$BOOT_PUBKEY",BOOT_PUBKEY=$$BOOT_PUBKEY is not a P-256 public key in PEM,"$$tmp/pub"); \
-	 if [ -e '$(BENCH_KEY)' ]; then \
-	   $(call BENCH_KEY_PUB,"$$tmp/bench.pub"); \
-	   cmp -s "$$tmp/pub" "$$tmp/bench.pub"; \
-	   case $$? in \
-	     1) ;; \
-	     0) echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is the bench key's public half (BENCH_KEY=$(BENCH_KEY)), development only; nothing was flashed" >&2; exit 1;; \
-	     *) echo "$@: could not compare BOOT_PUBKEY=$$BOOT_PUBKEY with the bench key; nothing was flashed" >&2; exit 1;; esac; \
-	 fi; \
+	 $(call P256_PUB,-pubin < "$$BENCH_PUBKEY",BENCH_PUBKEY=$$BENCH_PUBKEY is not a P-256 public key in PEM,"$$tmp/bench.pub"); \
+	 $(BOOT_NOT_BENCH); \
+	 if [ -e "$$BENCH_KEY" ]; then $(call BENCH_KEY_PUB,"$$tmp/bench.pub"); $(BOOT_NOT_BENCH); fi; \
 	 $(ARCH_LOCK_OPEN); \
 	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
 	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
+	 $(BOOT_EESAVE_HELD); \
 	 echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
 	 $(BOOT_UDS_LAST_STEP)
 

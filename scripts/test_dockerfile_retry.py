@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Every module or tool download in the devcontainer Dockerfile retries.
+"""The devcontainer Dockerfile's Go module and Go tool downloads retry.
 
-One proxy stream reset failed the whole image twice: a tool install (main
-72bc7770, DS-9630, #612) and then `go mod download` (main 329216b7, run
-44795756466). Each `go mod download`, `go install` and `go get`, and each
-`curl` in a RUN that defines retry(), must run as `retry <command>` in a RUN
-that defines retry(). Run: python3 scripts/test_dockerfile_retry.py
+One proxy stream reset is enough to fail the whole image. Each `go mod
+download`, `go install` and `go get`, and each `curl` in a RUN that defines
+retry(), must run as `retry <command>` in a RUN that defines retry(). A `curl`
+in a RUN without retry(), as the Go toolchain's own download is, and the apt
+and apk installs are outside this rule. Run: python3 scripts/test_dockerfile_retry.py
 """
 
 import os
@@ -77,6 +77,9 @@ class DockerfileRetry(unittest.TestCase):
         ok = ' retry() { n=1; until "$@"; do n=$((n+1)); done; }; (cd d && retry go mod download)'
         self.assertEqual(unretried(ok), [])
         self.assertEqual(unretried(ok + "; curl -fsSL -o x y"), ["curl -"])
+
+    def test_a_curl_in_a_run_without_retry_is_outside_the_rule(self):
+        self.assertEqual(unretried(" apt-get update && curl -fsSLo x y"), [])
 
 
 if __name__ == "__main__":

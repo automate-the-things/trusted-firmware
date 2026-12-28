@@ -70,7 +70,7 @@
 #include "tfw/status.h"
 #include "tfw/protocol.h"
 #include "tfw/config.h"
-#include "crc16.h"
+#include "sim_frame.h"
 #include "targets.h"
 
 #ifndef TFW_SIMAVR_MCU
@@ -637,63 +637,18 @@ static int boot_event_out(void)
 
 static avr_irq_t *uart_in;
 
-static unsigned frame_request(uint8_t *out, uint8_t seq, uint8_t cmd,
-                              const uint8_t *payload, uint8_t plen)
-{
-    unsigned i = 0;
-    uint16_t crc;
-
-    out[i++] = TFW_SOF;
-    out[i++] = (uint8_t)(2u + plen);
-    out[i++] = seq;
-    out[i++] = cmd;
-    for (uint8_t k = 0; k < plen; k++) { out[i++] = payload[k]; }
-    crc = tfw_crc16(&out[1], (uint16_t)(i - 1u));
-    out[i++] = (uint8_t)(crc & 0xFFu);
-    out[i++] = (uint8_t)(crc >> 8);
-    return i;
-}
-
 /* The index in the TX log of the first byte of a valid response to `seq`, or
  * -1. The whole frame must be present and its CRC must check, so the timestamp
  * of the last byte is the timestamp of a complete answer. */
 static int find_response(uint8_t seq, unsigned *last_index)
 {
-    unsigned i;
+    unsigned len;
+    int      i = frame_find(tx_byte, tx_n, 0u, seq, TFW_LEN_MIN, TFW_MAX_LEN, &len);
 
-    for (i = 0; i + 6u <= tx_n; i++) {
-        unsigned len, total;
-        uint16_t want, got;
-
-        if (tx_byte[i] != TFW_SOF) { continue; }
-        len = tx_byte[i + 1u];
-        if (len < TFW_LEN_MIN || len > TFW_MAX_LEN) { continue; }
-        total = len + TFW_FRAME_OVERHEAD;
-        if (i + total > tx_n) { continue; }
-        want = tfw_crc16(&tx_byte[i + 1u], (uint16_t)(len + 1u));
-        got  = (uint16_t)(tx_byte[i + total - 2u]
-                          | ((uint16_t)tx_byte[i + total - 1u] << 8));
-        if (want != got) { continue; }
-        if (tx_byte[i + 2u] != seq) { continue; }
-        if (!(tx_byte[i + 3u] & TFW_OP_RESPONSE_BIT)) { continue; }
-        *last_index = i + total - 1u;
-        return (int)i;
-    }
-    return -1;
+    if (i >= 0) { *last_index = (unsigned)i + len + TFW_FRAME_OVERHEAD - 1u; }
+    return i;
 }
 
-/*
- * One exchange over a modelled wire.
- *
- * The bytes go in one per wire_cycles -- the rate the emulated USART actually
- * runs at -- rather than all at once. Delivering a whole frame in an instant would measure a
- * device that does not exist -- one whose framer is handed eight bytes with no
- * gaps and whose RX ring never has time to drain -- and it would hide the only
- * thing the latency budget is about, which is how much of the exchange is wire
- * and how much is firmware.
- *
- * Returns 0 on success and fills the four instants of exchange_t.
- */
 /*
  * The four instants an exchange is measured between.
  *
@@ -711,6 +666,18 @@ typedef struct {
     avr_cycle_count_t resp_done;  /* the last response byte has finished clocking out */
 } exchange_t;
 
+/*
+ * One exchange over a modelled wire.
+ *
+ * The bytes go in one per wire_cycles -- the rate the emulated USART actually
+ * runs at -- rather than all at once. Delivering a whole frame in an instant
+ * would measure a device that does not exist -- one whose framer is handed eight
+ * bytes with no gaps and whose RX ring never has time to drain -- and it would
+ * hide the only thing the latency budget is about, which is how much of the
+ * exchange is wire and how much is firmware.
+ *
+ * Returns 0 on success and fills the four instants of exchange_t.
+ */
 static int exchange(uint8_t seq, uint8_t cmd, const uint8_t *pay, uint8_t plen,
                     exchange_t *at)
 {

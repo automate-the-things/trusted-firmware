@@ -45,7 +45,9 @@ static uint8_t  resp[64];
 static unsigned ran;
 static unsigned ok_runs;
 static unsigned refused_runs;
-static uint8_t  spi_on;                    /* SPI has been switched on */
+/* The mode, clock and bit order a transfer runs with: the last SPI_CONFIG. */
+static uint8_t  host_spi[3] = { TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
+                                TFW_SPI_DEFAULT_LSB_FIRST };
 
 static uint32_t rnd(void)
 {
@@ -134,12 +136,12 @@ static const char *check(uint8_t cmd, const uint8_t *p, unsigned n, tfw_status_t
         return "a command that is not I2C_CONFIG reached tfw_hal_i2c_init";
     }
     if (tfw_mock_last_spi_mode() != 0xFFu) {
-        /* The first transfer switches SPI on; after it only SPI_CONFIG
-         * reaches the init. */
-        if (cmd != TFW_CMD_SPI_CONFIG && (cmd != TFW_CMD_SPI_XFER || !taken || spi_on)) {
-            return "a command that is not SPI_CONFIG reached tfw_hal_spi_init";
+        if (cmd != TFW_CMD_SPI_CONFIG && (cmd != TFW_CMD_SPI_XFER || !taken)) {
+            return "a command that is not an accepted SPI one reached tfw_hal_spi_init";
         }
-        spi_on = 1u;
+        if (cmd == TFW_CMD_SPI_CONFIG && n == 3u) {
+            memcpy(host_spi, p, sizeof host_spi);
+        }
     }
     if (!taken) {
         if (cmd == TFW_CMD_I2C_XFER && st != TFW_ERR_NACK && addr != 0xFFu) {
@@ -170,6 +172,10 @@ static const char *check(uint8_t cmd, const uint8_t *p, unsigned n, tfw_status_t
     case TFW_CMD_SPI_XFER:
         if (n < 2u || reserved_pin(p[0])) {
             return "an SPI transfer outside the contract was accepted";
+        }
+        if (tfw_mock_xfer_spi_mode() != host_spi[0] || tfw_mock_xfer_spi_clkdiv() != host_spi[1]
+            || tfw_mock_xfer_spi_lsb() != host_spi[2]) {
+            return "an SPI transfer ran with other settings than the host's";
         }
         return check_bytes(st, reply, rlen, room, n - 1u);
     case TFW_CMD_SPI_CONFIG:

@@ -8,6 +8,9 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -97,5 +100,82 @@ func TestTrailerOfRefuses(t *testing.T) {
 		if _, _, err := trailerOf(img); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+// vector returns the bytes testdata/uccs_vectors.h defines as name, a macro
+// of \xNN strings.
+func vector(t *testing.T, name string) []byte {
+	t.Helper()
+	src, err := os.ReadFile("../../../../testdata/uccs_vectors.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := regexp.MustCompile(`#define ` + name + ` \\\n((?:\s*"[^"]*" ?\\?\n)+)`).FindSubmatch(src)
+	if body == nil {
+		t.Fatalf("testdata/uccs_vectors.h defines no %s", name)
+	}
+	digits := strings.NewReplacer(`\x`, "", `"`, "", `\`, "", " ", "", "\n", "").Replace(string(body[1]))
+	out, err := hex.DecodeString(digits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// coswid is the reference CoSWID of an image: its layers as name and digest,
+// written from RFC 9393's keys as scripts/ref_coswid.py lays it out.
+func coswid(tag []byte, version string, layers ...[]byte) []byte {
+	out := append([]byte{0xA6, 0x00, 0x50}, tag...)
+	out = append(out, "\x01\x63tfw\x02\xA2\x18\x1F\x63tfw\x18\x21\x01\x06\xA1\x11"...)
+	if n := len(layers) / 2; n > 1 {
+		out = append(out, 0x80|byte(n))
+	}
+	for i := 0; i < len(layers); i += 2 {
+		out = append(out, 0xA2, 0x07, 0x82, 0x01, 0x58, 0x20)
+		out = append(out, layers[i+1]...)
+		out = append(out, 0x18, 0x18, 0x60|byte(len(layers[i])))
+		out = append(out, layers[i]...)
+	}
+	out = append(out, 0x0C, 0x00, 0x0D, 0x60|byte(len(version)))
+	return append(out, version...)
+}
+
+func TestLayersMatchTheReference(t *testing.T) {
+	tag, fwHash, appHash := vector(t, "TFWV_UCCS_V3_TAG_ID"), vector(t, "TFWV_UCCS_FWHASH"), vector(t, "TFWV_UCCS_APPHASH")
+	fw, app := []byte("fw"), []byte("app")
+	other := sha256.Sum256(tag)
+	one, two := []string{"fw"}, []string{"fw", "app"}
+	oneSet, twoSet := vector(t, "TFWV_UCCS_V3_FW"), vector(t, "TFWV_UCCS_V3_FW_APP")
+	ref := coswid(tag, "0.5.1", fw, fwHash, app, appHash)
+	for name, c := range map[string]struct {
+		uccs, ref []byte
+		want      []string
+		refusal   string // empty: a match
+	}{
+		"fw alone":              {oneSet, coswid(tag, "0.5.1", fw, fwHash), one, ""},
+		"fw and app":            {twoSet, ref, two, ""},
+		"with the event record": {vector(t, "TFWV_UCCS_V3_FW_APP_HSM"), ref, two, ""},
+		"another fw":            {twoSet, coswid(tag, "0.5.1", fw, other[:], app, appHash), two, `layer "fw" is ba7816bf`},
+		"another app":           {twoSet, coswid(tag, "0.5.1", fw, fwHash, app, other[:]), two, `layer "app" is e3b0c442`},
+		"the digests swapped":   {twoSet, coswid(tag, "0.5.1", fw, appHash, app, fwHash), two, `layer "fw"`},
+		"another build's tag":   {twoSet, coswid(other[:16], "0.5.1", fw, fwHash, app, appHash), two, "another build's"},
+		"another version":       {twoSet, coswid(tag, "0.5.2", fw, fwHash, app, appHash), two, "differs elsewhere"},
+		"no app in the set":     {oneSet, ref, two, "names the layers fw, want fw,app"},
+		"an app not asked for":  {twoSet, ref, one, "names the layers fw,app, want fw"},
+		"version 1's set":       {vector(t, "TFWV_UCCS"), ref, two, "names no layers"},
+		"an empty reference":    {twoSet, nil, two, "not a CoSWID"},
+		"a tag with no payload": {twoSet, ref[:coswidTagEnd], two, "no payload"},
+	} {
+		layers, err := layersMatch(c.uccs, c.ref, c.want)
+		switch {
+		case c.refusal == "" && (err != nil || len(layers) != len(c.want)):
+			t.Errorf("%s: layers %v, error %v", name, layers, err)
+		case c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)):
+			t.Errorf("%s: error %v, want one that says %q", name, err, c.refusal)
+		}
+	}
+	if layers, err := layersMatch(twoSet, ref, two); err != nil || !bytes.Equal(layers[0].Measurement[:], fwHash) {
+		t.Errorf("fw is %v (%v), want %x", layers, err, fwHash)
 	}
 }

@@ -188,6 +188,20 @@ class StackDepth(unittest.TestCase):
         with self.assertRaisesRegex(asd.StackError, "enables interrupts"):
             asd.measure(image([main_calling("leaf"), LEAF, isr]))
 
+    def test_a_sei_off_the_handlers_deepest_path_is_an_error(self):
+        # leaf is the deeper call; the sei is in the shallower one, or below it.
+        isr = ("isr", ["call enable", "call leaf", "reti"])
+        enable = ("enable", ["sei", "ret"])
+        with self.assertRaisesRegex(asd.StackError, "isr: an interrupt handler enables interrupts"):
+            asd.measure(image([main_calling("leaf"), LEAF, enable, isr]))
+        via = ("isr", ["call mid", "call leaf", "reti"])
+        with self.assertRaisesRegex(asd.StackError, "isr: an interrupt handler enables interrupts"):
+            asd.measure(image([main_calling("leaf"), LEAF, ("mid", ["call enable", "ret"]), enable, via]))
+
+    def test_a_sei_only_main_reaches_is_not_an_error(self):
+        r = asd.measure(image([main_calling("leaf", extra=["call enable"]), LEAF, ("enable", ["sei", "ret"]), ISR]))
+        self.assertEqual(r["isr"][2].name, "isr")
+
     def test_an_sp_write_it_cannot_size_is_an_error(self):
         alloca = ("leaf", ["in r24, 0x3d", "in r25, 0x3e", "sub r24, r22", "out 0x3e, r25", "out 0x3d, r24", "ret"])
         with self.assertRaisesRegex(asd.StackError, "SP written"):

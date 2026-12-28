@@ -48,6 +48,10 @@ static volatile uint8_t rx_head, rx_tail;   /* head: ISR writes. tail: main writ
 static volatile uint8_t tx_buf[TFW_UART_TX_RING];
 static volatile uint8_t tx_head, tx_tail;   /* head: main writes. tail: ISR writes. */
 
+/* The UCSRnA bits that read set when the line is idle: none until the first
+ * byte is sent, because TXC is never raised before that; then TXC. */
+static volatile uint8_t tx_done;            /* ISR writes. */
+
 tfw_status_t tfw_hal_uart_init(uint32_t baud)
 {
     /* Double-speed mode: at 16 MHz and 115200 the normal divisor has 3.5%
@@ -94,6 +98,12 @@ ISR(TFW_UART_UDRE_VECT)
     }
     TFW_UDR    = tx_buf[tx_tail];
     tx_tail = (uint8_t)((tx_tail + 1u) & (TFW_UART_TX_RING - 1u));
+    /* TXC stays set from an earlier frame until a 1 is written to it. Cleared
+     * after the load, so that a frame ending just before it leaves nothing
+     * behind, and well before this byte's own frame can end. U2X is written
+     * back and the error flags are written 0, as the datasheet asks. */
+    TFW_UCSRA = (uint8_t)(_BV(TFW_U2X) | _BV(TFW_TXC));
+    tx_done   = (uint8_t)_BV(TFW_TXC);
 }
 
 uint8_t tfw_hal_uart_rx(uint8_t *out)
@@ -119,11 +129,12 @@ uint8_t tfw_hal_uart_tx_try(uint8_t byte)
     return 1u;
 }
 
-/* Empty ring AND an empty shift register. The deferred reset waits on this, and
- * the distinction matters: with the ring drained but the last byte still
- * shifting out, a reset truncates the final character of the acknowledgement
- * the host is waiting for. */
+/* 1 when the ring is empty and the last byte has left the shift register, and
+ * before anything was sent. The deferred reset waits on this: with the ring
+ * drained but the last byte still shifting out, a reset truncates the final
+ * character of the acknowledgement the host is waiting for. */
 uint8_t tfw_hal_uart_tx_idle(void)
 {
-    return (uint8_t)(tx_head == tx_tail && (TFW_UCSRA & _BV(TFW_TXC)) != 0u);
+    return (uint8_t)(tx_head == tx_tail
+                     && (uint8_t)(tx_done & (uint8_t)~TFW_UCSRA) == 0u);
 }

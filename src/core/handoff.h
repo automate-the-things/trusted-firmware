@@ -45,10 +45,14 @@ const uint8_t *tfw_boot_handoff_tier(void);
 
 /*
  * CONSUMING. Copies the handed-off CDI into `out` and zeroizes this module's
- * own copy of it -- there is exactly one call site per image, the crypto
- * provider's own tfw_crypto_init(), and after that call nothing here holds it
- * any longer. Returns 0 when there was no valid handoff (`out` is untouched),
- * 1 otherwise.
+ * own copy of it: the crypto provider's tfw_crypto_init() takes it once, and
+ * after that nothing here holds it. Returns 1 when `out` was written, and 0,
+ * with `out` untouched, in four cases:
+ *
+ *   - there was no valid handoff;
+ *   - the handoff was valid and its CDI is all zero;
+ *   - the image links src/core/handoff_cdi_none.c, which keeps no CDI;
+ *   - an earlier call consumed it.
  */
 uint8_t tfw_boot_handoff_take_cdi(uint8_t out[TFW_BOOT_MEASURE_LEN]);
 

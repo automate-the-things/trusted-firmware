@@ -545,12 +545,12 @@ func TestWritePubKeyOnAUDSPartNamesTheTier(t *testing.T) {
 	if !strings.Contains(err.Error(), "UDS is an eFuse key") {
 		t.Fatalf("err = %q, want it to name the tier", err)
 	}
-	p.wantSent(tfw.CmdProvWritePubKey)
+	p.wantSent(tfw.CmdProvWritePubKey, tfw.CmdProvInfo)
 
-	// Every other answer keeps its text.
+	// No other answer names the tier.
 	e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: 1, refuseStatus: tfw.StatusErrBadState}
 	err = writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
-	if want := "write public key into slot 15: " + tfw.StatusErrBadState.String(); err == nil || err.Error() != want {
+	if want := "write public key into slot 15: " + halfNotWritten + ": " + tfw.StatusErrBadState.String(); err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
@@ -578,7 +578,10 @@ func TestProvisionCommitRecordedCompletesOnAUDSPart(t *testing.T) {
 	if got := readFile(t, path); got != goldenRecord {
 		t.Fatalf("record after --commit =\n%s", got)
 	}
-	for _, w := range []string{udsTierLine, p256GeneratorHex, "commit: done"} {
+	if !strings.HasPrefix(out, udsTierLine) {
+		t.Errorf("--commit printed %q, want the tier on the first line", out)
+	}
+	for _, w := range []string{p256GeneratorHex, "commit: done"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("--commit printed %q, missing %q", out, w)
 		}
@@ -634,10 +637,11 @@ func TestProvisionDryRunAndVerifyOnAUDSPart(t *testing.T) {
 			if tc.fails && strings.Contains(out, "verify:") {
 				t.Errorf("a failed --verify printed %q", out)
 			}
-			for _, w := range []string{udsTierLine, tc.want} {
-				if !strings.Contains(out, w) {
-					t.Errorf("%s printed %q, missing %q", tc.mode, out, w)
-				}
+			if !strings.HasPrefix(out, udsTierLine) {
+				t.Errorf("%s printed %q, want the tier on the first line", tc.mode, out)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("%s printed %q, missing %q", tc.mode, out, tc.want)
 			}
 			p.wantSent(tfw.CmdProvInfo, tfw.CmdProvPubKey)
 		})
@@ -714,8 +718,8 @@ func TestProvisionConfigFollowsTheTier(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "--config is required on a secure-element part") {
 				t.Fatalf("err = %v, want --config required, with the tier named", err)
 			}
-			if !strings.Contains(out, "tier      secure element\n") {
-				t.Errorf("printed %q, which does not name the tier", out)
+			if !strings.HasPrefix(out, "tier      secure element\n") {
+				t.Errorf("printed %q, want the tier on the first line", out)
 			}
 			if got := e.commands(); !equalCmds(got, []tfw.Cmd{tfw.CmdProvInfo}) {
 				t.Fatalf("commands = %v, want ProvInfo only", got)

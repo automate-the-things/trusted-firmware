@@ -1010,6 +1010,32 @@ func TestSecurityEventDigestOnVersion3(t *testing.T) {
 	}
 }
 
+// The record's digest read from the certificate a device answers with, not
+// from the claims set alone.
+func TestSecurityEventDigestReadsAVersion3Certificate(t *testing.T) {
+	for _, tc := range []struct {
+		set  string
+		want []byte
+	}{
+		{"V3_FW_HSM", uccsV2A6},
+		{"V3_FW_APP_HSM", uccsV2A6},
+		{"V3_FW", nil},
+		{"V3_FW_APP", nil},
+	} {
+		uccs, err := AliasUCCS(uccsVector(t, "TFWV_ALIAS_"+tc.set+"_CERT"))
+		require.NoError(t, err, tc.set)
+		require.Equal(t, uccsVector(t, "TFWV_UCCS_"+tc.set), uccs, tc.set)
+		dsd, ok, err := SecurityEventDigest(uccs)
+		require.NoError(t, err, tc.set)
+		require.Equal(t, tc.want != nil, ok, tc.set)
+		if tc.want == nil {
+			require.Nil(t, dsd, tc.set)
+			continue
+		}
+		require.Equal(t, tc.want, dsd, tc.set)
+	}
+}
+
 // SecurityEventDigest reads a version-3 set whole: a malformed layer set is
 // refused with or without submods, never answered with a digest or its
 // absence, while a valid firmware-only set answers without "app".

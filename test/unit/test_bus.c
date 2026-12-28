@@ -5,15 +5,13 @@
  * being reachable as an ordinary peripheral.
  */
 
-#include <stdio.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #include "unity.h"
 #include "bus.h"
 #include "dispatch.h"
 #include "hal_mock.h"
 #include "ota_store.h"
+#include "sched.h"
 #include "w5x00.h"
 #include "tfw/board.h"
 #include "tfw/protocol.h"
@@ -40,8 +38,12 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
     return tfw_mock_spi_xfer(cs, wr, rd, len);
 }
 
+/* Each case starts from a boot: no hold and SPI off, then a mock that has seen
+ * no call. */
 void setUp(void)
 {
+    tfw_sched_init();
+    tfw_bus_init();
     tfw_mock_reset();
     spi_calls = 0u;
     spi_len = 0u;
@@ -354,9 +356,7 @@ static void test_bus_init_applies_the_config_defaults(void)
  * WHO HOLDS THE SPI PINS (#1712).
  *
  * SPI is off after boot, and takes MOSI, SCK and SS at its first use until
- * reset. bus.c's record of that outlives tfw_mock_reset, so main() runs the
- * cases that need SPI off before every case that switches it on, and a driver's
- * start runs in a child process.
+ * reset.
  */
 static const uint8_t SPI_PINS[] = { 11u, 13u, 10u };   /* MOSI, SCK, SS */
 
@@ -379,12 +379,32 @@ static void expect_spi_off(void)
     TEST_ASSERT_EQUAL_UINT8(0u, spi_calls);
 }
 
+static void expect_spi_settings(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
+{
+    TEST_ASSERT_EQUAL_UINT8(mode, tfw_mock_last_spi_mode());
+    TEST_ASSERT_EQUAL_UINT8(clkdiv, tfw_mock_last_spi_clkdiv());
+    TEST_ASSERT_EQUAL_UINT8(lsb_first, tfw_mock_last_spi_lsb());
+}
+
+/* The settings the last transfer ran with, not those in place after it. */
+static void expect_transfer_settings(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
+{
+    TEST_ASSERT_EQUAL_UINT8(mode, tfw_mock_xfer_spi_mode());
+    TEST_ASSERT_EQUAL_UINT8(clkdiv, tfw_mock_xfer_spi_clkdiv());
+    TEST_ASSERT_EQUAL_UINT8(lsb_first, tfw_mock_xfer_spi_lsb());
+}
+
+static void expect_transfer_with_the_defaults(void)
+{
+    expect_transfer_settings(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
+                             TFW_SPI_DEFAULT_LSB_FIRST);
+}
+
 static void expect_spi_on_with_the_defaults(void)
 {
     expect_spi_holds(1u);
-    TEST_ASSERT_EQUAL_UINT8(TFW_SPI_DEFAULT_MODE, tfw_mock_last_spi_mode());
-    TEST_ASSERT_EQUAL_UINT8(TFW_SPI_DEFAULT_CLKDIV, tfw_mock_last_spi_clkdiv());
-    TEST_ASSERT_EQUAL_UINT8(TFW_SPI_DEFAULT_LSB_FIRST, tfw_mock_last_spi_lsb());
+    expect_spi_settings(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
+                        TFW_SPI_DEFAULT_LSB_FIRST);
 }
 
 static tfw_status_t spi_config(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
@@ -482,26 +502,6 @@ static void test_a_refused_spi_command_takes_no_pin(void)
     expect_spi_off();
 }
 
-/* Runs fn in a child, whose bus.c record is gone with it. */
-static void in_a_child(void (*fn)(void))
-{
-    pid_t pid;
-    int   st = 0;
-
-    fflush(stdout);
-    pid = fork();
-    if (pid == 0) {
-        if (TEST_PROTECT()) {
-            fn();
-        }
-        fflush(stdout);
-        _exit(Unity.CurrentTestFailed ? 1 : 0);
-    }
-    TEST_ASSERT_TRUE(pid > 0);
-    TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &st, 0));
-    TEST_ASSERT_TRUE(WIFEXITED(st) && WEXITSTATUS(st) == 0);
-}
-
 static tfw_status_t start_ethernet(void)
 {
     tfw_pinref_t cs;
@@ -509,24 +509,91 @@ static tfw_status_t start_ethernet(void)
     return w5x_bus_init(&cs);
 }
 
-static void driver_takes_the_pins(tfw_status_t (*start)(void))
-{
-    TEST_ASSERT_EQUAL(TFW_OK, hold(13u));
-    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, start());
-    expect_spi_off();
-    TEST_ASSERT_EQUAL(TFW_OK, cancel(13u));
-    TEST_ASSERT_EQUAL(TFW_OK, start());
-    expect_spi_on_with_the_defaults();
-}
-
-static void the_store_takes_the_pins(void)    { driver_takes_the_pins(tfw_store_init); }
-static void the_ethernet_takes_the_pins(void) { driver_takes_the_pins(start_ethernet); }
+static tfw_status_t (*const DRIVERS[])(void) = { tfw_store_init, start_ethernet };
 
 static void test_an_spi_driver_takes_the_pins_at_its_start(void)
 {
-    in_a_child(the_store_takes_the_pins);
-    in_a_child(the_ethernet_takes_the_pins);
-    expect_spi_off();
+    uint8_t i;
+
+    for (i = 0u; i < sizeof DRIVERS / sizeof DRIVERS[0]; i++) {
+        setUp();
+        TEST_ASSERT_EQUAL(TFW_OK, hold(13u));
+        TEST_ASSERT_EQUAL(TFW_ERR_BUSY, DRIVERS[i]());
+        expect_spi_off();
+        TEST_ASSERT_EQUAL(TFW_OK, cancel(13u));
+        TEST_ASSERT_EQUAL(TFW_OK, DRIVERS[i]());
+        expect_spi_on_with_the_defaults();
+    }
+}
+
+/* The selects a driver parks high are the hold's SS and two ordinary pins. */
+static void test_an_spi_driver_that_finds_a_pin_held_drives_none(void)
+{
+    static const tfw_pin_t SELECTS[] = { 10u, TFW_ETH_SD_CS_PIN, TFW_OTA_STORE_CS_PIN };
+    uint8_t i;
+    uint8_t n;
+
+    for (i = 0u; i < sizeof DRIVERS / sizeof DRIVERS[0]; i++) {
+        setUp();
+        TEST_ASSERT_EQUAL(TFW_OK,
+            run(TFW_CMD_TIMER_SET, (const uint8_t[]){ 10u, 0u, 0xE8u, 3u, 0u, 0u }, 6u));
+        TEST_ASSERT_EQUAL(TFW_ERR_BUSY, DRIVERS[i]());
+        for (n = 0u; n < sizeof SELECTS; n++) {
+            tfw_pinref_t pin;
+
+            TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pin(SELECTS[n], &pin));
+            TEST_ASSERT_EQUAL_UINT8(SELECTS[n] == 10u, tfw_mock_pin_is_output(pin.port, pin.bit));
+            /* The latch, so a write before the pin is an output shows too. */
+            (void)tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT);
+            TEST_ASSERT_EQUAL_UINT8(0u, tfw_mock_pin_level(pin.port, pin.bit));
+        }
+        expect_spi_off();
+    }
+}
+
+/* A driver sets its own mode and clock before each transaction: the store's
+ * probe is one, at the fastest divider. */
+static void driver_transaction(void)
+{
+    (void)tfw_store_probe();
+    expect_transfer_settings(0u, 0u, 0u);
+}
+
+static void test_a_transfer_after_a_driver_runs_with_the_defaults(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_store_init());
+    driver_transaction();
+    TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
+    expect_transfer_with_the_defaults();
+    expect_spi_holds(1u);
+}
+
+static void test_a_transfer_after_a_driver_runs_with_the_hosts_spi_config(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_store_init());
+    TEST_ASSERT_EQUAL(TFW_OK, spi_config(3u, 2u, 1u));
+    driver_transaction();
+    TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
+    expect_transfer_settings(3u, 2u, 1u);
+
+    /* A refused SPI_CONFIG is not the host's last one. */
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, spi_config(1u, 4u, 0u));
+    driver_transaction();
+    TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
+    expect_transfer_settings(3u, 2u, 1u);
+}
+
+static void test_a_boot_forgets_who_held_the_bus_and_its_settings(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, spi_config(3u, 2u, 1u));
+    expect_spi_holds(1u);
+    tfw_bus_init();
+    expect_spi_holds(0u);
+    TEST_ASSERT_EQUAL(TFW_OK, hold(13u));
+    TEST_ASSERT_EQUAL(TFW_OK, cancel(13u));
+    TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
+    expect_transfer_with_the_defaults();
+    expect_spi_holds(1u);
 }
 
 static void test_the_first_spi_command_switches_spi_on_with_the_defaults(void)
@@ -534,14 +601,13 @@ static void test_the_first_spi_command_switches_spi_on_with_the_defaults(void)
     expect_spi_off();
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
     TEST_ASSERT_EQUAL_UINT8(1u, spi_calls);
-    expect_spi_on_with_the_defaults();
+    expect_transfer_with_the_defaults();
+    expect_spi_holds(1u);
 
     /* Only the first: a later transfer keeps what SPI_CONFIG set. */
     TEST_ASSERT_EQUAL(TFW_OK, spi_config(3u, 2u, 1u));
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
-    TEST_ASSERT_EQUAL_UINT8(3u, tfw_mock_last_spi_mode());
-    TEST_ASSERT_EQUAL_UINT8(2u, tfw_mock_last_spi_clkdiv());
-    TEST_ASSERT_EQUAL_UINT8(1u, tfw_mock_last_spi_lsb());
+    expect_transfer_settings(3u, 2u, 1u);
     expect_spi_holds(1u);
 }
 
@@ -555,12 +621,13 @@ static void test_timer_pwm_tone_and_onewire_on_an_spi_pin_are_reserved(void)
 
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, hold(SPI_PINS[i]));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, pwm(SPI_PINS[i], 128u));
+        TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, tone(SPI_PINS[i]));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_ONEWIRE_RESET, ow, 1u));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_ONEWIRE_WRITE, ow, 2u));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_ONEWIRE_READ, ow, 2u));
     }
-    /* A tone has one pin, MOSI on this board. */
-    TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, tone(TFW_TONE_PIN));
+    /* On a pin nothing holds, a tone is refused for want of a timer output. */
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tone(9u));
 }
 
 static void test_spi_xfer_keeps_ss_as_chip_select_and_refuses_mosi_and_sck(void)
@@ -575,10 +642,13 @@ static void test_spi_xfer_keeps_ss_as_chip_select_and_refuses_mosi_and_sck(void)
 int main(void)
 {
     UNITY_BEGIN();
-    /* SPI is off in these, and the last of them switches it on. */
     RUN_TEST(test_spi_does_not_take_a_pin_under_a_hold_pwm_or_tone);
     RUN_TEST(test_a_refused_spi_command_takes_no_pin);
     RUN_TEST(test_an_spi_driver_takes_the_pins_at_its_start);
+    RUN_TEST(test_an_spi_driver_that_finds_a_pin_held_drives_none);
+    RUN_TEST(test_a_transfer_after_a_driver_runs_with_the_defaults);
+    RUN_TEST(test_a_transfer_after_a_driver_runs_with_the_hosts_spi_config);
+    RUN_TEST(test_a_boot_forgets_who_held_the_bus_and_its_settings);
     RUN_TEST(test_the_first_spi_command_switches_spi_on_with_the_defaults);
 
     RUN_TEST(test_an_i2c_transfer_reaches_the_addressed_device);

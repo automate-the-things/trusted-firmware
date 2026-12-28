@@ -66,8 +66,10 @@ HW_SPI_LOOPBACK ?=
 # TFW_HW_APP_REFERENCE in the environment ($(value) keeps make from expanding
 # it), read only as "$$TFW_HW_APP_REFERENCE", and app-reference-check refuses
 # anything but 64 hex digits before the board run starts. The Makefile's first
-# lines pin APP_REFERENCE itself to its literal text.
-hw-test hw-enroll: export TFW_HW_APP_REFERENCE = $(APP_REFERENCE)
+# lines pin both names to their literal text. override: a
+# TFW_HW_APP_REFERENCE on the command line or from a parent make would
+# otherwise win over it without a message.
+hw-test hw-enroll: override export TFW_HW_APP_REFERENCE = $(APP_REFERENCE)
 # app-reference-check: a recipe guard that refuses a non-empty
 # TFW_HW_APP_REFERENCE other than 64 hex digits ($(1) names the target).
 app-reference-check = case "$$TFW_HW_APP_REFERENCE" in *[!0-9A-Fa-f]*) \
@@ -76,7 +78,7 @@ app-reference-check = case "$$TFW_HW_APP_REFERENCE" in *[!0-9A-Fa-f]*) \
 	  echo "$(1): REFUSED. APP_REFERENCE is $${\#TFW_HW_APP_REFERENCE} hex digits, not 64 (32 bytes)" >&2; exit 1; fi
 # DEVICEID is data the same way: TFW_HW_DEVICEID in the environment, pinned to
 # its literal text in the Makefile's first lines, read only quoted.
-hw-test hw-enroll: export TFW_HW_DEVICEID = $(DEVICEID)
+hw-test hw-enroll: override export TFW_HW_DEVICEID = $(DEVICEID)
 # deviceid-check: a recipe guard that refuses a non-empty TFW_HW_DEVICEID other
 # than the 128 hex digits of X||Y. The Go readers (cmd/tfwctl's deviceID,
 # xkms/e2e's parseDeviceID) take 64 bytes and add the 04 prefix themselves, so
@@ -85,6 +87,14 @@ deviceid-check = case "$$TFW_HW_DEVICEID" in *[!0-9A-Fa-f]*) \
 	  echo "$(1): REFUSED. DEVICEID is not hex: name the board's DeviceID public key, X||Y, 128 hex digits (docs/development/hardware-enrollment.md)" >&2; exit 1;; esac; \
 	if [ -n "$$TFW_HW_DEVICEID" ] && [ $${\#TFW_HW_DEVICEID} -ne 128 ]; then \
 	  echo "$(1): REFUSED. DEVICEID is $${\#TFW_HW_DEVICEID} hex digits, not 128 (X||Y, 64 bytes, without the 04 prefix)" >&2; exit 1; fi
+# CRI_DIGEST, hw-test's alone, is data the same way: TFW_HW_CRI_DIGEST in the
+# environment, and cri-digest-check refuses a non-empty one other than 64 hex
+# digits.
+hw-test: override export TFW_HW_CRI_DIGEST = $(CRI_DIGEST)
+cri-digest-check = case "$$TFW_HW_CRI_DIGEST" in *[!0-9A-Fa-f]*) \
+	  echo "$(1): REFUSED. CRI_DIGEST is not hex: name the SHA-256 of the board's CertificationRequestInfo, 64 hex digits (docs/development/testing.md)" >&2; exit 1;; esac; \
+	if [ -n "$$TFW_HW_CRI_DIGEST" ] && [ $${\#TFW_HW_CRI_DIGEST} -ne 64 ]; then \
+	  echo "$(1): REFUSED. CRI_DIGEST is $${\#TFW_HW_CRI_DIGEST} hex digits, not 64 (32 bytes)" >&2; exit 1; fi
 HW_RESET_stm32h573i-dk ?= cmd:STM32_Programmer_CLI -c port=SWD sn=$(CM_PROBE_SERIAL) mode=HOTPLUG -rst
 hw-test: HW_RESET_DEFAULT := $(if $(HW_RESET)$(filter tcp:% tcp-listen:%,$(PORT)),,$(HW_RESET_$(BOARD)))
 hw-test: HW_RESET := $(or $(HW_RESET),$(HW_RESET_DEFAULT))
@@ -95,11 +105,13 @@ hw-test:
 	    *[!A-Za-z0-9_-]*) echo "hw-test: REFUSED. CM_PROBE_SERIAL '$(CM_PROBE_SERIAL)' is not letters, digits, - and _" >&2; exit 1;; esac; fi
 	@if [ -z "$(filter tcp:% tcp-listen:%,$(PORT))" ] && [ ! -e "$(PORT)" ]; then echo "hw-test: $(PORT) does not exist -- is the board plugged in?"; exit 1; fi
 	@if [ "$(HW_TFM)" = 1 ] && [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi
+	@if [ "$(HW_TFM)" = 1 ] && [ -n "$(filter tcp:%,$(PORT))" ]; then echo "hw-test: REFUSED. HW_TFM=1 enrols the board over its serial port or a connection the board dials: PORT=<dev> or PORT=tcp-listen:<addr>, not $(PORT)" >&2; exit 1; fi
 	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_APP_REFERENCE" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its approved image's reference, APP_REFERENCE=<hex 32 bytes> (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_DEVICEID" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its DeviceID key, DEVICEID=<hex X||Y>, which a TF-M board never sends (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@$(call app-reference-check,hw-test)
 	@$(call deviceid-check,hw-test)
-	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(hw-test-run),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(hw-test-run), -run '$(hw-test-run)') ./cmd/tfwctl
+	@$(call cri-digest-check,hw-test)
+	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(hw-test-run),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(hw-test-run), -run '$(hw-test-run)') ./cmd/tfwctl
 	@if [ "$(HW_TFM)" = 1 ]; then \
 	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) \
 	     TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
@@ -144,8 +156,16 @@ sdk-lint: api-doc-check
 ## sdk-verify: check the module graph carries no in-house dependency
 # sdk/go's `go mod verify` is go-mod-verify's (mk/stages.mk): it reads the
 # network, so it runs nightly (scans.yml), not on every pull request.
+# In-house is every module of the project's owner or organisation outside this
+# repository, whatever its name, on either side of a replacement. A `go list`
+# that fails leaves the graph unknown, so it fails the gate
+# (scripts/test_sdk_verify.py).
+SDK_INHOUSE := ^github\.com/(jeremyhahn|automate-the-things)/
+SDK_OWN     := ^github\.com/jeremyhahn/trusted-firmware(/|$$)
 sdk-verify:
-	@if cd $(SDK_DIR) && $(GO) list -m all | grep -E 'jeremyhahn/(go-|xkey)' | grep -v 'trusted-firmware'; then \
+	@mods=$$(cd $(SDK_DIR) && $(GO) list -m all) || \
+	  { echo "sdk-verify: go list failed, so the module graph is not known"; exit 1; }; \
+	if printf '%s\n' "$$mods" | tr ' ' '\n' | grep -iE '$(SDK_INHOUSE)' | grep -vE '$(SDK_OWN)'; then \
 	  echo "LAYER 0 VIOLATION: sdk/go depends on an in-house module (see above)"; exit 1; \
 	fi
 	@echo "sdk/go: zero in-house dependencies -- Layer 0 invariant holds"
@@ -190,7 +210,7 @@ xkms-test-v1:
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), the TF-M partition's evidence, and the operator-configuration tests of the enrolment harness
 xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a dice-psa-evidence
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey|TestDeviceIDOfTheSoftRootIsTheSelfSignedSubjectKey|TestDeviceIDOfATwoKeyChainIsTheIssuerKeyNotTheAliasKey|TestDeviceIDOfRefusesAChainWithoutTheIssuer|TestTFMWirePortFailsOnABoardThatListens)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:

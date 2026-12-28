@@ -13,6 +13,7 @@
 #include "gpio.h"
 #include "pwm.h"
 #include "sched.h"
+#include "tone.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
 #include "tfw/hal.h"
@@ -48,16 +49,18 @@ tfw_status_t tfw_tone_cmd_start(tfw_reader_t *r, tfw_writer_t *w)
     tfw_status_t st;
 
     (void)w;
+    /* First, so a pin the board or SPI reserves answers as every other GPIO
+     * command answers on it. */
+    st = tfw_gpio_resolve(pin, &ref);
+    if (st != TFW_OK) {
+        return st;
+    }
     /* Tone is one timer driving one output-compare pin. Any other pin would
      * need the timer's other channel or bit-banging, and answering TFW_OK for a
      * pin that will never make a sound is worse than refusing: the host has no
      * way to discover that its speaker is on the wrong leg. */
     if (pin != TFW_TONE_PIN) {
         return TFW_ERR_UNSUPPORTED;
-    }
-    st = tfw_gpio_resolve(pin, &ref);
-    if (st != TFW_OK) {
-        return st;
     }
     /* A timed hold or a connected PWM unit keeps the pin, at any rate. */
     if (tfw_sched_holds(pin) || tfw_pwm_holds(pin)) {

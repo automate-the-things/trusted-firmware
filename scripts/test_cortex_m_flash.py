@@ -35,6 +35,14 @@ BOARDS = {
         "write": "STM32_Programmer_CLI -c port=SWD sn=SN1  -d {bin} 0x08008000 -v",
         "readback": "STM32_Programmer_CLI -c port=SWD sn=SN1  -u 0x08008000 $n {bin}.readback",
     },
+    "nucleo-h563zi": {
+        "tool": "STM32_Programmer_CLI",
+        "base": "0x08000000", "app": "0x08008000", "total": 2097152,
+        "record": "STM32_Programmer_CLI -c port=SWD sn=SN1  -u 0x08000000 2097152 $rec.flash.bin",
+        "extra": "STM32_Programmer_CLI -c port=SWD sn=SN1  -ob displ > $rec.optionbytes.txt",
+        "write": "STM32_Programmer_CLI -c port=SWD sn=SN1  -d {bin} 0x08008000 -v",
+        "readback": "STM32_Programmer_CLI -c port=SWD sn=SN1  -u 0x08008000 $n {bin}.readback",
+    },
     "rp2350-pico2w": {
         "tool": "picotool",
         "base": "0x10000000", "app": "0x10008000", "total": 4194304,
@@ -67,6 +75,12 @@ BOARDS = {
 # A board whose default image turns features on builds it under a longer
 # directory (mk/firmware.mk's FW_DIR): the Pico 2 W's carries I2C and PERIPH.
 DEFAULT_ROW = {"rp2350-pico2w": "soft-i2c-analog-pwm-tone-eeprom"}
+
+
+# The boards without a tfw-boot row: boot-flash refuses them by name, record or
+# no record, until mk/boot.mk's BOOT_SUPPORTED has a row.
+NO_BOOT_ROW = ("nucleo-h563zi",)
+NO_BOOT_ROW_TEXT = "is not a supported configuration. No tfw-boot configuration fits {board}."
 
 
 PRINT = "tfw-print-%: ; @echo $($*)"
@@ -201,6 +215,11 @@ class TestDryRun(Bench):
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
+                if board in NO_BOOT_ROW:
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn(NO_BOOT_ROW_TEXT.format(board=board), r.stderr)
+                    self.assertNotIn(b["tool"], r.stdout)
+                    continue
                 self.assertEqual(r.returncode, 0, r.stderr)
                 binfile = '"$img"'
                 self.assertIn(f'img=$(mktemp --suffix=.bin "{hex_of(board, True)[:-4]}.flash.XXXXXX")', r.stdout)
@@ -442,6 +461,22 @@ class TestRefusals(Bench):
                 r = self.flash(board, "CM_PROBE_SERIAL=SN1")
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(f"flash: REFUSED. No whole factory record of {board} with probe SN1", r.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_boot_flash_without_record_is_refused(self):
+        # A HEX that fits the boot region, so the record alone stops the write;
+        # a board without a tfw-boot row is stopped before the record is read.
+        for board, b in BOARDS.items():
+            with self.subTest(board=board):
+                hexfile = os.path.join(self.tmp, "boot.hex")
+                with open(hexfile, "w", encoding="ascii") as f:
+                    f.write(intel_hex(int(b["base"], 0), b"boot" * 16))
+                r = self.make("boot-flash", f"BOARD={board}", f"BOOT_FLASH_HEX={hexfile}", "CM_PROBE_SERIAL=SN1",
+                              f"CM_RECORD_DIR={self.records}")
+                self.assertNotEqual(r.returncode, 0)
+                refusal = (NO_BOOT_ROW_TEXT.format(board=board) if board in NO_BOOT_ROW else
+                           f"boot-flash: REFUSED. No whole factory record of {board} with probe SN1")
+                self.assertIn(refusal, r.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_write_without_serial_is_refused(self):
@@ -839,6 +874,10 @@ class TestRecordWriteRestore(Bench):
 
     def test_stm32h573i_dk(self):
         calls = self.cycle("stm32h573i-dk")
+        self.assertTrue(any(c.endswith("-ob displ") for c in calls))
+
+    def test_nucleo_h563zi(self):
+        calls = self.cycle("nucleo-h563zi")
         self.assertTrue(any(c.endswith("-ob displ") for c in calls))
 
     def test_rp2350_pico2w(self):

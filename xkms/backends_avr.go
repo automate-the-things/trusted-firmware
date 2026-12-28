@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package xkms
 
@@ -18,8 +8,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// AVR device backend (from go-xkms pkg/backend/avr/, go-xkms#646; moved here by
-// trusted-firmware#28)
+// AVR device backend
 //
 // One attached AVR device -- an 8-bit part with an ATECC608A secure element --
 // presented as an xkms key provider. It generates nothing and signs nothing a
@@ -27,11 +16,8 @@ import (
 // verifier's challenge in the eat_nonce claim of its tcg-dice-UCCS-evidence
 // extension, which is the DICE evidence path.
 //
-// THIS FILE IS WHY THE BACKEND IS REACHABLE AT ALL. It was written when the
-// backend lived in go-xkms's pkg/, which go-trusted-platform's layer guard
-// refuses to import; the aliases below were the only way across. The backend now
-// lives in this module's avr package, so they are a convenience surface rather
-// than a necessity, and they are kept so a consumer's code does not change.
+// The backend lives in this module's avr package, which a consumer may import
+// directly; the aliases below are a convenience surface over it.
 //
 // The device itself comes from github.com/jeremyhahn/trusted-firmware/sdk/go,
 // which is a separate Layer 0 module a consumer imports directly -- there is
@@ -92,7 +78,7 @@ type AVRAlgorithms = avr.Algorithms
 // AVRAlgorithm names one algorithm a device may report.
 type AVRAlgorithm = avr.Algorithm
 
-// AVRSecurityEventRecord is the device's security-event record (#283), read
+// AVRSecurityEventRecord is the device's security-event record, read
 // over HSM_RECORD_READ and matched to the digest its alias certificate carries.
 type AVRSecurityEventRecord = avr.SecurityEventRecord
 

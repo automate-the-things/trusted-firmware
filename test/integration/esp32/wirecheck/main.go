@@ -38,6 +38,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
@@ -86,6 +87,7 @@ func main() {
 	hsmDir := flag.String("hsm-dir", "", "the directory hsm_sets wrote the -hsm cases' sets to")
 	operator := flag.String("operator-key", "", "the PEM P-256 key that must open the operator session")
 	appName := flag.String("app-name", "", "require APP_INFO to name this application, running; empty sends no APP_INFO")
+	reference := flag.String("reference", "", "the image's reference CoSWID (ALIAS_UCCS_V3=1): require ATTEST_CERT to name its layers, \"app\" with -app-name")
 	flag.Parse()
 
 	if *silent > 0 {
@@ -146,6 +148,9 @@ func main() {
 		provision(ctx, d, caps, *genKey)
 	} else {
 		checkAttest(ctx, d, caps, pub)
+	}
+	if *reference != "" {
+		layersCheck(ctx, d, *reference, *appName != "")
 	}
 	if *operator != "" {
 		operatorCheck(ctx, d, caps, *operator)
@@ -740,6 +745,90 @@ func appCheck(ctx context.Context, d *tfw.Device, name string) {
 	}
 	fmt.Printf("wirecheck: app %q running abi %d version %d.%d required-caps 0x%08x\n",
 		ai.Name, ai.ABI, ai.VersionMajor, ai.VersionMinor, ai.RequiredCaps)
+}
+
+// layersCheck asks ATTEST_CERT for a certificate over a fresh nonce and holds
+// the claims set in it to the image's reference CoSWID in file.
+func layersCheck(ctx context.Context, d *tfw.Device, file string, app bool) {
+	ref, err := os.ReadFile(file)
+	if err != nil {
+		fail("layers", err)
+	}
+	nonce := make([]byte, tfw.AliasNonceLen)
+	if _, err := rand.Read(nonce); err != nil {
+		fail("layers", err)
+	}
+	der, err := d.AttestCert(ctx, nonce)
+	if err != nil {
+		fail("attest cert", err)
+	}
+	uccs, err := tfw.AliasUCCS(der)
+	if err != nil {
+		fail("attest cert", err)
+	}
+	if !bytes.Contains(uccs, nonce) {
+		fail("attest cert", errors.New("the claims set does not carry the nonce sent"))
+	}
+	want := []string{"fw"}
+	if app {
+		want = append(want, "app")
+	}
+	layers, err := layersMatch(uccs, ref, want)
+	if err != nil {
+		fail("layers", err)
+	}
+	for _, l := range layers {
+		fmt.Printf("wirecheck: layer %q %x is the reference's\n", l.Name, l.Measurement)
+	}
+}
+
+// coswidTagEnd is where a CoSWID's software-name follows its tag-id: the head
+// of a six-entry map, then item 0 as a 16-byte string.
+const coswidTagEnd = 3 + 16
+
+// layersMatch returns the layers of the version-3 claims set uccs when they
+// are the ones want names, in that order, and the set's CoSWID is ref's: tag-id,
+// version, names and digests. The device's CoSWID holds its files as evidence
+// (3) where the reference holds them as payload (6), and the two are the same
+// bytes otherwise (scripts/ref_coswid.py), so ref with that one key changed must
+// be in the set whole.
+func layersMatch(uccs, ref []byte, want []string) ([]tfw.Layer, error) {
+	set, err := tfw.DeviceLayers(uccs)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, l := range set.Layers {
+		names = append(names, l.Name)
+	}
+	if got, want := strings.Join(names, ","), strings.Join(want, ","); got != want {
+		return nil, fmt.Errorf("the claims set names the layers %s, want %s", got, want)
+	}
+	if len(ref) < coswidTagEnd || !bytes.HasPrefix(ref, []byte{0xA6, 0x00, 0x50}) {
+		return nil, errors.New("the reference is not a CoSWID with a 16-byte tag-id")
+	}
+	payload := []byte{0x06, 0xA1, 0x11} // payload (6): one entry, file (17)
+	at := bytes.Index(ref[coswidTagEnd:], payload)
+	if at < 0 {
+		return nil, errors.New("the reference holds no payload of files")
+	}
+	evidence := bytes.Clone(ref)
+	evidence[coswidTagEnd+at] = 0x03
+	if bytes.Contains(uccs, evidence) {
+		return set.Layers, nil
+	}
+	if tag := ref[:coswidTagEnd]; !bytes.Contains(uccs, tag) {
+		return nil, fmt.Errorf("the claims set does not carry the reference's tag-id %x: it is another build's", tag[3:])
+	}
+	for _, l := range set.Layers {
+		// The file-entry's end: the digest, then fs-name (24).
+		entry := append(bytes.Clone(l.Measurement[:]), 0x18, 0x18, 0x60|byte(len(l.Name)))
+		if !bytes.Contains(ref, append(entry, l.Name...)) {
+			return nil, fmt.Errorf("layer %q is %x, which is not the reference's", l.Name, l.Measurement)
+		}
+	}
+	return nil, errors.New("the claims set's CoSWID is not the reference's: same tag-id, and each of its " +
+		"layers is in the reference, which differs elsewhere")
 }
 
 // otaKeep is how many replies a failure report shows from each end of the

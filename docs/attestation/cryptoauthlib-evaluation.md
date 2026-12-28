@@ -1,6 +1,6 @@
 # CryptoAuthLib evaluation — decision record
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
 ATECC608A, or writes a minimal purpose-built driver (`src/crypto/atecc608a/`).
@@ -97,11 +97,11 @@ uses (`src/crypto/atecc608a/atecc.h`):
 |---|---|
 | `Wake` / `Sleep` | a zero byte written to address 0x00 at 100 kHz holds SDA low past the 60 us the part needs, then tWHI; no bit-banging |
 | `Read` | config zone, serial number, lock state |
-| `Write` / `PrivWrite` | provisioning only, behind `tfwprov --commit` |
+| `Write` | provisioning only, behind `tfwprov --commit`. `PrivWrite` has its opcode in the header and is never sent: `GenKey` makes the DeviceID key inside the element |
 | `Lock` | provisioning only, irreversible |
 | `Nonce` + `GenKey` / `Sign` | DeviceID and the attestation signature |
-| `SHA` (HMAC mode) | CDI = HMAC(UDS, H(firmware)) without the UDS leaving the element |
-| `Verify` | an external signature checked against a stored public key |
+| `SHA` | HMAC mode: CDI = HMAC(UDS, H(firmware)) without the UDS leaving the element. SHA-256 mode: the hash of an element-tier tfw-boot |
+| `Verify` | an image's signature against the public key in the element's slot, and an operator's against the key sent with the command |
 | `Info` | the revision probe that tells the element is present |
 | `Random` | the TRNG — the entropy source DICE HW Requirements §6.2.4.1(6) wants |
 | `Counter` | monotonic boot count and the anti-rollback floor |

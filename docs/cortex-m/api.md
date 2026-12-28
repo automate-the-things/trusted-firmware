@@ -103,7 +103,7 @@ the factory application and platform block home once; the other rows link
 |---|---|
 | `make firmware BOARD=mps2-an505 CRYPTO=soft` | the application ELF (`OTA_STAGE=1`, `BOOT_AB=1` or one feature switch above for the other rows) |
 | `make bootloader BOARD=mps2-an505 BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0` | tfw-boot, the base row; `BOOT_STORE=1` and `BOOT_AB=1` for the others |
-| `make integration-test-cortex-m` | both images, signed and booted in QEMU ([user.md](user.md)) |
+| `make integration-test-cortex-m` | both images, signed and booted in QEMU, then `tz-firmware` for the NUCLEO-H563ZI and `integration-test-cortex-m-tz` ([user.md](user.md)) |
 | `make integration-test-cortex-m-wire` | the tfwctl wire suite and the QEMU rows on both boards ([user.md](user.md)) |
 | `make integration-test-cortex-m-tz` | the `TZ=1` secure and non-secure images on mps2-an505 ([user.md](user.md#run-the-emulation-tests)) |
 | `make flash`, `make boot-flash` | exit 1: the board is emulated (`ARCH_CM_NOFLASH` in `mk/arch/cortex-m.mk`) |

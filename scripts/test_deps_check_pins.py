@@ -110,6 +110,19 @@ class BaseDigest(unittest.TestCase):
         self.assertEqual(calls[1].kwargs["method"], "HEAD")
         self.assertEqual(calls[1].kwargs["headers"]["Authorization"], "Bearer T")
 
+    def test_an_answer_with_no_token_is_a_failed_lookup(self):
+        for body in ("<html>", "", "[]", "null", "{}", '{"token": null}', '{"token": ""}', '{"token": 1}'):
+            with self.subTest(body=body), mock.patch.object(dc, "fetch", return_value=(body, {})) as fetch:
+                with self.assertRaisesRegex(dc.LookupFailed, "no token for library/debian"):
+                    dc.base_digest("debian:trixie-slim")
+                self.assertEqual(fetch.call_count, 1)
+
+    def test_an_answer_with_no_digest_is_a_failed_lookup(self):
+        answers = [('{"token": "T"}', {}), ("", {})]
+        with mock.patch.object(dc, "fetch", side_effect=answers):
+            with self.assertRaisesRegex(dc.LookupFailed, "no Docker-Content-Digest for library/debian:trixie-slim"):
+                dc.base_digest("debian:trixie-slim")
+
     def test_a_namespaced_image_keeps_its_repo(self):
         got, calls = self.digest("acme/tool:1.0")
         self.assertEqual(got, "sha256:ab")

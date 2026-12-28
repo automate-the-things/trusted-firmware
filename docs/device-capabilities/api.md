@@ -217,9 +217,17 @@ and an `SPI_XFER` with no `SPI_CONFIG` before it switches SPI on with
 MSB-first). `hz` outside `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz), or
 `mode`/`clkdiv` above 3, or `lsb_first` above 1, is `TFW_ERR_RANGE`.
 
-SPI is off after boot, and its pins are free for GPIO. The first `SPI_CONFIG` or
-`SPI_XFER` the device accepts switches it on, and SPI then holds MOSI, SCK and SS
-until reset:
+An image with an external store on the SPI bus switches SPI on at startup, so
+the three pins below are held from boot. On every other image SPI is off after
+boot and its pins are free for GPIO until the first `SPI_CONFIG` or `SPI_XFER`
+the device accepts. An image with an Ethernet controller on the bus and no
+external store also switches SPI on when the controller's driver first starts,
+which is only after a valid network configuration loads. Once on, SPI holds
+MOSI, SCK and SS until reset. The Ethernet controller and the store set their
+own mode and clock; an `SPI_XFER` still runs with the host's last `SPI_CONFIG`,
+or with the defaults when there was none.
+
+The pins:
 
 | board | MOSI | SCK | SS |
 |---|---:|---:|---:|

@@ -60,10 +60,10 @@ _Static_assert(TFW_MCUSR_WDRF  == _BV(WDRF),  "WDRF bit position");
  * `tfw_hal_reset_cause()` read exactly this value, unconditionally, for as
  * long as this variable was ordinary storage, and every reset cause this
  * firmware ever reported was the one that survives that clear: none. `.noinit`
- * is exactly the storage class the CDI handoff block uses for the same reason
- * one section over -- excluded from both the C runtime's zero-fill and its
- * flash-to-RAM data copy, so what `.init3` writes here is still there at
- * `main()`.
+ * is excluded from both the C runtime's zero-fill and its flash-to-RAM data
+ * copy, so what `.init3` writes here is still there at `main()`. Only such
+ * latch variables share it: the CDI handoff block has a NOLOAD section of its
+ * own, `.handoff`, which the zero-fill leaves alone too.
  */
 uint8_t tfw_hal_early_flags __attribute__((section(".noinit")));
 
