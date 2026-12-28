@@ -3,7 +3,7 @@
 /*
  * The STM32H5 SoC bring-up (src/hal/cortex-m/stm32h5/hal_soc.c) run over a
  * register model: the clock raise, the watchdog and the reset cause. Every
- * address and bit is soc_regs.h's. boot/hal/cortex-m/rp2350/test/cm_regs.h
+ * address and bit is soc_regs.h's. boot/hal/cortex-m/test/cm_regs.h
  * comes ahead of the real one on the include path, so every TFW_CM_REG lands
  * in tfw_cm_model_reg below.
  *
