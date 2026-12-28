@@ -111,7 +111,7 @@ Nothing the network peer sends can run unless all of the following pass.
 `take` (`boot/boot_stage.c:196-277`) needs the MARK, which only `OTA_ACTIVATE`
 writes. On every tier and link `OTA_ACTIVATE` needs a held `OTA_AUTH`
 signature, and on an image with the session a session as well
-(`src/core/ota_activate.c:49-57`); over Ethernet the `OTA_AUTH` must come from
+(`src/core/ota_activate.c:51-59`); over Ethernet the `OTA_AUTH` must come from
 the same connection. A session opens on serial only (`0x61` and `0x62` are not
 on the Ethernet list), so on such an image `OTA_ACTIVATE` over W5x00 TCP answers
 `TFW_ERR_AUTH_REQUIRED`; on the ATmega328P the held `OTA_AUTH` is enough. Before a byte of the running image is replaced, `take`
