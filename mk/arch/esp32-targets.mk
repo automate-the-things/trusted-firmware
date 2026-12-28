@@ -31,20 +31,22 @@ ESP_IMAGE_KEY_SHA256     = $(firstword $(shell openssl pkey -in $(call esp_shq,$
 ESP_IMAGE_KEY_REFUSED    = $(if $(filter 1,$(ESP_PRODUCTION)),$(if $(ESP_DEV_IMAGE_KEY_SHA256),$(if $(ESP_IMAGE_KEY_SHA256),$(if $(filter $(ESP_DEV_IMAGE_KEY_SHA256),$(ESP_IMAGE_KEY_SHA256)),the development-only key; a production image needs its own,),no public key could be read from it with openssl),the development key's digest $(ESP_DEV_IMAGE_KEY_DIGEST) is missing or empty: no key can be told apart from the development key))
 ESP_L0_SEAL   := boot/hal/esp32/l0_seal.py
 ESP_L0_GEN     = $(ESP_OUT)/tfw_l0
-# Trailer v1's image_version, the anti-rollback number the gate holds against the floor in tfw_floor. 0 is refused.
+# Trailer v1's image_version, the anti-rollback number the gate holds against the floor in tfw_floor. 0 is refused, and so is one past its 32-bit field.
 ESP_IMAGE_VERSION ?= 1
+ESP_IMAGE_VERSION_MAX := 4294967295
 # ESP-IDF's secure_version, the number held against the eFuse where the target has ESP-IDF's anti-rollback. Each step burns one of ESP_SEC_VER_MAX bits for good, so only a release that closes a security hole raises it; it never passes ESP_IMAGE_VERSION.
 ESP_SECURE_VERSION ?= 1
 # Non-empty where boards/<board>/profile.mk lists this target for ESP-IDF's anti-rollback.
 ESP_ANTI_ROLLBACK   = $(filter $(ESP_TARGET),$(ESP_ANTI_ROLLBACK_TARGETS))
 ESP_SEC_VER_MAX    := 16
 # $(call esp_not_decimal,VALUE): non-empty unless VALUE is one decimal number with no leading zero,
-# which C reads as octal. Make checks the form itself, so no shell sees a value before it passes.
+# which C reads as octal. Make checks the form itself, so no shell sees a value before it passes;
+# the Makefile pins both versions to their literal text, so make runs no function in one either.
 esp_non_digits    = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
 esp_not_decimal   = $(if $(1),$(call esp_non_digits,$(1))$(filter-out 0,$(filter 0%,$(1))),empty)
 ESP_NOT_DECIMAL   = is not a number in decimal digits with no leading zero
 # Why each version is refused; empty when it is not. The recipe checks the image version first.
-ESP_IMAGE_VERSION_REFUSED  = $(if $(call esp_not_decimal,$(ESP_IMAGE_VERSION)),$(ESP_NOT_DECIMAL))
+ESP_IMAGE_VERSION_REFUSED  = $(if $(call esp_not_decimal,$(ESP_IMAGE_VERSION)),$(ESP_NOT_DECIMAL),$(shell if ! [ $(ESP_IMAGE_VERSION) -le $(ESP_IMAGE_VERSION_MAX) ] 2>/dev/null; then echo "is past the trailer's 32-bit version field"; fi))
 ESP_SECURE_VERSION_REFUSED = $(if $(call esp_not_decimal,$(ESP_SECURE_VERSION)),$(ESP_NOT_DECIMAL),$(shell if ! [ $(ESP_SECURE_VERSION) -le $(ESP_SEC_VER_MAX) ] 2>/dev/null; then echo "is past the $(ESP_SEC_VER_MAX)-bit secure-version eFuse"; elif ! [ $(ESP_SECURE_VERSION) -le $(ESP_IMAGE_VERSION) ] 2>/dev/null; then echo "is above ESP_IMAGE_VERSION $(ESP_IMAGE_VERSION)"; fi))
 # Layer 0 holds image_version against the record in tfw_floor; where ESP-IDF's anti-rollback is on (the esp32c3 QEMU target) it also holds secure_version against the eFuse. Off on every other target and on both boards (boot/hal/esp32/l0_floor.h).
 ESP_L0_FUSE_FLOOR   = $(if $(ESP_ANTI_ROLLBACK),1,0)
