@@ -184,8 +184,10 @@ OPTEE_PREBUILT_STAMP = $(OPTEE_ROOT)/.tfw-prebuilt
 OPTEE_BUILD_CURRENT = { [ -f $(OPTEE_BUILT) ] && \
                         [ "$$(cat $(OPTEE_PREBUILT_STAMP) 2>/dev/null)" = '$(OPTEE_TFW_KEY)' ]; }
 OPTEE_PREBUILT ?=
-# The payload of the tar, the one set of members unpack extracts: the stamp, the root filesystem and what optee-tfw-build installs.
-OPTEE_PREBUILT_FILES = .tfw-prebuilt out-br/images/rootfs.cpio.gz tfw/overlay/lib/optee_armtz/$(OPTEE_TA_UUID).ta \
+# The payload of the tar, the one set of members unpack extracts: the stamp, the root filesystem in both its forms and what optee-tfw-build installs.
+# The guest's U-Boot loads rootfs.cpio.uboot, not the rootfs.cpio.gz it is made from: without it a leg boots the restored stack's TAs and checker.
+OPTEE_PREBUILT_FILES = .tfw-prebuilt out-br/images/rootfs.cpio.gz out/bin/rootfs.cpio.uboot \
+                       tfw/overlay/lib/optee_armtz/$(OPTEE_TA_UUID).ta \
                        tfw/overlay/lib/optee_armtz/$(OPTEE_VAULT_UUID).ta tfw/overlay/usr/bin/tfw-ta-check
 
 ## optee-qemu-pack: after optee-qemu, write to stdout a tar of what it rebuilt over the stack (the root filesystem, OPTEE_OVERLAY), with its stamp; refuses a stack optee-qemu did not build from this tree

@@ -472,6 +472,7 @@ class OpteePrebuilt(unittest.TestCase):
         if stack_key is None:
             stack_key = var("OPTEE_STACK_KEY")
         files = [(".tfw-built-vault", stack_key + "\n"), ("out-br/images/rootfs.cpio.gz", rootfs),
+                 ("out/bin/rootfs.cpio.uboot", rootfs + " uboot"),
                  ("tfw/overlay/usr/bin/tfw-ta-check", rootfs + " check")]
         files += [("tfw/overlay/lib/optee_armtz/%s.ta" % var(u), rootfs + " " + u)
                   for u in ("OPTEE_TA_UUID", "OPTEE_VAULT_UUID")]
@@ -512,6 +513,7 @@ class OpteePrebuilt(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertIn(why, p.stdout)
         self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "the saving commit")
+        self.assertEqual(self.read(root, "out/bin/rootfs.cpio.uboot"), "the saving commit uboot")
         self.assertEqual(self.read(root, "tfw/overlay/usr/bin/tfw-ta-check"), "the saving commit check")
 
     def test_unpack_puts_the_packed_build_over_a_restored_stack(self):
@@ -521,6 +523,8 @@ class OpteePrebuilt(unittest.TestCase):
         rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar)
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "this commit")
+        # The file the guest's U-Boot loads.
+        self.assertEqual(self.read(root, "out/bin/rootfs.cpio.uboot"), "this commit uboot")
         self.assertEqual(self.read(root, "tfw/overlay/usr/bin/tfw-ta-check"), "this commit check")
         for u in ("OPTEE_TA_UUID", "OPTEE_VAULT_UUID"):
             self.assertEqual(self.read(root, "tfw/overlay/lib/optee_armtz/%s.ta" % var(u)), "this commit " + u)
