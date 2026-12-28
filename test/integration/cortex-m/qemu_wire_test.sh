@@ -169,19 +169,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$dir/addrs.env"
 
-# The sockets in a short directory of their own: a Unix socket's path is
-# limited to about a hundred bytes, which a CI checkout's build path can pass.
-sockdir=$(mktemp -d)
-pid=
-
-stop() {
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        timeout 10 tail --pid="$pid" -f /dev/null || true
-    fi
-    pid=
-}
-trap 'stop; rm -rf "$sockdir"' EXIT
+# $sockdir, $pid and stop.
+# shellcheck source=test/integration/cortex-m/qemu_common.sh
+. "$here/qemu_common.sh"
 
 # boot <name> <boot image>: boot <boot image> under QEMU, and name its pty
 # and QMP socket in $pty and $qmp.
