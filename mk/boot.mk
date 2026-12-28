@@ -1287,6 +1287,8 @@ boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
+# BOOT_FLASH_LOCAL, set by boot-provision-uds, has this make check its own programmer too: an app.mk can give boot-flash another ISP_PORT than the target that ran it.
+BOOT_FLASH_LOCAL ?=
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(if $(BOOT_FLASH_LOCAL),$(BOOT_ISP_LOCAL); )$(ARCH_BOOT_FLASH)
 
@@ -1300,8 +1302,6 @@ $(error boot-provision-uds: REFUSED. BOOT_PUBKEY="$(BOOT_PUBKEY)" is not one pat
 endif
 endif
 
-# BOOT_FLASH_LOCAL, set by boot-provision-uds, has this make check its own programmer too: an app.mk can give boot-flash another ISP_PORT than the target that ran it.
-BOOT_FLASH_LOCAL ?=
 # $(call BOOT_SHQ,<text>): <text> as one single-quoted shell word.
 BOOT_SHQ = '$(subst ','\'',$(1))'
 # What is left once the UDS is on the part, with the programmer that wrote it, so lock-check reads the same part. This makefile writes no lock bit.
