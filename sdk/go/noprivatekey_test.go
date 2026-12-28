@@ -64,9 +64,51 @@ var platforms = sync.OnceValues(func() ([]string, error) {
 	return strings.Fields(string(out)), err
 })
 
+// constraints returns the build constraints of a file: its //go:build line, or
+// without one its // +build lines.
+func constraints(file *ast.File) ([]constraint.Expr, error) {
+	var goBuild, plusBuild []constraint.Expr
+	for _, group := range file.Comments {
+		if group.Pos() > file.Package {
+			break
+		}
+		for _, comment := range group.List {
+			isGoBuild := constraint.IsGoBuild(comment.Text)
+			if !isGoBuild && !constraint.IsPlusBuild(comment.Text) {
+				continue
+			}
+			expr, err := constraint.Parse(comment.Text)
+			if err != nil {
+				return nil, err
+			}
+			if isGoBuild {
+				goBuild = append(goBuild, expr)
+			} else {
+				plusBuild = append(plusBuild, expr)
+			}
+		}
+	}
+	if len(goBuild) != 0 {
+		return goBuild, nil
+	}
+	return plusBuild, nil
+}
+
+// importsC reports whether a file is a cgo one.
+func importsC(file *ast.File) bool {
+	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
+		pkg, err := strconv.Unquote(spec.Path.Value)
+		return err == nil && pkg == "C"
+	})
+}
+
 // tagSets returns the sets of files the go command builds together, by file
 // name: one for each platform and choice of the other tags the files name. A
 // file no set holds is an error, since nothing would check it.
+//
+// cgo is one of those tags. A file that imports C names it by that import: the
+// go command leaves the file out of a build without cgo, which MatchFile does
+// not do.
 func tagSets(sources map[string][]byte, files map[string]*ast.File) ([][]string, error) {
 	pairs, err := platforms()
 	if err != nil {
@@ -80,22 +122,20 @@ func tagSets(sources map[string][]byte, files map[string]*ast.File) ([][]string,
 
 	choices := map[string]bool{} // the tags a build may set or leave out
 	for _, file := range files {
-		for _, group := range file.Comments {
-			for _, comment := range group.List {
-				if group.Pos() > file.Package || !constraint.IsGoBuild(comment.Text) {
-					continue
+		if importsC(file) {
+			choices["cgo"] = true
+		}
+		exprs, err := constraints(file)
+		if err != nil {
+			return nil, err
+		}
+		for _, expr := range exprs {
+			expr.Eval(func(tag string) bool {
+				if !platformTags[tag] {
+					choices[tag] = true
 				}
-				expr, err := constraint.Parse(comment.Text)
-				if err != nil {
-					return nil, err
-				}
-				expr.Eval(func(tag string) bool {
-					if !platformTags[tag] {
-						choices[tag] = true
-					}
-					return true
-				})
-			}
+				return true
+			})
 		}
 	}
 	builds := [][]string{nil}
@@ -117,8 +157,12 @@ func tagSets(sources map[string][]byte, files map[string]*ast.File) ([][]string,
 	for _, pair := range pairs {
 		ctx.GOOS, ctx.GOARCH, _ = strings.Cut(pair, "/")
 		for _, ctx.BuildTags = range builds {
+			cgo := slices.Contains(ctx.BuildTags, "cgo")
 			var set []string
 			for _, name := range names {
+				if !cgo && importsC(files[name]) {
+					continue
+				}
 				match, err := ctx.MatchFile(filepath.Split(name))
 				if err != nil {
 					return nil, err
@@ -166,7 +210,7 @@ func privateKeyUses(std types.Importer, sources map[string][]byte) ([]string, er
 		// Only the standard library is imported, so type errors are expected:
 		// what they leave unresolved is reported below.
 		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-		conf := types.Config{Importer: std, Error: func(error) {}}
+		conf := types.Config{Importer: std, FakeImportC: true, Error: func(error) {}}
 		_, _ = conf.Check("p", fset, checked, info)
 
 		for _, file := range checked {
@@ -388,6 +432,8 @@ func TestPrivateKeyUsesReadsEachTagSet(t *testing.T) {
 		{"two tags", "a.go", "//go:build one\n\n", "b.go", "//go:build two && !one\n\n"},
 		{"unix and the rest", "a.go", "//go:build unix\n\n", "b.go", "//go:build !unix\n\n"},
 		{"file names", "a_linux.go", "", "b_windows_arm64.go", ""},
+		{"a tag of a +build line", "a.go", "// +build !hw\n\n", "b.go", "// +build hw\n\n"},
+		{"the tags of two +build lines", "a.go", "//go:build !linux\n\n", "b.go", "// +build linux,one\n// +build two\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := privateKeyUses(std, map[string][]byte{
@@ -400,6 +446,21 @@ func TestPrivateKeyUsesReadsEachTagSet(t *testing.T) {
 		})
 	}
 
-	_, err := privateKeyUses(std, map[string][]byte{"p.go": []byte("//go:build linux && windows\n\npackage p\n")})
+	importC := func(src string) []byte {
+		return []byte(strings.Replace(src, "package p\n", "package p\n\nimport \"C\"\n", 1))
+	}
+	got, err := privateKeyUses(std, map[string][]byte{
+		"a.go":   importC(harmless),
+		"b.go":   []byte("//go:build !cgo\n\n" + ecdh),
+		"use.go": []byte(use),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"use.go:3: crypto/ecdh .GenerateKey"}, got, "a cgo file is in no build without cgo")
+
+	got, err = privateKeyUses(std, map[string][]byte{"a.go": importC(ecdh), "use.go": []byte(use)})
+	require.NoError(t, err)
+	assert.Contains(t, got, "use.go:3: crypto/ecdh .GenerateKey", "a cgo file is in a build with cgo")
+
+	_, err = privateKeyUses(std, map[string][]byte{"p.go": []byte("//go:build linux && windows\n\npackage p\n")})
 	assert.ErrorContains(t, err, "p.go", "a file no build holds is not a clean one")
 }
