@@ -2,9 +2,10 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The stager's entry points (src/core/ota_stage.h) over the PSA Firmware
- * Update API, for a board whose secure side is TF-M: src/tz/ota_fwu_psa.c
- * defines them in place of src/core/ota_stage.c. This header holds the size of
- * what the adapter keeps in RAM, and what it needs from the image it is in.
+ * Update API, and OTA_ACTIVATE (src/core/ota_ctl.h), for a board whose secure
+ * side is TF-M: src/tz/ota_fwu_psa.c defines them in place of
+ * src/core/ota_stage.c and src/core/ota_activate.c. This header holds the size
+ * of what the adapter keeps in RAM, and what it needs from the image it is in.
  *
  * The update stream is
  *
@@ -39,9 +40,14 @@ tfw_status_t tfw_fwu_hash_begin(void);
 tfw_status_t tfw_fwu_hash_add(const uint8_t *p, uint32_t len);
 tfw_status_t tfw_fwu_hash_end(uint8_t out[TFW_BOOT_MEASURE_LEN]);
 
-/* The lowest image_version OTA_END accepts: MCUboot's stored security counter
- * for the component. A floor that cannot be read is an error, never 0, so that
- * no image passes for want of one. */
+/* The lowest image_version OTA_END and OTA_ACTIVATE accept: MCUboot's stored
+ * security counter for the component. A floor that cannot be read is an error,
+ * never 0, so that no image passes for want of one. */
 tfw_status_t tfw_fwu_floor(uint32_t *out);
+
+/* And, for OTA_ACTIVATE: tfw_crypto_sha256 and tfw_crypto_verify_image
+ * (tfw/crypto.h), ES256 under the board's image key, with which the
+ * authorization, the envelope and the trailer are signed; and
+ * tfw_boot_cose_alg (boot_verify.h), that algorithm. */
 
 #endif /* TFW_OTA_FWU_PSA_H */

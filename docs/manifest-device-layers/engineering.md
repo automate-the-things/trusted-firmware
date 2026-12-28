@@ -66,8 +66,8 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   `TFWV_ALIAS_V3_FW_APP_HSM_CERT`. The build names the layer set's numbers:
   `src/caps/alias_tmpl_v3.h`, or `alias_tmpl_v3_app.h` with an application,
   and the `_hsm` counterpart of each with the record.
-  `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1`, the
-  ESP-IDF build, and a tier that links no alias certificate builder.
+  `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1` and a tier
+  that links no alias certificate builder.
   `make tz-firmware`, `tz-size-check`, `tfm-secure` and `tfm-secure-dev` refuse
   it too.
 
@@ -186,6 +186,35 @@ firmware measurement of `src/tz/tfm/dice_inputs_dev.c`. The call needs:
 - the run on QEMU `mps2-an521` that shows the evidence carries the signed
   non-secure image's measurement (`make integration-test-tfm-wire`).
 
+### Version 3 on ESP-IDF
+
+`make esp32-build` takes `ALIAS_UCCS_V3=1` on the `hmac-p256` tier, the one
+ESP32 tier that links the alias certificate builder. The layers are `"fw"` and,
+with an application, `"app"`.
+
+- **The reference** is `trusted-firmware.coswid` in the image's build directory.
+  Its `"fw"` is the SHA-256 at the end of the sealed image, the one layer 0
+  measures and hands over (`boot/hal/esp32/l0_seal.py`), and not a HEX's
+  measurement: sealing grows a segment, so the image ESP-IDF writes has another
+  digest. `scripts/ref_coswid.py --sealed-image` refuses an image that is not
+  sealed, one whose digest does not match its bytes, and one of another build.
+  `make coswid-ref` measures a HEX and refuses these boards.
+- **The tag-id** is drawn over ESP-IDF's own inputs, because the make build's
+  flags do not describe them. After `idf.py reconfigure` and before anything
+  compiles, `scripts/ref_coswid.py --esp-idf-build` digests the sdkconfig, the
+  compile commands, the link's flags, the sources and headers they name,
+  ESP-IDF's components and the toolchain. Each path is named by the root it is
+  under, never by where that root lies, so two checkouts of one tree draw one
+  tag-id. An input under no known root stops the build.
+- **The check on a device** is `wirecheck -reference`: it asks `ATTEST_CERT`
+  for a certificate over a fresh nonce and requires the claims set to name the
+  image's layers with the reference's tag-id, version and digests.
+  `make esp32-qemu-test` runs it on the esp32c3 against the example application.
+
+`scripts/test_esp32_port.py` (class `Version3`) holds the build's steps, the
+tag-id and the reference without ESP-IDF. The build's variables are in
+[the ESP32-P4 design](../esp32-p4/architecture.md#26-version-3-of-the-claims-set).
+
 ### The type of the hardware root
 
 The device knows its root: the crypto tier (`TFW_CRYPTO_NONE`,
@@ -249,7 +278,8 @@ must join the two. Requirement numbers are those of "Requirements".
 | 7 | host | `test/unit/test_uccs_v3.c`: `test_v3_length_heads_follow_the_layer_set`, `test_v1_is_unchanged`, `test_v2_is_unchanged` | none until a layer set is added | each length equals its constant; versions 1 and 2 do not change |
 | 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
 | 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
-| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | when a refusal is lifted, that image joins the simulator round | a refused build fails before it compiles |
+| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | none until a refusal is lifted; then that image's own build test, and its simulator round | a refused build fails before it compiles |
+| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | the simulator round, to come with slice 2 of [plan 1555](../plans/1555.md): the MPS2 image runs under QEMU and answers `ATTEST_CERT` | the image links the version-3 template and carries its tag-id; in the round, the certificate's `"a6"` digest equals the digest of the device's own record |
 
 The host tier runs in `make host-test`, `make sdk-test` and
 `make scripts-test`. No bench run is needed for requirements 1 to 3: the
@@ -273,10 +303,12 @@ silicon can measure.
   layer set in `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
   `test/unit/test_uccs_v3.c` and the test on QEMU that the measurement is the
   secure image's.
-- **Builds version 3 refuses**: ESP-IDF (slice 7) and `TFM_NS=1` (slice 6).
+- **Builds version 3 refuses**: `TFM_NS=1` (slice 6).
   `TZ=1` stays refused: that image links no alias certificate builder, so it has
   no claims set.
 - **A real image's round** (test strategy, requirements 1 to 3 and 8): slice 2.
+  The version-3 MPS2 image with the event record is built and linked; its round
+  under QEMU is still to come with that slice.
 
 Slice 6 waits for the DICE partition to read what MCUboot measured
 ("MCUboot's measurements under TF-M") and slice 3 for the go-xkms release that

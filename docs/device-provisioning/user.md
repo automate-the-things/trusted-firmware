@@ -32,13 +32,22 @@ Steps 1 and 2 write over ISP. Steps 3 to 7 run through the board's stock
 serial bootloader. Step 8 erases it and installs `tfw-boot` and the signed
 production application over ISP. Step 9 locks the part.
 
+**Choose the programmer first, and use the same one in every ISP command.**
+`<isp-prog>` below is its avrdude name (`-c`, `ISP_PROG`) and `<isp-port>` its
+port (`-P`, `ISP_PORT`); `<port>` is the board's serial port. `usb` does not
+say which programmer: with two of the same kind attached, avrdude picks one
+itself, and it can be the one on another board. Attach one matching programmer,
+or name the port with the programmer's serial number. The factory record, the
+fuses, the UDS and the lock bits then all belong to one part.
+
 **Before step 1, record the part as it arrived.** Nothing in the procedure
 takes this record for you: `make board-record` has no AVR recipe, and by step
 8 the part has already been written. Read every fuse byte, the lock byte, the
 EEPROM and the flash over ISP, before any write:
 
 ```sh
-avrdude -c <isp-prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+avrdude -c <isp-prog> -P <isp-port> -p <part> \
+        -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
         -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
 ```
 
@@ -70,7 +79,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
 
    ```sh
    tfwprov --bake-eeprom --serial <16-byte hex> --out platform.eep
-   avrdude -c <isp-prog> -p <part> -D -U eeprom:w:platform.eep:i
+   avrdude -c <isp-prog> -P <isp-port> -p <part> -D -U eeprom:w:platform.eep:i
    ```
 
    Keep `-D`: without it avrdude may chip-erase the part first, and the stock
@@ -96,7 +105,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    tfwprov --bake-eeprom --serial <16-byte hex> \
            --bake-netblock --mac <mac> --ip 198.51.100.22/24 \
            --gateway 0.0.0.0 --endpoint 198.51.100.1:7020 --out platform.eep
-   avrdude -c <isp-prog> -p <part> -D -U eeprom:w:platform.eep:i
+   avrdude -c <isp-prog> -P <isp-port> -p <part> -D -U eeprom:w:platform.eep:i
    ```
 
    `--bake-netblock` alone writes only `[0x140, 0x160)`, for a part whose
@@ -115,7 +124,8 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    in particular.
 
    ```sh
-   avrdude -c <prog> -p <part> -U lfuse:w:...:m -U hfuse:w:...:m -U efuse:w:...:m
+   avrdude -c <isp-prog> -P <isp-port> -p <part> \
+           -U lfuse:w:...:m -U hfuse:w:...:m -U efuse:w:...:m
    ```
 
 3. **Flash a provisioning image.** `PROVISION=1` compiles in the seven
@@ -197,7 +207,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```sh
    make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a \
         BOOT_MEASURE=atecc608a BOOT_SIG=atecc608a BOOT_OTA=0 \
-        ISP_PROG=usbasp ISP_PORT=usb
+        ISP_PROG=<isp-prog> ISP_PORT=<isp-port>
    ```
 
    `boot-flash` reads the `EESAVE` fuse step 2 programmed, chip-erases the
@@ -215,7 +225,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```sh
    make boot-provision-uds BOARD=atmega2560 CRYPTO=soft \
         BOOT_PUBKEY=<image-pub.pem> BENCH_PUBKEY=<bench-pub.pem> \
-        ISP_PROG=usbasp ISP_PORT=usb
+        ISP_PROG=<isp-prog> ISP_PORT=<isp-port>
    ```
 
    `BOOT_PUBKEY` is the image-signing public key as one PEM `PUBLIC KEY`. A
@@ -271,7 +281,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```sh
    make image-tbs BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
    make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
-   avrdude -c <isp-prog> -P <port> -p m328p -D -U flash:w:<image>.region:r
+   avrdude -c <isp-prog> -P <isp-port> -p m328p -D -U flash:w:<image>.region:r
    ```
 
    On the soft root above, for the same board and tier:
@@ -279,12 +289,10 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```sh
    make image-tbs BOARD=atmega2560 CRYPTO=soft IMAGE_VERSION=<n>
    make image-seal BOARD=atmega2560 CRYPTO=soft IMAGE_SIG=<file>
-   avrdude -c <isp-prog> -P <port> -p m2560 -D -U flash:w:<image>.region:r
+   avrdude -c <isp-prog> -P <isp-port> -p m2560 -D -U flash:w:<image>.region:r
    ```
 
    `<image>.region` is the application-region file `image-seal` prints.
-   `<port>` is the `ISP_PORT` that wrote `tfw-boot`, here and in step 9: with two
-   programmers attached, avrdude picks one itself when no port is named.
    `<part>` in step 9 is the same `-p` name.
 
    The provisioning image must never ship. It is what makes re-provisioning
@@ -298,7 +306,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    stop ISP writes, and only a chip erase clears them.
 
    ```sh
-   avrdude -c <prog> -P <port> -p <part> -U lock:w:0x0C:m
+   avrdude -c <isp-prog> -P <isp-port> -p <part> -U lock:w:0x0C:m
    ```
 
    Then read them back. `make lock-check` reads the lock byte over ISP and
@@ -308,7 +316,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    not locked. A board whose profile names no bit is refused, never passed.
 
    ```sh
-   make lock-check BOARD=<board> ISP_PROG=<prog> ISP_PORT=<port>
+   make lock-check BOARD=<board> ISP_PROG=<isp-prog> ISP_PORT=<isp-port>
    ```
 
    Name the programmer that wrote the part: the defaults are `usbasp` and

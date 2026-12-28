@@ -43,9 +43,11 @@ fails, the exchange just pays that bound once, at connect.
 
 The ~2 second default is sized for the stock Arduino bootloader, which runs
 briefly and jumps. **`tfw-boot` built with `BOOT_MEASURE=atecc608a` is
-different**: it measures the whole application through the element at up to
-36 ms per 64-byte block, so anything but a small image can legitimately take
-several seconds before the application starts and sends BOOT — longer than the
+different**: it measures the whole application through the element, one SHA
+command per 64-byte block. The driver allows the element up to 36 ms to run
+each command (`TFW_ATECC_T_SHA`), and sending the block over the bus comes on
+top. So anything but a small image can legitimately take several seconds
+before the application starts and sends BOOT — longer than the
 default bound. Pass a larger bound sized to the image you flashed when talking
 to such a build: `tfwctl -boot-wait 10s ...`, or `tfw.WithBootWait` when using
 the SDK directly.
@@ -74,9 +76,11 @@ Over `tcp://` tfwctl does not dial: it **listens** on that address, which is
 the endpoint you wrote into the device's network block (`netcfg set
 --endpoint`), and runs the command on the first device to connect within
 `-timeout`, because the device opens the connection. Over Ethernet the device
-answers only its allow-list — `caps`, `app`, the attestation verbs and
-`ota-stage`, `ota-status`, `ota-activate` and `ota-confirm` — so pins, timers
-and provisioning stay on serial. Port forms:
+answers only its allow-list — `caps`, `pin`, `app`, the attestation verbs and
+`ota-stage`, `ota-status`, `ota-activate` and `ota-confirm`. `pin` only
+describes a pin: the verbs that set, read or drive one (`mode`, `read`,
+`write`, `analog`, `pwm`, `tone`, the pulse verbs), the timers, `ota-info` and
+provisioning stay on serial. Port forms:
 [cli.md](cli.md#ports); setting the device up:
 [the Ethernet transport guide](../ethernet-transport/user.md).
 

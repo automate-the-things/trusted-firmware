@@ -399,8 +399,13 @@ FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
 # spells (demo-uecc0), so in a version 3 variant the application is the last
 # component: everything after its -app- is its name, and every build option
 # is named before it (review #1659). A version 1 variant keeps its path.
+# A version 3 variant names the security-event record too (-hsm): the claims set
+# with the record and the one without are two images of one board and tier. The
+# engine that keeps the record is linked on CRYPTO=soft alone (HSM_SRCS below), so
+# HSM=1 on another tier names nothing.
+FW_HSM_SUFFIX := $(if $(filter 1soft,$(HSM)$(CRYPTO)),-hsm)
 FW_VARIANT_POST := $(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
-FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
+FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_HSM_SUFFIX)$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
 FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
 # Version 3's build-written headers (below) and the name its tag-id is drawn
@@ -456,8 +461,17 @@ IDENTITY_SRCS += src/core/ota_trial_none.c
 endif
 # OTA_INFO, OTA_AUTH and OTA_CONFIRM, by file selection: on every image whose tfw-boot runs the trial (BOOT_AB), whether the application stages the update or tfw-boot's own session installs it. OTA_ACTIVATE is the stager's (STAGE_SRCS above).
 ifeq ($(BOOT_AB),1)
-OTACTL_SRCS := src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c \
-               $(if $(filter atecc608a,$(CRYPTO)),src/core/ota_floor_atecc.c,$(if $(filter auto,$(CRYPTO)),src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c src/core/ota_floor_auto.c,src/core/ota_floor_eeprom.c))
+OTACTL_SRCS := src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c
+# The floor OTA_INFO reports is the one tfw-boot enforces, and this build does not know which tfw-boot is on the part: BOOT_TIER is the bootloader's, and a CRYPTO=soft image runs under an element boot. Where either can be there, the image links both floors and ota_floor_auto.c picks by the tier in tfw-boot's handoff, whatever CRYPTO is; a board with no element tier has the platform block's floor alone.
+ifneq ($(filter atecc608a auto,$(BOARD_TIERS) $(CRYPTO)),)
+OTACTL_SRCS += src/core/ota_floor_auto.c src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c \
+               src/crypto/atecc608a/atecc.c $(call hal_src,hal_bus.c)
+# Both define tfw_otactl_floor. Patterns, so that the benchmark's objects (mk/bench.mk) are renamed too; the same names as FLOOR_RENAME's for CRYPTO=auto below.
+%/src/core/ota_floor_atecc.o:  FW_CFLAGS += -Dtfw_otactl_floor=tfw_otactl_floor_element
+%/src/core/ota_floor_eeprom.o: FW_CFLAGS += -Dtfw_otactl_floor=tfw_otactl_floor_soft
+else
+OTACTL_SRCS += src/core/ota_floor_eeprom.c
+endif
 FW_CFLAGS   += -DTFW_FEATURE_OTA_CTL=1
 else
 OTACTL_SRCS :=
@@ -514,9 +528,12 @@ endif
 # it names the same header's _hsm counterpart and links src/core/hsm_digest.c.
 # Selection applies where the certificate is minted:
 # an image whose alias builder is not this makefile's version-1 one (TF-M's
-# secure partition, src/tz/tfm/CMakeLists.txt; ESP-IDF's component build,
-# whose sealer measures a sealed binary and not a HEX) or that links none is
-# refused, never quietly left on version 1.
+# secure partition, src/tz/tfm/CMakeLists.txt) or that links none is
+# refused, never quietly left on version 1. ESP-IDF's component takes the
+# sources and the template header chosen here (make esp32-build,
+# mk/arch/esp32-targets.mk); the headers, the tag-id and the reference are
+# that build's own, since layer 0 measures a sealed binary and not a HEX.
+ALIAS_V3_TMPL_H = alias_tmpl_v3$(if $(APP_NAME),_app)$(if $(HSM_DEFS),_hsm).h
 ifeq ($(ALIAS_UCCS_V3),1)
 # The version's characters are the Makefile's check, on every build (review
 # #1645 round 3); it reaches the generator through the environment
@@ -542,16 +559,13 @@ endif
 ifeq ($(TFM_NS),1)
 $(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
 endif
-ifeq ($(ARCH),esp32)
-$(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
-endif
 ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 $(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
 endif
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c \
               $(if $(HSM_DEFS),src/core/hsm_digest.c)
-FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3$(if $(APP_NAME),_app)$(if $(HSM_DEFS),_hsm).h"' \
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(ALIAS_V3_TMPL_H)"' \
              -I$(ALIAS_V3_ID_DIR)
 # The software version's length and the DER length forms it decides are in a
 # header the build writes from VERSION and the layer set alone

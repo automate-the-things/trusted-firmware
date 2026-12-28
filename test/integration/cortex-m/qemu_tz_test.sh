@@ -45,6 +45,16 @@ tz_check_report() {
     fi
 }
 
+# tz_report_complete <log>: <log> holds the SecureFault line with its line end.
+# read fails on a last line without one, which grep would accept.
+tz_report_complete() {
+    [ -f "$1" ] || return 1
+    while IFS= read -r line; do
+        case $line in 'tz: s: SecureFault SFSR='*) return 0;; esac
+    done < "$1"
+    return 1
+}
+
 if [ "${1:-}" = --self-test ]; then
     t=$(mktemp)
     trap 'rm -f "$t"' EXIT
@@ -91,13 +101,12 @@ rm -f "$log" "$qlog" "$dir/tz.pid"
 read -r pid < "$dir/tz.pid"
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 
-# The last line the run prints is the secure handler's; wait for it.
+# The last line the run prints is the secure handler's; wait for all of it.
 i=0
-while [ $i -lt 100 ] && ! grep -q 'SecureFault' "$log" 2>/dev/null; do
+while [ $i -lt 100 ] && ! tz_report_complete "$log"; do
     sleep 0.1
     i=$((i + 1))
 done
-sleep 0.2
 
 sfar=$(printf '0x%08x' "$s_ram")
 grep -q '^tz: s: sau on, entering ns' "$log" || fail "the secure image did not reach the non-secure entry"
@@ -105,10 +114,12 @@ grep -q '^tz: ns: up' "$log" || fail "the non-secure image did not run"
 grep -q '^tz: ns: tfw_s_version=0x00010000' "$log" || fail "tfw_s_version through the veneer did not return 0x00010000"
 grep -q '^tz: ns: reading secure SRAM' "$log" || fail "the non-secure image did not reach its secure SRAM read"
 why=$(tz_check_report "$log" "$sfar") || fail "$why"
+tz_report_complete "$log" || fail "the SecureFault line has no line end"
 if grep -q '^tz: ns: secure SRAM read returned' "$log"; then
     fail "the non-secure image read secure SRAM"
 fi
-if grep -q 'fault$' "$log"; then
+# The images end their lines with CRLF.
+if grep -q $'fault\r\\{0,1\\}$' "$log"; then
     fail "an unexpected fault"
 fi
 echo "qemu_tz_test: green (secure boot, SAU, NSC veneer, SecureFault at $sfar)"

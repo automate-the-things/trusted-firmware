@@ -173,8 +173,8 @@ static const char *check(uint8_t cmd, const uint8_t *p, unsigned n, tfw_status_t
         if (n < 2u || reserved_pin(p[0])) {
             return "an SPI transfer outside the contract was accepted";
         }
-        if (tfw_mock_last_spi_mode() != host_spi[0] || tfw_mock_last_spi_clkdiv() != host_spi[1]
-            || tfw_mock_last_spi_lsb() != host_spi[2]) {
+        if (tfw_mock_xfer_spi_mode() != host_spi[0] || tfw_mock_xfer_spi_clkdiv() != host_spi[1]
+            || tfw_mock_xfer_spi_lsb() != host_spi[2]) {
             return "an SPI transfer ran with other settings than the host's";
         }
         return check_bytes(st, reply, rlen, room, n - 1u);

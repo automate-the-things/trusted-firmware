@@ -395,14 +395,17 @@ $(TZ_DIR)/tz_ns.elf: $(TZ_NS_SRCS) $(TZ_HDRS) $(TZ_MAP) $(TZ_DIR)/tz_ns.ld $(TZ_
 tz-firmware: tz-guard
 	@$(MAKE) --no-print-directory tz-size-check
 
-# Each image against its regions in the board's map: code (load end), the NSC region's veneers (secure image), RAM (.data and .bss).
+# Each image against its regions in the board's map: code (load end), the NSC region's veneers (secure image), RAM (.data and .bss). An image whose symbols cannot all be read fails; tz_ns has no NSC region.
 tz-size-check: tz-guard $(TZ_DIR)/tz_s.elf $(TZ_DIR)/tz_ns.elf
 	@fail=0; for img in tz_s tz_ns; do \
-	   tz_nsc_used=0; tz_nsc_size=0; \
-	   eval "$$($(ARCH_NM) $(TZ_DIR)/$$img.elf | awk '$$3 ~ /^__tz_(code|ram|nsc)_(used|size)$$/ { print substr($$3, 3) "=$$((0x" $$1 "))" }')"; \
+	   tz_code_used=; tz_code_size=; tz_nsc_used=; tz_nsc_size=; tz_ram_used=; tz_ram_size=; \
+	   if [ "$$img" = tz_ns ]; then tz_nsc_used=0; tz_nsc_size=0; fi; \
+	   syms=$$($(ARCH_NM) $(TZ_DIR)/$$img.elf) || { echo "tz-size-check: cannot measure $$img: $(ARCH_NM) failed"; fail=1; continue; }; \
+	   eval "$$(printf '%s\n' "$$syms" | awk '$$3 ~ /^__tz_(code|ram|nsc)_(used|size)$$/ { print substr($$3, 3) "=$$((0x" $$1 "))" }')"; \
+	   if [ -z "$$tz_code_used" ] || [ -z "$$tz_code_size" ] || [ -z "$$tz_nsc_used" ] || [ -z "$$tz_nsc_size" ] || \
+	      [ -z "$$tz_ram_used" ] || [ -z "$$tz_ram_size" ]; then echo "tz-size-check: cannot measure $$img: a __tz_ symbol is missing"; fail=1; continue; fi; \
 	   printf '%-14s %-5s code %6d / %-6d nsc %4d / %-4d ram %6d / %-6d\n' "$(BOARD)" "$$img" \
 	     "$$tz_code_used" "$$tz_code_size" "$$tz_nsc_used" "$$tz_nsc_size" "$$tz_ram_used" "$$tz_ram_size"; \
-	   if [ -z "$$tz_code_used" ] || [ -z "$$tz_ram_used" ]; then echo "tz-size-check: cannot measure $$img"; fail=1; continue; fi; \
 	   if [ "$$tz_code_used" -gt "$$tz_code_size" ] || [ "$$tz_nsc_used" -gt "$$tz_nsc_size" ] || \
 	      [ "$$tz_ram_used" -gt "$$tz_ram_size" ]; then echo "TZ BUDGET EXCEEDED for $(BOARD) $$img"; fail=1; fi; \
 	 done; exit $$fail
@@ -485,40 +488,63 @@ tfm-ns-target:
 
 # The update image of a board that names TFM_OTA_SRCS: MCUboot's signed image as the image of an ordinary OTA stream, with the SUIT envelope and trailer v1 over all of it (mk/suit.mk's tools).
 # Two runs, because the signatures are made elsewhere. The first builds and signs the image and writes the two spans; the second, given both signatures, seals that same image.
-# It is not built or signed again there: neither is known to give the same bytes twice, and a signature covers one image. The second run makes the trailer's span again from the image
-# and IMAGE_VERSION and stops if it differs from the first run's, which is written last.
+# It is not built or signed again there: neither is known to give the same bytes twice, and a signature covers one image. The second run makes both spans again from the image
+# and IMAGE_VERSION and stops if either differs from the first run's.
+# Each run works in a directory of its own, so another run in this TFM_WORK changes nothing under it. The first run removes the published set before it builds and links each file
+# into place only where there is none (the trailer's span last): two first runs at once end with one refused, and a set mixed from two runs is refused by the second run's comparison.
 # The spans end in .tbs, so `make bench-sign SUIT_OUT=<span without .tbs>` signs each (development only).
 TFM_OTA_UPDATE = $(TFM_NS_OUT)/tfw_ns_update
+
+# Shell: d, this run's own directory, removed when the run ends.
+TFM_OTA_PRIVATE = d=$$(mktemp -d "$(TFM_NS_OUT)/.update.XXXXXX"); \
+  trap 'rm -rf "$${d:?}"' EXIT; trap 'exit 1' INT TERM HUP
+
+# Shell: the manifest and both spans of $$d/bin.
+TFM_OTA_SPANS = \
+  $(SUIT_EMIT_BIN) tbs "$$d/bin" "$(IMAGE_VERSION)" "$$d/suit-manifest" "$$d/suit.tbs"; \
+  $(IMAGE_SEAL_BIN) tbs "$$d/bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$$d/tbs"
 
 tfm-ota-row:
 	@[ -n "$(TFM_OTA_SRCS)" ] || { echo "tfm-ota-image: $(BOARD) names no TFM_OTA_SRCS in its profile.mk: no image on it takes an update through TF-M"; exit 1; }
 	@[ -n "$(IMAGE_VERSION)" ] || { \
 	  echo "tfm-ota-image: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
 	  echo "  It is the trailer's image_version, the manifest's sequence number and MCUboot's security counter."; exit 1; }
+# scripts/tfm-ns-sign.sh has one key, the TF-M build's development key, and image_flags bit 0 marks a development image (docs/ota/adr-ota-image-format-and-trust.md): both runs need it.
+	@[ $$(( ($(or $(strip $(IMAGE_FLAGS)),0)) & 1 )) -eq 1 ] || { \
+	  echo "tfm-ota-image: the image is signed for BL2 with the TF-M build's development key, so its trailer must mark a"; \
+	  echo "  development image, which a production key never signs: name IMAGE_FLAGS=0x01 in both runs (it is $(IMAGE_FLAGS))"; exit 1; }
 	@[ -n "$(SUIT_SIG)" ] && [ -n "$(IMAGE_SIG)" ] || [ -z "$(SUIT_SIG)$(IMAGE_SIG)" ] || { \
 	  echo "tfm-ota-image: name both signatures, SUIT_SIG=<file> and IMAGE_SIG=<file>, or neither to build the image they sign"; exit 1; }
 
-## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n>: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
+## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the development update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n> IMAGE_FLAGS=0x01: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
 tfm-ota-image: tfm-ota-row $(SUIT_EMIT_BIN) $(IMAGE_SEAL_BIN)
 ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
-	@$(MAKE) --no-print-directory tfm-ns-bin
-	@rm -f "$(TFM_NS_OUT)/tfw_ns_update.tbs" "$(TFM_NS_OUT)/tfw_ns_update.stream"
-	@$(TFM_NS_SIGN) --update "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_OTA_UPDATE).bin"
-	@$(SUIT_EMIT_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" "$(TFM_OTA_UPDATE).suit-manifest" "$(TFM_OTA_UPDATE).suit.tbs"
-	@$(IMAGE_SEAL_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$(TFM_OTA_UPDATE).tbs"
-	@echo "  $(TFM_OTA_UPDATE).bin"
+	@out="$(TFM_NS_OUT)"; mkdir -p "$${out:?}" && \
+	 for f in tbs suit.tbs suit-manifest bin suit stream; do rm -f "$${out:?}/tfw_ns_update.$$f" || exit 1; done
+	@set -e; $(TFM_OTA_PRIVATE); \
+	 $(MAKE) --no-print-directory tfm-ns-bin TFM_NS_OUT="$$d"; \
+	 $(TFM_NS_SIGN) --update "$(TFM_WORK)" "$$d/tfw_ns.bin" "$$d/bin"; \
+	 $(TFM_OTA_SPANS); \
+	 for f in bin suit-manifest suit.tbs tbs; do \
+	   ln "$$d/$$f" "$(TFM_OTA_UPDATE).$$f" || { \
+	     echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f is not this run's: another run wrote it while this one built. Sign nothing there; run this again alone"; exit 1; }; \
+	 done
+	@echo "  $(TFM_OTA_UPDATE).bin, signed for BL2 with the TF-M build's development key: a development image"
 	@echo "  $(TFM_OTA_UPDATE).suit.tbs, to sign for SUIT_SIG"
 	@echo "  $(TFM_OTA_UPDATE).tbs, to sign for IMAGE_SIG"
 	@echo "  then: this command again with SUIT_SIG=<file> IMAGE_SIG=<file>"
 else
 	@[ -f "$(TFM_OTA_UPDATE).tbs" ] || { \
 	  echo "tfm-ota-image: there is no $(TFM_OTA_UPDATE).tbs: run this first without SUIT_SIG and IMAGE_SIG"; exit 1; }
-	@$(IMAGE_SEAL_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$(TFM_OTA_UPDATE).tbs-now"
-	@cmp -s "$(TFM_OTA_UPDATE).tbs" "$(TFM_OTA_UPDATE).tbs-now" || { \
-	  echo "tfm-ota-image: $(TFM_OTA_UPDATE).tbs, the span that was signed, is not this image's at IMAGE_VERSION=$(IMAGE_VERSION)"; \
-	  echo "  IMAGE_FLAGS=$(IMAGE_FLAGS): name the first run's, or run it again without SUIT_SIG and IMAGE_SIG and sign what it writes"; exit 1; }
-	@$(SUIT_EMIT_BIN) envelope "$(TFM_OTA_UPDATE).suit-manifest" "$(SUIT_SIG)" "$(TFM_OTA_UPDATE).suit"
-	@$(IMAGE_SEAL_BIN) seal "$(TFM_OTA_UPDATE).bin" "$(TFM_OTA_UPDATE).tbs" "$(IMAGE_SIG)" "$(TFM_OTA_UPDATE).stream" - "$(TFM_OTA_UPDATE).suit"
+	@set -e; $(TFM_OTA_PRIVATE); \
+	 cp "$(TFM_OTA_UPDATE).bin" "$$d/bin"; \
+	 $(TFM_OTA_SPANS); \
+	 for f in suit.tbs tbs; do cmp -s "$(TFM_OTA_UPDATE).$$f" "$$d/$$f" || { \
+	   echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f, the span that was signed, is not this image's at IMAGE_VERSION=$(IMAGE_VERSION)"; \
+	   echo "  IMAGE_FLAGS=$(IMAGE_FLAGS): name the first run's, or run it again without SUIT_SIG and IMAGE_SIG and sign what it writes"; exit 1; }; done; \
+	 $(SUIT_EMIT_BIN) envelope "$$d/suit-manifest" "$(SUIT_SIG)" "$$d/suit"; \
+	 $(IMAGE_SEAL_BIN) seal "$$d/bin" "$$d/tbs" "$(IMAGE_SIG)" "$$d/stream" - "$$d/suit"; \
+	 for f in suit stream; do out="$(TFM_NS_OUT)"; mv -f "$$d/$$f" "$${out:?}/tfw_ns_update.$$f"; done
 	@echo "  $(TFM_OTA_UPDATE).stream"
 endif
 
@@ -564,15 +590,37 @@ tfm-image-set:
 	@cd $(TFM_SET_DIR) && sha256sum $(TFM_SET) > images.sha256
 	@echo "$@: $(BOARD) set in $(TFM_SET_DIR):"; cat $(TFM_SET_DIR)/layout.env
 
-# The newest whole record's option bytes, as board-record read them (cm_extra_<tool>): TZEN must read TFM_TZEN_ON. Nothing here reads or writes the board's option bytes.
+# The newest whole record's option bytes, as board-record read them (cm_extra_<tool>): TZEN must read TFM_TZEN_ON, once. Only a record that shows TFM_TZEN_OFF sends the reader to the
+# setting; for no value, two or another one the state is unknown, and the answer is a new record. Nothing here reads or writes the board's option bytes.
+# $(call tfm_record_cmd,TOOL): the record to take next, into the directory this run reads.
+tfm_record_cmd = make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(1) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL) CM_RECORD_DIR=$(CM_RECORD_DIR)
 TFM_TZEN_GUARD = \
   ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
-  if ! grep -Eq 'TZEN[[:space:]]*:[[:space:]]*$(TFM_TZEN_ON)([^0-9A-Fa-f]|$$)' "$$ob" 2>/dev/null; then \
-    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
-    echo "  make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(CM_FLASH_TOOL) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+  tzen=$$(sed -n 's/^.*TZEN[[:space:]]*:[[:space:]]*\(0x[0-9A-Fa-f]*\).*$$/\1/p' "$$ob" 2>/dev/null); \
+  case "$$tzen" in \
+    $(TFM_TZEN_ON)) ;; \
+    $(TFM_TZEN_OFF)) \
+      echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on): it shows $(TFM_TZEN_OFF), off. A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
+      echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; \
+    *) \
+      echo "$@: REFUSED. $$ob gives no single TZEN value of $(TFM_TZEN_ON) (on) or $(TFM_TZEN_OFF) (off), so the board's state is unknown. Take a new record, which only reads the board:" >&2; \
+      echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; esac; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
-## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
+# The record's SECBOOTR_CUR against the set's BL2_AT ($$bl2_at): bits 31 to 8 are SECBOOTADD, the address the board starts at, and the low byte is the boot lock, which is not compared. At
+# another address the board does not start BL2, and BL2 itself stops. The line is one of CM_PYOCD_OB_REGS, so a pyOCD record has it.
+TFM_BOOT_GUARD = \
+  need="$$(printf '0x%06Xxx (SECBOOTADD 0x%X)' $$(( bl2_at >> 8 )) $$(( bl2_at >> 8 )))"; \
+  boot=$$(sed -n 's/^[[:space:]]*SECBOOTR_CUR[[:space:]]*:[[:space:]]*\([^[:space:]]*\)[[:space:]]*$$/\1/p' "$$ob" 2>/dev/null); \
+  if ! printf '%s\n' "$$boot" | tr '\n' ' ' | grep -Eq '^0x[0-9A-Fa-f]{8} $$'; then \
+    echo "$@: REFUSED. $$ob gives no single readable SECBOOTR_CUR (read: '$$boot'), and this set's BL2 at $$bl2_at needs $$need: docs/boards/$(BOARD).md, TF-M bench run, step 2. Take a new record, which only reads the board, and name the same CM_FLASH_TOOL here:" >&2; \
+    echo "  $(call tfm_record_cmd,pyocd)" >&2; exit 1; fi; \
+  if [ $$(( boot & 0xFFFFFF00 )) -ne $$(( bl2_at )) ]; then \
+    echo "$@: REFUSED. $$ob shows SECBOOTR_CUR $$boot, so the board does not start this set's BL2: at $$bl2_at it needs $$need. docs/boards/$(BOARD).md, TF-M bench run, step 2, says who sets it and how it goes back; then take a new record:" >&2; \
+    echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1; fi; \
+  echo "$@: $$ob shows SECBOOTR_CUR $$boot, the address of this set's BL2"
+
+## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on and the secure boot address of the set's BL2, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
 tfm-flash:
 	@if [ -z "$(TFM_PLATFORM)" ] || [ -z "$(TFM_TZEN_ON)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM and TFM_TZEN_ON in its profile.mk (stm32h573i-dk has)"; exit 1; fi
@@ -584,18 +632,19 @@ tfm-flash:
 	 trap 'rm -rf "$$d"' EXIT; \
 	 { cp $(addprefix $(TFM_SET_DIR)/,images.sha256 $(TFM_SET)) "$$d/" 2>/dev/null && \
 	   ( cd "$$d" && sha256sum -c --status images.sha256 ); } || { \
-	   echo "$@: REFUSED. $(TFM_SET_DIR) is not one build: its images.sha256 is missing or does not match. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
+	   echo "$@: REFUSED. $(TFM_SET_DIR) is not one build: its images.sha256 is missing or does not match. Run make tfm-image-set BOARD=$(BOARD) TFM_WORK=$(TFM_WORK)" >&2; exit 1; }; \
 	 while IFS= read -r l; do n=$${l#* }; n=$${n# }; n=$${n#\*}; case " $(TFM_SET) " in *" $$n "*) ;; \
 	   *) echo "$@: REFUSED. images.sha256 names '$$n', which is not one of the set's files ($(TFM_SET))" >&2; exit 1;; esac; done < "$$d/images.sha256"; \
 	 for f in $(TFM_SET); do case " $$(tr -s ' ' ' ' < "$$d/images.sha256" | cut -d' ' -f2 | tr -d '*' | tr '\n' ' ') " in \
 	   *" $$f "*) ;; *) echo "$@: REFUSED. images.sha256 does not cover $$f" >&2; exit 1;; esac; done; \
 	 layout=$$(scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL) < "$$d/layout.env") || { \
-	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT and BL2_SETS_OB once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
+	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT and BL2_SETS_OB once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD) TFM_WORK=$(TFM_WORK)" >&2; exit 1; }; \
 	 bl2_at= s_at= ns_at= sets_ob=; \
 	 for kv in $$layout; do case "$$kv" in \
 	   BL2_AT=*) bl2_at=$${kv#*=};; S_AT=*) s_at=$${kv#*=};; NS_AT=*) ns_at=$${kv#*=};; BL2_SETS_OB=*) sets_ob=$${kv#*=};; esac; done; \
 	 if [ "$$sets_ob" != 0 ]; then \
-	   echo "$@: REFUSED. This set's BL2 programs option bytes on its first boot (layout.env BL2_SETS_OB='$$sets_ob'; TF-M's boot_hal_cfg.h defines TFM_ENABLE_SET_OB): the secure watermarks, WRP and HDP, which no recipe here may write (docs/plans/608.md, slice 9)" >&2; exit 1; fi; \
+	   echo "$@: REFUSED. This set's BL2 programs option bytes on its first boot (layout.env BL2_SETS_OB='$$sets_ob': its build defines TFM_ENABLE_SET_OB, or left no record that it does not): the secure watermarks, WRP and HDP, which no recipe here may write (docs/plans/608.md, slice 9). make tfm-secure-dev BOARD=$(BOARD) TFM_WORK=$(TFM_WORK) builds a BL2 that programs none" >&2; exit 1; fi; \
+	 $(TFM_BOOT_GUARD); \
 	 for p in "bl2.bin $$bl2_at" "s.bin $$s_at" "ns.bin $$ns_at"; do set -- $$p; \
 	   case "$$2" in 0x[0-9A-Fa-f]*) ;; *) echo "$@: layout.env gives no address for $$1" >&2; exit 1;; esac; \
 	   f=$$d/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \

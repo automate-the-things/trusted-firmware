@@ -406,6 +406,24 @@ class BootFlashUds(unittest.TestCase):
         self.assert_refused(r, f'BOOT_PUBKEY="{name}" is not one path')
         self.assertFalse(ran.exists())
 
+    def test_make_does_not_expand_the_bench_key_names_or_tmpdir(self):
+        ran = self.run_dir / "ran"
+        name = f"$(shell touch {ran})"
+        for var, why in (("BENCH_KEY", f'BENCH_KEY="{name}" is not one path'),
+                         ("BENCH_PUBKEY", f'BENCH_PUBKEY names no file ("{name}")'),
+                         ("TMPDIR", "mktemp: ")):
+            given = [a for a in self.vars if not a.startswith(f"{var}=")]
+            pub = f"BOOT_PUBKEY={public_pem(self.image_key)}"
+            for where in ("command line", "environment"):
+                with self.subTest(var=var, where=where):
+                    ran.unlink(missing_ok=True)
+                    if where == "environment":
+                        r = make([*given, pub, "boot-provision-uds"], dict(self.env, **{var: name}))
+                    else:
+                        r = make([*given, pub, f"{var}={name}", "boot-provision-uds"], self.env)
+                    self.assert_refused(r, why)
+                    self.assertFalse(ran.exists())
+
     def test_provision_uds_takes_a_key_with_crlf_line_ends(self):
         crlf = self.run_dir / "crlf.pub"
         pem = public_pem(self.image_key).read_bytes().replace(b"\n", b"\r\n")
@@ -510,6 +528,50 @@ class BootFlashUds(unittest.TestCase):
                 self.assertNotIn("a fresh UDS", r.stdout)
                 self.assert_part_untouched()
 
+    def app(self, *lines):
+        """An application whose app.mk ends in `lines`, as a make argument."""
+        app = pathlib.Path(tempfile.mkdtemp(dir=self.run_dir, prefix="app-"))
+        (app / "main.c").write_text("")
+        (app / "app.mk").write_text("\n".join(
+            ["APP_NAME := port", "APP_SRCS := main.c", *lines, ""]))
+        return f"APP_DIR={app}"
+
+    def test_provision_uds_writes_the_part_whose_lock_byte_it_read(self):
+        # Two programmers on this host, each on a board of its own. The lock
+        # check passes on the first; an app.mk names the second for boot-flash.
+        first = "ISP_PORT='usb:first $$1'"
+        checked = ["-cusbasp", "-Pusb:first $1"]
+        for line in ("boot-flash: ISP_PORT = usb:second",
+                     "boot-flash: override ISP_PORT = usb:second",
+                     "boot-flash: ISP_PROG = stk500v2",
+                     "boot-flash: ISP_PORT = net:192.0.2.1:5555",
+                     "boot-flash: override ARCH_ISP = avrdude -pm2560 -cusbasp -Pusb:second"):
+            # The first port from the command line, or from app.mk too.
+            for args in ((self.app(line), first),
+                         (self.app(f"boot-provision-uds: {first}", line),)):
+                with self.subTest(line=line, args=len(args)):
+                    calls = self.log.with_name(self.log.name + ".calls")
+                    calls.unlink(missing_ok=True)
+                    self.log.write_text("")
+                    r = self.provision(*args)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    made = [json.loads(l) for l in calls.read_text().splitlines()]
+                    self.assertTrue([c for c in made if "lock:r:-:h" in c])
+                    self.assertEqual(len(self.writes()), 1)
+                    for call in made:
+                        self.assertEqual([a for a in call if a[:2] in ("-c", "-P")], checked)
+
+    def test_a_tmpdir_from_the_command_line_alone_is_used(self):
+        env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
+        for run in (self.flash, self.provision):
+            with self.subTest(target=run.__name__):
+                self.log.write_text("")
+                r = run(f"TMPDIR={self.tmpdir}", env=env)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                (write,) = self.writes()
+                self.assertTrue(write["path"].startswith(f"{self.tmpdir}/tfw-uds."), write)
+                self.assertEqual(list(self.tmpdir.iterdir()), [])
+
     def test_provision_uds_compares_with_the_bench_public_key_alone(self):
         # A release station: the bench key's public half, and no BENCH_KEY file.
         station = f"BENCH_KEY={self.run_dir / 'none.pem'}"
@@ -588,9 +650,8 @@ class BootFlashUds(unittest.TestCase):
     def test_the_bench_key_file_name_is_data(self):
         ran = self.run_dir / "ran"
         self.stand_in("tfw-ran", f"#!/bin/sh\ntouch '{ran}'\n")
-        # $$ is make's own quoting of the $ in the name.
-        name = "k'\"`tfw-ran`$$(tfw-ran);tfw-ran;'.pem"
-        key = self.run_dir / name.replace("$$", "$")
+        name = "k'\"`tfw-ran`$(tfw-ran);tfw-ran;'.pem"
+        key = self.run_dir / name
         bench = f"BENCH_KEY={self.run_dir / name}"
         out = pathlib.Path(make_var("$(SUIT_OUT)", self.vars))
         tbs = out.with_name(out.name + ".tbs")
@@ -598,7 +659,7 @@ class BootFlashUds(unittest.TestCase):
         tbs.write_bytes(bytes(48))
         self.addCleanup(tbs.unlink)
         # Here the quotes pair up, so inside a recipe's own quotes the name is a whole command.
-        r = make([*self.vars, f"BENCH_KEY={self.run_dir}/k'$$(tfw-ran)'.pem", "bench-sign"], self.env)
+        r = make([*self.vars, f"BENCH_KEY={self.run_dir}/k'$(tfw-ran)'.pem", "bench-sign"], self.env)
         self.assertIn(f"there is no bench key at {self.run_dir}/k'$(tfw-ran)'.pem", r.stderr)
         self.assertFalse(ran.exists())
         for goal in ("boot-flash-uds", "bench-sign"):
@@ -645,14 +706,23 @@ class BootFlashUds(unittest.TestCase):
                         self.assertEqual(beside.read_text(), "kept")
         self.assertFalse(ran.exists())
 
-    def test_the_guide_names_the_port_of_every_write_after_the_uds(self):
+    def test_the_guide_names_one_programmer_before_the_first_isp_command(self):
         guide = (ROOT / "docs" / "device-provisioning" / "user.md").read_text()
-        steps = guide[guide.index("make boot-provision-uds"):]
-        writes = [l.strip() for l in steps.splitlines() if l.strip().startswith("avrdude ")]
-        self.assertEqual(len([l for l in writes if " flash:w:" in l]), 2)
-        self.assertEqual(len([l for l in writes if " lock:w:" in l]), 1)
-        for line in writes:
-            self.assertRegex(line, r"^avrdude -c <(isp-)?prog> -P <port> ")
+        # The commands, each with its continuation lines.
+        lines = [l.strip() for l in guide.replace("\\\n", " ").splitlines()]
+        isp = [l for l in lines if l.startswith("avrdude ")]
+        for op, count in ((" lfuse:r:", 1), (" eeprom:w:", 2), (" lfuse:w:", 1),
+                          (" flash:w:", 2), (" lock:w:", 1)):
+            self.assertEqual(len([l for l in isp if op in l]), count, op)
+        for line in isp:
+            self.assertRegex(line, r"^avrdude -c <isp-prog> -P <isp-port> -p ")
+        makes = [l for l in lines
+                 if l.startswith(("make boot-flash ", "make boot-provision-uds ", "make lock-check "))]
+        self.assertEqual(len(makes), 3)
+        for line in makes:
+            self.assertTrue(line.endswith("ISP_PROG=<isp-prog> ISP_PORT=<isp-port>"), line)
+        # What the two names stand for, and how to choose, comes before the factory read.
+        self.assertLess(guide.index("**Choose the programmer"), guide.index("avrdude -c <isp-prog>"))
 
 
 if __name__ == "__main__":

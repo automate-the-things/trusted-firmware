@@ -18,29 +18,29 @@ static uint32_t area_len(const uint8_t *p, uint32_t left, uint16_t magic)
     return total >= TFW_MCUBOOT_TLV_LEN && total <= left ? total : 0u;
 }
 
-/* The first security counter of the area at p, the one MCUboot takes. */
-static bool find_counter(const uint8_t *p, uint32_t total, uint32_t *out)
+/* Whether the entries of the area at p end where it does. *counter is the
+ * offset of its first security counter, the one MCUboot takes, or 0. */
+static bool walk(const uint8_t *p, uint32_t total, uint32_t *counter)
 {
     uint32_t at = TFW_MCUBOOT_TLV_LEN;
 
-    while (total - at >= TFW_MCUBOOT_TLV_LEN) {
-        uint16_t type = tfw_boot_rd_u16(&p[at]);
-        uint16_t len  = tfw_boot_rd_u16(&p[at + 2u]);
+    *counter = 0u;
+    while (at != total) {
+        uint32_t len;
 
-        at += TFW_MCUBOOT_TLV_LEN;
+        if (total - at < TFW_MCUBOOT_TLV_LEN) {
+            return false;
+        }
+        len = TFW_MCUBOOT_TLV_LEN + (uint32_t)tfw_boot_rd_u16(&p[at + 2u]);
         if (len > total - at) {
             return false;
         }
-        if (type == TFW_MCUBOOT_TLV_SEC_CNT) {
-            if (len != sizeof *out) {
-                return false;
-            }
-            *out = tfw_boot_rd_u32(&p[at]);
-            return true;
+        if (*counter == 0u && tfw_boot_rd_u16(&p[at]) == TFW_MCUBOOT_TLV_SEC_CNT) {
+            *counter = at;
         }
         at += len;
     }
-    return false;
+    return true;
 }
 
 tfw_status_t tfw_mcuboot_read(const uint8_t *hdr, const uint8_t *tail, uint32_t tail_at,
@@ -53,6 +53,8 @@ tfw_status_t tfw_mcuboot_read(const uint8_t *hdr, const uint8_t *tail, uint32_t 
     uint32_t prot;
     uint32_t rest;
     uint32_t counter;
+    uint32_t unsigned_counter;
+    uint32_t value;
 
     if (tfw_boot_rd_u32(&hdr[TFW_MCUBOOT_HDR_MAGIC]) != TFW_MCUBOOT_MAGIC ||
         hdr_size < TFW_MCUBOOT_HDR_LEN || tlv_at < img_size) {
@@ -65,15 +67,18 @@ tfw_status_t tfw_mcuboot_read(const uint8_t *hdr, const uint8_t *tail, uint32_t 
     }
     prot = area_len(&tail[at], tail_len - at, TFW_MCUBOOT_TLV_PROT_MAGIC);
     if (prot == 0u || prot != tfw_boot_rd_u16(&hdr[TFW_MCUBOOT_HDR_PROT_SIZE]) ||
-        !find_counter(&tail[at], prot, &counter)) {
+        !walk(&tail[at], prot, &counter) || counter == 0u ||
+        tfw_boot_rd_u16(&tail[at + counter + 2u]) != sizeof value) {
         return TFW_ERR_CRYPTO;
     }
+    value = tfw_boot_rd_u32(&tail[at + counter + TFW_MCUBOOT_TLV_LEN]);
     at += prot;
+    /* Its entries are held to its end too; a counter there is not signed. */
     rest = area_len(&tail[at], tail_len - at, TFW_MCUBOOT_TLV_MAGIC);
-    if (rest == 0u) {
+    if (rest == 0u || !walk(&tail[at], rest, &unsigned_counter)) {
         return TFW_ERR_CRYPTO;
     }
     out->len     = tlv_at + prot + rest;
-    out->counter = counter;
+    out->counter = value;
     return TFW_OK;
 }

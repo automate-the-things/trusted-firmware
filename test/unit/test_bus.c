@@ -386,6 +386,20 @@ static void expect_spi_settings(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
     TEST_ASSERT_EQUAL_UINT8(lsb_first, tfw_mock_last_spi_lsb());
 }
 
+/* The settings the last transfer ran with, not those in place after it. */
+static void expect_transfer_settings(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
+{
+    TEST_ASSERT_EQUAL_UINT8(mode, tfw_mock_xfer_spi_mode());
+    TEST_ASSERT_EQUAL_UINT8(clkdiv, tfw_mock_xfer_spi_clkdiv());
+    TEST_ASSERT_EQUAL_UINT8(lsb_first, tfw_mock_xfer_spi_lsb());
+}
+
+static void expect_transfer_with_the_defaults(void)
+{
+    expect_transfer_settings(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
+                             TFW_SPI_DEFAULT_LSB_FIRST);
+}
+
 static void expect_spi_on_with_the_defaults(void)
 {
     expect_spi_holds(1u);
@@ -542,7 +556,7 @@ static void test_an_spi_driver_that_finds_a_pin_held_drives_none(void)
 static void driver_transaction(void)
 {
     (void)tfw_store_probe();
-    expect_spi_settings(0u, 0u, 0u);
+    expect_transfer_settings(0u, 0u, 0u);
 }
 
 static void test_a_transfer_after_a_driver_runs_with_the_defaults(void)
@@ -550,7 +564,8 @@ static void test_a_transfer_after_a_driver_runs_with_the_defaults(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_store_init());
     driver_transaction();
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
-    expect_spi_on_with_the_defaults();
+    expect_transfer_with_the_defaults();
+    expect_spi_holds(1u);
 }
 
 static void test_a_transfer_after_a_driver_runs_with_the_hosts_spi_config(void)
@@ -559,13 +574,13 @@ static void test_a_transfer_after_a_driver_runs_with_the_hosts_spi_config(void)
     TEST_ASSERT_EQUAL(TFW_OK, spi_config(3u, 2u, 1u));
     driver_transaction();
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
-    expect_spi_settings(3u, 2u, 1u);
+    expect_transfer_settings(3u, 2u, 1u);
 
     /* A refused SPI_CONFIG is not the host's last one. */
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, spi_config(1u, 4u, 0u));
     driver_transaction();
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
-    expect_spi_settings(3u, 2u, 1u);
+    expect_transfer_settings(3u, 2u, 1u);
 }
 
 static void test_a_boot_forgets_who_held_the_bus_and_its_settings(void)
@@ -577,7 +592,8 @@ static void test_a_boot_forgets_who_held_the_bus_and_its_settings(void)
     TEST_ASSERT_EQUAL(TFW_OK, hold(13u));
     TEST_ASSERT_EQUAL(TFW_OK, cancel(13u));
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
-    expect_spi_on_with_the_defaults();
+    expect_transfer_with_the_defaults();
+    expect_spi_holds(1u);
 }
 
 static void test_the_first_spi_command_switches_spi_on_with_the_defaults(void)
@@ -585,12 +601,13 @@ static void test_the_first_spi_command_switches_spi_on_with_the_defaults(void)
     expect_spi_off();
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
     TEST_ASSERT_EQUAL_UINT8(1u, spi_calls);
-    expect_spi_on_with_the_defaults();
+    expect_transfer_with_the_defaults();
+    expect_spi_holds(1u);
 
     /* Only the first: a later transfer keeps what SPI_CONFIG set. */
     TEST_ASSERT_EQUAL(TFW_OK, spi_config(3u, 2u, 1u));
     TEST_ASSERT_EQUAL(TFW_OK, spi_xfer(9u));
-    expect_spi_settings(3u, 2u, 1u);
+    expect_transfer_settings(3u, 2u, 1u);
     expect_spi_holds(1u);
 }
 

@@ -36,7 +36,8 @@ typedef struct {
 /* Copies the slot's value to out when the slot is component's. A slot that
  * names another component or none, or whose value is not a SHA-256, is
  * TFW_ERR_BAD_STATE and out is not written. A slot extended after BL2 wrote
- * it names none: the service clears the name when it extends. */
+ * it names none: the service clears the name when it extends. An empty
+ * component does not ask for such a slot: it is refused too. */
 tfw_status_t tfw_dice_boot_record_read(const tfw_dice_boot_record_t *rec, const char *component,
                                        uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN]);
 

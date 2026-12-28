@@ -26,7 +26,7 @@ of the checks below, so CI runs one machine's suite as parallel legs:
   ota-confirm  provisioning, boots 1-3, then 11 and 11c (the confirmed
                round, then the floor rounds from its flash);
   gate         provisioning, then 4 to 7 (secure boot v2 and the gate's
-               refusals, the example application's image);
+               refusals, the example application's two images);
   prov         provisioning, then 12 and 13 (needs <prov-build-out>).
 
 The rounds start from 8's flash; run without 8, from boot 3's with the app in
@@ -75,6 +75,11 @@ What it checks, in order:
      in ota_0 on the same eFuses. It boots, and APP_INFO over Ethernet names
      the application `heartbeat`, running (wirecheck -app-name). One boot, no
      OTA: the images without an application are never asked APP_INFO.
+ 7b. With 7, the same application on version 3 of the claims set, its
+     ALIAS_UCCS_V3=1 build's directory named by ESP_QEMU_UCCS_V3 in the
+     environment. The build's reference CoSWID holds the sealed image's own
+     SHA-256, and ATTEST_CERT names the layers `fw` and `app` with the
+     reference's tag-id and digests (wirecheck -reference).
   8. The OTA session on esp_ota (#48). Boot 4 streams the tampered app of 4
      over OTA_BEGIN/DATA/END, and OTA_END refuses it on its signature (CRYPTO,
      STATUS failed); then it streams the app itself, which OTA_END takes:
@@ -1005,6 +1010,26 @@ def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, b
             expect(wirecheck(wc, port, alog, '-tier', str(tier), *attest, '-app-name', 'heartbeat') == 0,
                    'the example application image: it boots, and APP_INFO names heartbeat, running',
                    logs=(alog, q.logpath))
+        finally:
+            q.stop()
+
+        # 7b: the same application on version 3 of the claims set, held to the
+        # reference its build wrote. "fw" in that reference is the measurement
+        # layer 0 hands over, so it is checked against the image here and
+        # against what the device answers in wirecheck.
+        v3_out = Path(os.environ['ESP_QEMU_UCCS_V3'])
+        v3_image, reference = v3_out / 'trusted-firmware.bin', v3_out / 'trusted-firmware.coswid'
+        expect(LoadFirmwareImage(machine, str(v3_image)).stored_digest in reference.read_bytes(),
+               'the version-3 example image: its reference CoSWID holds the sealed image\'s SHA-256')
+        v3_flash = with_app(work, base, app, v3_image.read_bytes(), 'app-example-v3')
+        vlog = work / 'wirecheck-app-v3.log'
+        q, port = boot(machine, v3_flash, efuse, work / 'boot-app-v3.log')
+        try:
+            q.wait_for(link)
+            expect(wirecheck(wc, port, vlog, '-tier', str(tier), *attest, '-app-name', 'heartbeat',
+                             '-reference', str(reference)) == 0,
+                   'the version-3 example image: ATTEST_CERT names fw and app, each the reference\'s',
+                   logs=(vlog, q.logpath))
         finally:
             q.stop()
 
