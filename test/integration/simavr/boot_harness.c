@@ -1752,16 +1752,7 @@ static void test_another_boards_image_refuses(elf_firmware_t *boot, elf_firmware
     check(el.counter == 0u, "the floor did not move for a refused image");
 }
 
-/*
- * Issue #28: a healthy device, asked over the wire to take an update.
- *
- * RESET(1) is sent to the RUNNING APPLICATION. It leaves the request in SRAM
- * and takes a real watchdog reset; tfw-boot, entered through BOOTRST, finds the
- * request, opens the session instead of jumping, and answers PING. Left alone it
- * gives up after TFW_BOOT_SESSION_IDLE_SECONDS and boots the application it
- * always could have; told to RESET it does so at once; and in neither case does
- * the NEXT reset enter the bootloader again.
- */
+/* Sends one request and runs until its response arrives or BUDGET_EXCHANGE is spent. */
 static void send_and_wait(uint8_t seq, uint8_t cmd, const uint8_t *payload,
                           uint8_t plen)
 {
@@ -1826,6 +1817,16 @@ static uint64_t run_until_cycles(int (*done)(void), uint64_t budget)
     return avr->cycle - start;
 }
 
+/*
+ * Issue #28: a healthy device, asked over the wire to take an update.
+ *
+ * RESET(1) is sent to the RUNNING APPLICATION. It leaves the request in SRAM
+ * and takes a real watchdog reset; tfw-boot, entered through BOOTRST, finds the
+ * request, opens the session instead of jumping, and answers PING. Left alone it
+ * gives up after TFW_BOOT_SESSION_IDLE_SECONDS and boots the application it
+ * always could have; told to RESET it does so at once; and in neither case does
+ * the NEXT reset enter the bootloader again.
+ */
 static void test_requested_update_session(elf_firmware_t *boot, elf_firmware_t *app)
 {
     const uint8_t soft[1] = { 0u }, to_boot[1] = { 1u };
