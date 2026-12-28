@@ -9,7 +9,7 @@
 
 /*
  * The version-3 claims set (#1555), the layout of the claims-layout ADR
- * (docs/manifest-device-layers/adr-claims-layout.md, owner ruling 2040):
+ * (docs/manifest-device-layers/adr-claims-layout.md):
  *
  *   {10: eat_nonce, 256: ueid, 258: oemid, 259: hwmodel,
  *    266: {"a6": Detached-Submodule-Digest},   -- an image with an HSM only
