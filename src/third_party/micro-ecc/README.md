@@ -12,7 +12,10 @@
 Files are copied from that commit, byte for byte except the local changes below: `uECC.c`, `uECC.h`,
 `uECC_vli.h`, `types.h`, `curve-specific.inc`, `platform-specific.inc`,
 `asm_avr.inc`. The unrolled `asm_avr_mult_square.inc` (930 KB, only used at
-`uECC_OPTIMIZATION_LEVEL` 3) is not vendored.
+`uECC_OPTIMIZATION_LEVEL` 3) is not vendored. `asm_arm.inc` is not vendored
+either: `uECC.c` includes it when it detects an ARM compiler, so an ARM build
+must set `-DuECC_PLATFORM=uECC_arch_other`, as `mk/arch/cortex-m.mk` does
+(`ARCH_UECC_CFLAGS`), and gets the portable C.
 
 tfw-boot links it as `BOOT_SIG=p256-soft` (`boot/verify/verify_p256_soft.c`,
 issue #130): secp256r1 only, verify only, no compressed points. The
