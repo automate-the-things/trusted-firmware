@@ -71,6 +71,8 @@ class LintNoVtableTest(unittest.TestCase):
         for line in ("fn_t f = (tfw_hal_gpio_read);", "fn_t f = ((tfw_hal_gpio_read));",
                      "fn_t t[] = { (tfw_hal_gpio_read) };", "fn_t t[] = { 0, (tfw_hal_gpio_read) };",
                      "fn_t f = (a ? 0 : tfw_hal_gpio_read);",
+                     "x = (a ? b : tfw_hal_gpio_read)(p);",
+                     "fn_t f = ((struct ops){ 1 }.a ? 0 : tfw_hal_gpio_read);",
                      "void f(void) { g(&(struct ops){ (tfw_hal_gpio_read) }); }"):
             with self.subTest(line=line):
                 self.write("src/core/plant.c", "\n" + line + "\n")
@@ -79,7 +81,7 @@ class LintNoVtableTest(unittest.TestCase):
     def test_a_parenthesised_call_or_argument_passes(self):
         for line in ("x = (tfw_hal_gpio_read(p));", "x = (tfw_hal_gpio_read)(p);",
                      "x = ((tfw_hal_gpio_read))(p);", "x = (1 + tfw_hal_gpio_read(p));",
-                     "(tfw_hal_gpio_read)(p);", "any((tfw_hal_gpio_read), 1);",
+                     "(tfw_hal_gpio_read)(p);", "any((tfw_hal_gpio_read), 1);", "any((1), tfw_hal_gpio_read);",
                      "any(1, (tfw_hal_gpio_read));", "x = (any(1, (tfw_hal_gpio_read)));"):
             with self.subTest(line=line):
                 self.write("src/core/ok.c", "void f(void) { " + line + " }\n")
@@ -115,6 +117,8 @@ class LintNoVtableTest(unittest.TestCase):
                                        "fn_t g = tfw_hal_gpio_read\n#define ARGS (1)\n;\n")
         self.refused("src/core/plant.c:3: hal-address")
         self.refused("src/core/plant.c:4: hal-address")
+        self.write("src/core/plant.c", "void f(void) { any(1,\n#define READ tfw_hal_gpio_read\n  2); }\n")
+        self.refused("src/core/plant.c:2: hal-address")
 
     def test_a_macro_does_not_end_the_braces_around_it(self):
         self.write("src/core/ok.c", "void f(void) { any({ 1;\n#define ELSE } } { {\n  }, tfw_hal_gpio_read); }\n")
