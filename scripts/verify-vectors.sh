@@ -11,20 +11,21 @@ G=sdk/go/internal/vectors/vectors.go
 A=sdk/go/ota_auth_vectors_test.go
 fail=0
 
-# name -> value, from each side, normalised to bare lowercase hex.
-c_vals=$(sed -n 's/^#define TFWV_CRC_\([A-Z_]*\)_RESULT *0x\([0-9A-Fa-f]*\)u$/\1 \2/p' "$C" \
+# The values of each side, normalised to bare lowercase hex. On the Go side only
+# a // comment may follow the literal: a line with anything else keeps its text,
+# which equals no C value, so it is reported and never dropped.
+c_vals=$(sed -n 's/^#define TFWV_CRC_[A-Z_]*_RESULT *0x\([0-9A-Fa-f]*\)u$/\1/p' "$C" \
          | tr 'A-F' 'a-f' | sort)
-g_vals=$(sed -n 's/^\tCRC\([A-Za-z]*\) *= *0x\([0-9A-Fa-f]*\).*$/\1 \2/p' "$G" \
-         | sed 's/^Check /CHECK /; s/^Empty /EMPTY /; s/^Zero /ZERO /; s/^ZeroZero /ZEROZERO /; s/^FF /FF /; s/^OrderA /ORDER_A /; s/^OrderB /ORDER_B /' \
-         | tr 'a-z' 'A-Z' | sed 's/ \([0-9A-F]*\)$/ \L\1/' | sort)
+g_vals=$(sed -n 's/^\tCRC[A-Za-z]* *= *0x//p' "$G" \
+         | sed -E 's,^([0-9A-Fa-f]+)[[:blank:]]*(//.*)?$,\1,' | tr 'A-F' 'a-f' | sort)
 
 if [ -z "$c_vals" ]; then echo "no CRC result vectors found in $C"; fail=1; fi
 
 # Compare the value sets. Names differ by language convention; the VALUES are
 # the contract, and a value present on one side and absent on the other is the
 # failure this exists to catch.
-c_only=$(comm -23 <(echo "$c_vals" | awk '{print $2}' | sort -u) <(echo "$g_vals" | awk '{print $2}' | sort -u))
-g_only=$(comm -13 <(echo "$c_vals" | awk '{print $2}' | sort -u) <(echo "$g_vals" | awk '{print $2}' | sort -u))
+c_only=$(comm -23 <(echo "$c_vals" | sort -u) <(echo "$g_vals" | sort -u))
+g_only=$(comm -13 <(echo "$c_vals" | sort -u) <(echo "$g_vals" | sort -u))
 
 if [ -n "$c_only" ]; then
   echo "value(s) in $C with no counterpart in $G:"; echo "$c_only" | sed 's/^/  0x/'; fail=1
@@ -35,9 +36,10 @@ fi
 
 # Wire frames: encoded byte strings rather than hex results, compared the same
 # way -- by VALUE, not by name, since the two languages spell a byte string
-# differently. A frame one side pins and the other does not is the failure.
+# differently. A frame one side pins and the other does not is the failure, and
+# a Go line with text after the literal keeps it, so it equals no C frame.
 c_frames=$(sed -n 's/^#define TFWV_FRAME_[A-Z0-9_]* "\(.*\)"$/\1/p' "$C" | sort)
-g_frames=$(sed -n 's/^\tFrame[A-Za-z0-9]* *= *"\(.*\)"/\1/p' "$G" | sort)
+g_frames=$(sed -n 's/^\tFrame[A-Za-z0-9]* *= *"/"/p' "$G" | sed 's/^"\(.*\)"$/\1/' | sort)
 
 if [ -z "$c_frames" ]; then echo "no wire frame vectors found in $C"; fail=1; fi
 cf_only=$(comm -23 <(echo "$c_frames") <(echo "$g_frames"))
@@ -155,30 +157,37 @@ else
   echo "image trailer vectors agree: $(echo "$c_tr" | wc -l) values, both languages"
 fi
 
-# The quoted text of a macro, its continuation lines joined, and the value of a
-# numeric one, which only blanks and one comment may follow. Both are empty for
-# a macro that is not there, and the number for one that is more than a literal.
-c_text() {
+# The quoted fragments of a macro, one a line, the same joined, and the value of
+# a numeric one, which only blanks and one comment may follow (a // one that ends
+# in a backslash would take the next line with it). All are empty for a macro
+# that is not there, and the number for one that is more than a literal.
+c_frags() {
   awk -v name="$1" '$1 == "#define" && $2 == name { on = 1 }
     on { line = $0
          while (match(line, /"[^"]*"/)) {
-           printf "%s", substr(line, RSTART + 1, RLENGTH - 2)
+           printf "%s\n", substr(line, RSTART + 1, RLENGTH - 2)
            line = substr(line, RSTART + RLENGTH) }
          if ($0 !~ /\\$/) exit }' "$C"
 }
+c_text() { c_frags "$1" | tr -d '\n'; }
 c_num() {
-  local comment='/\*([^*]|\*+[^*/])*\*+/'
+  local comment='/\*([^*]|\*+[^*/])*\*+/|//(.*[^\\[:blank:]])?'
   sed -nE "s,^#define $1[[:blank:]]+(0x[0-9A-Fa-f]+|[0-9]+)u[[:blank:]]*($comment)?[[:blank:]]*\$,\1,p" "$C"
 }
-# \xHH text as bare lowercase hex, and the SHA-256 of the bytes it spells. Text
-# that is not \xHH throughout is named as such, which equals no hex.
-hex() {
-  if [[ $1 =~ ^(\\x[0-9A-Fa-f]{2})*$ ]]; then
-    printf '%s' "$1" | sed 's/\\x//g' | tr 'A-F' 'a-f'
+# A macro's \xHH text as bare lowercase hex, that hex as \xHH text again, and
+# the SHA-256 of the bytes such text spells. An escape ends with its fragment in
+# C, so each fragment is \xHH throughout or the macro is named as not being so,
+# which equals no hex.
+c_hex() {
+  local frags re=$'^(\\\\x[0-9A-Fa-f]{2}|\n)*$'
+  frags=$(c_frags "$1")
+  if [[ $frags =~ $re ]]; then
+    printf '%s' "$frags" | sed 's/\\x//g' | tr -d '\n' | tr 'A-F' 'a-f'
   else
-    printf 'not \\xHH throughout: %s' "$1"
+    printf 'not \\xHH throughout: %s' "${frags//$'\n'/ }"
   fi
 }
+esc() { printf '%s' "$1" | sed 's/../\\x&/g'; }
 sha() { printf '%b' "$1" | sha256sum | cut -d' ' -f1; }
 
 # SHA-256, HMAC and the CSR's CertificationRequestInfo have no Go mirror: the
@@ -206,7 +215,7 @@ pad() { # pad <byte>: the 64-byte key block XORed with it, as \xHH text
 }
 if [ -z "$key" ] || [ -z "$len" ] || [ -z "$data" ] || [ -z "$want" ]; then
   echo "no HMAC vector found in $C"; fail=1
-elif [ "$(sha "$(pad 0x5c)$(sha "$(pad 0x36)$data" | sed 's/../\\x&/g')")" != "$want" ]; then
+elif [ "$(sha "$(pad 0x5c)$(esc "$(sha "$(pad 0x36)$data")")")" != "$want" ]; then
   echo "TFWV_HMAC_TC1 in $C is not the HMAC-SHA-256 of its key and data: '$want'"; fail=1
 else
   echo "HMAC-SHA-256 vector holds: 1 tag recomputed"
@@ -214,12 +223,14 @@ fi
 
 bad=0
 for v in CSR CSR_V2; do
-  cri=$(c_text "TFWV_${v}_CRI"); len=$(c_num "TFWV_${v}_CRI_LEN")
+  cri=$(c_hex "TFWV_${v}_CRI"); len=$(c_num "TFWV_${v}_CRI_LEN")
   if [ -z "$cri" ]; then
     echo "no TFWV_${v}_CRI found in $C"; bad=1
-  elif [ "$((${#cri} / 4))" != "$len" ]; then
-    echo "TFWV_${v}_CRI in $C is $((${#cri} / 4)) bytes, its length says '$len'"; bad=1
-  elif [ "$(sha "$cri")" != "$(hex "$(c_text "TFWV_${v}_CRI_DIGEST")")" ]; then
+  elif [[ $cri == not* ]]; then
+    echo "TFWV_${v}_CRI in $C is $cri"; bad=1
+  elif [ "$((${#cri} / 2))" != "$len" ]; then
+    echo "TFWV_${v}_CRI in $C is $((${#cri} / 2)) bytes, its length says '$len'"; bad=1
+  elif [ "$(sha "$(esc "$cri")")" != "$(c_hex "TFWV_${v}_CRI_DIGEST")" ]; then
     echo "TFWV_${v}_CRI_DIGEST in $C is not the SHA-256 of TFWV_${v}_CRI"; bad=1
   fi
 done
@@ -227,7 +238,7 @@ if [ "$bad" = 0 ]; then echo "CSR vectors hold: 2 digests recomputed"; else fail
 
 # The OTA_ACTIVATE Sig_structure, #137 -- \xHH text in C, bare hex in the Go
 # test. HASH_AT is where its measurement, 00..1f, starts.
-c_act=$(hex "$(c_text TFWV_OTA_ACTIVATE_SIG_STRUCTURE)")
+c_act=$(c_hex TFWV_OTA_ACTIVATE_SIG_STRUCTURE)
 at=$(c_num TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT)
 g_act=$(sed -n 's/^const otaActivateSigStructure = "\(.*\)"$/\1/p' "$A")
 before=${c_act%%"$(printf '%02x' {0..31})"*}
