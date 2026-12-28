@@ -279,7 +279,7 @@ static void test_capture_transitions_on_consecutive_reads(void)
 
 static void test_pulse_in_opening_edge_seen_after_the_deadline(void)
 {
-    /* Codex P1: reads at ~100 (low), ~200 (high), ~300 (low) us; the
+    /* Reads at ~100 (low), ~200 (high), ~300 (low) us; the
      * pulse opens before 200 but is first seen after the 150 us timeout. */
     static const uint32_t e[] = {175u, 275u};
     uint32_t us = 0u;

@@ -13,7 +13,7 @@
  * operation and no attestation. An item lives in the TA's heap in secure-world
  * RAM only, never in REE FS or RPMB, and is lost at reboot.
  *
- * The access model (owner decision, ruling 1876, item 491):
+ * The access model:
  *   - A session opens only with a group or application login (GROUP,
  *     APPLICATION, USER_APPLICATION, GROUP_APPLICATION). PUBLIC, USER and
  *     any other login answer TEE_ERROR_ACCESS_DENIED.

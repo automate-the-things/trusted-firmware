@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The host eFuse simulation (test/mock/esp32/efuse_sim.c, #618 slice 11,
- * owner ruling 1881): the fuse rules every later test leans on. A bit is
+ * The host eFuse simulation (test/mock/esp32/efuse_sim.c, #618 slice 11):
+ * the fuse rules every later test leans on. A bit is
  * written once and only ORs in; the secure version is unary; a burn past a
  * field's width is refused; a write-disable bit refuses every later burn of
  * its field; a refused burn changes nothing.

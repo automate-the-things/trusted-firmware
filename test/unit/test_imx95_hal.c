@@ -18,7 +18,7 @@
  *                CMD32EN 0x2000, FLG 0x4000
  *   WDOG32 TOVAL 8 s of 32 kHz / 256 = 1000 = 0x3E8
  *   NVIC         interrupt 68 (LPUART7) is bit 4 of the third ISER/ICPR word
- *   console      LPUART7 at 0x42690000 (owner ruling 1243, #474): the model
+ *   console      LPUART7 at 0x42690000 (#474): the model
  *                answers only there (imx95_model.c)
  */
 #include <stdint.h>
@@ -87,7 +87,7 @@ static void uart_up(void)
 
 /* ---------------------------------------------------------------- LPUART7 */
 
-/* The FRDM-i.MX95's console port is LPUART7 (owner ruling 1243, #474; PR #449
+/* The FRDM-i.MX95's console port is LPUART7 (#474; PR #449
  * bench record sections 14 and 15): base 0x42690000, interrupt 68. The model
  * decodes only that base, so a byte the HAL sends must land there. */
 static void test_the_console_is_lpuart7_at_0x42690000_on_interrupt_68(void)

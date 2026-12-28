@@ -195,7 +195,7 @@ static void test_an_envelope_counts_in_the_stream_length(void)
     TEST_ASSERT_EQUAL_UINT32(1536u, tfw_seal_stream_len(IMAGE_LEN, 320u));
 }
 
-/* The layout OTA_ACTIVATE's manifest check reads (ruling 121), as literals:
+/* The layout OTA_ACTIVATE's manifest check reads, as literals:
  * the image, the length 0x0103 little-endian, the envelope, 0xFF, the trailer
  * last; and the region, which tfw-boot reads, without the envelope. */
 static void test_the_envelope_follows_the_image_with_its_length(void)
