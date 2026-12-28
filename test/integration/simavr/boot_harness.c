@@ -3143,7 +3143,7 @@ static void attach_eth(void)
 }
 
 /* The network settings the link reads at TFW_NETCFG_ADDR (include/tfw/eth.h):
- * a device at 192.168.1.50 connecting out to the harness at .10, port 9000. */
+ * a device at 192.0.2.50, its gateway 192.0.2.1, connecting out to `endpoint`. */
 static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
 {
     uint8_t raw[TFW_NETCFG_LEN];
@@ -3155,9 +3155,9 @@ static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
     raw[0] = 'T'; raw[1] = 'F'; raw[2] = 'N'; raw[3] = 'C';
     raw[4] = TFW_NETCFG_VERSION;
     memcpy(&raw[6], mac, sizeof mac);
-    raw[12] = 192u; raw[13] = 168u; raw[14] = 1u;   raw[15] = 50u;
+    raw[12] = 192u; raw[13] = 0u;   raw[14] = 2u;   raw[15] = 50u;
     raw[16] = 255u; raw[17] = 255u; raw[18] = 255u; raw[19] = 0u;
-    raw[20] = 192u; raw[21] = 168u; raw[22] = 1u;   raw[23] = 1u;
+    raw[20] = 192u; raw[21] = 0u;   raw[22] = 2u;   raw[23] = 1u;
     memcpy(&raw[24], endpoint, 4u);
     raw[28] = (uint8_t)(port >> 8); raw[29] = (uint8_t)(port & 0xFFu);
     crc = tfw_crc16(raw, 30u);
@@ -3168,7 +3168,7 @@ static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
 
 static void provision_netcfg(void)
 {
-    static const uint8_t endpoint[4] = { 192u, 168u, 1u, 10u };
+    static const uint8_t endpoint[4] = { 192u, 0u, 2u, 10u };
 
     provision_netcfg_to(endpoint, 9000u);
 }
