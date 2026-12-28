@@ -81,3 +81,13 @@ TRIVY_SHA256_LINUX_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babf
 GH_VERSION=v2.108.0
 GH_SHA256_LINUX_AMD64=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
 GH_SHA256_LINUX_ARM64=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
+
+# cyclonedx-gomod writes the SBOM of a Go module. Go-built, so it needs no
+# digest.
+CYCLONEDX_GOMOD_VERSION=v1.12.0
+
+# cyclonedx-cli, the command cyclonedx, validates an SBOM: a release asset that
+# is one executable file, not an archive, checked against these digests.
+CYCLONEDX_CLI_VERSION=v0.33.1
+CYCLONEDX_CLI_SHA256_LINUX_AMD64=bfc8b2538da86fe239bc53658bbb63c1c8c510a293c1e6891aa5bea5d3c58746
+CYCLONEDX_CLI_SHA256_LINUX_ARM64=b2e9fdf9665ef49868a2ec012171c6e785dcd69745bc5869e53e4f4bfb096a5f
