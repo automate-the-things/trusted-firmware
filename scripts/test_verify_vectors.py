@@ -218,7 +218,27 @@ class TestVerifyVectors(unittest.TestCase):
                 self.write(C, lines)
                 self.assertFails(self.run_script(), msg)
 
-    # (11) A macro of those families that is not there is a failure too.
+    # (11) A number is one literal: only blanks and one comment may follow it.
+    def test_text_after_a_number_fails(self):
+        for name, num, msg in (
+                ("TFWV_HMAC_TC1_KEY_BYTE", "0x0bu", "no HMAC vector found in"),
+                ("TFWV_HMAC_TC1_KEY_LEN", "20u", "no HMAC vector found in"),
+                ("TFWV_CSR_CRI_LEN", "365u", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_V2_CRI_LEN", "470u", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT", "39u", "HASH_AT says ''")):
+            for tail, ok in ((" + 1u", False), (" /* a */ + 1u /* b */", False),
+                             ("  /* a * b */ ", True)):
+                with self.subTest(name, tail=tail):
+                    self.setUp()
+                    self.edit(C, rf"^#define {name}\b",
+                              lambda l: l[:l.index(num) + len(num)] + tail)
+                    r = self.run_script()
+                    if ok:
+                        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    else:
+                        self.assertFails(r, msg)
+
+    # (12) A macro of those families that is not there is a failure too.
     def test_missing_macro_fails(self):
         lines = self.read(C)
         names = [m.group(1) for l in lines if (m := re.match(
