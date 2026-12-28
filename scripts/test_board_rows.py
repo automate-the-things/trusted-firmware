@@ -91,7 +91,7 @@ STACK_WORDS = ("lwip", "uip", "tcp", "udp", "ipv4", "ipv6", "arp", "icmp", "dns"
 
 # Vendored code, listed whatever its name: a stack whose files no word above
 # matches is still a source here.
-VENDORED_DIRS = ("src/third_party/", "third_party/")
+VENDORED_DIRS = ("src/third_party/", "third_party/", "test/third_party/")
 
 # What a row may link from them, by board and tier: micro-ecc where the image
 # carries the soft root. A row not named here links none.
@@ -163,8 +163,9 @@ class NetworkSourcesTest(unittest.TestCase):
         self.assertNotEqual(want, listed_sources(want + ["src/core/tcp_in.c"]))
 
     def test_a_vendored_source_is_compared_too(self):
-        # Names no STACK_WORDS entry matches, in either vendored tree.
-        for src in ("src/third_party/tiny/pbuf.c", "third_party/lwip/src/core/pbuf.c"):
+        # Names no STACK_WORDS entry matches, in each vendored tree.
+        for src in ("src/third_party/tiny/pbuf.c", "third_party/lwip/src/core/pbuf.c",
+                    "test/third_party/unity/unity.c"):
             with self.subTest(src=src):
                 self.assertEqual(sorted(SERIAL_NET + [src]),
                                  listed_sources(SERIAL_NET + ["src/main.c", src]))
