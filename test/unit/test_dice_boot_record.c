@@ -11,7 +11,8 @@
 #include "unity.h"
 #include "../../src/tz/tfm/dice_boot_record.h"
 
-#define VALUE_LEN TFW_DICE_BOOT_RECORD_VALUE_LEN
+/* A SHA-256's length, as a literal: a changed define fails. */
+#define VALUE_LEN 32u
 #define UNTOUCHED 0xEEu
 
 /* The service's largest value is a SHA-512's 64 bytes. */
@@ -90,6 +91,24 @@ static void test_a_record_without_a_component_is_refused(void)
     }
 }
 
+/* Asking for no name does not find the slot that has none. */
+static void test_an_empty_component_name_is_refused(void)
+{
+    tfw_dice_boot_record_t rec = record("", non_secure_value, VALUE_LEN);
+
+    assert_refused(&rec, "");
+}
+
+/* The service gives a name's length and no NUL: what follows is not read. */
+static void test_a_name_with_no_nul_after_it_is_read(void)
+{
+    tfw_dice_boot_record_t rec = record("RT_1X", non_secure_value, VALUE_LEN);
+
+    rec.sw_type_len = 4;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_boot_record_read(&rec, TFW_DICE_BOOT_RECORD_NS, out));
+    TEST_ASSERT_EQUAL_MEMORY(non_secure_value, out, sizeof out);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -97,5 +116,7 @@ int main(void)
     RUN_TEST(test_a_truncated_record_is_refused);
     RUN_TEST(test_a_longer_value_is_refused);
     RUN_TEST(test_a_record_without_a_component_is_refused);
+    RUN_TEST(test_an_empty_component_name_is_refused);
+    RUN_TEST(test_a_name_with_no_nul_after_it_is_read);
     return UNITY_END();
 }
