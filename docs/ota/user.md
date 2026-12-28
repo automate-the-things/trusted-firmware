@@ -60,7 +60,9 @@ must equal it, or the device refuses the image.
 trailer, version 0, a flag trailer v1 does not define, a board with no
 tfw-boot row, and a span for another image. The signature is not checked
 until the device checks it. `IMAGE_VERSION` must not be below the board's
-floor, or tfw-boot refuses the image.
+floor, or tfw-boot refuses the image. A board with no tfw-boot row that takes
+its update through TF-M is sent to `make tfm-ota-image`, below: BL2 refuses the
+raw image.
 
 ## Build an update for a TF-M board
 
@@ -73,18 +75,25 @@ board whose `profile.mk` does not name `TFM_OTA_SRCS`. No board names it yet.
 The signatures are made outside the build, so it runs twice:
 
 ```sh
-make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n>
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> IMAGE_FLAGS=0x01
 # <dir>/tfw-ns/tfw_ns_update.bin       the image, signed for BL2
 # <dir>/tfw-ns/tfw_ns_update.suit.tbs  the manifest's span: go-xkms signs it, r||s
 # <dir>/tfw-ns/tfw_ns_update.tbs       the trailer's span: go-xkms signs it, r||s
-make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> \
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> IMAGE_FLAGS=0x01 \
      SUIT_SIG=<r||s file> IMAGE_SIG=<r||s file>
 # <dir>/tfw-ns/tfw_ns_update.stream    what ota-stage sends
 ```
 
-The second run seals the image the first one signed, and refuses if
-`IMAGE_VERSION` or `IMAGE_FLAGS` has changed since. For development, `bench-sign`
-makes both signatures, in place of go-xkms:
+The second run seals the image the first one signed, and refuses if either span
+is not that image's, or if `IMAGE_VERSION` or `IMAGE_FLAGS` has changed since.
+The image is signed for BL2 with the TF-M build's development key, so it is a
+development image: both runs refuse an `IMAGE_FLAGS` without bit 0, the default
+`0x00` included, and a production key never signs its spans.
+
+Two first runs at once in one `TFM_WORK` do not mix: one of them fails, and is
+run again.
+
+For development, `bench-sign` makes both signatures, in place of go-xkms:
 
 ```sh
 make bench-sign BENCH_KEY=<key.pem> SUIT_OUT=<dir>/tfw-ns/tfw_ns_update.suit
