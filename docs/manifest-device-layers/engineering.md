@@ -66,8 +66,8 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   `TFWV_ALIAS_V3_FW_APP_HSM_CERT`. The build names the layer set's numbers:
   `src/caps/alias_tmpl_v3.h`, or `alias_tmpl_v3_app.h` with an application,
   and the `_hsm` counterpart of each with the record.
-  `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1`, the
-  ESP-IDF build, and a tier that links no alias certificate builder.
+  `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1` and a tier
+  that links no alias certificate builder.
   `make tz-firmware`, `tz-size-check`, `tfm-secure` and `tfm-secure-dev` refuse
   it too.
 
