@@ -60,11 +60,37 @@ it only under `ED25519_CUSTOMHASH`, which no build here sets, and after
 SSE2 and 64-bit variants are not, because they
 cannot be reached from any build here and an unreachable file is a file nobody
 reviews. `ed25519-donna-64bit-x86-32bit.h` is the exception that proves the
-rule: its name says x86 and its contents are guarded by `CPU_X86`, but
+rule: its name says x86 and its contents are guarded by
+`ED25519_GCC_64BIT_32BIT_CHOOSE`, but
 `ed25519-donna.h` includes it on EVERY non-64-bit target, so it is a
 compile-time dependency on AVR too. `ed25519-donna-batchverify.h` IS vendored although nothing calls batch
 verification: `ed25519.c` includes it unconditionally, so it is a compile-time
 dependency whether or not `--gc-sections` keeps any of it.
+
+Parts of the vendored files that no build here uses. They stay as upstream has
+them, and a review can skip them:
+
+- `ed25519-donna-64bit-x86-32bit.h`, all of it. `ed25519-donna.h` defines its
+  guard only without `ED25519_NO_INLINE_ASM`, which every build sets, so the
+  file is empty after preprocessing. Its assembly has a defect: it writes
+  `%xmm15`, and its clobber list names `%xmm14` twice and `%xmm15` never. A build
+  that drops `ED25519_NO_INLINE_ASM` on x86-64 has to correct that first.
+- `ed25519-donna-batchverify.h`: `ed25519_sign_open_batch` has no caller. The
+  global `batch_point_buffer` is dead: batch verification writes it and nothing
+  reads it.
+- `ed25519.c`: `curved25519_scalarmult_basepoint` has no caller.
+  `ed25519_publickey` and `ed25519_sign` are called by host tests only. tfw-boot
+  calls `ed25519_sign_open`, and `--gc-sections` drops the other functions and
+  `batch_point_buffer` from it.
+- `ed25519-randombytes.h`: only the `ED25519_CUSTOMRANDOM` branch is compiled,
+  and it includes `ed25519-randombytes-custom.h`. The ISAAC+ generator
+  (`ED25519_TEST`) and the OpenSSL branch are not.
+- `ed25519-hash.h`: only the `ED25519_REFHASH` branch is compiled, lines 1 to
+  187, the SHA-512 that verification runs. The `ED25519_CUSTOMHASH` and OpenSSL
+  branches are not.
+
+Of the hash and random-number files, only `ed25519-hash.h` lines 1 to 187 hold
+code that a build runs, so a review of the two reads those lines.
 
 VENDORED UNMODIFIED. The one thing this build needs that upstream does not
 provide -- a declaration of `ed25519_randombytes_unsafe` for the custom-random
