@@ -3537,11 +3537,13 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
     check(reports_floor(0x3B, 0u), "OTA_INFO reports the platform block's floor");
 
     /* The reset after a confirm. The block is written CONFIRMED here: this row
-     * has no update path to bring an image to its trial. */
+     * has no update path to bring an image to its trial. Settling verifies the
+     * image and then the boot verifies it again, two P-256 verifies where the
+     * genuine case above has one, so BUDGET_BOOT_SOFT is too short for it. */
     printf("the soft base row, a confirmed image at its settling reset:\n");
     build_eeprom_state(TFW_BOOT_STATE_CONFIRMED, TFW_BOOT_OTA_IDLE);
     install(boot, 9u);
-    check(run_until(app_booted, BUDGET_BOOT_SOFT), "the confirmed image boots");
+    check(run_until(app_booted, BUDGET_BOOT_SOFT_MAX), "the confirmed image boots");
     memset(&p, 0, sizeof p);
     check(stored_platform(&p) == TFW_OK && p.boot_state == TFW_BOOT_STATE_GOOD
           && p.rollback_floor == 3u && el.counter == 9u,
