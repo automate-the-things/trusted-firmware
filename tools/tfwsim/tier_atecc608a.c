@@ -239,6 +239,31 @@ static void test_cdi(uint8_t cdi[TFW_BOOT_MEASURE_LEN])
     tfw_sha256(in, (uint16_t)sizeof in, cdi);
 }
 
+void tfwsim_tier_handoff(tfw_reset_cause_t cause)
+{
+    if (have_uds) {
+        /* What boot/tier/cdi_soft.c and boot/boot_main.c leave for this UDS:
+         * CDI = HMAC-SHA256(UDS, measurement), device_seed =
+         * HMAC-SHA256(UDS, TFW_DEVICEID_LABEL), in a handoff naming the soft
+         * tier. The measurement is --image-hash, or zero without one. */
+        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
+        uint8_t seed[TFW_BOOT_SEED_LEN];
+
+        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, image_hash, TFW_BOOT_MEASURE_LEN, cdi);
+        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, (const uint8_t *)TFW_DEVICEID_LABEL,
+                        TFW_DEVICEID_LABEL_LEN, seed);
+        tfw_boot_handoff_build(tfw_mock_handoff(), (uint8_t)TFW_CRYPTO_SOFTWARE,
+                              cdi, image_hash, 1u, cause);
+        tfw_boot_handoff_set_seed(tfw_mock_handoff(), seed);
+    } else if (have_image_hash) {
+        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
+
+        test_cdi(cdi);
+        tfw_boot_handoff_build(tfw_mock_handoff(), boot_tier,
+                              cdi, image_hash, 1u, cause);
+    }
+}
+
 void tfwsim_tier_seed(void)
 {
     tfw_model_reset();
@@ -252,25 +277,5 @@ void tfwsim_tier_seed(void)
     if (eeprom_image) {
         memcpy(tfw_mock_eeprom(), eeprom_image, eeprom_len);
     }
-    if (have_uds) {
-        /* What boot/tier/cdi_soft.c and boot/boot_main.c leave for this UDS:
-         * CDI = HMAC-SHA256(UDS, measurement), device_seed =
-         * HMAC-SHA256(UDS, TFW_DEVICEID_LABEL), in a handoff naming the soft
-         * tier. The measurement is --image-hash, or zero without one. */
-        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
-        uint8_t seed[TFW_BOOT_SEED_LEN];
-
-        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, image_hash, TFW_BOOT_MEASURE_LEN, cdi);
-        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, (const uint8_t *)TFW_DEVICEID_LABEL,
-                        TFW_DEVICEID_LABEL_LEN, seed);
-        tfw_boot_handoff_build(tfw_mock_handoff(), (uint8_t)TFW_CRYPTO_SOFTWARE,
-                              cdi, image_hash, 1u, TFW_RESET_POWER_ON);
-        tfw_boot_handoff_set_seed(tfw_mock_handoff(), seed);
-    } else if (have_image_hash) {
-        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
-
-        test_cdi(cdi);
-        tfw_boot_handoff_build(tfw_mock_handoff(), boot_tier,
-                              cdi, image_hash, 1u, TFW_RESET_POWER_ON);
-    }
+    tfwsim_tier_handoff(TFW_RESET_POWER_ON);
 }

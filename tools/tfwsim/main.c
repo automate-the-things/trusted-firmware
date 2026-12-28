@@ -167,6 +167,9 @@ static void preset_mock(void)
  */
 __attribute__((weak)) int tfwsim_reboot_on_reset(void) { return 0; }
 
+/* Nothing to hand over again where nothing restarts in place (tier.h). */
+__attribute__((weak)) void tfwsim_tier_handoff(tfw_reset_cause_t cause) { (void)cause; }
+
 static void boot(void)
 {
     tfw_sys_reset_state();
@@ -265,10 +268,12 @@ static int run(int in_fd, int out_fd, int eth)
         tfw_mock_advance(1u);
         pump(buf, (size_t)n, out_fd);
         /* No tfw_mock_reset() and no tier seed: a reset keeps what a device
-         * keeps. The cause is the one the AVR reports for its own reset. */
+         * keeps, and tfw-boot hands its block over again. The cause is the one
+         * the AVR reports for its own reset. */
         if (tfwsim_reboot_on_reset() && tfw_mock_reset_count() != resets) {
             resets = tfw_mock_reset_count();
             tfw_mock_set_reset_cause(TFW_RESET_WATCHDOG);
+            tfwsim_tier_handoff(TFW_RESET_WATCHDOG);
             boot();
             pump(0, 0u, out_fd);
         }
