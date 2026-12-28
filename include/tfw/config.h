@@ -571,6 +571,11 @@
 #ifndef TFW_SPI_PIN_SS
 #define TFW_SPI_PIN_SS   0xFFu
 #endif
+/* The one pin SPI_XFER takes as chip select, on a board that routes a single
+ * select to the bus. 0xFF: any pin the board does not reserve. */
+#ifndef TFW_SPI_PIN_CS
+#define TFW_SPI_PIN_CS   0xFFu
+#endif
 
 /* The interval I2C_CONFIG accepts at the CAPABILITY layer, before F_CPU is
  * even in scope: zero, and anything past Fast-mode, 400 kHz -- the ceiling

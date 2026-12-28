@@ -3059,8 +3059,10 @@ TFWSIM_COMMON := tools/tfwsim/main.c tools/tfwsim/tier.h tools/tfwsim/sim_boot.h
 # the controller (tools/tfwsim/eth_socket.c), off until `--eth`; without it the
 # socket answers as an absent controller and the serial behaviour is the serial
 # image's. -DTFW_FEATURE_ETHERNET is NOT passed: all it does is reserve the
-# shield's SPI and select pins, and the host's socket sits on no pin -- a
-# simulator that refused D10-D13 would only break the GPIO suites that use them.
+# shield's SPI and select pins, and the host's socket sits on no pin. The
+# stager's store (below) holds SPI from boot, as it does on that image, so
+# D10-D13 are refused; tfwsim-otaboot has no store and leaves them free until
+# the first SPI command.
 TFWSIM_LINK_SRCS := src/proto/link_eth.c src/net/netcfg.c src/net/dhcp_none.c tools/tfwsim/eth_socket.c
 # Both simulators also carry the OTA stager (issue #75), as an ETH=1 image does,
 # with test/model/spi_nor_model.c as the external store on its select. Its
