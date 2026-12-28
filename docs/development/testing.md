@@ -203,9 +203,10 @@ missing Arm toolchain fails the build of the images; nothing skips.
   different directories, and fails if the `.hex` differs. This is load-bearing: `FWHash` is signed evidence, so a
   verifier has to be able to recompute the measurement from source. Without
   that, a verdict is no better than trusting the hash the device reported.
-- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency. The projects
+- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency: any module of
+  the project's owner or organisation outside this repository. The projects
   above it in the stack import it, and a dependency pointing upward would make
-  it unimportable by them.
+  it unimportable by them. It also fails when `go list` does.
 - **`lint`** is cppcheck with the board configuration supplied rather than its
   complaints suppressed — told the configuration it can analyse the code,
   whereas a suppression would also hide the next genuinely unknown macro.
