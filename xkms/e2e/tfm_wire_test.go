@@ -102,7 +102,11 @@ func TestTFMWirePortFailsOnABoardThatListens(t *testing.T) {
 				defer close(done)
 				at, listen = tfmWirePort(&run, tc.port)
 			}()
-			<-done
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("tfmWirePort did not return")
+			}
 
 			if tc.fatal == "" {
 				require.Empty(t, run.fatal, "the run failed")

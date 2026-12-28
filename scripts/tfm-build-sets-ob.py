@@ -6,6 +6,7 @@
 # scripts/tfm-flash-layout.sh, make tfm-layout and tfm-flash).
 #
 # scripts/tfm-build-sets-ob.py BUILD MACRO
+# scripts/tfm-build-sets-ob.py --none BUILD MACRO...
 #
 # Prints 1 or 0. The answer is the build's own: BUILD/compile_commands.json
 # (scripts/tfm-build.sh configures with CMAKE_EXPORT_COMPILE_COMMANDS=ON) holds
@@ -16,6 +17,9 @@
 # any of them. Where the build left no record, or none of a file that names
 # MACRO, the configuration is unknown and the answer is 1, never 0: the caller
 # refuses a 1. A command this cannot read again, or one that fails, stops here.
+#
+# --none prints nothing and fails, naming each MACRO whose answer is 1: the
+# build's own check of a BL2 that programs no option byte (scripts/tfm-build.sh).
 import json
 import re
 import shlex
@@ -35,8 +39,7 @@ def die(msg):
 
 def unknown(msg):
     print(f"tfm-build-sets-ob: {msg}: the configuration is unknown, answered 1", file=sys.stderr)
-    print(1)
-    sys.exit(0)
+    return 1
 
 
 def args_of(entry):
@@ -73,15 +76,12 @@ def preprocess(entry, src):
     return r.stdout
 
 
-def main():
-    if len(sys.argv) != 3:
-        die("usage: tfm-build-sets-ob.py BUILD MACRO")
-    build, macro = Path(sys.argv[1]), sys.argv[2]
+def answer(build, macro):
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", macro):
         die(f"'{macro}' is not a macro name")
     db = build / "compile_commands.json"
     if not db.is_file():
-        unknown(f"no {db} (the build did not record its compile commands)")
+        return unknown(f"no {db} (the build did not record its compile commands)")
     try:
         entries = json.loads(db.read_text())
     except (OSError, ValueError) as e:
@@ -99,11 +99,26 @@ def main():
             continue
         users += 1
         if defined.search(preprocess(entry, src)):
-            print(1)
-            return
+            return 1
     if users == 0:
-        unknown(f"no file in {db} names {macro}")
-    print(0)
+        return unknown(f"no file in {db} names {macro}")
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    none = args[:1] == ["--none"]
+    if none:
+        args = args[1:]
+    if len(args) < 2 or (len(args) > 2 and not none):
+        die("usage: tfm-build-sets-ob.py BUILD MACRO, or --none BUILD MACRO...")
+    build, macros = Path(args[0]), args[1:]
+    if not none:
+        print(answer(build, macros[0]))
+        return
+    still = [macro for macro in macros if answer(build, macro)]
+    if still:
+        die(f"{build} does not show a build without {', '.join(still)}")
 
 
 if __name__ == "__main__":

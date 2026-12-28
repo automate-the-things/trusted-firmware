@@ -590,15 +590,37 @@ tfm-image-set:
 	@cd $(TFM_SET_DIR) && sha256sum $(TFM_SET) > images.sha256
 	@echo "$@: $(BOARD) set in $(TFM_SET_DIR):"; cat $(TFM_SET_DIR)/layout.env
 
-# The newest whole record's option bytes, as board-record read them (cm_extra_<tool>): TZEN must read TFM_TZEN_ON. Nothing here reads or writes the board's option bytes.
+# The newest whole record's option bytes, as board-record read them (cm_extra_<tool>): TZEN must read TFM_TZEN_ON, once. Only a record that shows TFM_TZEN_OFF sends the reader to the
+# setting; for no value, two or another one the state is unknown, and the answer is a new record. Nothing here reads or writes the board's option bytes.
+# $(call tfm_record_cmd,TOOL): the record to take next, into the directory this run reads.
+tfm_record_cmd = make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(1) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL) CM_RECORD_DIR=$(CM_RECORD_DIR)
 TFM_TZEN_GUARD = \
   ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
-  if ! grep -Eq 'TZEN[[:space:]]*:[[:space:]]*$(TFM_TZEN_ON)([^0-9A-Fa-f]|$$)' "$$ob" 2>/dev/null; then \
-    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
-    echo "  make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(CM_FLASH_TOOL) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+  tzen=$$(sed -n 's/^.*TZEN[[:space:]]*:[[:space:]]*\(0x[0-9A-Fa-f]*\).*$$/\1/p' "$$ob" 2>/dev/null); \
+  case "$$tzen" in \
+    $(TFM_TZEN_ON)) ;; \
+    $(TFM_TZEN_OFF)) \
+      echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on): it shows $(TFM_TZEN_OFF), off. A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
+      echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; \
+    *) \
+      echo "$@: REFUSED. $$ob gives no single TZEN value of $(TFM_TZEN_ON) (on) or $(TFM_TZEN_OFF) (off), so the board's state is unknown. Take a new record, which only reads the board:" >&2; \
+      echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; esac; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
-## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
+# The record's SECBOOTR_CUR against the set's BL2_AT ($$bl2_at): bits 31 to 8 are SECBOOTADD, the address the board starts at, and the low byte is the boot lock, which is not compared. At
+# another address the board does not start BL2, and BL2 itself stops. The line is one of CM_PYOCD_OB_REGS, so a pyOCD record has it.
+TFM_BOOT_GUARD = \
+  need="$$(printf '0x%06Xxx (SECBOOTADD 0x%X)' $$(( bl2_at >> 8 )) $$(( bl2_at >> 8 )))"; \
+  boot=$$(sed -n 's/^[[:space:]]*SECBOOTR_CUR[[:space:]]*:[[:space:]]*\([^[:space:]]*\)[[:space:]]*$$/\1/p' "$$ob" 2>/dev/null); \
+  if ! printf '%s\n' "$$boot" | tr '\n' ' ' | grep -Eq '^0x[0-9A-Fa-f]{8} $$'; then \
+    echo "$@: REFUSED. $$ob gives no single readable SECBOOTR_CUR (read: '$$boot'), and this set's BL2 at $$bl2_at needs $$need: docs/boards/$(BOARD).md, TF-M bench run, step 2. Take a new record, which only reads the board, and name the same CM_FLASH_TOOL here:" >&2; \
+    echo "  $(call tfm_record_cmd,pyocd)" >&2; exit 1; fi; \
+  if [ $$(( boot & 0xFFFFFF00 )) -ne $$(( bl2_at )) ]; then \
+    echo "$@: REFUSED. $$ob shows SECBOOTR_CUR $$boot, so the board does not start this set's BL2: at $$bl2_at it needs $$need. docs/boards/$(BOARD).md, TF-M bench run, step 2, says who sets it and how it goes back; then take a new record:" >&2; \
+    echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1; fi; \
+  echo "$@: $$ob shows SECBOOTR_CUR $$boot, the address of this set's BL2"
+
+## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on and the secure boot address of the set's BL2, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
 tfm-flash:
 	@if [ -z "$(TFM_PLATFORM)" ] || [ -z "$(TFM_TZEN_ON)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM and TFM_TZEN_ON in its profile.mk (stm32h573i-dk has)"; exit 1; fi
@@ -610,18 +632,19 @@ tfm-flash:
 	 trap 'rm -rf "$$d"' EXIT; \
 	 { cp $(addprefix $(TFM_SET_DIR)/,images.sha256 $(TFM_SET)) "$$d/" 2>/dev/null && \
 	   ( cd "$$d" && sha256sum -c --status images.sha256 ); } || { \
-	   echo "$@: REFUSED. $(TFM_SET_DIR) is not one build: its images.sha256 is missing or does not match. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
+	   echo "$@: REFUSED. $(TFM_SET_DIR) is not one build: its images.sha256 is missing or does not match. Run make tfm-image-set BOARD=$(BOARD) TFM_WORK=$(TFM_WORK)" >&2; exit 1; }; \
 	 while IFS= read -r l; do n=$${l#* }; n=$${n# }; n=$${n#\*}; case " $(TFM_SET) " in *" $$n "*) ;; \
 	   *) echo "$@: REFUSED. images.sha256 names '$$n', which is not one of the set's files ($(TFM_SET))" >&2; exit 1;; esac; done < "$$d/images.sha256"; \
 	 for f in $(TFM_SET); do case " $$(tr -s ' ' ' ' < "$$d/images.sha256" | cut -d' ' -f2 | tr -d '*' | tr '\n' ' ') " in \
 	   *" $$f "*) ;; *) echo "$@: REFUSED. images.sha256 does not cover $$f" >&2; exit 1;; esac; done; \
 	 layout=$$(scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL) < "$$d/layout.env") || { \
-	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT and BL2_SETS_OB once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
+	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT and BL2_SETS_OB once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD) TFM_WORK=$(TFM_WORK)" >&2; exit 1; }; \
 	 bl2_at= s_at= ns_at= sets_ob=; \
 	 for kv in $$layout; do case "$$kv" in \
 	   BL2_AT=*) bl2_at=$${kv#*=};; S_AT=*) s_at=$${kv#*=};; NS_AT=*) ns_at=$${kv#*=};; BL2_SETS_OB=*) sets_ob=$${kv#*=};; esac; done; \
 	 if [ "$$sets_ob" != 0 ]; then \
-	   echo "$@: REFUSED. This set's BL2 programs option bytes on its first boot (layout.env BL2_SETS_OB='$$sets_ob'; TF-M's boot_hal_cfg.h defines TFM_ENABLE_SET_OB): the secure watermarks, WRP and HDP, which no recipe here may write (docs/plans/608.md, slice 9)" >&2; exit 1; fi; \
+	   echo "$@: REFUSED. This set's BL2 programs option bytes on its first boot (layout.env BL2_SETS_OB='$$sets_ob': its build defines TFM_ENABLE_SET_OB, or left no record that it does not): the secure watermarks, WRP and HDP, which no recipe here may write (docs/plans/608.md, slice 9). make tfm-secure-dev BOARD=$(BOARD) TFM_WORK=$(TFM_WORK) builds a BL2 that programs none" >&2; exit 1; fi; \
+	 $(TFM_BOOT_GUARD); \
 	 for p in "bl2.bin $$bl2_at" "s.bin $$s_at" "ns.bin $$ns_at"; do set -- $$p; \
 	   case "$$2" in 0x[0-9A-Fa-f]*) ;; *) echo "$@: layout.env gives no address for $$1" >&2; exit 1;; esac; \
 	   f=$$d/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
