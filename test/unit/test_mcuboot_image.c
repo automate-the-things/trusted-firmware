@@ -157,10 +157,51 @@ static void test_refuses_each_structural_fault(void)
     assert_reads(0u, IMAGE_LEN);
 }
 
+/* The protected area with its counter first, and after it an entry that says
+ * its data is len bytes long. Two are there. */
+static void counter_first(uint32_t len)
+{
+    put_tlv(OTHER_AT, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
+    tfw_boot_wr_u32(&image[OTHER_AT + TFW_MCUBOOT_TLV_LEN], COUNTER);
+    put_tlv(REST_AT - TFW_MCUBOOT_TLV_LEN - 2u, TLV_OTHER, len);
+}
+
+static void test_refuses_a_malformed_entry_in_either_area(void)
+{
+    /* After the counter: one past the area's end, and one that leaves bytes too
+     * few for another entry. */
+    counter_first(2u);
+    assert_reads(0u, IMAGE_LEN);
+    counter_first(3u);
+    assert_refused(0u, IMAGE_LEN);
+    counter_first(1u);
+    assert_refused(0u, IMAGE_LEN);
+    counter_first(UINT16_MAX);
+    assert_refused(0u, IMAGE_LEN);
+
+    /* The area that is not signed, where nothing is read but the length. */
+    put_tlv(REST_AT + TFW_MCUBOOT_TLV_LEN, TLV_HASH, 5u);
+    assert_refused(0u, sizeof image);
+    put_tlv(REST_AT + TFW_MCUBOOT_TLV_LEN, TLV_HASH, 3u);
+    assert_refused(0u, sizeof image);
+    put_tlv(REST_AT + TFW_MCUBOOT_TLV_LEN, TLV_HASH, UINT16_MAX);
+    assert_refused(0u, sizeof image);
+
+    /* An entry of no data is whole, and so is a counter there: it is not the
+     * one that is read. */
+    put_tlv(REST_AT + TFW_MCUBOOT_TLV_LEN, TLV_HASH, 0u);
+    put_tlv(REST_AT + 2u * TFW_MCUBOOT_TLV_LEN, TLV_HASH, 0u);
+    assert_reads(0u, IMAGE_LEN);
+    compose();
+    put_tlv(REST_AT + TFW_MCUBOOT_TLV_LEN, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
+    assert_reads(0u, IMAGE_LEN);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_reads_the_length_and_the_security_counter);
     RUN_TEST(test_refuses_each_structural_fault);
+    RUN_TEST(test_refuses_a_malformed_entry_in_either_area);
     return UNITY_END();
 }
