@@ -1,0 +1,20 @@
+# The licences a dependency may carry. scripts/licence_check.py reads this file.
+#
+# One entry per line; a line that starts with # is a comment.
+#
+#   licence <SPDX id> [file-level]
+#       Allowed for any dependency. file-level notes a copyleft that reaches the
+#       licensed files only; it does not change the check.
+#   build-test <dependency> <licence>
+#       The dependency is used only to build or to test, and carries that
+#       licence. The check fails if an SBOM shows it as shipped.
+#   exception <dependency> | <licence> | <where linked> | <owner ruling> | <reason>
+#       An exception the project owner approved, for that dependency under that
+#       licence only.
+
+licence MIT
+licence BSD-2-Clause
+licence BSD-3-Clause
+licence Apache-2.0
+licence ISC
+licence MPL-2.0 file-level
