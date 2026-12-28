@@ -55,8 +55,12 @@
   (`test/mock/psa/service.h`) records what is written; `test_dice_partition`
   shows each type answers what the core answers for the same input, and each
   refusal. Host code only; the TF-M build is slice 4b. No wire change.
-- **`make tfm-secure BOARD=stm32h573i-dk` builds TF-M with the DICE
-  partition** (#608, slice 4b). `scripts/tfm-build.sh` fetches TF-M v2.3.1 at
+- **`make tfm-secure BOARD=stm32h573i-dk`: a TF-M build with the DICE
+  partition, never run** (#608, slice 4b). Never run; generated names and the
+  dead-code link assumption unverified: nobody has run this build yet, so the
+  names of the files TF-M generates from the manifest and the assumption that
+  the linker drops the core's unused code are unchecked until the first real
+  build. `scripts/tfm-build.sh` is written to fetch TF-M v2.3.1 at
   the pinned tag and commit into a work directory outside the tree (default
   `/tmp/tfm-build/<board>`; one inside the tree is refused) and builds BL2
   and the Profile Medium secure image with the partition in `src/tz/tfm`
@@ -66,8 +70,11 @@
   fetch moved to `scripts/tfm-pins.sh`, which `scripts/tfm-measure.sh` now
   shares. The partition's manifest makes it one Application RoT IPC
   partition with one stateless service at `dice_psa.h`'s id, depending on
-  the Crypto service only; its glue initialises the core from fixed
-  development inputs until a UDS is provisioned, so the DK's evidence is
-  development evidence. `scripts/test_tfm_build.py` runs the script with
-  stub tools. The build needs the network and an Arm toolchain and is not
+  the Crypto service only. Until a UDS is provisioned the partition's core
+  stays uninitialised and answers `TFW_ERR_NOT_PROVISIONED`; only
+  `make tfm-secure-dev` (`tfm-build.sh --dev-inputs`) builds a development
+  image whose core runs on fixed test inputs, and the symbol check refuses
+  that image's marker in any other build and requires it in that one. A
+  failed init answers `TFW_ERR_CRYPTO`. `scripts/test_tfm_build.py` runs the
+  script with stub tools. The build needs the network and an Arm toolchain and is not
   in CI yet. No wire change.
