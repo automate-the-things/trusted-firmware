@@ -172,7 +172,9 @@ static void on_device_tx(struct avr_irq_t *irq, uint32_t value, void *param)
     }
 }
 
-static void run_cycles(long n)
+/* n calls of avr_run: one instruction each, or one sleep. Not n cycles; for
+ * those, run_until_cycles. */
+static void run_instructions(long n)
 {
     for (long i = 0; i < n; i++) { avr_run(avr); }
 }
@@ -1943,8 +1945,10 @@ static void test_junk_stream_cannot_park_the_session(elf_firmware_t *boot, elf_f
     start = avr->cycle;
     while (!app_booted() && avr->cycle - start < nominal * 2u) {
         avr_raise_irq(uart_in, 0xEEu);          /* never SOF: no frame forms */
-        /* A fixed pace, not a wait (#163): the rate is the input under test. */
-        run_cycles(cycles_per_byte);
+        /* A fixed pace, not a wait (#163): the rate is the input under test.
+         * The count is of instructions, so a byte takes at least
+         * cycles_per_byte cycles, and usually more. */
+        run_instructions(cycles_per_byte);
         if (from_device_n > RXCAP - 64u) { from_device_n = 0; }
     }
     printf("  (junk-stream timeout: %llu cycles, nominal %llu)\n",
@@ -2890,7 +2894,7 @@ static void bridge_until_reset(FILE *host, int *eof)
         }
         /* A slice of free running, not a wait (#163): the host bounds the
          * exchange, and between its bytes there is nothing to wait for. */
-        run_cycles(BRIDGE_BYTE_STEPS);
+        run_instructions(BRIDGE_BYTE_STEPS);
         bridge_flush(host);
     }
 }
@@ -4183,7 +4187,7 @@ static void test_the_mega_keeps_its_identity_over_tcp(elf_firmware_t *boot, elf_
  * harness opens its client socket only when socket 0 sends its SYN. */
 #define BRIDGE_CONNECT_WAIT_S 600u   /* the listener compiles its test first */
 #define BRIDGE_IDLE_S         600    /* no byte either way for this long: give up */
-#define BRIDGE_SLICE          20000L /* cycles between two looks at the socket */
+#define BRIDGE_SLICE          20000L /* instructions between two looks at the socket */
 
 static int net_syn(void)
 {
@@ -4226,7 +4230,7 @@ static int bridge_copy(int fd)
             printf("  the listener closed the connection\n");
             tfw_bridge_trace_note((double)avr->cycle / 16e6, "listener closed");
             w5x_model_peer_close();
-            run_cycles(BRIDGE_SLICE);
+            run_instructions(BRIDGE_SLICE);
             return 1;
         }
         if (r > 0) {
