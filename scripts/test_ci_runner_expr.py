@@ -415,13 +415,20 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_86_1(self):
-        # The file opens with the template's own one-line title; its changelog
-        # follows on the next lines, v1.86.1's entry first.
+    def test_header_names_v1_90_0(self):
+        # The file opens with the template's own one-line title and points at
+        # its changelog, which holds every entry, newest first.
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.86.1 — canonical CI for all first-party Go repos.\n")
-            self.assertTrue(f.readline().startswith("# v1.86.1 (owner order 12-11, ruling 1959"))
+                             "# ci-template: v1.90.0 — canonical CI for all first-party Go repos.\n")
+            self.assertIn("CHANGELOG-ci.md", f.readline())
+        with open(os.path.join(os.path.dirname(CI), "CHANGELOG-ci.md"), encoding="utf-8") as f:
+            lines = f.read().split("```text\n", 1)[1].splitlines()
+        self.assertTrue(lines[0].startswith("# v1.90.0: "), lines[0])
+        tops = [m.group(1) for m in (re.match(r"# (v1\.(?:8[6-9]|9\d)\.\d+)[: ]", l) for l in lines) if m]
+        self.assertEqual(tops[:10], ["v1.90.0", "v1.89.2", "v1.89.1", "v1.89.0", "v1.88.0",
+                                     "v1.87.0", "v1.86.3", "v1.86.2", "v1.86.1", "v1.86.0"])
+        self.assertTrue(any(l.startswith("# v1.86.1 (owner order 12-11, ruling 1959") for l in lines))
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
