@@ -201,7 +201,44 @@ class TestVerifyVectors(unittest.TestCase):
             self.edit(A, r"^const otaActivateSigStructure = ", lambda l: l.replace('"84', '"85'))
             self.assertFails(self.run_script(), "OTA_ACTIVATE vectors differ:")
 
-    # (10) A macro of those families that is not there is a failure too.
+    # (10) A vector that lost the escape of one byte still has every hex digit, and
+    # is a failure all the same.
+    def test_lost_escape_fails(self):
+        for name, msg in (
+                ("TFWV_CSR_CRI", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_CRI_DIGEST", "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_CSR_V2_CRI", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_CSR_V2_CRI_DIGEST", "TFWV_CSR_V2_CRI_DIGEST in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE", "not \\xHH throughout: ")):
+            with self.subTest(name):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn("\\x", lines[i])
+                lines[i] = lines[i].replace("\\x", "", 1)
+                self.write(C, lines)
+                self.assertFails(self.run_script(), msg)
+
+    # (11) A number is one literal: only blanks and one comment may follow it.
+    def test_text_after_a_number_fails(self):
+        for name, num, msg in (
+                ("TFWV_HMAC_TC1_KEY_BYTE", "0x0bu", "no HMAC vector found in"),
+                ("TFWV_HMAC_TC1_KEY_LEN", "20u", "no HMAC vector found in"),
+                ("TFWV_CSR_CRI_LEN", "365u", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_V2_CRI_LEN", "470u", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT", "39u", "HASH_AT says ''")):
+            for tail, ok in ((" + 1u", False), (" /* a */ + 1u /* b */", False),
+                             ("  /* a * b */ ", True)):
+                with self.subTest(name, tail=tail):
+                    self.setUp()
+                    self.edit(C, rf"^#define {name}\b",
+                              lambda l: l[:l.index(num) + len(num)] + tail)
+                    r = self.run_script()
+                    if ok:
+                        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    else:
+                        self.assertFails(r, msg)
+
+    # (12) A macro of those families that is not there is a failure too.
     def test_missing_macro_fails(self):
         lines = self.read(C)
         names = [m.group(1) for l in lines if (m := re.match(
