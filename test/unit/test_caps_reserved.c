@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* pwm.c's RESERVED term under mutation (#163), on test/mock/board_reserved.c:
  * the host library with a pin table whose D3 has a compare unit and is
  * RESERVED. On every shipped table the reserved pins have no compare unit, so

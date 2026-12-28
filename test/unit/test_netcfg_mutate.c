@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Seeded mutation of the provisioned network block (src/net/netcfg.c, the
  * layout in include/tfw/eth.h), on test_link_eth's link with the controller

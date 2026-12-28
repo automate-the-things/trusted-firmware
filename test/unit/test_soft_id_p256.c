@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The soft root's identity as the P-256 DeviceID, src/crypto/soft/id_p256.c,
  * driven directly (#48, #130): the public point and the ES256 signature for a

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tfw-boot's P-256 key slot as it ships (boot/verify/p256_key_slot.c), linked
  * with BOOT_SIG=p256-soft's backend in place of test_boot_p256_soft's writable
