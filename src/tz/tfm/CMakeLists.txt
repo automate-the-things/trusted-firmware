@@ -76,10 +76,18 @@ else()
     target_sources(tfm_app_rot_partition_tfw_dice PRIVATE dice_inputs_none.c)
 endif()
 
+# psa_crypto_config: the PSA Crypto client configuration that
+# dice_crypto_psa.c's psa/crypto.h needs (TF_PSA_CRYPTO_CONFIG_FILE, so
+# tf-psa-crypto/build_info.h finds psa/crypto_config.h). TF-M defines it in
+# secure_fw/partitions/crypto/CMakeLists.txt whether or not the Crypto
+# partition is built, and its in-tree partitions that call PSA Crypto
+# (initial_attestation, protected_storage, firmware_update) link it the same way.
 target_link_libraries(tfm_app_rot_partition_tfw_dice
     PRIVATE
         platform_s
+        tfm_config
         tfm_sprt
+        psa_crypto_config
 )
 
 target_link_libraries(tfm_partitions

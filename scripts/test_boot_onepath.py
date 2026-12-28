@@ -84,9 +84,37 @@ class BootOnePath(unittest.TestCase):
                     self.assertIn("src/core/update_request.c", s)
                     self.assertIn("src/core/ota_stage_none.c", s)
                     for f in ("src/core/update_request_store.c", "src/core/ota_stage.c",
-                              "src/core/ota_activate.c", "src/core/ota_ctl.c",
-                              "src/store/spi_nor.c"):
+                              "src/core/ota_activate.c", "src/store/spi_nor.c"):
                         self.assertNotIn(f, s)
+
+    def test_an_image_without_the_stager_links_the_confirm(self):
+        """A trial tfw-boot's session installed is confirmed by its image (#618)."""
+        for eth in ("ETH=0", "ETH=1"):
+            for tier in ("CRYPTO=atecc608a", "CRYPTO=soft", "CRYPTO=auto"):
+                with self.subTest(eth=eth, tier=tier):
+                    s = srcs(eth, tier, "OTA_STAGE=0")
+                    for f in ("src/core/ota_ctl.c", "src/core/ota_auth.c",
+                              "boot/boot_trial.c"):
+                        self.assertIn(f, s)
+
+    def test_the_floor_follows_the_boot_not_the_application(self):
+        """An image for either tfw-boot links both floors and the dispatch on
+        the handoff's tier, whatever its CRYPTO, with the element's driver and
+        bus (#618)."""
+        for tier in ("atecc608a", "soft", "auto", "optiga", "none"):
+            with self.subTest(tier=tier):
+                s = srcs("CRYPTO=" + tier)
+                for f in ("src/core/ota_floor_auto.c", "src/core/ota_floor_atecc.c",
+                          "src/core/ota_floor_eeprom.c", "src/crypto/atecc608a/atecc.c",
+                          "src/hal/avr/hal_bus.c"):
+                    self.assertIn(f, s)
+
+    def test_a_board_with_no_element_tier_links_the_blocks_floor_alone(self):
+        rc, out = make("firmware-srcs", "BOARD=mps2-an505", "BOOT_AB=1")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([f for f in out.split() if "ota_floor" in f],
+                         ["src/core/ota_floor_eeprom.c"])
+        self.assertNotIn("src/crypto/atecc608a/atecc.c", out.split())
 
     def test_the_ethernet_default_is_the_store_path(self):
         s = srcs()

@@ -33,10 +33,44 @@ uint32_t tfw_ele_header(uint32_t command, uint32_t size, uint32_t tag)
            ((tag & 0xFFu) << 24);
 }
 
+/* 0, or why `h` is not the header of a `rsp_words` answer to `command`. */
+static int32_t header_refused(uint32_t h, uint32_t command, uint32_t rsp_words)
+{
+    if (TFW_ELE_HDR_VERSION(h) != TFW_ELE_VERSION) {
+        return TFW_ELE_E_VERSION;
+    }
+    if (TFW_ELE_HDR_TAG(h) != TFW_ELE_TAG_RSP) {
+        return TFW_ELE_E_TAG;
+    }
+    if (TFW_ELE_HDR_COMMAND(h) != command) {
+        return TFW_ELE_E_COMMAND;
+    }
+    return TFW_ELE_HDR_SIZE(h) == rsp_words ? 0 : TFW_ELE_E_SIZE;
+}
+
+/* Read and drop the words after a refused header, up to the size it gives and
+ * TFW_ELE_MSG_WORDS at most, so that the next call does not take them for its
+ * own answer. If the response stops part way there is nothing more to drain:
+ * the first word missing at the poll bound ends this, so a wrong size costs
+ * one bound. A word that comes after that stays in its register, and the next
+ * call reads it there in place of its own: as its header if it is in RR 0. */
+static void drain(const struct tfw_ele_chan *c, uint32_t nrr, uint32_t h)
+{
+    uint32_t k, size = TFW_ELE_HDR_SIZE(h);
+
+    if (size > TFW_ELE_MSG_WORDS) {
+        size = TFW_ELE_MSG_WORDS;
+    }
+    for (k = 1u; k < size && wait_bit(c, TFW_IMX95_MU_RSR, 1u << (k % nrr)); k++) {
+        (void)MU(c, TFW_IMX95_MU_RR + 4u * (k % nrr));
+    }
+}
+
 int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd,
                      uint32_t rsp_words, struct tfw_ele_msg *rsp, uint32_t *status)
 {
     uint32_t par, ntr, nrr, size, h, k;
+    int32_t  rc;
 
     size = TFW_ELE_HDR_SIZE(cmd->w[0]);
     if (size == 0u || size > TFW_ELE_MSG_WORDS || rsp_words < 2u || rsp_words > TFW_ELE_MSG_WORDS) {
@@ -61,17 +95,10 @@ int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd
     }
     h = MU(c, TFW_IMX95_MU_RR);
     rsp->w[0] = h;
-    if (TFW_ELE_HDR_VERSION(h) != TFW_ELE_VERSION) {
-        return TFW_ELE_E_VERSION;
-    }
-    if (TFW_ELE_HDR_TAG(h) != TFW_ELE_TAG_RSP) {
-        return TFW_ELE_E_TAG;
-    }
-    if (TFW_ELE_HDR_COMMAND(h) != TFW_ELE_HDR_COMMAND(cmd->w[0])) {
-        return TFW_ELE_E_COMMAND;
-    }
-    if (TFW_ELE_HDR_SIZE(h) != rsp_words) {
-        return TFW_ELE_E_SIZE;
+    rc = header_refused(h, TFW_ELE_HDR_COMMAND(cmd->w[0]), rsp_words);
+    if (rc != 0) {
+        drain(c, nrr, h);
+        return rc;
     }
 
     for (k = 1u; k < rsp_words; k++) {
@@ -757,4 +784,27 @@ int32_t tfw_ele_dev_attest(const struct tfw_ele_chan *c, const struct tfw_ele_at
         rc = TFW_ELE_E_SESSION;
     }
     return rc;
+}
+
+void tfw_ele_get_random_cmd(struct tfw_ele_msg *m, uint32_t out_addr, uint32_t size)
+{
+    msg_start(m, TFW_ELE_GET_RANDOM, TFW_ELE_GET_RANDOM_CMD_WORDS);
+    /* w[1]: reserved in bits 15:0, the flags in bits 31:16, all zero */
+    m->w[2] = out_addr;
+    m->w[3] = size;
+}
+
+int32_t tfw_ele_get_random(const struct tfw_ele_chan *c, uint32_t session, uint32_t out_addr,
+                           uint32_t size, uint32_t *status)
+{
+    struct tfw_ele_msg cmd, rsp;
+
+    if (session == 0u) {
+        return TFW_ELE_E_SESSION;
+    }
+    if (size == 0u) {
+        return TFW_ELE_E_BUFFER;
+    }
+    tfw_ele_get_random_cmd(&cmd, out_addr, size);
+    return tfw_ele_call(c, &cmd, TFW_ELE_GET_RANDOM_RSP_WORDS, &rsp, status);
 }

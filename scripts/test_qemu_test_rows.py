@@ -29,7 +29,7 @@ USAGE = "usage: qemu_test.sh <dir> <machine> <board-id> <tier> [hsm]\n"
 SEP = "\x1f"
 
 BASE_ROWS = ["genuine", "tampered", "otherkey", "unprovisioned"]
-HSM_ROWS = ["noset", "forged", "replay", "silence", "wipe", "noverdict"]
+HSM_ROWS = ["noset", "forged", "replay", "silence", "reported", "noverdict"]
 APPS = {"genuine": "app.bin", "tampered": "app-tampered.bin",
         "otherkey": "app-otherkey.bin", "unprovisioned": "app.bin"}
 

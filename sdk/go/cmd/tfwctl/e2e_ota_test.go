@@ -361,64 +361,51 @@ func TestE2EOTAReportsAFallBack(t *testing.T) {
 	assert.Equal(t, tfw.StatusErrBadState, cliStatus(t, d, "auth", serial, keyPath, "--", "ota-confirm", heldSig), "confirm after the fall-back")
 }
 
-// The OTA control plane is serial only: OTA_INFO, OTA_ACTIVATE, OTA_AUTH and
-// OTA_CONFIRM are not on the Ethernet allow-list (src/proto/link_eth.c,
-// src/core/commands.def), so over TCP each is TFW_ERR_UNKNOWN_CMD while the
-// same simulator answers it over serial. One tfwsim in a running trial, both
-// transports, every verb: a refusal over TCP is the link's, never the trial's
-// or the missing OTA_AUTH's, and nothing sent over TCP confirms the trial.
-func TestE2EOTAControlIsSerialOnly(t *testing.T) {
+// OTA control over TCP on the element tier (owner ruling 1881 TF-1): OTA_AUTH,
+// OTA_ACTIVATE and OTA_CONFIRM are on the Ethernet allow-list
+// (src/proto/link_eth.h), and an activate or a confirm still needs the
+// operator session, which TCP cannot open (AUTH_CHALLENGE and OTA_INFO stay
+// off the list) and which serial cannot lend: a frame from another link ends
+// it (src/proto/transport.c). Nothing sent over TCP confirms the trial.
+func TestE2EOTAControlOverTCPNeedsASessionOfItsOwn(t *testing.T) {
 	block, keyPath := operatorBlock(t, bootTrial, otaIdle)
 	serialDev, eth := startEthernetWith(t, block)
 	serial := hex.EncodeToString(tfwsim.TestSerial[:])
-
-	cases := []struct {
-		name   string
-		args   []string
-		serial tfw.Status
-	}{
-		{"ota-info 0", []string{"ota-info", "0"}, tfw.StatusOK},
-		{"ota-info 1", []string{"ota-info", "1"}, tfw.StatusOK},
-		{"ota-info 2", []string{"ota-info", "2"}, tfw.StatusErrRange},
-		{"ota-activate, no OTA_AUTH", []string{"ota-activate", heldSig}, tfw.StatusErrAuthRequired},
-		{"ota-activate now, no OTA_AUTH", []string{"ota-activate", "now", heldSig}, tfw.StatusErrAuthRequired},
-		{"ota-confirm, no OTA_AUTH", []string{"ota-confirm", heldSig}, tfw.StatusErrAuthRequired},
-		{"ota-activate in TRIAL", []string{"auth", serial, keyPath, "--", "ota-activate", heldSig}, tfw.StatusErrBadState},
-		{"ota-activate now in TRIAL", []string{"ota-activate", "now", heldSig}, tfw.StatusErrBadState},
-	}
-	for _, tc := range cases {
-		if tc.serial == tfw.StatusOK {
-			assert.NoError(t, run(t.Context(), serialDev, tc.args[0], tc.args[1:], false, io.Discard), "serial: %s", tc.name)
-		} else {
-			assert.Equal(t, tc.serial, cliStatus(t, serialDev, tc.args[0], tc.args[1:]...), "serial: %s", tc.name)
-		}
-		assert.Equal(t, tfw.StatusErrUnknownCmd, cliStatus(t, eth, tc.args[0], tc.args[1:]...), "tcp: %s", tc.name)
-	}
-	assert.Equal(t, tfw.StatusErrUnknownCmd, cliStatus(t, eth, "auth", serial, keyPath, "--", "ota-confirm", heldSig), "tcp: ota-confirm in TRIAL")
-
 	ctx := t.Context()
-	assert.ErrorIs(t, eth.OTAAuth(ctx, [tfw.OTAAuthSigLen]byte{}), tfw.StatusErrUnknownCmd, "tcp: OTA_AUTH")
-	assert.ErrorIs(t, eth.OTAConfirm(ctx), tfw.StatusErrUnknownCmd, "tcp: OTA_CONFIRM")
-	assert.ErrorIs(t, eth.OTAActivate(ctx, tfw.OTAActivateAtReset), tfw.StatusErrUnknownCmd, "tcp: OTA_ACTIVATE")
 
-	// Serial still holds the trial: TCP confirmed nothing, and serial does.
+	require.NoError(t, eth.OTAAuth(ctx, [tfw.OTAAuthSigLen]byte{}), "tcp: OTA_AUTH is admitted")
+	for _, args := range [][]string{{"ota-activate", heldSig}, {"ota-activate", "now", heldSig}, {"ota-confirm", heldSig}} {
+		assert.Equal(t, tfw.StatusErrAuthRequired, cliStatus(t, eth, args[0], args[1:]...), "tcp: %v with no session", args)
+	}
+	assert.Equal(t, tfw.StatusErrUnknownCmd, cliStatus(t, eth, "auth", serial, keyPath, "--", "ota-confirm", heldSig), "tcp: AUTH_CHALLENGE stays off the list")
+	assert.Equal(t, tfw.StatusErrUnknownCmd, cliStatus(t, eth, "ota-info", "0"), "tcp: OTA_INFO stays off the list")
+
+	// A session serial opens ends at the next frame from TCP: it authorizes
+	// nothing there, and serial must open another.
+	require.NoError(t, run(ctx, serialDev, "auth", []string{serial, keyPath, "--", "ota-info", "0"}, false, io.Discard))
+	assert.Equal(t, tfw.StatusErrAuthRequired, cliStatus(t, eth, "ota-confirm", heldSig), "tcp: serial's session")
+	assert.Equal(t, tfw.StatusErrAuthRequired, cliStatus(t, serialDev, "ota-confirm", heldSig), "serial: the session ended")
+
 	trial := slotInfo{Slots: 2, Flags: int(tfw.SlotTrial), State: bootTrial, Measurement: strings.Repeat("00", 32)}
 	assert.Equal(t, trial, cliOTAInfo(t, serialDev, "0"))
-	require.NoError(t, run(ctx, serialDev, "ota-confirm", []string{heldSig}, false, io.Discard))
+	require.NoError(t, run(ctx, serialDev, "auth", []string{serial, keyPath, "--", "ota-confirm", heldSig}, false, io.Discard))
 }
 
 // The ADR's open question 8, decided (ruling 109, Software 2026-10-26, #257):
-// an auth session ends when its connection closes, as well as at reset. Over
-// TCP none opens (owner item 48 keeps the session, OTA_AUTH, OTA_ACTIVATE and
-// OTA_CONFIRM on serial), so the board's next connection starts with nothing.
+// an authorization ends when its connection closes, as well as at reset. On
+// the soft root (an auto simulator with no element, so no operator session),
+// OTA_AUTH then OTA_CONFIRM over one TCP connection confirms the trial
+// (owner ruling 1881 TF-1); an OTA_AUTH sent on a closed connection, or over
+// TCP for serial, authorizes nothing.
 func TestE2EOTAAuthSessionEndsWithItsConnection(t *testing.T) {
-	block, keyPath := operatorBlock(t, bootTrial, otaIdle)
-	serialDev, first, l := startEthernetListen(t, block, nil)
-	serial := hex.EncodeToString(tfwsim.TestSerial[:])
+	block, _ := operatorBlock(t, bootTrial, otaIdle)
+	serialDev, first, l := startEthernetListen(t, block, func(args []string) *tfw.Device {
+		return tfw.New(simproc.Start(t, simproc.Auto, append(args, "--no-element")...), tfw.WithTimeout(10*time.Second))
+	})
 	ctx := t.Context()
 
-	assert.Equal(t, tfw.StatusErrUnknownCmd, cliStatus(t, first.Device, "auth", serial, keyPath, "--", "ota-confirm", heldSig), "tcp: the session")
-	assert.ErrorIs(t, first.OTAAuth(ctx, [tfw.OTAAuthSigLen]byte{}), tfw.StatusErrUnknownCmd, "tcp: OTA_AUTH")
+	assert.ErrorIs(t, first.OTAActivate(ctx, tfw.OTAActivateAtReset), tfw.StatusErrAuthRequired, "tcp: OTA_ACTIVATE with no OTA_AUTH")
+	require.NoError(t, first.OTAAuth(ctx, [tfw.OTAAuthSigLen]byte{}), "tcp: OTA_AUTH")
 	require.NoError(t, first.Close())
 
 	// The board reads the peer's FIN, closes its socket and dials again.
@@ -426,13 +413,14 @@ func TestE2EOTAAuthSessionEndsWithItsConnection(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = next.Close() })
 
-	assert.ErrorIs(t, next.OTAConfirm(ctx), tfw.StatusErrUnknownCmd, "tcp: OTA_CONFIRM on the next connection")
-	assert.ErrorIs(t, next.OTAActivate(ctx, tfw.OTAActivateAtReset), tfw.StatusErrUnknownCmd, "tcp: OTA_ACTIVATE on the next connection")
+	assert.ErrorIs(t, next.OTAConfirm(ctx), tfw.StatusErrAuthRequired, "tcp: OTA_CONFIRM on the next connection")
 	_, _, err = next.OTAStatus(ctx)
 	require.NoError(t, err, "tcp: the next connection still stages")
 
-	// Nothing the closed connection sent authorizes serial, and the trial stands.
-	assert.Equal(t, tfw.StatusErrAuthRequired, cliStatus(t, serialDev, "ota-confirm", heldSig), "serial: no session")
-	trial := slotInfo{Slots: 2, Flags: int(tfw.SlotTrial), State: bootTrial, Measurement: strings.Repeat("00", 32)}
-	assert.Equal(t, trial, cliOTAInfo(t, serialDev, "0"))
+	// An OTA_AUTH over TCP authorizes nothing on serial either.
+	require.NoError(t, next.OTAAuth(ctx, [tfw.OTAAuthSigLen]byte{}), "tcp: OTA_AUTH")
+	assert.ErrorIs(t, serialDev.OTAConfirm(ctx), tfw.StatusErrAuthRequired, "serial: TCP's OTA_AUTH")
+
+	// On one connection, the pair confirms the trial.
+	require.NoError(t, run(ctx, next.Device, "ota-confirm", []string{heldSig}, false, io.Discard), "tcp: OTA_AUTH then OTA_CONFIRM")
 }

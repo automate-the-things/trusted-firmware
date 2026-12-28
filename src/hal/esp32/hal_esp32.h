@@ -33,6 +33,10 @@ tfw_status_t tfw_esp_eth_start(void);
  * CONFIG_TFW_PERIPH_SELFCHECK, a bench build's Kconfig. */
 void tfw_esp_selfcheck(void);
 
+/* A PROVISION=1 image's own work at each start, from tfw_hal_init: binding the
+ * operator key (prov_bind.c). Empty in every other image (hal_sys.c). */
+void tfw_esp_prov_start(void);
+
 /* esp_reset_reason() to the wire's reset cause (hal_sys.c). */
 tfw_reset_cause_t tfw_esp_reset_decode(esp_reset_reason_t reason);
 

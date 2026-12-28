@@ -183,6 +183,26 @@ static const uint8_t NM1_PUB[64] = {
     0xAC,0x4E,0xD5,0x70,0x0C,0x2C,0x21,0xD3,0x53,0xEF,0x11,0x0B,0x8A,0x55,0xF6,0x31
 };
 
+/* The seed n-2, the ladder's third refusal: SHA-256 of it and that point. And
+ * n-3, the next scalar down, which the ladder takes: its point is -3G, the same
+ * pure-Python P-256 (x of 3G, y negated). */
+static const uint8_t NM2_D[32] = {
+    0x29,0x05,0x24,0x3D,0x3F,0x39,0xBF,0x2C,0xDE,0xD9,0xA7,0x77,0xC0,0xA6,0xDF,0xE3,
+    0xD5,0x67,0x11,0x79,0x4A,0x79,0xD3,0xF3,0x15,0x4A,0xA0,0x38,0xB5,0x75,0xA2,0x04
+};
+static const uint8_t NM2_PUB[64] = {
+    0x80,0xB8,0x71,0xFA,0xF0,0xE9,0x95,0xA2,0x61,0xCD,0x66,0x36,0x1B,0xC5,0xB6,0xE3,
+    0x82,0x97,0xF0,0x4F,0x5F,0x37,0x06,0x76,0x2F,0x00,0x27,0x8F,0x1D,0x22,0xE4,0x74,
+    0x4B,0x65,0xEF,0x93,0x94,0x09,0x05,0x7B,0xF9,0x2A,0x80,0xDF,0x26,0x57,0xA1,0xDA,
+    0xBD,0x09,0xA2,0xB6,0x57,0xB7,0x4D,0xE3,0x25,0x0E,0x77,0x40,0x21,0x51,0x80,0xBC
+};
+static const uint8_t NM3_PUB[64] = {
+    0x5E,0xCB,0xE4,0xD1,0xA6,0x33,0x0A,0x44,0xC8,0xF7,0xEF,0x95,0x1D,0x4B,0xF1,0x65,
+    0xE6,0xC6,0xB7,0x21,0xEF,0xAD,0xA9,0x85,0xFB,0x41,0x66,0x1B,0xC6,0xE7,0xFD,0x6C,
+    0x78,0xCB,0x9B,0xF2,0xB6,0x67,0x00,0x82,0xC8,0xB4,0xF9,0x31,0xE5,0x9B,0x5D,0x13,
+    0x27,0xD5,0x4F,0xCA,0xC7,0xB0,0x47,0xC2,0x65,0x86,0x4E,0xD8,0x5D,0x82,0xAF,0xCD
+};
+
 static void one(uint8_t s[32])
 {
     memset(s, 0x00, 32u);
@@ -282,6 +302,31 @@ static void test_the_seeds_one_and_n_minus_one_are_hashed_again(void)
     TEST_ASSERT_TRUE(verifies(NM1_PUB, DIGEST, sig));
 }
 
+/* n-2 is the edge the reduction names itself (is_ladder_edge), no longer the
+ * ladder's answer: the vendored ladder refuses it, so the seed is hashed once,
+ * and the scalar signed with is the one whose point the DeviceID publishes.
+ * n-3, one below, is the ladder's and stays as it is. */
+static void test_the_seed_n_minus_two_is_hashed_again_and_n_minus_three_is_kept(void)
+{
+    uint8_t s[32], d[32], pub[64], sig[64];
+
+    memcpy(s, P256_N, 32u);
+    s[31] = (uint8_t)(s[31] - 2u);
+    TEST_ASSERT_FALSE(uECC_compute_public_key(s, pub, uECC_secp256r1()));
+    check_retry(s, NM2_D, NM2_PUB);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(s, DIGEST, sig));
+    TEST_ASSERT_TRUE(verifies(NM2_PUB, DIGEST, sig));
+
+    s[31] = (uint8_t)(s[31] - 1u);                         /* n-3 */
+    TEST_ASSERT_TRUE(uECC_compute_public_key(s, pub, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(NM3_PUB, pub, 64);
+    check_retry(s, s, NM3_PUB);
+    tfw_deviceid_p256_reduce(s, d);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s, d, 32);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(s, DIGEST, sig));
+    TEST_ASSERT_TRUE(verifies(NM3_PUB, DIGEST, sig));
+}
+
 /* ------------------------------------------------------------------ refusal */
 
 static int failing_rng(uint8_t *dest, unsigned size)
@@ -318,6 +363,46 @@ static void test_a_refusal_that_persists_is_returned_with_the_output_zeroed(void
     memset(sig, 0xA5, sizeof sig);
     TEST_ASSERT_FALSE(tfw_p256_sign_rfc6979(RFC_PRIV, DIGEST, sig));
     TEST_ASSERT_TRUE(all_zero(sig, sizeof sig));
+}
+
+/* A blinding RNG that fails once and then recovers (Codex on #1599, #1607):
+ * micro-ecc refuses the first attempt, the retry takes the same scalar, and
+ * the DeviceID is still the pinned point, under which a signature made from
+ * the original seed verifies. A retry that hashed the scalar again would
+ * publish another point. */
+static unsigned fail_once_calls;
+
+static int fail_once_rng(uint8_t *dest, unsigned size)
+{
+    unsigned i;
+
+    if (fail_once_calls++ == 0u) {
+        return 0;
+    }
+    for (i = 0u; i < size; i++) {
+        dest[i] = (uint8_t)(0x5Au + 31u * (fail_once_calls + i));
+    }
+    return 1;
+}
+
+static void test_a_transient_rng_failure_keeps_the_seed_scalar_and_its_point(void)
+{
+    uint8_t d[32], pub[64], sig[64];
+
+    fail_once_calls = 0u;
+    uECC_set_rng(fail_once_rng);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_public(SEED, pub));
+    TEST_ASSERT_TRUE_MESSAGE(fail_once_calls >= 2u, "the RNG's one failure was not met by a retry");
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(SEED_PUB, pub, 64);
+
+    fail_once_calls = 0u;
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_scalar(SEED, d));
+    TEST_ASSERT_TRUE(fail_once_calls >= 2u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(SEED, d, 32);
+
+    uECC_set_rng(0);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(SEED, DIGEST, sig));
+    TEST_ASSERT_TRUE(verifies(pub, DIGEST, sig));
 }
 
 static void test_the_signer_refuses_a_scalar_outside_the_range(void)
@@ -410,7 +495,9 @@ int main(void)
     RUN_TEST(test_a_seed_above_n_is_hashed_again);
     RUN_TEST(test_a_seed_of_exactly_n_is_hashed_again);
     RUN_TEST(test_the_seeds_one_and_n_minus_one_are_hashed_again);
+    RUN_TEST(test_the_seed_n_minus_two_is_hashed_again_and_n_minus_three_is_kept);
     RUN_TEST(test_a_refusal_that_persists_is_returned_with_the_output_zeroed);
+    RUN_TEST(test_a_transient_rng_failure_keeps_the_seed_scalar_and_its_point);
     RUN_TEST(test_the_signer_refuses_a_scalar_outside_the_range);
     RUN_TEST(test_the_seed_signs_the_pinned_es256_signature_and_it_verifies);
     RUN_TEST(test_a_digest_above_n_signs_as_the_rfc_reduces_it);

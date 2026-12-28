@@ -16,6 +16,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -62,11 +63,30 @@ import (
 // its ueid and the DeviceID public key read from it at the factory (the
 // raw-key path of deviceattest01.ProvisionedDevice). The alias certificate
 // must carry that key and verify under it; only the public key crosses over.
-func provisioningRecord(t *testing.T, ueid string, deviceID *ecdsa.PublicKey) deviceRegistry {
+//
+// appReference is the approved image's application reference (UCCS claim
+// 273), which go-xkms v0.67.0-alpha holds the challenge and the possession
+// request to. It is recorded at provisioning, from the approved image or the
+// operator's record (factoryApplicationReference, operatorApplicationReference),
+// and never read from the candidate's own enrolment connection: a device
+// running another image must be refused, not have its measurement installed.
+func provisioningRecord(t *testing.T, ueid string, deviceID *ecdsa.PublicKey, appReference []byte) deviceRegistry {
 	t.Helper()
+	require.Len(t, appReference, tfw.ApplicationEvidenceLen, "the application reference is one sha-256 value")
 	spki, err := x509.MarshalPKIXPublicKey(deviceID)
 	require.NoError(t, err)
-	return deviceRegistry{ueid: {DeviceIDKey: spki}}
+	return deviceRegistry{ueid: {DeviceIDKey: spki, ApplicationReference: bytes.Clone(appReference)}}
+}
+
+// factoryApplicationReference is the provisioning step's application
+// reference: a separate boot of the approved image, opened by open apart from
+// the candidate's connection, reports the measurement the registry records.
+func factoryApplicationReference(t *testing.T, open func(*testing.T) *tfw.Device, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) []byte {
+	t.Helper()
+	element := newDiceElementOn(t, open(t), permitted, deviceID)
+	att, err := element.attest(deviceattest01.DICENonce("factory-application-reference"))
+	require.NoError(t, err)
+	return bytes.Clone(att.ApplicationEvidence[:])
 }
 
 // deviceRegistry is the device registry the server anchors "dice" evidence
@@ -97,6 +117,10 @@ type diceElement struct {
 
 	backend  *avr.Backend
 	identity string
+	// endorsed is what the registry anchors the device on when its alias
+	// certificate is for another key than the DeviceID key that signs it
+	// (newEndorsedElement); nil for a device registered by its raw key.
+	endorsed *endorsement
 }
 
 // newDiceElementOn is the element on a device the caller opened: the
@@ -105,11 +129,63 @@ type diceElement struct {
 //
 // permitted is the operational states the adapter's own verify tolerates: the
 // caller's policy, as it is in production, so a soft root needs notSecure.
-func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.OperationalFlags) *diceElement {
+//
+// deviceID is the device's provisioned DeviceID key when the caller holds it
+// (the simulator's pinned point, the operator's tfwprov record), handed to the
+// backend before its first attestation: it anchors the alias chain, without
+// which a version-2 claims set (TFWSIM_ALIAS_TMPL=v2, or a board minting one)
+// is refused at the identity probe as dice.ErrClaimsSetV2Unanchored. Nil only
+// for a soft root whose key is read on first use, which then mints version 1.
+func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
+	t.Helper()
+	return newDiceElementOver(t, device, false, permitted, deviceID)
+}
+
+// newDiceElementOver is newDiceElementOn on a link the caller names: network
+// true is the device's Ethernet link, whose allow-list (src/proto/link_eth.h)
+// carries no security-event record read (HSM_RECORD_READ stays serial-only,
+// docs/SPEC.md ethernet-transport), so the backend is told it reads none
+// (avr.AttestationConfig.NetworkLink) and a version-2 device still enrolls.
+// enrolmentAttestation is the attestation configuration an enrolment element
+// runs with. CertificateOnly on every transport: the enrolment client consumes
+// the certificate, its claims and the possession signature, never the
+// security-event record, so it reads none -- a record that changed between two
+// reads must not fail an enrolment the CA has already issued for. NetworkLink
+// says which link the device is reached over, and nothing else.
+func enrolmentAttestation(network bool, permitted dice.OperationalFlags) *avr.AttestationConfig {
+	return &avr.AttestationConfig{PermittedFlags: permitted, NetworkLink: network, CertificateOnly: true}
+}
+
+// Serial and TCP enrolment both ask for the certificate alone; only
+// NetworkLink follows the transport.
+func TestEnrolmentAsksForTheCertificateAloneOnEveryTransport(t *testing.T) {
+	permitted := dice.OperationalFlags{NotSecure: true}
+	for _, network := range []bool{false, true} {
+		cfg := enrolmentAttestation(network, permitted)
+		require.True(t, cfg.CertificateOnly, "network=%v", network)
+		require.Equal(t, network, cfg.NetworkLink)
+		require.Equal(t, permitted, cfg.PermittedFlags)
+	}
+}
+
+func newDiceElementOver(t *testing.T, device *tfw.Device, network bool, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
+	t.Helper()
+	attestation := enrolmentAttestation(network, permitted)
+	if deviceID != nil {
+		spki, err := x509.MarshalPKIXPublicKey(deviceID)
+		require.NoError(t, err)
+		attestation.DeviceIDKey = spki
+	}
+	return newDiceElementWith(t, device, attestation)
+}
+
+// newDiceElementWith is the element on a device under the attestation
+// configuration the caller anchored.
+func newDiceElementWith(t *testing.T, device *tfw.Device, attestation *avr.AttestationConfig) *diceElement {
 	t.Helper()
 	cfg := avr.DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted}
+	cfg.Attestation = attestation
 	backend, err := avr.NewBackend(context.Background(), cfg, device)
 	require.NoError(t, err)
 
@@ -121,6 +197,7 @@ func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.Operation
 	// server reads it with, so client and server cannot disagree.
 	probe, err := element.attest(deviceattest01.DICENonce("identity-probe"))
 	require.NoError(t, err)
+	require.Nil(t, probe.SecurityEvents, "an enrolment asks for the certificate alone and reads no security-event record")
 	element.identity, err = deviceattest01.DeviceIdentityFromCertificate(deviceattest01.FormatDICE, probe.Certificate)
 	require.NoError(t, err)
 	return element
@@ -205,8 +282,8 @@ func (r *verdictRecorder) VerifyRegisteredDevice(ctx context.Context, leaf *x509
 	return verified, r.record(err)
 }
 
-func (r *verdictRecorder) ConfirmRegisteredDevice(ctx context.Context, ueid string, attestedSPKI []byte, leaf *x509.Certificate) error {
-	return r.record(r.TrustAnchorVerifier.ConfirmRegisteredDevice(ctx, ueid, attestedSPKI, leaf))
+func (r *verdictRecorder) ConfirmRegisteredDevice(ctx context.Context, record *deviceattest01.ProvisionedDevice, ueid string, attestedSPKI []byte, leaf *x509.Certificate) error {
+	return r.record(r.TrustAnchorVerifier.ConfirmRegisteredDevice(ctx, record, ueid, attestedSPKI, leaf))
 }
 
 func (r *verdictRecorder) record(err error) error {
@@ -229,6 +306,18 @@ func (r *verdictRecorder) Verified() *deviceattest01.VerifiedAttestation {
 	return r.verified.Load()
 }
 
+// RequireRootType fails t unless go-xkms accepted an attestation and
+// recorded want as its root type. Since #48 the alias certificate declares
+// its root type in DiceTcbInfo vendorInfo, but go-xkms reports it only on the
+// endorsed DeviceID path (a chain verified to a trusted DICE root, CA m452);
+// a raw-key record reports RootTypeUnreported.
+func (r *verdictRecorder) RequireRootType(t *testing.T, want dice.RootType) {
+	t.Helper()
+	verified := r.Verified()
+	require.NotNil(t, verified, "go-xkms accepted no attestation")
+	require.Equal(t, want, verified.RootType, "the root type the alias certificate declares")
+}
+
 // diceEnrollment is a device-attest-01 ACME server anchored the way a
 // deployment anchors it, and a client for it.
 type diceEnrollment struct {
@@ -241,11 +330,14 @@ type diceEnrollment struct {
 // newDiceEnrollment serves device-attest-01 with "dice" evidence anchored in
 // devices. RequireDeviceSignedLeaf is the AVR profile the xkmsd configuration
 // sets: the alias certificate's issuer is the element's own DeviceID key.
-func newDiceEnrollment(t *testing.T, devices deviceattest01.DeviceResolver, permitted dice.OperationalFlags) *diceEnrollment {
+// roots are the provisioning CAs a record's DeviceID certificate must anchor
+// in; a record of a raw DeviceID key needs none.
+func newDiceEnrollment(t *testing.T, devices deviceattest01.DeviceResolver, permitted dice.OperationalFlags, roots ...*x509.Certificate) *diceEnrollment {
 	t.Helper()
 	verifier, err := deviceattest01.NewTrustAnchorVerifier(deviceattest01.TrustAnchors{
-		Devices: devices,
-		DICE:    deviceattest01.DICEPolicy{RequireDeviceSignedLeaf: true, PermittedFlags: permitted},
+		DICERoots: roots,
+		Devices:   devices,
+		DICE:      deviceattest01.DICEPolicy{RequireDeviceSignedLeaf: true, PermittedFlags: permitted},
 	})
 	require.NoError(t, err)
 

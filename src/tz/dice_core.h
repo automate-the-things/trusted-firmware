@@ -40,6 +40,11 @@ typedef struct {
     const uint8_t    *ueid;     /* TFW_ATTEST_ID_LEN */
     const uint8_t    *fw_hash;  /* 32 bytes, the alias certificate's claim 273 */
     tfw_crypto_tier_t tier;
+    /* Nonzero for fixed, public development inputs (dice_inputs_dev.c): the
+     * alias certificate and the CSR then carry development provenance
+     * (DiceTcbInfo notSecure set, the software root type) whatever tier
+     * holds the key, since a public UDS is no hardware root (SPEC.md). */
+    uint8_t           dev_inputs;
 } tfw_dice_inputs_t;
 
 /* Clears, then derives the DeviceID key from the UDS and the alias key from
@@ -69,10 +74,11 @@ tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
 tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
                                   uint32_t boot, uint32_t uptime_ms,
                                   uint8_t out[TFW_ATTEST_LEN]);
-/* ATTEST_CSR's answer for nonce (#608 slice 2): the DeviceID signature over
- * the PKCS#10 CertificationRequestInfo src/caps/csr.c builds, with the
- * DeviceID public key as its subject, built here from secure state. The host
- * rebuilds the same bytes and wraps them in the CertificationRequest. */
+/* ATTEST_CSR's answer for nonce (#608 slices 2 and 9g): the alias key's
+ * signature over the PKCS#10 CertificationRequestInfo src/caps/csr.c builds,
+ * with the alias public key as its subject, as in the alias certificate for
+ * the same nonce, built here from secure state. The host rebuilds the same
+ * bytes and wraps them in the CertificationRequest. */
 tfw_status_t tfw_dice_core_csr(const uint8_t nonce[TFW_DICE_NONCE_LEN],
                                uint8_t sig[TFW_DICE_SIG_LEN]);
 

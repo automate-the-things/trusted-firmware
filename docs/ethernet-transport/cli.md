@@ -1,11 +1,12 @@
 # Ethernet transport — CLI
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issues: #55, #75 · Last verified: 2026-10-19
->
-> The two `tfwctl` surfaces this feature adds: the `netcfg` verbs, and the TCP
-> device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`, `tcp.go`,
-> `main.go`). The whole `tfwctl` reference, its global flags and every other
-> verb, is [`../host-sdk/cli.md`](../host-sdk/cli.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> Conflicts with this document are defects. Fix them here first.
+
+Issues: #55, #75. The two `tfwctl` surfaces this feature adds: the `netcfg`
+verbs, and the TCP device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`,
+`tcp.go`, `main.go`). The whole `tfwctl` reference, its global flags and every
+other verb, is [`../host-sdk/cli.md`](../host-sdk/cli.md).
 
 See [`user.md`](user.md) for the task walkthrough, [`api.md`](api.md) for the
 block's layout.
@@ -30,14 +31,15 @@ Both verbs go over serial. On the Ethernet link `EEPROM_WRITE` and
 `EEPROM_READ` are not on the allow-list, so over a `tcp://` address the device
 answers unknown command
 ([allow-list](adr-wire-protocol-over-w5x00.md#2-allow-list)). Over serial,
-on an element-tier device, `netcfg set`'s `EEPROM_WRITE` needs an operator
-auth session; outside one the device answers `TFW_ERR_AUTH_REQUIRED` (17)
-and writes nothing (#233). On the element tier the operator key is
-provisioned first, and `netcfg set --serial <device serial hex>
---operator-key <key.pem>` opens that session with the exchange `tfwctl auth`
-makes before it writes; without the two flags a 17 is reported naming
-`--operator-key` (the network peer-binding ADR, `adr-network-peer-binding.md`,
-option B, owner ruling 130).
+on an image that links the operator auth session (the element tier, except the
+ATmega328P's), `netcfg set`'s `EEPROM_WRITE` needs such a session; outside one
+the device answers `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing (#233). The
+ATmega328P's image accepts the write without one. Where the session is linked,
+the operator key is provisioned first, and `netcfg set --serial <device serial
+hex> --operator-key <key.pem>` opens that session with the exchange `tfwctl
+auth` makes before it writes; without the two flags a 17 is reported naming
+`--operator-key` ([network peer-binding ADR](adr-network-peer-binding.md)).
+`--serial` without `--operator-key`, or the reverse, is refused.
 
 ## The TCP device address
 
@@ -54,8 +56,10 @@ the connection. An empty host (`tcp://:7020`) listens on every address.
 | `-baud`, `-boot-wait` | not used: there is no serial port to open |
 
 Only the allow-listed commands are answered over TCP: `caps`, `app`, `attest`,
-`attest-cert`, `attest-csr` and OTA staging (`ota-stage` without `--activate`,
-`ota-status`). Every other verb, `auth` and `ota-activate` among them, gets
+`attest-cert`, `attest-csr`, `ota-stage` (with or without `--activate`),
+`ota-status`, `ota-activate` and `ota-confirm`. `ota-stage --activate`,
+`ota-activate` and `ota-confirm` send their `OTA_AUTH` signature on the same connection, and the authorization holds only
+on that connection. Every other verb, `auth` and `ota-info` among them, gets
 unknown command; use serial for those ([api.md](api.md)).
 
 ```sh
@@ -72,7 +76,7 @@ between two of its attempts.
 |---|---|
 | `0` | the command succeeded |
 | `1` | any failure, printed as `tfwctl: <error>` on stderr: a `netcfg` usage error, a flag a parser rejects, `--dhcp` beside `--ip`, `--mask` or `--gateway`, the SDK's `*tfw.NetConfigError`, a device refusal, a `tcp://` address that is not `host:port`, an address that cannot be bound, or `no device connected to <addr> within <timeout>` |
-| `2` | fewer than two arguments, other than `tfwctl ports` (which lists the serial ports and exits 0): the usage text is printed |
+| `2` | a global flag the parser rejects, or fewer than two arguments, other than `tfwctl ports` (which lists the serial ports and exits 0): the usage text is printed |
 
 Tests: `sdk/go/cmd/tfwctl/netcfg_test.go`, `tcp_test.go`,
 `e2e_netcfg_test.go` and `e2e_ethernet_test.go`, all in `make sdk-test`

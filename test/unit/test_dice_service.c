@@ -56,12 +56,20 @@ tfw_status_t tfw_crypto_sign(const uint8_t digest[32], uint8_t sig[64], uint8_t 
 tfw_crypto_tier_t tfw_crypto_tier(void) { return TFW_CRYPTO_SOFTWARE; }
 void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, FW_HASH, 32u); }
 const uint8_t *tfw_attest_device_id(void) { return UEID; }
+const uint8_t *tfw_attest_fw_hash(void) { return FW_HASH; }
+
+/* No application: the mint reads its evidence once (#1555 slice 3). */
+tfw_status_t tfw_app_runner_evidence(uint8_t out[32])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
 
 /* ---- helpers ------------------------------------------------------------- */
 
 static void init_service(void)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_service_init(&in));
 }
 
@@ -78,7 +86,7 @@ static uint16_t reference_cert(uint8_t *buf, uint16_t cap, uint8_t digest[32],
 {
     uint8_t pub[64], seed[32], dev[32], got = 0u;
     uint16_t total = 0u, off = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
 
     /* The anchored chain: the alias key is the subject, the DeviceID key
      * signs the TBS. */
@@ -218,6 +226,28 @@ static void test_alias_cert_subject_is_the_alias_pub(void)
     TEST_ASSERT_FALSE(contains(got, n, dev + 32));
 }
 
+/* tfw_dice_alias_cert clamps the caller's cap to TFW_DICE_PAGE_MAX; a cap
+ * cut to its low byte would give 256 an empty page and 300 a 44-byte one. */
+static void test_a_cap_past_page_max_returns_one_full_page(void)
+{
+    static const uint32_t caps[] = { 256u, 300u, 1024u };
+    static uint8_t        ref[1024], buf[1024];
+    uint8_t               digest[32], sig[64];
+    uint16_t              n = reference_cert(ref, sizeof ref, digest, sig);
+    size_t                i;
+
+    TEST_ASSERT_TRUE(n > TFW_DICE_PAGE_MAX);
+    for (i = 0u; i < sizeof caps / sizeof caps[0]; i++) {
+        memset(buf, 0xEE, sizeof buf);
+        TEST_ASSERT_EQUAL(TFW_OK, cert_page(buf, caps[i], 0u));
+        TEST_ASSERT_EQUAL_UINT32(n, s_page.total);
+        TEST_ASSERT_EQUAL_UINT32(TFW_DICE_PAGE_MAX, s_page.got);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, buf, TFW_DICE_PAGE_MAX);
+        TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, buf + TFW_DICE_PAGE_MAX,
+                                    sizeof buf - TFW_DICE_PAGE_MAX);
+    }
+}
+
 static void test_alias_sign_is_the_alias_key_signature(void)
 {
     uint8_t got[64], ref[64], seed[32];
@@ -255,7 +285,7 @@ static void test_alias_sign_does_not_verify_under_the_deviceid_pub(void)
 static void test_alias_sign_before_alias_derivation_is_refused_untouched(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     tfw_dice_service_clear();
     memset(buf, 0xEE, sizeof buf);
@@ -340,7 +370,7 @@ static void test_no_answer_carries_a_secret(void)
 static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -352,7 +382,7 @@ static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 static void test_an_init_without_a_ueid_is_refused(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -364,7 +394,7 @@ static void test_an_init_without_a_ueid_is_refused(void)
 static void test_an_init_without_a_fw_hash_is_refused(void)
 {
     uint8_t           buf[255];
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -411,6 +441,7 @@ int main(void)
     RUN_TEST(test_alias_cert_is_the_reference_chain);
     RUN_TEST(test_alias_cert_verifies_under_the_deviceid_pub_only);
     RUN_TEST(test_alias_cert_subject_is_the_alias_pub);
+    RUN_TEST(test_a_cap_past_page_max_returns_one_full_page);
     RUN_TEST(test_alias_sign_is_the_alias_key_signature);
     RUN_TEST(test_alias_sign_verifies_under_the_alias_pub);
     RUN_TEST(test_alias_sign_does_not_verify_under_the_deviceid_pub);

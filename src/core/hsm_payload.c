@@ -136,7 +136,7 @@ static tfw_status_t bytes(tfw_suit_cur_t *c, uint16_t max, uint8_t *out, uint8_t
         st = TFW_ERR_RANGE;
     }
     if (st == TFW_OK) {
-        memcpy(out, c->p, v);
+        memcpy(out, c->p, (size_t)v); /* v <= max, 16 bits */
         c->p += v;
         c->n  = (uint16_t)(c->n - v);
         *n    = (uint8_t)v;
@@ -175,6 +175,11 @@ static tfw_status_t rule(tfw_suit_cur_t *c, tfw_hsm_rule_t *r)
         st = TFW_ERR_UNSUPPORTED;
     }
     r->wipe = (uint8_t)(v == SIMPLE_TRUE);
+    /* S4 reaches the M7 only as the A55's report, which never satisfies R3:
+     * a set pairing it with a wipe asks for one that cannot run (D7 step 7). */
+    if (st == TFW_OK && r->wipe != 0u && r->signal == TFW_HSM_SIG_IMA_VIOLATION) {
+        st = TFW_ERR_UNSUPPORTED;
+    }
     return st;
 }
 

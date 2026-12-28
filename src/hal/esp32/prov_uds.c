@@ -6,7 +6,7 @@
  * block the bootloader's layer 0 (boot/hal/esp32/boot_l0.c) and the app's
  * DeviceID (crypto_hmac_p256.c) both find by that purpose. Linked only into
  * a PROVISION=1 image of the tier (mk/arch/esp32.mk ARCH_PROV_SRCS_hmac-p256).
- * docs/multi-arch/esp32-p4-design.md section 2.4.
+ * docs/esp32-p4/architecture.md section 2.4.
  *
  * THE NOISE SOURCE IS OFF WHEN THE APP RUNS. ESP-IDF v5.5.5's second-stage
  * bootloader calls bootloader_random_disable() unconditionally before it
@@ -34,6 +34,12 @@ static const char *TAG = "tfw-prov";
 static int find_uds(esp_efuse_block_t *block)
 {
     return esp_efuse_find_purpose(ESP_EFUSE_KEY_PURPOSE_HMAC_UP, block) ? 1 : 0;
+}
+
+/* Software can neither read nor rewrite the key in block. */
+static int is_protected(esp_efuse_block_t block)
+{
+    return esp_efuse_get_key_dis_read(block) && esp_efuse_get_key_dis_write(block);
 }
 
 int tfw_prov_uds_present(void)
@@ -76,8 +82,7 @@ tfw_status_t tfw_prov_uds_burn(const uint8_t uds[32])
     }
     /* The burn is only done when the part says so: the block is the one
      * layer 0 will find, and software can neither read nor rewrite it. */
-    if (!find_uds(&found) || found != block ||
-        !esp_efuse_get_key_dis_read(block) || !esp_efuse_get_key_dis_write(block)) {
+    if (!find_uds(&found) || found != block || !is_protected(block)) {
         ESP_LOGE(TAG, "prov: eFuse BLOCK%d is not a protected HMAC_UP key after the burn", (int)block);
         return TFW_ERR_CRYPTO;
     }
@@ -89,7 +94,10 @@ tfw_status_t tfw_prov_uds_hmac(const uint8_t *msg, size_t len, uint8_t out[32])
 {
     esp_efuse_block_t block;
 
-    if (!find_uds(&block)) {
+    /* A burn that failed part way can leave the purpose set and a protection
+     * bit clear. The host reads the point back after a failed burn, so a key
+     * that is not a protected one gives none. */
+    if (!find_uds(&block) || !is_protected(block)) {
         return TFW_ERR_CRYPTO;
     }
     if (esp_hmac_calculate((hmac_key_id_t)(block - EFUSE_BLK_KEY0), msg, len, out) != ESP_OK) {

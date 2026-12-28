@@ -339,7 +339,7 @@ func TestOTAActivateBeforeAVerifiedImageIsTheDevicesRefusal(t *testing.T) {
 func TestOTAActivateArgumentErrorsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{{"later"}, {"now", "now"}} {
 		err := run(context.Background(), nil, "ota-activate", args, false, io.Discard)
-		if err == nil || err.Error() != "usage: ota-activate [now]" {
+		if err == nil || err.Error() != "usage: ota-activate [now] "+otaSigUsage {
 			t.Fatalf("%v: err = %v, want a usage error", args, err)
 		}
 	}
@@ -382,7 +382,7 @@ func TestOTAStageActivateIsOneConnectionOnABoardThatResetsOnOpen(t *testing.T) {
 		}
 	}
 	err = run(context.Background(), nil, "ota-stage", []string{"--activate=later", image}, false, io.Discard)
-	if err == nil || err.Error() != "usage: ota-stage [--activate[=now]] <image>" {
+	if err == nil || err.Error() != "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>" {
 		t.Fatalf("err = %v, want a usage error", err)
 	}
 }

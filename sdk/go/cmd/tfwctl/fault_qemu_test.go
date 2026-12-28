@@ -25,7 +25,7 @@ import (
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/peer"
 )
 
-// The HardFault row on a QEMU MPS2 board (docs/cortex-m/README.md, "The
+// The HardFault row on a QEMU MPS2 board (docs/cortex-m/engineering.md, "The
 // reset cause"): a fault in the running application, and the cause SYS_INFO
 // reports after it.
 //

@@ -6,6 +6,7 @@
 #include "tfw/config.h"
 #include "tfw/link.h"
 #include "../core/dispatch.h"
+#include "../core/auth_session.h"
 #include "../core/reader.h"
 #include "../core/writer.h"
 
@@ -57,6 +58,17 @@ static void handle(tfw_transport_t *t)
 
     tfw_reader_init(&r, tfw_frame_payload(&t->framer), tfw_frame_payload_len(&t->framer));
     tfw_writer_init(&w, payload, (uint8_t)sizeof payload);
+
+    /* A frame from another connection than the last one's finds no command
+     * before it and no operator session: what the last left held (OTA_AUTH's
+     * authorization) and the session AUTH_RESPONSE opened belong to their own
+     * connection and end here (owner ruling 1881 TF-1; the ADR's open
+     * question 8, ruling 109). Without the second, a session opened on serial
+     * would let an OTA_AUTH sent over TCP activate. */
+    if (tfw_link_new_conn()) {
+        tfw_dispatch_refused(op);
+        tfw_auth_session_init();
+    }
 
     /* A command the link does not carry gets the answer a command absent from
      * the image gets: from that wire's side, it is absent. */
@@ -136,9 +148,17 @@ void tfw_transport_poll(tfw_transport_t *t)
              * informative than silence, and the host's own timeout covers the
              * case where it is unusable. */
             t->in_frame = 0u;
-            tfw_dispatch_refused(tfw_frame_op(&t->framer) & 0x7Fu);
-            reply_status(t, tfw_frame_seq(&t->framer), tfw_frame_op(&t->framer) & 0x7Fu,
-                         TFW_ERR_CRC);
+            /* What OTA_AUTH holds ends here whatever bit 7 says: the frame may
+             * have been a request. */
+            tfw_dispatch_refused(tfw_frame_op(&t->framer));
+            /* A response or an event is not answered here either, for the
+             * reason handle() gives. The rule reads the OP as received: if bit
+             * 7 is what was corrupted, a request goes unanswered and the host
+             * times out, or a response is answered. */
+            if (!(tfw_frame_op(&t->framer) & TFW_OP_RESPONSE_BIT)) {
+                reply_status(t, tfw_frame_seq(&t->framer), tfw_frame_op(&t->framer),
+                             TFW_ERR_CRC);
+            }
             (void)drain(t);
             return;
 

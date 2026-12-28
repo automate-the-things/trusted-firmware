@@ -16,11 +16,18 @@ RAM_BUDGET     := 1280
 FLASH_TOTAL    := 32768
 RAM_TOTAL      := 2560
 
+# The crypto tiers this board can carry: the soft root and the ATECC608A.
+BOARD_TIERS    := soft atecc608a
+
 # Tfw-boot's geometry.
 BOOT_SECTION   := 4096
 BOOT_BASE      := 0x7000
 BOOT_BUDGET    := 4096
 RAM_END        := 0x0AFF
+
+# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): [0, BOOT_BASE), TFW_APP_REGION_SIZE in board_profile.h, never the part's tfw-boot section (review #1659 round 13).
+FWHASH_BASE    := 0
+FWHASH_SIZE    := 28672
 
 # EESAVE, the fuse bit that keeps the EEPROM through a chip erase: high fuse bit 3 (ATmega32U4 data sheet, Memory Programming, the Fuse High Byte table).
 BOOT_EESAVE_FUSE := hfuse

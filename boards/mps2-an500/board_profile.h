@@ -17,6 +17,7 @@
 
 #define TFW_BOARD_NAME "mps2-an500"
 #define TFW_BOARD_ID   0x42u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x0009u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* The ONEWIRE=1 row adds GPIO block 0 as port 2 and its bit 0 as pin 3, the
  * 1-Wire line (board.c, src/hal/cortex-m/mps2/gpio_line.h). */
@@ -87,6 +88,7 @@
 #else
 #define TFW_FEATURE_SPI     0
 #endif
+#define TFW_SPI_PIN_CS      2u
 /* 1-Wire bit-banged on GPIO block 0 bit 0 (hal_bus.c), only in the ONEWIRE=1
  * row: QEMU puts no device on the line. */
 #if defined(TFW_CM_ONEWIRE)

@@ -10,7 +10,7 @@ ARCH_NM      := avr-nm
 ARCH_LIBC    := avr-libc
 
 # Static RAM an image occupies: every section the ELF places in SRAM, read from the section table by address.
-ARCH_RAM_USED = $(ARCH_SIZE) -A -d $(1) | awk '$$3 >= 8388608 && $$3 < 8454144 { s += $$2 } END { if (NR) print s + 0 }'
+ARCH_RAM_USED = $(call SIZE_RAM_IN,$(1),8388608,8454144)
 
 # Link-time optimisation (-flto) and --gc-sections together drop an unused peripheral's code entirely.
 ARCH_MACH_CFLAGS := -mmcu=$(MCU) -DF_CPU=$(F_CPU)UL
@@ -157,25 +157,38 @@ ARCH_BOOT_FLASH = \
     exit 1; \
   fi
 
-# `make lock-check`: the lock bits over the soft root's UDS, read back after the operator's last avrdude step (SPEC device-provisioning R6).
-ARCH_LOCK_CHECK = \
-  lock=$$($(ARCH_ISP) -q -q -U lock:r:-:h) || exit 1; \
-  case "$$lock" in 0x[0-9a-fA-F]*) ;; \
+# The lock byte to $$lock, and the profile's BOOT_LOCK_PROGRAMMED bits sorted by it: $$held names those that read programmed (0), $$short those that do not. A part whose byte cannot be read is refused.
+ARCH_LOCK_READ = \
+  lock=$$($(ARCH_ISP) -q -q -U lock:r:-:h) || lock=""; \
+  case "$$lock" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
     *) echo "$@: could not read the lock byte: avrdude printed '$$lock'" >&2; exit 1;; esac; \
-  want=0; short=""; \
+  want=0; held=""; short=""; \
   for pair in $(BOOT_LOCK_PROGRAMMED); do \
     bit=$${pair%%:*}; name=$${pair\#*:}; \
     want=$$(( want | (1 << bit) )); \
-    if [ $$(( (lock >> bit) & 1 )) -ne 0 ]; then short="$$short $$name (bit $$bit)"; fi; \
-  done; \
+    if [ $$(( (lock >> bit) & 1 )) -ne 0 ]; then short="$$short $$name (bit $$bit)"; else held="$$held $$name"; fi; \
+  done
+
+# `make lock-check`: the lock bits over the soft root's UDS, read back after the operator's last avrdude step (SPEC device-provisioning R6).
+ARCH_LOCK_CHECK = \
+  $(ARCH_LOCK_READ); \
   mask=$$(printf '0x%02x' $$(( want ))); \
   if [ -n "$$short" ]; then \
     echo "$@: REFUSED. $(BOARD) is not provisioned: the lock byte reads $$lock, and these" >&2; \
     echo "  bits of $$mask must read programmed (0) but read 1:$$short." >&2; \
-    echo "  The soft root's UDS is not locked. See docs/device-provisioning/user.md, step 7." >&2; \
+    echo "  The soft root's UDS is not locked. See docs/device-provisioning/user.md, step 9." >&2; \
     exit 1; \
   fi; \
   echo "$@: $(BOARD) lock byte $$lock: every bit of $$mask is programmed ($(BOOT_LOCK_PROGRAMMED)); the UDS is locked"
+
+# Before `make boot-provision-uds` draws a UDS: a chip erase clears the lock bits and takes the UDS that is there, so a part with LB1 or LB2 programmed is refused. BLB1 alone is no sign of an identity: the Mega's maker ships it programmed (lock 0xCF).
+ARCH_LOCK_OPEN = \
+  $(ARCH_LOCK_READ); \
+  case "$$held " in *" LB1 "*|*" LB2 "*) \
+    echo "$@: REFUSED. The lock byte reads $$lock, with$$held programmed: this part is locked, so it" >&2; \
+    echo "  holds an identity or its state is not known, and the flash's chip erase would destroy it." >&2; \
+    echo "  Nothing was drawn or written. See docs/security/fuses-and-lockbits.md" >&2; exit 1;; esac; \
+  echo "$@: the lock byte reads $$lock: LB1 and LB2 are unprogrammed$${held:+ (programmed:$$held)}, so the part is not locked"
 
 # `make board-restore` (mk/board-restore.mk): the board as it left the factory,
 # its stock bootloader and the FACTORY_* fuse and lock bytes of its profile.mk,

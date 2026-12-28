@@ -183,6 +183,77 @@ func TestApplicationEvidenceMutations(t *testing.T) {
 	}
 }
 
+// TestDeviceLayersMutations runs every mutation of the version-3 vectors
+// through DeviceLayers and ApplicationEvidence: each is refused with an
+// *EvidenceError, or decodes consistently, every layer's measurement being
+// the bytes at the offset the vector's hash-value was at.
+func TestDeviceLayersMutations(t *testing.T) {
+	fw := Layer{Name: "fw", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_FWHASH"))}
+	app := Layer{Name: "app", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_APPHASH"))}
+	for i, seed := range []struct {
+		vector string
+		layers []Layer
+	}{
+		{"TFWV_UCCS_V3_FW", []Layer{fw}},
+		{"TFWV_UCCS_V3_FW_APP", []Layer{fw, app}},
+		{"TFWV_UCCS_V3_FW_APP_HSM", []Layer{fw, app}},
+		{"TFWV_UCCS_V3_FW_HSM", []Layer{fw}},
+	} {
+		name := seed.vector
+		valid := uccsVector(t, name)
+		unchanged, err := DeviceLayers(valid)
+		if err != nil || !reflect.DeepEqual(unchanged.Layers, seed.layers) {
+			t.Fatalf("%s: layers %+v, %v, want %+v", name, unchanged.Layers, err, seed.layers)
+		}
+		var offs []int
+		for _, l := range seed.layers {
+			o := bytes.Index(valid, l.Measurement[:])
+			if o < 0 {
+				t.Fatalf("%s: the %q layer's hash is not in the vector", name, l.Name)
+			}
+			offs = append(offs, o)
+		}
+		eachMutation(valid, 20+uint64(i), func(m mutation) {
+			var set DeviceLayerSet
+			var err error
+			noPanic(t, m, func() { set, err = DeviceLayers(m.b) })
+			var ev [ApplicationEvidenceLen]byte
+			var everr error
+			noPanic(t, m, func() { ev, everr = ApplicationEvidence(m.b) })
+			var dsd []byte
+			var sederr error
+			noPanic(t, m, func() { dsd, _, sederr = SecurityEventDigest(m.b) })
+			if sederr != nil && dsd != nil {
+				t.Fatalf("%s %v: SecurityEventDigest refused with a digest", name, m)
+			}
+			for _, e := range []error{err, everr, sederr} {
+				var ee *EvidenceError
+				if e != nil && !errors.As(e, &ee) {
+					t.Fatalf("%s %v: error %v is not an *EvidenceError", name, m, e)
+				}
+			}
+			if err != nil {
+				return
+			}
+			if m.kind == "truncate" || m.kind == "append" {
+				t.Fatalf("%s %v: parsed to %+v", name, m, set)
+			}
+			if len(set.Layers) != len(offs) {
+				t.Fatalf("%s %v: %d layers, want %d", name, m, len(set.Layers), len(offs))
+			}
+			for j, l := range set.Layers {
+				want := m.b[offs[j] : offs[j]+ApplicationEvidenceLen]
+				if !bytes.Equal(l.Measurement[:], want) {
+					t.Fatalf("%s %v: layer %d answered % x, want % x", name, m, j, l.Measurement, want)
+				}
+				if l.Name == "app" && (everr != nil || ev != l.Measurement) {
+					t.Fatalf("%s %v: ApplicationEvidence %v % x, not the app layer", name, m, everr, ev)
+				}
+			}
+		})
+	}
+}
+
 // nest wraps leaf in n one-entry arrays (0x81) or maps (0xa1 0x00).
 func nest(n int, mapped bool, leaf byte) []byte {
 	var b []byte

@@ -54,8 +54,8 @@ def run_commands(text):
     the lines indented deeper than its key, a line ending in a backslash joined
     with the next. Step names and `#` comment lines are not commands, so
     they never count as a build; a trailing comment stays here and
-    simple_commands() strips it. The YAML is read as text: PyYAML is not in
-    the image.
+    simple_commands() strips it. The YAML is read as text: the scripts tests
+    use the standard library alone (scripts/test_ci_workflow_text.py).
     """
     commands = []
     block_indent = None
@@ -226,6 +226,36 @@ class CiCryptoTiersTest(unittest.TestCase):
             no_tier[i] = no_tier[i].replace(" CRYPTO=soft", "")
         self.assertIn(("nucleo-h563zi", "soft"),
                       missing_cortex_m_builds("".join(no_tier)))
+
+    def test_the_imx95_m7_is_linted_and_built(self):
+        # The FRDM-IMX95 M7 (#49) is arch-linted and has its own soft
+        # `make firmware` step; dropping that step is reported.
+        self.assertIn("frdm-imx95-m7", lint_cortex_m_boards())
+        self.assertNotIn(("frdm-imx95-m7", "soft"),
+                         missing_cortex_m_builds(self.ci))
+        lines = self.ci.splitlines(keepends=True)
+        hits = [i for i, l in enumerate(lines)
+                if l.lstrip().startswith("run:")
+                and "BOARD=frdm-imx95-m7" in l]
+        self.assertTrue(hits, "ci.yml has no frdm-imx95-m7 run command")
+        dropped = "".join(l for i, l in enumerate(lines) if i not in hits)
+        self.assertIn(("frdm-imx95-m7", "soft"),
+                      missing_cortex_m_builds(dropped))
+
+    def test_dropping_the_imx95_enclave_step_is_reported(self):
+        # The board's EdgeLock enclave tier (#1440) has its own step; dropping
+        # that run command alone reports the tier, and not the soft one.
+        self.assertNotIn(("frdm-imx95-m7", "ele"),
+                         missing_cortex_m_builds(self.ci))
+        lines = self.ci.splitlines(keepends=True)
+        kept = [l for l in lines
+                if not (l.lstrip().startswith("run:")
+                        and "BOARD=frdm-imx95-m7 CRYPTO=ele" in l)]
+        self.assertEqual(len(lines) - len(kept), 1,
+                         "ci.yml has not one frdm-imx95-m7 ele run command")
+        missing = missing_cortex_m_builds("".join(kept))
+        self.assertIn(("frdm-imx95-m7", "ele"), missing)
+        self.assertNotIn(("frdm-imx95-m7", "soft"), missing)
 
     def test_the_scan_sees_a_missing_step(self):
         builds = ci_firmware_builds(

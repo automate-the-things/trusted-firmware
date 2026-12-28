@@ -14,7 +14,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,6 +85,57 @@ func TestPossessionSignerSignsTheDevicesRequest(t *testing.T) {
 	last := link.requests[len(link.requests)-1]
 	assert.Equal(t, tfw.CmdAttestCSR, last.Cmd())
 	assert.Equal(t, possessionNonce, last.Payload)
+}
+
+// twoKeyChain is the TrustZone tier's chain (#608): a per-boot alias key in
+// the leaf's subject, signed by the DeviceID key, whose certificate follows.
+func twoKeyChain(t *testing.T, deviceID, alias *ecdsa.PrivateKey) (*x509.Certificate, [][]byte) {
+	t.Helper()
+	now := time.Now()
+	idTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "DeviceID"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	idDER, err := x509.CreateCertificate(rand.Reader, idTmpl, idTmpl, &deviceID.PublicKey, deviceID)
+	require.NoError(t, err)
+	idCert, err := x509.ParseCertificate(idDER)
+	require.NoError(t, err)
+	aliasTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "Alias"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, aliasTmpl, idCert, &alias.PublicKey, deviceID)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(leafDER)
+	require.NoError(t, err)
+	return leaf, [][]byte{leafDER, idDER}
+}
+
+// On the two-key chain ATTEST_CSR is signed by the alias key, the
+// certificate's subject and the key go-xkms attests, not by the DeviceID key
+// that issued the certificate: the signer is the alias key, and a request the
+// DeviceID key signed is refused.
+func TestPossessionSignerUsesTheAliasKeyOfATwoKeyChain(t *testing.T) {
+	deviceID, alias := testPossessionKey(t), testPossessionKey(t)
+	leaf, chain := twoKeyChain(t, deviceID, alias)
+	att := &Attestation{
+		Format: FormatDICE, Certificate: leaf, CertificateDER: chain[0], Chain: chain, Nonce: possessionNonce,
+	}
+	cri := []byte("the CertificationRequestInfo the TF-M partition builds")
+	digest := sha256.Sum256(cri)
+
+	signer, err := newTestBackend(t, possessionLink(t, alias, cri)).PossessionSigner(att)
+	require.NoError(t, err)
+	assert.True(t, alias.PublicKey.Equal(signer.Public()), "the signer is the alias key")
+	der, err := signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	require.NoError(t, err)
+	assert.True(t, ecdsa.VerifyASN1(&alias.PublicKey, digest[:], der))
+
+	signer, err = newTestBackend(t, possessionLink(t, deviceID, cri)).PossessionSigner(att)
+	require.NoError(t, err)
+	_, err = signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	assert.ErrorIs(t, err, ErrPossessionMismatch, "the DeviceID key signs no request")
 }
 
 // The device signs its own request whatever digest the caller hands over. A

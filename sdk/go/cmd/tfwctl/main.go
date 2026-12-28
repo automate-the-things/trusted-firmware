@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -39,9 +40,10 @@ func usage() {
 <port> is a serial port, or tcp://host:port for an Ethernet device: tfwctl
 listens there, the device's network-block endpoint, and runs the command on
 the first device to connect within -timeout. Over Ethernet the device answers
-only CAPS, APP_INFO, the attestation commands and OTA staging. unix:<path> is
-an emulator's UART on a Unix socket (QEMU -serial unix:<path>,server=on):
-tfwctl dials it within -timeout and talks to it as to a serial port.
+only caps, pin, app, attest, attest-cert, attest-csr, ota-stage, ota-status,
+ota-activate and ota-confirm. unix:<path> is an emulator's UART on a Unix
+socket (QEMU -serial unix:<path>,server=on): tfwctl dials it within -timeout
+and talks to it as to a serial port.
 
 commands
   ping [text]        echo text through the device
@@ -60,15 +62,20 @@ commands
   timer <pin> <0|1> <duration>   drive a pin, the DEVICE reverts it
   timer-cancel <pin> [apply]
   timer-query <pin>
-  ota-stage [--activate[=now]] <image>
+  ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>
                      stage an image file; the DEVICE gates it. --activate
                      sends ota-activate [now] on the same connection: the
                      one way on a board that resets on open (the Mega 2560)
   ota-status         the OTA session's state and bytes received
-  ota-info <slot>    OTA_INFO for slot 0 (running) or 1 (staged)
-  ota-activate [now] take the staged, verified image at the next reset, or
+  ota-info <slot>    OTA_INFO for slot 0 (running) or 1 (staged). Serial only
+  ota-activate [now] --sig=<128 hex digits>|--sig-file=<path>
+                     take the staged, verified image at the next reset, or
                      reset now; ota-stage does not (OTA ADR decision 8).
+                     --sig is the row key's authorization, sent first.
                      Needs a transport that does not reset the board on open
+  ota-confirm --sig=<128 hex digits>|--sig-file=<path>
+                     confirm the running trial image, with the row key's
+                     authorization; settled at the next reset
   netcfg set --mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>
                      write the network block an Ethernet build dials with;
                      the SDK refuses a block the device would not use
@@ -442,6 +449,8 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 		})
 
 	case "ota-stage":
+		// --activate needs the row key's signature: without one it sends nothing.
+		const otaStageUsage = "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>"
 		// --activate sends OTA_ACTIVATE on this same connection after
 		// OTA_END. The session's COMPLETE state is RAM only, and a board that
 		// resets on open (the Mega 2560 over USB serial) loses it before a
@@ -458,12 +467,12 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 			case "--activate=now":
 				activate, mode = true, tfw.OTAActivateResetNow
 			default:
-				return fmt.Errorf("usage: ota-stage [--activate[=now]] <image>")
+				return errors.New(otaStageUsage)
 			}
 			args = args[1:]
 		}
 		if len(args) != 1 || signed && !activate {
-			return fmt.Errorf("usage: ota-stage [--activate[=now]] <image>")
+			return errors.New(otaStageUsage)
 		}
 		if activate && !signed {
 			return needOTASig("ota-stage --activate")
@@ -472,7 +481,7 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 		// status, returned as every other verb returns one.
 		image, err := os.ReadFile(args[0])
 		if err != nil {
-			return fmt.Errorf("usage: ota-stage [--activate[=now]] <image>: %w", err)
+			return fmt.Errorf("%s: %w", otaStageUsage, err)
 		}
 		// Upload, not StageImage: an OTA_DATA that fails is asked after
 		// with OTA_STATUS, and the session goes on from the device's count.
@@ -522,7 +531,7 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 		case len(args) == 1 && args[0] == "now":
 			mode = tfw.OTAActivateResetNow
 		case len(args) != 0:
-			return fmt.Errorf("usage: ota-activate [now]")
+			return fmt.Errorf("usage: ota-activate [now] %s", otaSigUsage)
 		}
 		if !signed {
 			return needOTASig("ota-activate")

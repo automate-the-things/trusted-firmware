@@ -422,6 +422,36 @@ static void test_digital_read_past_the_last_pin_is_a_bad_pin_and_replies_nothing
                    TFW_ERR_BAD_PIN);
 }
 
+/* MOSI, SCK and SS (#1712). SPI holds them until reset, and tfw_mock_reset is
+ * not one, so the two cases below run after every case that drives pin 13. */
+static const uint8_t SPI_PINS[] = { 11u, 13u, 10u };
+
+static void test_pin_mode_and_digital_write_on_an_spi_pin_are_reserved(void)
+{
+    unsigned i;
+
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_SPI_CONFIG, (const uint8_t[]){ 0u, 3u, 0u }, 3u));
+    for (i = 0u; i < sizeof SPI_PINS; i++) {
+        expect_refusal(TFW_CMD_PIN_MODE,
+                       (const uint8_t[]){ SPI_PINS[i], (uint8_t)TFW_PIN_INPUT }, 2u,
+                       TFW_ERR_RESERVED_PIN);
+        expect_refusal(TFW_CMD_DIGITAL_WRITE, (const uint8_t[]){ SPI_PINS[i], 0u }, 2u,
+                       TFW_ERR_RESERVED_PIN);
+    }
+}
+
+static void test_digital_read_on_an_spi_pin_is_allowed(void)
+{
+    unsigned i;
+
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_SPI_CONFIG, (const uint8_t[]){ 0u, 3u, 0u }, 3u));
+    drive_all_high();
+    for (i = 0u; i < sizeof SPI_PINS; i++) {
+        TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_DIGITAL_READ, &SPI_PINS[i], 1u));
+        TEST_ASSERT_EQUAL_UINT8(1u, outbuf[0]);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -447,5 +477,7 @@ int main(void)
     RUN_TEST(test_digital_write_on_an_unmapped_pin_is_unsupported_and_no_pin_moves);
     RUN_TEST(test_digital_read_of_an_unmapped_pin_is_unsupported_and_replies_nothing);
     RUN_TEST(test_digital_read_past_the_last_pin_is_a_bad_pin_and_replies_nothing);
+    RUN_TEST(test_pin_mode_and_digital_write_on_an_spi_pin_are_reserved);
+    RUN_TEST(test_digital_read_on_an_spi_pin_is_allowed);
     return UNITY_END();
 }

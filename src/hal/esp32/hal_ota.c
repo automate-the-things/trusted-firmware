@@ -3,7 +3,7 @@
 /*
  * The OTA session on esp_ota: OTA_BEGIN, OTA_DATA, OTA_END, OTA_STATUS,
  * OTA_INFO, OTA_ACTIVATE and OTA_CONFIRM, and the trial's state (issue #48,
- * docs/multi-arch/esp32-p4-design.md section 2.3, slices 4 and 5).
+ * docs/esp32-p4/architecture.md section 2.3).
  *
  * ESP-IDF owns the slots, otadata, the image check and the rollback (L2): the
  * image is written into the OTA partition that is not running, through
@@ -44,11 +44,11 @@
  * The floor is layer 0's record in the tfw_floor partition (#52), which this
  * file reads through layer 0's parser (l0_floor.c) and never writes: layer 0
  * raises it at a verified confirm. Where the table has no tfw_floor it is the
- * eFuse secure version, also read only; with TFW_L0_FUSE_FLOOR it is the
- * higher of the two. No application code raises the eFuse version
- * (esp_ota_mark_app_valid_cancel_rollback is not called).
- * The build stamps the image's secure version from the trailer's
- * image_version (mk/arch/esp32-targets.mk).
+ * eFuse secure version, also read only. The trailer's image_version is held
+ * against it. Under anti-rollback the image's secure version is a second
+ * number (ESP_SECURE_VERSION, mk/arch/esp32-targets.mk), held against the
+ * eFuse and never above image_version. No application code raises the eFuse
+ * version (esp_ota_mark_app_valid_cancel_rollback is not called).
  */
 
 #include <string.h>
@@ -227,7 +227,7 @@ tfw_status_t tfw_stage_cmd_status(tfw_reader_t *r, tfw_writer_t *w)
 
 /* The ended image's trailer v1, as layer 0's tfw_l0_gate will read it at the
  * trial boot: just past the digest ESP-IDF appended, bound to this board, at
- * or above the eFuse floor, naming the image's span and that digest. So an
+ * or above the floor, naming the image's span and that digest. So an
  * image layer 0 would refuse on any of these is refused here, with the same
  * status, before anything is written. The parser's length bound is the board
  * profile's geometry, which layer 0 builds with too. esp_image_get_metadata's
@@ -258,8 +258,7 @@ static tfw_status_t floor_now(uint32_t *floor)
 {
     uint8_t      a[TFW_L0_FLOOR_LEN];
     uint8_t      b[TFW_L0_FLOOR_LEN];
-    uint32_t     soft = 0u;
-    tfw_status_t st   = tfw_esp_part_read(TFW_ESP_PART_FLOOR, 0u, a, sizeof a);
+    tfw_status_t st = tfw_esp_part_read(TFW_ESP_PART_FLOOR, 0u, a, sizeof a);
 
     if (st == TFW_ERR_UNSUPPORTED) {
         *floor = esp_efuse_read_secure_version();
@@ -271,39 +270,51 @@ static tfw_status_t floor_now(uint32_t *floor)
     if (st != TFW_OK) {
         return TFW_ERR_CRC;
     }
-    st = tfw_l0_floor_load(a, b, &soft);
+    st = tfw_l0_floor_load(a, b, floor);
     if (st == TFW_ERR_NOT_PROVISIONED) {
         st = TFW_OK;   /* both copies erased: floor 0, as layer 0 reads it */
     }
-    if (st != TFW_OK) {
-        return st;
+    return st;
+}
+
+/* Where the image in p ends, its digest included, and the bytes of the trailer
+ * that follows. TFW_ERR_RANGE when p holds no image with room for one after it. */
+static tfw_status_t read_trailer(const esp_partition_t *p, uint32_t *image_len,
+                                 uint8_t raw[TFW_BOOT_TRAILER_LEN])
+{
+    esp_partition_pos_t  pos = { p->address, p->size };
+    esp_image_metadata_t md;
+
+    memset(&md, 0, sizeof md);
+    if (esp_image_get_metadata(&pos, &md) != ESP_OK || !md.image.hash_appended
+        || md.image_len <= TFW_BOOT_MEASURE_LEN || md.image_len > p->size
+        || p->size - md.image_len < TFW_BOOT_TRAILER_LEN) {
+        return TFW_ERR_RANGE;
     }
-    return tfw_l0_floor_in_force(soft, floor);
+    *image_len = md.image_len;
+    return esp_partition_read(p, md.image_len, raw, TFW_BOOT_TRAILER_LEN) == ESP_OK
+               ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
 static tfw_status_t check_staged(void)
 {
-    esp_partition_pos_t  pos = { slot->address, slot->size };
-    esp_image_metadata_t md;
     esp_app_desc_t       desc;
     tfw_boot_trailer_t   tr;
     uint8_t              raw[TFW_BOOT_TRAILER_LEN];
     uint8_t              hash[TFW_BOOT_MEASURE_LEN];
+    uint32_t             image_len = 0u;
     uint32_t             floor = 0u;
     tfw_status_t         st;
 
-    memset(&md, 0, sizeof md);
-    if (esp_image_get_metadata(&pos, &md) != ESP_OK || !md.image.hash_appended
-        || md.image_len <= TFW_BOOT_MEASURE_LEN || md.image_len > slot->size
-        || slot->size - md.image_len < TFW_BOOT_TRAILER_LEN) {
-        return TFW_ERR_RANGE;
+    st = read_trailer(slot, &image_len, raw);
+    if (st != TFW_OK) {
+        return st;
     }
-    if (esp_partition_read(slot, md.image_len, raw, sizeof raw) != ESP_OK
-        || esp_partition_get_sha256(slot, hash) != ESP_OK
+    if (esp_partition_get_sha256(slot, hash) != ESP_OK
         || esp_ota_get_partition_description(slot, &desc) != ESP_OK) {
         return TFW_ERR_INTERNAL;
     }
-    if (md.image_len > total || total - md.image_len < TFW_BOOT_TRAILER_LEN) {
+    if (image_len > total || total - image_len < TFW_BOOT_TRAILER_LEN) {
         return TFW_ERR_RANGE;
     }
     st = tfw_boot_trailer_parse(raw, &tr);
@@ -319,20 +330,18 @@ static tfw_status_t check_staged(void)
     if (st != TFW_OK) {
         return st;
     }
-    if (tr.image_len != md.image_len - TFW_BOOT_MEASURE_LEN
+    if (tr.image_len != image_len - TFW_BOOT_MEASURE_LEN
         || memcmp(tr.measurement, hash, TFW_BOOT_MEASURE_LEN) != 0) {
         return TFW_ERR_CRYPTO;
     }
 #if CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK
-    /* Layer 0's one-number rule (boot_l0.c): ESP-IDF's floor and the
-     * trailer's are the same value or the image is refused. */
-    if (tr.image_version != desc.secure_version) {
-        return TFW_ERR_PROTECTED_REGION;
-    }
+    /* Layer 0's rule for ESP-IDF's number (boot_l0.c): no lower than the eFuse
+     * and no higher than the trailer's. */
+    return tfw_l0_secure_version_check(desc.secure_version, tr.image_version);
 #else
     (void)desc;
-#endif
     return TFW_OK;
+#endif
 }
 
 /* OTA_ACTIVATE's first half: the ended image checked, then OTA_AUTH's
@@ -489,18 +498,30 @@ tfw_status_t tfw_otactl_cmd_confirm(tfw_reader_t *r, tfw_writer_t *w)
     return tfw_esp_part_write(TFW_ESP_PART_AUTH, TFW_BOOT_AUTH_CONFIRM_AT, rec, TFW_BOOT_CONFIRM_LEN);
 }
 
-/* The image in p: its secure_version and the digest ESP-IDF appended to it,
- * the measurement layer 0 logs. */
+/* The image in p: its trailer's image_version, 0 where no trailer follows it
+ * (layer 0 boots no such image, and no trailer names version 0), and the
+ * digest ESP-IDF appended to it, the measurement layer 0 logs. */
 static tfw_status_t describe(const esp_partition_t *p, uint32_t *version,
                              uint8_t hash[TFW_BOOT_MEASURE_LEN])
 {
-    esp_app_desc_t desc;
+    esp_app_desc_t     desc;
+    tfw_boot_trailer_t tr;
+    uint8_t            raw[TFW_BOOT_TRAILER_LEN];
+    uint32_t           image_len;
+    tfw_status_t       st;
 
     if (esp_ota_get_partition_description(p, &desc) != ESP_OK ||
         esp_partition_get_sha256(p, hash) != ESP_OK) {
         return TFW_ERR_INTERNAL;
     }
-    *version = desc.secure_version;
+    st = read_trailer(p, &image_len, raw);
+    if (st == TFW_ERR_INTERNAL) {
+        return st;
+    }
+    *version = 0u;
+    if (st == TFW_OK && tfw_boot_trailer_parse(raw, &tr) == TFW_OK) {
+        *version = tr.image_version;
+    }
     return TFW_OK;
 }
 

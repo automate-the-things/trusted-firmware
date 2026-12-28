@@ -1,0 +1,6 @@
+$ tfwctl notone 3
+pin 3 tone off
+$ tfwctl -json notone 3
+{
+  "pin": 3
+}

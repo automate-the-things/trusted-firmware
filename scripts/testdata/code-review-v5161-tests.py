@@ -27,8 +27,16 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
+# v5.20.0: the version history ships beside the workflow (CHANGELOG-code-review.md);
+# the header checks read the header and it, in that order.
+_CL = WORKFLOW.parent / "CHANGELOG-code-review.md"
+CHANGELOG = _CL.read_text().split("```text\n", 1)[-1].rsplit("```", 1)[0] if _CL.is_file() else ""
 README = HERE.parent / "README.md"
-CEILING = 480_000
+# Local: the template's ceiling is 480,000 and the v5.19.0 template is
+# 479,959 bytes. This repository's copy adds the config-only class's patch
+# count check to CONFIG_ONLY_PR (311 bytes), so its ceiling is 481,000;
+# GitHub's own workflow limit is 512 KiB.
+CEILING = 481_000
 FAILS = []
 
 
@@ -101,14 +109,20 @@ SLEEP = "#!/bin/bash\necho \"$1\" >> \"$STUB/sleeps\"\n"
 def section_v(src):
     check(re.match(r"# code-review-template: v5\.(16\.([1-9]|\d\d+)|(1[7-9]|[2-9]\d)\.\d+) --", src) is not None,
           "V1 line 1 is v5.16.1 or later")
-    head = src.split("\njobs:\n", 1)[0]
+    head = src.split("\njobs:\n", 1)[0] + "\n" + CHANGELOG
     check("\n# v5.16.1 (2026-12-05, Tenant Agent order 13:34Z)" in head and "code-review-v5161-tests.py" in head,
           "V2 the header has the v5.16.1 entry and names this suite")
 
 
+# v5.17.0 (owner order 12-05 (4)): the limits are the chunk sizes, no longer
+# a refusal; fallback_fits is gone (code-review-v5170-tests.py N).
+V517 = False
+
+
 def section_l(oc):
-    check(env_int(oc, "FALLBACK_MAX_DIFF_BYTES") == 196608, "L1 FALLBACK_MAX_DIFF_BYTES is 196608")
-    check(env_int(oc, "FALLBACK_MAX_FILES_BYTES") == 16384, "L2 FALLBACK_MAX_FILES_BYTES is 16384")
+    d, f = ("GPU_CHUNK_BYTES", "GPU_CHUNK_FILES_BYTES") if V517 else ("FALLBACK_MAX_DIFF_BYTES", "FALLBACK_MAX_FILES_BYTES")
+    check(env_int(oc, d) == 196608, f"L1 {d} is 196608")
+    check(env_int(oc, f) == 16384, f"L2 {f} is 16384")
     check(env_int(oc, "SERVE_TRIES") == 3, "L3 SERVE_TRIES is 3")
     check(env_int(oc, "SERVE_WAIT") == 20, "L4 SERVE_WAIT is 20")
 
@@ -116,6 +130,9 @@ def section_l(oc):
 def section_m(oc):
     code = "\n".join(l for l in oc.split("\n") if not l.lstrip().startswith("#"))
     check("64k" not in code, "M1 no line of the opencode job's code names a 64k-token context")
+    if V517:
+        print("skip M2-M3 (v5.17.0: no size refusal)")
+        return
     ff = fn(oc, "fallback_fits")
     check(ff.count("one model slot's context") == 2, "M2 both size refusals name the model slot's context")
     check(ff.count("failing closed, nothing is posted") >= 4, "M3 every refusal still fails closed")
@@ -151,6 +168,9 @@ def section_r(oc):
 
 
 def section_z(oc):
+    if V517:
+        print("skip Z (v5.17.0: no size refusal; code-review-v5170-tests.py N)")
+        return
     ff = fn(oc, "fallback_fits")
     lim_d, lim_f = env_int(oc, "FALLBACK_MAX_DIFF_BYTES"), env_int(oc, "FALLBACK_MAX_FILES_BYTES")
     small = "diff --git a/x.go b/x.go\n+ok\n"
@@ -173,12 +193,10 @@ def section_z(oc):
 def section_s(src):
     size = len(src.encode())
     check(size <= CEILING, f"S1 the workflow is {size} bytes, at most {CEILING}")
-    if README.is_file() and HERE.parent.parts[-3:] == ("software", "templates", "github-actions"):
-        rd = README.read_text()
-        check("\n## code-review.yml changelog\n" in rd and "\n# v2, changed from v1 (the trusted-firmware pilot):" in rd,
-              "S2 README.md holds the moved changelog")
-    else:
-        print("skip S2: not the handbook's template directory (a repository's copy)")
+    # v5.20.0: the moved changelog is CHANGELOG-code-review.md, beside the workflow in the
+    # handbook and in a repository alike.
+    check("\n# v2, changed from v1 (the trusted-firmware pilot):" in CHANGELOG,
+          "S2 CHANGELOG-code-review.md beside the workflow holds the moved changelog")
 
 
 def main():
@@ -186,6 +204,8 @@ def main():
         fatal(f"no workflow at {WORKFLOW}")
     src = WORKFLOW.read_text()
     oc = job(src, "review-opencode")
+    global V517
+    V517 = re.match(r"# code-review-template: v5\.(1[7-9]|[2-9]\d)\.\d+ ", src) is not None
     section_v(src)
     section_l(oc)
     section_m(oc)

@@ -18,14 +18,24 @@ naming the board and the fact, when
     (docs/boards/board-id-registry.md) and of its Go mirror (sdk/go/boardid.go),
     which must agree row for row, or the registry's Ranges table and
     boardid.go's Family() ranges do not agree range for range;
+  - a profile defines no TFW_HWMODEL_BOARD (the board number of the hwmodel
+    claim in go-xkms's EAT profile, section 3), it is outside 1-65535, or two
+    boards share one;
+  - a profile names the boot stage as an evidence layer while the boot hand-off
+    block (include/tfw/boot.h) has no field for the boot stage's hash;
   - a profile with a budget names no part in PARTS, its totals are not that
     part's, a budget exceeds its total, or the geometry the profile and
     board_profile.h both state disagree;
+  - a board with a boot section states no BOARD_TIERS, or a board lists the
+    optiga tier there: until SPEC row optiga-trust-m names a board it is a
+    measured row (BOARD_ROWS);
   - a part with no boot section carries a tier other than none, states boot
     geometry, or has a BOOT_SUPPORTED row in mk/boot.mk;
   - a pin table names a port, bit, ADC channel or PWM unit the part does not
     have, two pins share one, a table's row count is not its declared count,
-    or a pin-number define in board_profile.h is past the last pin.
+    or a pin-number define in board_profile.h is past the last pin;
+  - the code of src/core, src/caps or src/proto, comments apart, names a
+    directory of boards/.
 
 It changes nothing. A failure is a wrong value or a missing row, not a check to
 relax: report the value, and fix it where it is defined.
@@ -123,10 +133,12 @@ PARTS = {
     # NXP i.MX 95's Cortex-M7 (MIMX9596, UM12527 §1.2 Table 1): its 512 KiB of
     # TCM (IMX95CEC Table 1) as 256 KiB ITCM at M7 0x00000000, the code span,
     # and 256 KiB DTCM at 0x20000000 (TO CONFIRM against IMX95RM; design
-    # docs/multi-arch/imx95-design.md question 1); no EEPROM. tfw-boot's
-    # reserved 32 KiB is at the ITCM's base, so boot_end is where it ends.
+    # docs/imx95/architecture.md question 1); no EEPROM. AHAB alone
+    # (#1440 slice 8): the boot container's AHAB verifies the image and the
+    # System Manager starts it from ITCM 0, so no tfw-boot region and no
+    # boot_end; boot stays True for the soft key tier the container keeps.
     "mimx9596-m7": dict(flash=262144, sram=262144, sram_start=0x20000000,
-                        eeprom=0, boot=True, boot_end=0x00008000),
+                        eeprom=0, boot=True),
 }
 
 # A port is one I/O register, so a pin's bit is below that register's width.
@@ -141,6 +153,19 @@ BOARD_FILES = ("board_profile.h", "board.c", "profile.mk")
 REGISTRY = os.path.join("docs", "boards", "board-id-registry.md")
 GO_MIRROR = os.path.join("sdk", "go", "boardid.go")
 BOOT_MK = os.path.join("mk", "boot.mk")
+BOOT_H = os.path.join("include", "tfw", "boot.h")
+
+# The hand-off field a port adds when an earlier stage hashed its boot stage,
+# and a profile's ways to name that stage as a layer: X_LAYER_BOOT or X_LAYERS := fw boot.
+# LAYER starts a word of the name, or follows a compiler's -D: PLAYER_BOOT is no layer.
+BOOT_HASH_FIELD = "TFW_BOOT_HO_BOOT_MEASUREMENT"
+BOOT_LAYER = re.compile(r"(?:\b|_|-D)LAYERS?(?:_BOOT\b|\b[^\n]*\bboot\b)")
+
+# A line break Make joins: after an odd number of backslashes, as "\\" is a backslash.
+MK_CONTINUED = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
+
+# The code every board shares. A part's port is under src/hal/.
+SHARED_SOURCES = tuple(os.path.join("src", d) for d in ("core", "caps", "proto"))
 
 BOOT_GEOMETRY = ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET", "RAM_END")
 
@@ -161,9 +186,33 @@ def read_mk(path):
     return out
 
 
-def strip_c_comments(text):
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
+def board_tiers(path):
+    """Every tier a profile.mk lists in BOARD_TIERS, a += line and a
+    continued line included: [] when it states none."""
+    tiers = []
+    for line in read(path).replace("\\\n", " ").splitlines():
+        m = re.match(r"^\s*BOARD_TIERS\s*(?::=|\?=|\+=|=)(.*)$", line.split("#", 1)[0])
+        if m:
+            tiers.extend(m.group(1).split())
+    return tiers
+
+
+# A comment, or a literal: the literal is matched so that a comment marker
+# inside a string ("https://...") does not hide the code after it.
+C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')", re.S)
+
+
+def strip_c_comments(text, keep_lines=False):
+    """`text` with each block comment one space, as in C, and each line comment
+    gone. keep_lines puts a block comment's line breaks after its space, so
+    that a line keeps its number."""
+    def blank(m):
+        if m.group(1):
+            return m.group(1)
+        if m.group(0).startswith("//"):
+            return ""
+        return " " + "\n" * (m.group(0).count("\n") if keep_lines else 0)
+    return C_COMMENT.sub(blank, text)
 
 
 def read_defines(path):
@@ -374,6 +423,26 @@ def descriptor_test(root, board):
     return None
 
 
+def check_boot_layer(root, bdir, fail):
+    """A profile names the boot stage as an evidence layer only where something
+    that ran before it handed its hash over: a stage never measures itself
+    (docs/manifest-device-layers/engineering.md)."""
+    header = strip_c_comments(read(os.path.join(bdir, "board_profile.h")))
+    profile = MK_CONTINUED.sub(r"\1 ", read(os.path.join(bdir, "profile.mk")))
+    texts = {
+        "board_profile.h": header.replace("\\\n", " "),
+        "profile.mk": re.sub(r"#[^\n]*", "", profile),
+    }
+    named = [f for f, text in texts.items() if BOOT_LAYER.search(text)]
+    if not named:
+        return
+    boot_h = os.path.join(root, BOOT_H)
+    if os.path.isfile(boot_h) and BOOT_HASH_FIELD in read_defines(boot_h):
+        return
+    for f in named:
+        fail("%s names a \"boot\" layer, but %s has no %s: nothing hands its hash over" % (f, BOOT_H, BOOT_HASH_FIELD))
+
+
 def check_board(root, board, ranges, errors):
     """Check one board directory; return (id, arch) or None when unreadable."""
     def fail(msg):
@@ -419,9 +488,23 @@ def check_board(root, board, ranges, errors):
             fail("TFW_BOARD_ID 0x%02X is outside the %s range 0x%02X-0x%02X"
                  % (board_id, arch, fams[0][0], fams[0][1]))
 
+    hwmodel = value("TFW_HWMODEL_BOARD")
+    if hwmodel is not None and not 1 <= hwmodel <= 0xFFFF:
+        fail("TFW_HWMODEL_BOARD %d is not a go-xkms board number (1-65535; 0 is reserved)" % hwmodel)
+        hwmodel = None
+
+    part = PARTS.get(mk.get("MCU", mk.get("QEMU_MACHINE")), {})
+    tiers = board_tiers(os.path.join(bdir, "profile.mk"))
+    if not tiers and ("BOOT_SECTION" in mk or part.get("boot")):
+        fail("a boot section, but profile.mk states no BOARD_TIERS")
+    if "optiga" in tiers:
+        fail("BOARD_TIERS lists optiga, a build that is measured and no board's tier: "
+             "it stays in BOARD_ROWS until SPEC row optiga-trust-m names a board")
+
+    check_boot_layer(root, bdir, fail)
     check_budgets(board, mk, defs, value, fail)
     check_pins(board, arch, bdir, defs, value, fail)
-    return (board_id, arch) if board_id is not None else None
+    return (board_id, arch, hwmodel) if board_id is not None else None
 
 
 def mk_int(mk, name, fail):
@@ -578,6 +661,29 @@ def check_pins(board, arch, bdir, defs, value, fail):
                 fail("%s is pin %d, but TFW_PIN_COUNT is %d" % (name, n, pin_count))
 
 
+def check_shared_sources(root, boards, errors):
+    """No board's name in the code every board shares (SHARED_SOURCES).
+
+    A name counts as a whole word, its hyphens also as underscores, so an
+    identifier or a string that names the board is found. Case is kept:
+    __AVR_ATmega328P__ is the part, not the board."""
+    names = "|".join(re.escape(b).replace(r"\-", "[-_]") for b in sorted(boards, key=len, reverse=True))
+    word = re.compile(r"(?<![A-Za-z0-9])(?:%s)(?![A-Za-z0-9])" % names)
+    for top in SHARED_SOURCES:
+        if not os.path.isdir(os.path.join(root, top)):
+            errors.append("%s is not a directory: SHARED_SOURCES names the code every board shares" % top)
+        for d, dirs, files in os.walk(os.path.join(root, top)):
+            dirs.sort()
+            for f in sorted(files):
+                if not f.endswith((".c", ".h", ".def")):
+                    continue
+                path = os.path.join(d, f)
+                for n, line in enumerate(strip_c_comments(read(path), keep_lines=True).split("\n"), 1):
+                    for m in word.finditer(line):
+                        errors.append("%s:%d: names the board %s: a board is data, under boards/"
+                                      % (os.path.relpath(path, root), n, m.group(0)))
+
+
 def check(root):
     """Every failure under `root`, one line each; empty when the boards are right."""
     errors = []
@@ -588,16 +694,25 @@ def check(root):
     boards_dir = os.path.join(root, "boards")
     boards = sorted(d for d in os.listdir(boards_dir) if os.path.isdir(os.path.join(boards_dir, d)))
     claimed = {}
+    hwmodels = {}
     for board in boards:
         got = check_board(root, board, ranges, errors)
         if got is None:
             continue
-        board_id = got[0]
+        board_id, hwmodel = got[0], got[2]
+        if hwmodel is not None:
+            if hwmodel in hwmodels:
+                errors.append("boards/%s: TFW_HWMODEL_BOARD %d is also boards/%s's: board numbers never repeat"
+                              % (board, hwmodel, hwmodels[hwmodel]))
+            else:
+                hwmodels[hwmodel] = board
         if board_id in claimed:
             errors.append("boards/%s: TFW_BOARD_ID 0x%02X is also boards/%s's: ids never repeat"
                           % (board, board_id, claimed[board_id]))
         else:
             claimed[board_id] = board
+
+    check_shared_sources(root, boards, errors)
 
     for label, rows in ((REGISTRY, registry), (GO_MIRROR, go_rows)):
         by_id, by_dir = {}, {}

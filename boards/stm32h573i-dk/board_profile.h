@@ -18,6 +18,7 @@
 
 #define TFW_BOARD_NAME "stm32h573i-dk"
 #define TFW_BOARD_ID   0x43u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Eu  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_PIN_COUNT  13u
 #define TFW_PORT_COUNT 5u      /* GPIOF, GPIOI (LEDs), GPIOH (D5/D6), GPIOA, GPIOB */
@@ -72,17 +73,49 @@
 /* Flash geometry for tfw-boot, as addresses: the regions are not offsets from
  * zero, so TFW_FLASH_TOTAL is the end of the flash both sit in
  * (include/tfw/boot.h asserts they fit below it and do not overlap). The
- * application region is the code budget, FLASH_BUDGET in profile.mk. */
+ * application region is the code budget, FLASH_BUDGET in profile.mk.
+ *
+ * Under TF-M (TFM_NS=1, profile.mk) TF-M's BL2 boots the image from its
+ * non-secure primary slot, and the application region starts at the slot's
+ * code, TF-M's NS_CODE_START, which make tfm-ns-image reads from the TF-M
+ * build and profile.mk passes in with the code region's size. TF-M v2.3.1,
+ * platform/ext/target/stm/stm32h573i_dk/include/flash_layout.h: the primary
+ * slot at flash offset 0x88000, FLASH_NS_PARTITION_SIZE 0x90000, BL2's
+ * 0x400-byte header first, so 0x08088400 on the non-secure flash alias.
+ * tfw-boot does not run there; its region keeps its address. */
 #define TFW_BOOT_REGION_BASE  0x08000000uL
 #define TFW_BOOT_REGION_SIZE  0x00008000uL   /* 32 KiB, BOOT_SECTION */
+#if defined(TFW_H5_TFM_NS)
+#if !defined(TFW_H5_TFM_NS_CODE_START) || !defined(TFW_H5_TFM_NS_CODE_SIZE)
+#error "TFW_H5_TFM_NS needs TFW_H5_TFM_NS_CODE_START and TFW_H5_TFM_NS_CODE_SIZE (profile.mk, from make tfm-ns-image)"
+#endif
+#define TFW_APP_REGION_BASE   TFW_H5_TFM_NS_CODE_START
+#else
 #define TFW_APP_REGION_BASE   0x08008000uL
+#endif
 #define TFW_APP_REGION_SIZE   0x00020000uL   /* 128 KiB, FLASH_BUDGET */
 #define TFW_FLASH_TOTAL       0x08200000uL   /* the end of bank 2 */
 
+#if defined(TFW_H5_TFM_NS)
+_Static_assert(TFW_APP_REGION_SIZE <= TFW_H5_TFM_NS_CODE_SIZE,
+               "the application region does not fit TF-M's non-secure code region");
+#endif
+
 /* The platform block, the 192 bytes the AVR keeps in EEPROM
  * (include/tfw/boot.h): bank 1's last 8 KiB sector, one erase unit of its
- * own, which tfw-boot writes and the application reads. */
+ * own, which tfw-boot writes and the application reads.
+ *
+ * Under TF-M (TFM_NS=1) that sector is inside TF-M's non-secure primary slot
+ * (0x08088000 to 0x08117FFF), which BL2 swaps on an update, so the block
+ * moves to the sector below the user EEPROM, in the 32 KiB flash_layout.h
+ * names "Non-secure free data" (flash offset 0x1F8000 to the end of bank 2).
+ * tfw-boot does not run there, so nothing programs the block: the
+ * application reads it erased. */
+#if defined(TFW_H5_TFM_NS)
+#define TFW_CM_PLATFORM_BASE  0x081FC000uL
+#else
 #define TFW_CM_PLATFORM_BASE  0x080FE000uL
+#endif
 #define TFW_CM_PLATFORM_SIZE  0x00002000uL
 
 /* The application's own EEPROM: bank 2's last 8 KiB sector (sector 127 of

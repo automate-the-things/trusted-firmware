@@ -13,6 +13,10 @@
 #include "../../core/secure_zero.h"
 #include "id.h"
 
+void tfw_soft_id_forget(void)
+{
+}
+
 uint16_t tfw_soft_id_algorithms(void)
 {
     return TFW_ALGBIT_HMAC_SHA256;

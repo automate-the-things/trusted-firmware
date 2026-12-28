@@ -409,6 +409,14 @@ static void test_the_element_image_carries_neither_alias_cert_nor_attest_csr(voi
     TEST_ASSERT_EQUAL_HEX32(0u, TFW_FEATURE_BITMAP & ((1uL << 13) | (1uL << 15)));
 }
 
+/* The number a host names and the port bit the HAL drives are one pin. */
+static void test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits(void)
+{
+    expect_pin(TFW_SPI_PIN_MOSI, TFW_ADDR_PINB, TFW_SPI_BIT_MOSI);
+    expect_pin(TFW_SPI_PIN_SCK,  TFW_ADDR_PINB, TFW_SPI_BIT_SCK);
+    expect_pin(TFW_SPI_PIN_SS,   TFW_ADDR_PINB, TFW_SPI_BIT_SS);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -438,5 +446,6 @@ int main(void)
     RUN_TEST(test_no_pin_on_this_part_is_adc_only);
     RUN_TEST(test_the_board_reports_its_identity);
     RUN_TEST(test_the_element_image_carries_neither_alias_cert_nor_attest_csr);
+    RUN_TEST(test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits);
     return UNITY_END();
 }

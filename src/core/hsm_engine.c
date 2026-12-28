@@ -102,7 +102,9 @@ static uint8_t named(const tfw_hsm_set_t *s, const uint8_t *digest)
     return 0u;
 }
 
-void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now)
+/* `reported` is 1 for a signal the A55 reports (HSM_REPORT) and 0 for one the
+ * M7 observes itself (its sense path, its timer, its measurement). */
+static void decide(tfw_hsm_t *h, uint8_t signal, uint8_t reported, uint32_t now)
 {
     const tfw_hsm_rule_t   *r;
     const tfw_hsm_script_t *sc;
@@ -121,10 +123,13 @@ void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now)
         lockdown(h, now);
         return;
     }
-    /* R3: the wipe, counted done only once acknowledged, then lockdown. The
+    /* R3: the wipe, counted done only once acknowledged, then lockdown. Only
+     * a signal the M7 observes itself starts it: the A55 sends both V and a
+     * reported signal, so the two together are one witness, not two; a
+     * reported signal runs its rule's other actions and never the wipe. The
      * record keeps the V consulted, whether it corroborates or not, before
      * any wipe: a withheld wipe is explained by the V that withheld it. */
-    if (r->wipe != 0u) {
+    if (r->wipe != 0u && reported == 0u) {
         uint8_t corroborates = corroborated(h, now);
 
         (void)tfw_hsm_record_append(TFW_HSM_REC_DECISION, h->verdict, TFW_OK, now);
@@ -148,6 +153,16 @@ void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now)
         return;
     }
     run(sc->act, sc->n, now);
+}
+
+void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now)
+{
+    decide(h, signal, 0u, now);
+}
+
+void tfw_hsm_report(tfw_hsm_t *h, uint8_t signal, uint32_t now)
+{
+    decide(h, signal, 1u, now);
 }
 
 void tfw_hsm_verdict(tfw_hsm_t *h, uint8_t verdict, uint32_t now)

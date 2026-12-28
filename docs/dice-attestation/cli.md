@@ -1,6 +1,6 @@
 # DICE attestation — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## `tfwctl attest` and `tfwctl attest-cert`
@@ -18,8 +18,9 @@ application. `<port>` is a serial port, `tcp://host:port` or `unix:<path>`
 endpoint in the device's network block, and runs the command on the first
 device to connect within `-timeout`; `unix:<path>` is an emulator's UART on a
 Unix socket (QEMU `-serial unix:<path>,server=on`). Over Ethernet the device
-answers only CAPS, APP_INFO, ATTEST, ATTEST_CERT, ATTEST_CSR and OTA staging
-(OTA_BEGIN, OTA_DATA, OTA_END, OTA_STATUS), the list in
+answers only CAPS, APP_INFO, ATTEST, ATTEST_CERT, ATTEST_CSR, OTA staging
+(OTA_BEGIN, OTA_DATA, OTA_END, OTA_STATUS) and OTA_AUTH, OTA_ACTIVATE and
+OTA_CONFIRM, the list in
 `src/proto/link_eth.h` `tfw_link_eth_allows`, so every verb on this page works
 over it and `tfwprov` does not.
 
@@ -55,7 +56,7 @@ The signature is all the device returns. The `CertificationRequest` around it
 key) is certificate-profile work and go-xkms's, so this verb does not build one.
 
 ```
-tfwctl /dev/ttyACM0 attest-csr --nonce "$(printf %s "$KEY_AUTH" | sha256sum | cut -d' ' -f1)"
+tfwctl <port> attest-csr --nonce "$(printf %s "$KEY_AUTH" | sha256sum | cut -d' ' -f1)"
 ```
 
 The nonce is the caller's, as for `attest-cert`, and is a flag here, as the verb
@@ -75,16 +76,16 @@ The text output (`sdk/go/cmd/tfwctl/main.go`) is protocol, firmware, board
 id, pins, sched slots and max payload, then these three lines in this order:
 
 ```
-root of trust SOFTWARE         # or NONE / SECURE_ELEMENT / TPM2 — Caps.CryptoTier
+root of trust software        # or none / secure-element / tpm2-discrete / trustzone / soc-enclave — Caps.CryptoTier
 features    ... attest ...     # present only when TFW_FEATURE_ATTEST=1
-algorithms  ECDSA_P256_SHA256|HMAC_SHA256   # Caps.Algorithms, what the provider can actually sign with
+algorithms  ecdsa-p256-sha256 hmac-sha256   # Caps.Algorithms, what the provider can actually sign with
 ```
 
 Example:
 
 ```
-tfwctl /dev/ttyACM0 caps
-tfwctl -json /dev/ttyACM0 caps | jq .CryptoTier
+tfwctl <port> caps
+tfwctl -json <port> caps | jq .CryptoTier
 ```
 
 ## `tfwprov` — provisions the element that DICE identity depends on
@@ -101,11 +102,11 @@ tfwprov [flags] <port>
 
 | Flag | Meaning |
 |---|---|
-| `--dry-run` | print the plan (config blocks, DeviceID `GENKEY`, `SEED_UDS`, both zone locks); write nothing |
-| `--verify` | read the part back and compare against `--config`; safe to run on a locked part |
+| `--dry-run` | print the plan (config blocks, DeviceID `GENKEY`, `SEED_UDS`, both zone locks); write nothing. Refuses `--record` |
+| `--verify` | check that both zones are locked and slot 0 holds a DeviceID key, and print its point; safe to run on a locked part. It does not compare the config zone with `--config`: config blocks are not read back, and the output says so |
 | `--commit` | run the irreversible sequence; requires `--yes-i-mean-it` |
 | `--yes-i-mean-it` | required by `--commit` |
-| `--config PATH` | the provisioning template, a `key = value` file (`sdk/go/templates/*.conf`), not YAML; required in each of these three modes |
+| `--config PATH` | the provisioning template, a `key = value` file (`sdk/go/templates/*.conf`), not YAML; required in each of these three modes on a part with a secure element, refused on an eFuse-UDS part |
 | `--baud N` | serial baud rate |
 | `--timeout D` | reply timeout; default 30s |
 | `--force` | refused outright — not accepted as a synonym for `--yes-i-mean-it` |
@@ -118,13 +119,24 @@ take none of them and no `--config` ([the provisioning CLI](../device-provisioni
 Examples:
 
 ```
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
+tfwprov --dry-run --config <your-template>.conf <port>
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>
+tfwprov --verify --config <your-template>.conf <port>
 ```
 
 `--commit` runs, in the one order the element allows: write config blocks,
 lock the config zone, generate the DeviceID key in the element (`GENKEY`,
 slot 0 — see `tfw.SlotDeviceID`), seed the UDS from the element's TRNG
 (`SEED_UDS`, slot 1 — `tfw.SlotUDS`), lock the data zone. Every step is
-irreversible from the second one on; run `--commit` on a spare part first.
+irreversible from the second one on; run `--commit` on a spare part first. A
+part whose config zone is already locked skips the first two steps; one whose
+data zone is locked is refused.
+Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
+
+**An eFuse-UDS part** (the ESP32 `CRYPTO=hmac-p256` tier) has no zones, slots or
+template, so the three modes take no `--config` (`sdk/go/cmd/tfwprov/uds.go`).
+`--dry-run` reads whether the part already holds a UDS. `--commit` sends one
+`PROV_GENKEY`, which burns the UDS eFuse key once and returns the DeviceID
+point; it refuses a part that already holds a UDS. `--verify` reads the point
+back.

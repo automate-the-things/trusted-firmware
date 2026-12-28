@@ -18,6 +18,10 @@
 #include "ota_store.h"
 #include "suit.h"
 
+/* The gate a board with no tfw-boot names in TFW_OTA_INSTALL_GATE
+ * (include/tfw/config.h): the FRDM-IMX95 M7's (#1440 slice 11). */
+#include "ota_gate_imx95.h"
+
 /* In pieces: the store moves at most TFW_STORE_CHUNK bytes a read. */
 static tfw_status_t get(uint32_t at, uint8_t *buf, uint16_t len)
 {
@@ -38,6 +42,10 @@ static tfw_status_t get(uint32_t at, uint8_t *buf, uint16_t len)
 tfw_status_t tfw_ota_manifest(tfw_boot_platform_t *p)
 {
     uint8_t            buf[TFW_SUIT_ENVELOPE_MAX];
+    /* The staged trailer, kept apart from the envelope where the board's gate
+     * checks it (TFW_OTA_GATE_TRAILER_LEN); read into buf elsewhere. */
+    uint8_t            keep[TFW_OTA_GATE_TRAILER_LEN];
+    uint8_t           *raw = (sizeof keep >= TFW_BOOT_TRAILER_LEN) ? keep : buf;
     uint8_t            digest[TFW_BOOT_MEASURE_LEN];
     tfw_boot_trailer_t tr;
     uint32_t           tot;
@@ -52,9 +60,9 @@ tfw_status_t tfw_ota_manifest(tfw_boot_platform_t *p)
     }
     /* OTA_END checked this trailer; the buffer holds it before the envelope. */
     st = get(((uint32_t)TFW_OTA_STORE_STAGE_ADDR) + tot - TFW_BOOT_TRAILER_LEN,
-             buf, (uint16_t)TFW_BOOT_TRAILER_LEN);
+             raw, (uint16_t)TFW_BOOT_TRAILER_LEN);
     if (st == TFW_OK) {
-        st = tfw_boot_trailer_parse(buf, &tr);
+        st = tfw_boot_trailer_parse(raw, &tr);
     }
     if (st != TFW_OK) {
         return st;
@@ -78,5 +86,8 @@ tfw_status_t tfw_ota_manifest(tfw_boot_platform_t *p)
     if (st != TFW_OK) {
         return st;
     }
-    return tfw_suit_gate(p, &tr, digest, tr.image_len, buf, len);
+    /* The SUIT gate; on a board with no tfw-boot (#1440 O6 (a), AHAB alone)
+     * its own gate, which also checks the trailer's board id and signature
+     * here, before OTA_ACTIVATE's tfw_stage_authorize writes anything. */
+    return TFW_OTA_INSTALL_GATE(p, raw, &tr, digest, tr.image_len, buf, len);
 }

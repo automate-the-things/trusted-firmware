@@ -22,21 +22,27 @@
 #   this image serves, with DEVICEID from addrs.env. A row whose peer lacks
 #   the feature it needs fails, naming it (#7), so the lists below leave out
 #   by name every row this image cannot serve: the analog, PWM, bus and
-#   pulse rows (CAPS bits 2, 3, 5, 7-9 clear); the alias certificate (bit
-#   13), operator session (bit 14) and CSR (bit 15) rows; and the OTA and app
-#   rows that need a stager or an application (it is built without
-#   OTA_STAGE and has none), which CAPS cannot say. The soft image offers
+#   pulse rows (CAPS bits 2, 3, 5, 7-9 clear); the operator session (bit 14)
+#   rows; and the OTA and app rows that need a stager or an application (it is
+#   built without OTA_STAGE and has none), which CAPS cannot say. The alias
+#   certificate (bit 13) and CSR (bit 15) rows run on mps2-an505, whose image
+#   links both beside the security-event record (#283), all but the two that
+#   need a CSR digest (TFW_HW_CRI_DIGEST), which nothing here computes; so
+#   does TestFirmwareAliasCarriesTheRecordDigest, which finds the record's
+#   digest in the certificate. The other boards leave them out. The soft image offers
 #   ATTEST (bit 10), so the evidence-frame rows run, and EEPROM (bit 6) over
 #   the platform window, so the EEPROM row writes and reads back past
 #   tfw-boot's span (TestFirmwareEEPROM). The refusal rows run
 #   instead of what it lacks: each of those families' commands is refused
 #   as unknown (e2e_refusal_test.go, e2e_refusal_board_test.go).
-#   docs/cortex-m/README.md tables every row per board.
+#   docs/cortex-m/engineering.md tables every row per board.
 #
 #   boot-unprovisioned.bin, the same boot with its UDS slot left erased,
-#   runs TestFirmwareAttestRefusedUnprovisioned alone: the soft root reports
+#   runs TestFirmwareAttestRefusedUnprovisioned: the soft root reports
 #   NOT_PROVISIONED and the application refuses ATTEST, which the
-#   provisioned image cannot show.
+#   provisioned image cannot show. On mps2-an505 the two rows of a device
+#   that issues no certificate and no CSR run here too, for the same reason;
+#   every other board's provisioned image lacks both, and runs them there.
 #
 #   reset runs TestQEMUResetCause (sdk/go/cmd/tfwctl/reset_qemu_test.go) on
 #   a boot.bin boot of its own: SYS_INFO reads POWER_ON after QMP's reset,
@@ -263,11 +269,23 @@ cycle() {
 }
 
 firmware='Ping|PingDeliversTheBootEventWithNoBootWait|PingAfterAMalformedBurst|Caps|Sys|Pin|Write|Timer|EEPROM'
-refuse='RefusesAnalogItsCapsLacks|RefusesPWMItsCapsLacks|RefusesPulseItsCapsLacks|RefusesI2CItsCapsLacks|RefusesSPIItsCapsLacks|RefusesOneWireItsCapsLacks|RefusesTheAuthSessionItsCapsLacks|RefusesAttestCSRItsCapsLacks'
-dice='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|SoftwareTierStillCannotIssueACertificate'
-csr='AttestCSRReportsADeviceThatCannotIssueOne|ElementWithoutTheCapsBitIsRefusedAsUnsupported'
+refuse='RefusesAnalogItsCapsLacks|RefusesPWMItsCapsLacks|RefusesPulseItsCapsLacks|RefusesI2CItsCapsLacks|RefusesSPIItsCapsLacks|RefusesOneWireItsCapsLacks|RefusesTheAuthSessionItsCapsLacks'
+dice='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys'
+csr='ElementWithoutTheCapsBitIsRefusedAsUnsupported'
 ota='OTAAuthLetsTheCommandPastTheGate'
 app='AppIsAnUnknownCommandWithoutAnApplication'
+unprovisioned='AttestRefusedUnprovisioned'
+# The rows of a device that issues no certificate and signs no CSR.
+no_issue='SoftwareTierStillCannotIssueACertificate|AttestCSRReportsADeviceThatCannotIssueOne'
+if [ "$board" = mps2-an505 ]; then
+    # Its image issues both once it has a UDS, and keeps the record (#283).
+    dice="$dice|EvidenceAndCertificateShareOneKey|AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement|AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCertSignatureRejectsTamperingAndOtherKeys|AttestCertDiffersWithTheNonce|AliasCarriesTheRecordDigest"
+    csr="$csr|CapsNamesAttestCSROnADeviceThatOffersIt|AttestCSRPrintsTheSignatureAsHex|AttestCSRRefusesBWithNoCertificateMintedForIt"
+    unprovisioned="$unprovisioned|$no_issue"
+else
+    refuse="$refuse|RefusesAttestCSRItsCapsLacks"
+    csr="$csr|$no_issue"
+fi
 
 if [ "$row" = store ]; then
     wire staging boot.bin "^TestFirmware($firmware|$refuse|$ota|SoftTierOTAActivateWithoutOTAAuthIsAuthRequired|$app)\$"
@@ -290,7 +308,7 @@ elif [ "$row" = pulse ]; then
     cycle pulse TestQEMUPulseTimeout
 else
     wire provisioned boot.bin "^TestFirmware($firmware|$refuse|$dice|$csr|$app)\$"
-    wire unprovisioned boot-unprovisioned.bin '^TestFirmwareAttestRefusedUnprovisioned$'
+    wire unprovisioned boot-unprovisioned.bin "^TestFirmware($unprovisioned)\$"
     cycle reset TestQEMUResetCause
     cycle fault TestQEMUFaultPanic
     if [ "$board" = mps2-an500 ]; then

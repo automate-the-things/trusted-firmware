@@ -5,26 +5,31 @@
 
 ARG GO_IMAGE
 ARG BASE_IMAGE=debian:trixie-slim
-ARG BASE_DIGEST=sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG BASE_DIGEST=sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # espressif/idf:v5.5.5, by the digest of its multi-architecture index.
 ARG ESP_IDF_IMAGE=espressif/idf:v5.5.5
 ARG ESP_IDF_DIGEST=sha256:a9231d0697ab8f7517cc072e93b7c83e04907bfbfba80b6440d7dbbf90665cf2
 # The esp32 image's own base: the Ubuntu release the ESP-IDF image is built on, by the digest of its multi-architecture index, so the IDF Python environment copied out of it finds the python3 it was made with.
 ARG ESP_BASE_IMAGE=ubuntu:24.04
 ARG ESP_BASE_DIGEST=sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
-# Build-time module and tool downloads go through this proxy.
-ARG GO_BUILD_PROXY=https://proxy.golang.org
+# Build-time module and tool downloads read the caller's module proxy chain
+# (GO_BUILD_PROXY) from the `goproxy` BuildKit secret, never a build argument:
+# BuildKit records a build argument in the history entry of every RUN in its
+# scope, and an ENV lands in the image config. An empty or absent secret means
+# https://proxy.golang.org.
 
 # ---------------------------------------------------------------------------
 FROM ${GO_IMAGE} AS tools
-ARG GO_BUILD_PROXY
 ARG TARGETARCH
-ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=${GO_BUILD_PROXY} GOBIN=/out
+ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN=/out
 RUN apk add --no-cache curl tar
 COPY scripts/tool-pins.sh /tmp/tool-pins.sh
 # gosec builds in a throwaway module so x/tools and x/net can be raised to XTOOLS_VERSION and XNET_VERSION (see tool-pins.sh); the others build with the x/tools their go.mod names.
-RUN set -eu; \
+RUN --mount=type=secret,id=goproxy \
+    set -eu; \
     . /tmp/tool-pins.sh; \
+    GO_BUILD_PROXY="$(cat /run/secrets/goproxy 2>/dev/null || :)"; \
+    GOPROXY="${GO_BUILD_PROXY:-https://proxy.golang.org}"; export GOPROXY; \
     retry() { n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; n=$((n+1)); sleep $((n*5)); done; }; \
     retry go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}"; \
     retry go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"; \
@@ -60,8 +65,7 @@ RUN set -eu; \
 
 # github.com/jeremyhahn/* modules resolve from the forge through git, so this stage has git and base does not.
 FROM ${GO_IMAGE} AS modules
-ARG GO_BUILD_PROXY
-ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMODCACHE=/gomodcache GOPROXY=${GO_BUILD_PROXY}
+ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMODCACHE=/gomodcache
 RUN apk add --no-cache git
 WORKDIR /src
 
@@ -69,8 +73,10 @@ WORKDIR /src
 COPY sdk/go/go.mod sdk/go/go.sum ./sdk/go/
 COPY test/integration/esp32/go.mod test/integration/esp32/go.sum ./test/integration/esp32/
 COPY xkms/go.mod xkms/go.sum ./xkms/
-RUN --mount=type=secret,id=gomodauth \
+RUN --mount=type=secret,id=gomodauth --mount=type=secret,id=goproxy \
     set -eu; \
+    GO_BUILD_PROXY="$(cat /run/secrets/goproxy 2>/dev/null || :)"; \
+    GOPROXY="${GO_BUILD_PROXY:-https://proxy.golang.org}"; export GOPROXY; \
     if [ -s /run/secrets/gomodauth ]; then \
       set -a; . /run/secrets/gomodauth; set +a; \
       echo "==> go mod download: Gitea module credentials mounted"; \
@@ -168,7 +174,7 @@ FROM ${ESP_IDF_IMAGE}@${ESP_IDF_DIGEST} AS esp32-build
 # No pipefail: `qemu --version | head -n 1` may take SIGPIPE once head is done.
 SHELL ["/bin/bash", "-c"]
 
-# What the ADR pins, installed by ESP-IDF's own idf_tools.py.
+# What the ADR pins, installed by ESP-IDF's own idf_tools.py; then the IDF venv (export.sh's IDF_PYTHON_ENV_PATH) takes certifi, cryptography and urllib3 past their fixed CVEs (#1581), and the esp32 stage's export.sh + idf.py probe proves IDF still runs on them.
 ARG ESP_IDF_IMAGE
 ARG ESP_CHIPS=esp32,esp32c3,esp32p4
 ARG ESP_QEMU_VERSION=esp_develop_9.2.2_20260417
@@ -178,6 +184,9 @@ RUN rm -f "$IDF_TOOLS_PATH/idf-env.json" \
          cmake ninja qemu-riscv32 qemu-xtensa \
     && python3 "$IDF_PATH/tools/idf_tools.py" export --format key-value > /tmp/idf-export \
     && . "$IDF_PATH/export.sh" >/dev/null \
+    && [ -x "${IDF_PYTHON_ENV_PATH:?}/bin/python" ] \
+    && "$IDF_PYTHON_ENV_PATH/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \
+         'certifi>=2026.10.18' 'cryptography>=50.0.0' 'urllib3>=2.8.0' \
     && qemu-system-riscv32 --version | head -n 1 | grep -qF "${ESP_QEMU_VERSION}" \
     && qemu-system-xtensa --version | head -n 1 | grep -qF "${ESP_QEMU_VERSION}" \
     && for d in "$IDF_TOOLS_PATH"/tools/*/; do \

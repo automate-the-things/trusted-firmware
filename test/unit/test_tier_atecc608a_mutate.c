@@ -21,6 +21,7 @@
 #include "atecc.h"
 #include "atecc608a_model.h"
 #include "boot_measure.h"
+#include "deviceid_p256.h"
 #include "hal_mock.h"
 #include "sha256.h"
 #include "tfw/boot.h"
@@ -437,6 +438,88 @@ static void test_image_hash_lays_tfw_boots_handoff(void)
     TEST_ASSERT_EQUAL_HEX8(0xDEu, tfw_mock_eeprom()[0x10]);
 }
 
+static int option2(const char *name, const char *value)
+{
+    char  n[32];
+    char  v[80];
+    char *argv[3];
+
+    strcpy(n, name);
+    strcpy(v, value);
+    argv[0] = n;
+    argv[1] = v;
+    argv[2] = NULL;
+    return tfwsim_tier_option(2, argv);
+}
+
+/* A path that opens and cannot be read: a directory. */
+static void test_an_unreadable_eeprom_file_fails(void)
+{
+    TEST_ASSERT_EQUAL_INT(-1, option2("--eeprom-bin", "."));
+}
+
+static void test_boot_tier_takes_soft_or_element_only(void)
+{
+    uint8_t  tier = 0u, cdi[32], m[32], cause = 0u, seed[TFW_BOOT_SEED_LEN];
+    uint32_t ver = 0u;
+
+    TEST_ASSERT_EQUAL_INT(-1, option1("--boot-tier"));
+    TEST_ASSERT_EQUAL_INT(-1, option2("--boot-tier", "none"));
+    TEST_ASSERT_EQUAL_INT(2, option2("--boot-tier", "soft"));
+    tfwsim_tier_seed();
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_boot_handoff_parse(tfw_mock_handoff(), &tier, cdi, m,
+                                                         &ver, &cause, seed));
+    TEST_ASSERT_EQUAL_UINT8(TFW_CRYPTO_SOFTWARE, tier);
+    TEST_ASSERT_EQUAL_INT(2, option2("--boot-tier", "element"));
+    tfwsim_tier_seed();
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_boot_handoff_parse(tfw_mock_handoff(), &tier, cdi, m,
+                                                         &ver, &cause, seed));
+    TEST_ASSERT_EQUAL_UINT8(TFW_CRYPTO_SECURE_ELEMENT, tier);
+}
+
+static void test_a_malformed_uds_fails(void)
+{
+    TEST_ASSERT_EQUAL_INT(-1, option1("--uds"));
+    TEST_ASSERT_EQUAL_INT(-1, option2("--uds", "0011"));
+    TEST_ASSERT_EQUAL_INT(-1, option2("--uds",
+        "g0112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"));
+}
+
+/* Last: a --uds stays set for the rest of the process. The handoff is what a
+ * soft tfw-boot leaves: the soft tier, CDI = HMAC-SHA256(UDS, measurement),
+ * device seed = HMAC-SHA256(UDS, TFW_DEVICEID_LABEL). */
+static void test_a_uds_lays_the_soft_boots_handoff(void)
+{
+    static const char hex[] =
+        "000102030405060708090a0b0c0d0e0f" "101112131415161718191A1B1C1D1E1F";
+    static const char mhex[] =
+        "f0e0d0c0b0a090807060504030201000" "0f0e0d0c0b0a09080706050403020100";
+    uint8_t  u[32], meas[32], cdi_want[32], seed_want[TFW_BOOT_SEED_LEN];
+    uint8_t  tier = 0u, cdi[32], m[32], cause = 0xFFu, seed[TFW_BOOT_SEED_LEN];
+    uint32_t ver = 0u;
+    uint8_t  i;
+
+    for (i = 0u; i < 32u; i++) {
+        u[i]    = i;
+        meas[i] = (uint8_t)((i < 16u) ? (0xF0u - 0x10u * i) : (31u - i));
+    }
+    TEST_ASSERT_EQUAL_INT(2, image_hash(mhex));
+    TEST_ASSERT_EQUAL_INT(2, option2("--uds", hex));
+    tfwsim_tier_seed();
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_boot_handoff_parse(tfw_mock_handoff(), &tier, cdi, m,
+                                                         &ver, &cause, seed));
+    TEST_ASSERT_EQUAL_UINT8(TFW_CRYPTO_SOFTWARE, tier);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(meas, m, sizeof meas);
+    TEST_ASSERT_EQUAL_UINT32(1u, ver);
+    TEST_ASSERT_EQUAL_UINT8(TFW_RESET_POWER_ON, cause);
+
+    tfw_hmac_sha256(u, (uint8_t)sizeof u, meas, (uint16_t)sizeof meas, cdi_want);
+    tfw_hmac_sha256(u, (uint8_t)sizeof u, (const uint8_t *)TFW_DEVICEID_LABEL,
+                    TFW_DEVICEID_LABEL_LEN, seed_want);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(cdi_want, cdi, sizeof cdi);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(seed_want, seed, sizeof seed);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -455,5 +538,9 @@ int main(void)
     RUN_TEST(test_no_element_takes_the_part_off_the_bus);
     RUN_TEST(test_provision_element_seeds_the_test_key);
     RUN_TEST(test_image_hash_lays_tfw_boots_handoff);
+    RUN_TEST(test_an_unreadable_eeprom_file_fails);
+    RUN_TEST(test_boot_tier_takes_soft_or_element_only);
+    RUN_TEST(test_a_malformed_uds_fails);
+    RUN_TEST(test_a_uds_lays_the_soft_boots_handoff);
     return UNITY_END();
 }

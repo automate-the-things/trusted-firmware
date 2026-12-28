@@ -22,6 +22,9 @@
  */
 
 #include "bus.h"
+#include "gpio.h"
+#include "pwm.h"
+#include "sched.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
@@ -30,11 +33,24 @@
 /* The largest transfer a reply can carry. */
 #define TFW_BUS_MAX ((uint8_t)(TFW_MAX_PAYLOAD - 1u))
 
+/* The SPI settings of the host's transfers, in one byte with the "on" bit. */
+#define SPI_ON 0x80u
+#define SPI_SETTINGS(mode, clkdiv, lsb_first) \
+    ((uint8_t)(SPI_ON | (mode) | ((unsigned)(clkdiv) << 2) | ((unsigned)(lsb_first) << 4)))
+#define SPI_DEFAULTS SPI_SETTINGS(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV, \
+                                  TFW_SPI_DEFAULT_LSB_FIRST)
+
+/* 0 until something switches SPI on, then the host's settings until reset. A
+ * driver sets its own in the peripheral before each of its transactions, so
+ * the peripheral does not keep the host's. */
+static uint8_t g_spi;
+
 /*
- * Applies boot defaults to whichever of I2C/SPI this build has.
+ * Applies the boot default to I2C. SPI is off until its first use
+ * (tfw_bus_spi_take): its pins are ordinary pins until then.
  *
- * Both calls run unconditionally here, rather than behind TFW_FEATURE_I2C /
- * TFW_FEATURE_SPI checks, because those two macros cannot be tested with an
+ * The call runs unconditionally here, rather than behind a TFW_FEATURE_I2C
+ * check, because that macro cannot be tested with an
  * #if in this file -- see the header comment above and mk/firmware.mk's
  * BUS_SRCS, which links this translation unit as ONE unit with hal_bus.c
  * whenever any of I2C, SPI or 1-Wire is on. Only the ATtiny85 gates all three
@@ -54,9 +70,45 @@
  */
 void tfw_bus_init(void)
 {
+    g_spi = 0u;
     (void)tfw_hal_i2c_init(TFW_I2C_DEFAULT_HZ);
-    (void)tfw_hal_spi_init(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
-                          TFW_SPI_DEFAULT_LSB_FIRST);
+}
+
+static uint8_t spi_pin(tfw_pin_t pin)
+{
+    return (uint8_t)(pin == TFW_SPI_PIN_MOSI || pin == TFW_SPI_PIN_SCK ||
+                     pin == TFW_SPI_PIN_SS);
+}
+
+uint8_t tfw_bus_spi_holds(tfw_pin_t pin)
+{
+    return (uint8_t)(g_spi && spi_pin(pin));
+}
+
+/* Switches SPI on with these settings, or changes them once it is on. The first
+ * call takes the three pins, unless something else holds one of them. */
+static tfw_status_t spi_start(uint8_t settings)
+{
+    tfw_pin_t    pin;
+    tfw_status_t st;
+
+    for (pin = 0u; pin < TFW_PIN_COUNT; pin++) {
+        if (spi_pin(pin) &&
+            (tfw_sched_holds(pin) || tfw_pwm_holds(pin) || tfw_tone_holds(pin))) {
+            return TFW_ERR_BUSY;
+        }
+    }
+    st = tfw_hal_spi_init(settings & 0x03u, (settings >> 2) & 0x03u,
+                          (settings >> 4) & 0x01u);
+    if (st == TFW_OK) {
+        g_spi = settings;
+    }
+    return st;
+}
+
+tfw_status_t tfw_bus_spi_take(void)
+{
+    return g_spi ? TFW_OK : spi_start(SPI_DEFAULTS);
 }
 
 tfw_status_t tfw_i2c_cmd_xfer(tfw_reader_t *r, tfw_writer_t *w)
@@ -128,37 +180,77 @@ tfw_status_t tfw_i2c_cmd_config(tfw_reader_t *r, tfw_writer_t *w)
     return tfw_hal_i2c_init(hz);
 }
 
-tfw_status_t tfw_spi_cmd_xfer(tfw_reader_t *r, tfw_writer_t *w)
+/* Resolves a chip-select. One that is reserved -- a TPM's, or the UART's pins --
+ * is refused for the same reason the element's I2C address is. So are the bus's
+ * own data and clock lines. SS is a chip-select like any other: the hardware
+ * only needs it to be an output. */
+static tfw_status_t cs_resolve(tfw_pin_t cs, tfw_pinref_t *ref)
 {
-    tfw_pin_t       cs   = tfw_read_u8(r);
-    uint8_t        len  = tfw_reader_remaining(r);
-    const uint8_t *wr;
+    tfw_status_t st = tfw_board_pin(cs, ref);
+
+    if (st != TFW_OK) {
+        return st;
+    }
+    if ((tfw_board_pin_flags(cs) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) ||
+        cs == TFW_SPI_PIN_MOSI || cs == TFW_SPI_PIN_SCK) {
+        return TFW_ERR_PROTECTED_REGION;
+    }
+    if (TFW_SPI_PIN_CS != 0xFFu && cs != TFW_SPI_PIN_CS) {
+        return TFW_ERR_BAD_PIN;
+    }
+    return TFW_OK;
+}
+
+typedef enum { SPI_XFER, OW_WRITE, OW_READ } pin_op_t;
+
+/* The commands that move bytes on one named pin: [pin][bytes], or [pin][len]
+ * for a 1-Wire read. One body, because each copy of the reply buffer costs its
+ * own frame. */
+static tfw_status_t pin_xfer(pin_op_t op, tfw_reader_t *r, tfw_writer_t *w)
+{
+    tfw_pin_t      pin = tfw_read_u8(r);
+    uint8_t        len = (op == OW_READ) ? tfw_read_u8(r) : tfw_reader_remaining(r);
+    const uint8_t *wr  = (const uint8_t *)0;
     uint8_t        rd[TFW_BUS_MAX];
-    tfw_pinref_t    ref;
-    tfw_status_t    st;
+    tfw_pinref_t   ref;
+    tfw_status_t   st;
 
     if (len == 0u || len > TFW_BUS_MAX) {
         return TFW_ERR_RANGE;
     }
-    /* A chip-select that is reserved -- a TPM's, or the UART's pins -- is
-     * refused for the same reason the element's I2C address is. */
-    if (tfw_board_pin_flags(cs) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_PROTECTED_REGION;
-    }
-    st = tfw_board_pin(cs, &ref);
+    st = (op == SPI_XFER) ? cs_resolve(pin, &ref) : tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }
-    wr = tfw_read_blob(r, len);
-    if (!wr) {
-        return TFW_ERR_BAD_ARGC;
+    if (op != OW_READ) {
+        wr = tfw_read_blob(r, len);
+        if (!wr) {
+            return TFW_ERR_BAD_ARGC;
+        }
     }
-    st = tfw_hal_spi_xfer(&ref, wr, rd, len);
+    if (op == OW_WRITE) {
+        return tfw_hal_ow_write(&ref, wr, len);
+    }
+    if (op == OW_READ) {
+        st = tfw_hal_ow_read(&ref, rd, len);
+    } else {
+        /* After every check of the arguments: a refused command takes no pin.
+         * The settings are the host's again, whatever a driver last set. */
+        st = spi_start(g_spi ? g_spi : SPI_DEFAULTS);
+        if (st == TFW_OK) {
+            st = tfw_hal_spi_xfer(&ref, wr, rd, len);
+        }
+    }
     if (st != TFW_OK) {
         return st;
     }
     tfw_write_blob(w, rd, len);
     return TFW_OK;
+}
+
+tfw_status_t tfw_spi_cmd_xfer(tfw_reader_t *r, tfw_writer_t *w)
+{
+    return pin_xfer(SPI_XFER, r, w);
 }
 
 /* [mode:1][clkdiv:1][lsb_first:1] -- the three parameters tfw_hal_spi_init()
@@ -179,7 +271,7 @@ tfw_status_t tfw_spi_cmd_config(tfw_reader_t *r, tfw_writer_t *w)
     if (mode > 3u || clkdiv > 3u || lsb_first > 1u) {
         return TFW_ERR_RANGE;
     }
-    return tfw_hal_spi_init(mode, clkdiv, lsb_first);
+    return spi_start(SPI_SETTINGS(mode, clkdiv, lsb_first));
 }
 
 tfw_status_t tfw_ow_cmd_reset(tfw_reader_t *r, tfw_writer_t *w)
@@ -189,10 +281,7 @@ tfw_status_t tfw_ow_cmd_reset(tfw_reader_t *r, tfw_writer_t *w)
     tfw_status_t st;
     uint8_t     presence = 0u;
 
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
+    st = tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }
@@ -206,52 +295,10 @@ tfw_status_t tfw_ow_cmd_reset(tfw_reader_t *r, tfw_writer_t *w)
 
 tfw_status_t tfw_ow_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
 {
-    tfw_pin_t       pin = tfw_read_u8(r);
-    uint8_t        len = tfw_reader_remaining(r);
-    const uint8_t *buf;
-    tfw_pinref_t    ref;
-    tfw_status_t    st;
-
-    (void)w;
-    if (len == 0u || len > TFW_BUS_MAX) {
-        return TFW_ERR_RANGE;
-    }
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
-    if (st != TFW_OK) {
-        return st;
-    }
-    buf = tfw_read_blob(r, len);
-    if (!buf) {
-        return TFW_ERR_BAD_ARGC;
-    }
-    return tfw_hal_ow_write(&ref, buf, len);
+    return pin_xfer(OW_WRITE, r, w);
 }
 
 tfw_status_t tfw_ow_cmd_read(tfw_reader_t *r, tfw_writer_t *w)
 {
-    tfw_pin_t    pin = tfw_read_u8(r);
-    uint8_t     len = tfw_read_u8(r);
-    uint8_t     buf[TFW_BUS_MAX];
-    tfw_pinref_t ref;
-    tfw_status_t st;
-
-    if (len == 0u || len > TFW_BUS_MAX) {
-        return TFW_ERR_RANGE;
-    }
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
-    if (st != TFW_OK) {
-        return st;
-    }
-    st = tfw_hal_ow_read(&ref, buf, len);
-    if (st != TFW_OK) {
-        return st;
-    }
-    tfw_write_blob(w, buf, len);
-    return TFW_OK;
+    return pin_xfer(OW_READ, r, w);
 }

@@ -9,10 +9,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -27,6 +29,7 @@ import (
 
 	"github.com/jeremyhahn/trusted-firmware/sdk/go"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/simproc"
+	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/vectors"
 )
 
 // attest-csr needs a device with a DeviceID key, so these run against the
@@ -46,8 +49,18 @@ import (
 // regenerate. The template that produces the bytes is pinned separately by
 // TFWV_CSR_CRI and TFWV_CSR_CRI_DIGEST in testdata/vectors.h, whose identity is
 // the model's rather than the simulator's; this is the same template filled with
-// the simulator's DeviceID, UEID and measurements.
-const csrDigestForTestIdentity = "ae9c167beb85d288c4d5c792e059cce6eef82327d1c2b3dc9f4fc0a28262bc4b"
+// the simulator's DeviceID, UEID and measurements. The element simulator mints
+// the claims set's version make built it with (TFWSIM_ALIAS_TMPL, mk/host.mk,
+// #283): version 2 by default, whose request carries the empty record's
+// Detached Submodule Digest under submods, and version 1 under
+// TFWSIM_ALIAS_TMPL=v1. make sdk-test passes the variable through; unset means
+// the default, version 2.
+var csrDigestForTestIdentity = func() string {
+	if os.Getenv("TFWSIM_ALIAS_TMPL") == "v1" {
+		return "ae9c167beb85d288c4d5c792e059cce6eef82327d1c2b3dc9f4fc0a28262bc4b"
+	}
+	return "f153166f6921444df310cebb86e99b6f298dadb75ed0e5c9f8d27942111ca947"
+}()
 
 // cliCSR runs `attest-csr --nonce <b>` with --json and returns the signature.
 func cliCSR(t *testing.T, dev *tfw.Device, b []byte) ([]byte, error) {
@@ -79,6 +92,83 @@ func csrVerifiesUnder(t *testing.T, pub *ecdsa.PublicKey, sig []byte, digestHex 
 	return ecdsa.Verify(pub, digest, r, s)
 }
 
+// csrKey mints p's certificate for b over dev, p's serial line or its
+// Ethernet link, and returns its subject, the key that signs b's request: the
+// DeviceID key where the device has one key, and the per-boot alias key, never
+// the DeviceID key, on the TrustZone tier (#608).
+func csrKey(t *testing.T, p serialPeer, dev *tfw.Device, b []byte) *ecdsa.PublicKey {
+	t.Helper()
+	subject, err := certSubject(parseCert(t, cliAttestCert(t, dev, b)), p.tier(t), p.deviceID(t))
+	require.NoError(t, err)
+	return subject
+}
+
+// certSubject returns the key cert names, once cert declares ECDSA with SHA-256
+// and verifies so under deviceID, its issuer on every tier: the DeviceID key itself, or on the TrustZone tier
+// the alias key, which is never the DeviceID key.
+func certSubject(cert *x509.Certificate, tier tfw.CryptoTier, deviceID *ecdsa.PublicKey) (*ecdsa.PublicKey, error) {
+	if cert.SignatureAlgorithm != x509.ECDSAWithSHA256 {
+		return nil, fmt.Errorf("the certificate declares %s, not %s", cert.SignatureAlgorithm, x509.ECDSAWithSHA256)
+	}
+	if !verifiesUnder(deviceID, cert.RawTBSCertificate, cert.Signature) {
+		return nil, errors.New("the certificate does not verify under its issuer, the DeviceID key")
+	}
+	subject, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("the certificate's subject key is a %T, not an ECDSA key", cert.PublicKey)
+	}
+	if subject.Equal(deviceID) != (tier != tfw.CryptoTrustZone) {
+		return nil, fmt.Errorf("a %s-tier certificate names the DeviceID key: %t", tier, subject.Equal(deviceID))
+	}
+	return subject, nil
+}
+
+// A certificate gives up its subject only when the pinned DeviceID key signed
+// it, and only when that subject is the key its tier names.
+func TestE2ECertSubjectNeedsTheDeviceIDKeysSignature(t *testing.T) {
+	deviceID, alias, other := newP256Key(), newP256Key(), newP256Key()
+	for name, tc := range map[string]struct {
+		tier            tfw.CryptoTier
+		subject, issuer *ecdsa.PrivateKey
+		want            string // in the error; none when empty
+	}{
+		"one key":                           {tfw.CryptoSecureElement, deviceID, deviceID, ""},
+		"alias key":                         {tfw.CryptoTrustZone, alias, deviceID, ""},
+		"DeviceID key, another key signed":  {tfw.CryptoSecureElement, deviceID, other, "does not verify"},
+		"alias key, another key signed":     {tfw.CryptoTrustZone, alias, other, "does not verify"},
+		"alias key, signed by itself":       {tfw.CryptoTrustZone, alias, alias, "does not verify"},
+		"alias key on a one-key tier":       {tfw.CryptoSecureElement, alias, deviceID, "names the DeviceID key: false"},
+		"DeviceID key on the TrustZone one": {tfw.CryptoTrustZone, deviceID, deviceID, "names the DeviceID key: true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cert := parseCert(t, aliasCertFor([]byte(vectors.AppEvWithUccs), &tc.subject.PublicKey, tc.issuer))
+
+			got, err := certSubject(cert, tc.tier, &deviceID.PublicKey)
+
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				assert.Nil(t, got, "a refused certificate gave up its subject")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, got.Equal(&tc.subject.PublicKey), "the subject returned is not the certificate's")
+		})
+	}
+}
+
+// The signature is checked as ECDSA over SHA-256, so a certificate that
+// declares another algorithm is refused even when its signature is that one.
+func TestE2ECertSubjectNeedsTheAlgorithmItChecks(t *testing.T) {
+	deviceID, alias := newP256Key(), newP256Key()
+	cert := parseCert(t, aliasCertFor([]byte(vectors.AppEvWithUccs), &alias.PublicKey, deviceID))
+	cert.SignatureAlgorithm = x509.ECDSAWithSHA384
+
+	got, err := certSubject(cert, tfw.CryptoTrustZone, &deviceID.PublicKey)
+
+	require.ErrorContains(t, err, "declares ECDSA-SHA384, not ECDSA-SHA256")
+	assert.Nil(t, got, "a refused certificate gave up its subject")
+}
+
 func TestFirmwareAttestCSRPrintsTheSignatureAsHex(t *testing.T) {
 	p := csrServing(t)
 	d := p.serial
@@ -102,17 +192,17 @@ func TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest(t *testing.T) {
 		b[i] = byte(i)
 	}
 	p := csrServing(t)
-	cliAttestCert(t, p.serial, b)
+	key := csrKey(t, p, p.serial, b)
 	sig, err := cliCSR(t, p.serial, b)
 	require.NoError(t, err)
 	assert.NotEqual(t, make([]byte, tfw.CSRSigLen), sig)
-	assert.True(t, csrVerifiesUnder(t, p.deviceID(t), sig, p.criDigest(t)),
-		"the signature must verify under the DeviceID key over the pinned digest")
+	assert.True(t, csrVerifiesUnder(t, key, sig, p.criDigest(t)),
+		"the signature must verify under the certificate's subject key over the pinned digest")
 }
 
 func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	p := csrServing(t)
-	cliAttestCert(t, p.serial, aliasNonce(0x10))
+	key := csrKey(t, p, p.serial, aliasNonce(0x10))
 	a, err := cliCSR(t, p.serial, aliasNonce(0x10))
 	require.NoError(t, err)
 	cliAttestCert(t, p.serial, aliasNonce(0x20))
@@ -120,7 +210,7 @@ func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.NotEqual(t, a, b)
-	assert.False(t, csrVerifiesUnder(t, p.deviceID(t), a, p.criDigest(t)), "a signature for another b is not over the pinned digest")
+	assert.False(t, csrVerifiesUnder(t, key, a, p.criDigest(t)), "a signature for another b is not over the pinned digest")
 }
 
 // b with no certificate minted for it is refused as the wrong argument, as a
@@ -150,7 +240,8 @@ func TestFirmwareAttestCSRReportsADeviceThatCannotIssueOne(t *testing.T) {
 	// A CRYPTO=soft image has no ATTEST_CSR and says so in caps, so tfwctl
 	// refuses it before sending. A CRYPTO=auto image on the soft root reports
 	// it, and the device refuses it at the subject key: no identity without a
-	// UDS from tfw-boot (#7). Either way the software tier signs nothing.
+	// UDS from tfw-boot (#7), as mps2-an505's soft image does (#283). Either
+	// way this device signs nothing.
 	d := startPeer(t, simproc.Software).serial
 	want := tfw.StatusErrUnsupported
 	if cliCaps(t, d).Has(tfw.FeatureAttestCSR) {

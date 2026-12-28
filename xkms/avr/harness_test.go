@@ -41,10 +41,17 @@ import (
 // needs — with this package's own opinion of it, and the tests would pass for a
 // device that does not exist.
 
-// linkTimeout bounds one command in a test. It is short because these tests
-// must never block: the SDK's read loop spins until its deadline when a link
-// returns a non-EOF error, and ten seconds of that is not a unit test.
-const linkTimeout = 50 * time.Millisecond
+// linkTimeout bounds one command in a test whose link answers. It is wall
+// clock, started once the wire is held, so it must be one a loaded -race
+// runner cannot reach: a test process descheduled in the middle of an
+// exchange for longer than 50ms -- the old value -- failed tests that are not
+// about deadlines with "context deadline exceeded", the mutation tests most,
+// because each runs hundreds of exchanges. It costs a passing test nothing:
+// fakeLink answers EOF once its buffer is drained, so a link that has stopped
+// talking ends the call at once rather than at this deadline. A test that
+// needs a deadline to expire (a stalling link, the RequestTimeout tests)
+// names its own short one.
+const linkTimeout = 30 * time.Second
 
 // reply is one canned response.
 type reply struct {
@@ -271,8 +278,8 @@ func (l *fakeLink) answerAttestCertRepeating(der []byte) *fakeLink {
 	return l.answerAttestCert(der)
 }
 
-// newTestDevice wraps a link in an SDK Device with a deadline short enough for
-// a unit test.
+// newTestDevice wraps a link in an SDK Device with linkTimeout as its
+// deadline.
 func newTestDevice(link io.ReadWriter) *tfw.Device {
 	return tfw.New(link, tfw.WithTimeout(linkTimeout))
 }

@@ -24,6 +24,7 @@ REPO = os.path.dirname(HERE)
 SCRIPT = os.environ.get("VERIFY_VECTORS_SCRIPT") or os.path.join(HERE, "verify-vectors.sh")
 C = os.path.join("testdata", "vectors.h")
 G = os.path.join("sdk", "go", "internal", "vectors", "vectors.go")
+A = os.path.join("sdk", "go", "ota_auth_vectors_test.go")
 
 # What the real pair carries today. A new vector moves a count here; a sed
 # pattern that stops matching moves it to 0 and turns test_real_pair red.
@@ -35,6 +36,10 @@ AGREE = [
     "APP_CMD vectors agree: 8 values, both languages",
     "application evidence vectors agree: 3 values, both languages",
     "image trailer vectors agree: 10 values, both languages",
+    "SHA-256 vectors hold: 3 digests recomputed",
+    "HMAC-SHA-256 vector holds: 1 tag recomputed",
+    "CSR vectors hold: 2 digests recomputed",
+    "OTA_ACTIVATE vectors agree: 1 value, both languages",
 ]
 
 
@@ -42,7 +47,7 @@ class TestVerifyVectors(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for rel in (C, G):
+        for rel in (C, G, A):
             dst = os.path.join(self.tmp.name, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(os.path.join(REPO, rel), dst)
@@ -154,6 +159,96 @@ class TestVerifyVectors(unittest.TestCase):
                 self.write(G, [l for l in self.read(G) if not re.search(g_rx, l)])
                 r = self.run_script()
                 self.assertFails(r, f"no {msg} vectors found in {C}")
+
+    def value_line(self, name):
+        """The index of the first line of the macro's value."""
+        lines = self.read(C)
+        i = next(n for n, l in enumerate(lines) if re.match(rf"#define {name}\b", l))
+        return i + 1 if lines[i].endswith("\\") else i
+
+    # (9) One changed literal in any vector that is recomputed or that the
+    # OTA_ACTIVATE block compares.
+    def test_one_literal_changed(self):
+        for name, old, new, msg in (
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', '"abd"', "TFWV_SHA256_ABC in"),
+                ("TFWV_SHA256_ABC", '"ba', '"bb', "TFWV_SHA256_ABC in"),
+                ("TFWV_SHA256_EMPTY", '"e3', '"e4', "TFWV_SHA256_EMPTY in"),
+                ("TFWV_SHA256_448_INPUT", '"abcd', '"abce', "TFWV_SHA256_448 in"),
+                ("TFWV_SHA256_448", '"24', '"25', "TFWV_SHA256_448 in"),
+                ("TFWV_HMAC_TC1_KEY_BYTE", "0x0bu", "0x0cu", "TFWV_HMAC_TC1 in"),
+                ("TFWV_HMAC_TC1_KEY_LEN", "20u", "21u", "TFWV_HMAC_TC1 in"),
+                ("TFWV_HMAC_TC1_DATA", "Hi", "Ho", "TFWV_HMAC_TC1 in"),
+                ("TFWV_HMAC_TC1", '"b0', '"b1', "TFWV_HMAC_TC1 in"),
+                ("TFWV_CSR_CRI_LEN", "365u", "366u", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_CRI", '"\\x30', '"\\x31', "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_CSR_CRI_DIGEST", '"\\x32', '"\\x33', "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_CSR_V2_CRI_LEN", "470u", "471u", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_CSR_V2_CRI", '"\\x30', '"\\x31', "TFWV_CSR_V2_CRI_DIGEST in"),
+                ("TFWV_CSR_V2_CRI_DIGEST", '"\\xBB', '"\\xBC', "TFWV_CSR_V2_CRI_DIGEST in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE", '"\\x84', '"\\x85',
+                 "OTA_ACTIVATE vectors differ:"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT", "39u", "40u",
+                 "the OTA_ACTIVATE measurement in")):
+            with self.subTest(name):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn(old, lines[i])
+                lines[i] = lines[i].replace(old, new, 1)
+                self.write(C, lines)
+                self.assertFails(self.run_script(), msg)
+        with self.subTest("Go"):
+            self.setUp()
+            self.edit(A, r"^const otaActivateSigStructure = ", lambda l: l.replace('"84', '"85'))
+            self.assertFails(self.run_script(), "OTA_ACTIVATE vectors differ:")
+
+    # (10) A vector that lost the escape of one byte still has every hex digit, and
+    # is a failure all the same.
+    def test_lost_escape_fails(self):
+        for name, msg in (
+                ("TFWV_CSR_CRI", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_CRI_DIGEST", "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_CSR_V2_CRI", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_CSR_V2_CRI_DIGEST", "TFWV_CSR_V2_CRI_DIGEST in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE", "not \\xHH throughout: ")):
+            with self.subTest(name):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn("\\x", lines[i])
+                lines[i] = lines[i].replace("\\x", "", 1)
+                self.write(C, lines)
+                self.assertFails(self.run_script(), msg)
+
+    # (11) A number is one literal: only blanks and one comment may follow it.
+    def test_text_after_a_number_fails(self):
+        for name, num, msg in (
+                ("TFWV_HMAC_TC1_KEY_BYTE", "0x0bu", "no HMAC vector found in"),
+                ("TFWV_HMAC_TC1_KEY_LEN", "20u", "no HMAC vector found in"),
+                ("TFWV_CSR_CRI_LEN", "365u", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_V2_CRI_LEN", "470u", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT", "39u", "HASH_AT says ''")):
+            for tail, ok in ((" + 1u", False), (" /* a */ + 1u /* b */", False),
+                             ("  /* a * b */ ", True)):
+                with self.subTest(name, tail=tail):
+                    self.setUp()
+                    self.edit(C, rf"^#define {name}\b",
+                              lambda l: l[:l.index(num) + len(num)] + tail)
+                    r = self.run_script()
+                    if ok:
+                        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    else:
+                        self.assertFails(r, msg)
+
+    # (12) A macro of those families that is not there is a failure too.
+    def test_missing_macro_fails(self):
+        lines = self.read(C)
+        names = [m.group(1) for l in lines if (m := re.match(
+            r"#define (TFWV_(?:SHA256|HMAC|CSR|OTA_ACTIVATE)_\w+)", l))]
+        self.assertEqual(len(names), 17)
+        for name in names:
+            with self.subTest(name):
+                self.setUp()
+                self.edit(C, rf"^#define {name}\b", lambda l: l.replace("TFWV_", "GONE_", 1))
+                self.assertFails(self.run_script(), C)
 
 
 if __name__ == "__main__":

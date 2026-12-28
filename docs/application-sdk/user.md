@@ -1,6 +1,6 @@
 # Application SDK — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 For someone writing a `trusted-firmware-<application>` repository. The
@@ -112,7 +112,8 @@ out here; the call happens inside a host command and has 10 ms.
 
 Return `TFW_OK` only when `out` holds the bytes. Anything else, and the claim
 carries the firmware hash instead, never zeros and never half of what you
-wrote. The test example returns `0xE0..0xFF`; read them back with
+wrote. In an `ALIAS_UCCS_V3=1` image the `app` layer is then 32 zero bytes,
+which match no reference. The test example returns `0xE0..0xFF`; read them back with
 `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`.
 
 ## Build it
@@ -134,12 +135,14 @@ The first builds `build/host/tfwsim-app-heartbeat`, the firmware with your
 application against the mock HAL. It speaks the wire protocol on stdin and
 stdout, so the Go SDK and its tests talk to it as to a device. The second
 builds the Mega's image under `build/atmega2560/`, in a directory named for its
-tier and options and ending `-app-heartbeat`, and fails if the image is over the
-board's budget. The ATmega328P has no soft tier since owner ruling 2026-10-17, and its element image has no room for an application
-([engineering](engineering.md)).
+tier and options that carries `-app-heartbeat`, and fails if the image is over
+the board's budget. The ATmega328P has no soft tier. Its element image has room
+for a small application, but not together with Ethernet (`ETH=1`): the test
+example fails the size check there ([engineering](engineering.md)).
 
 Include only `tfw/*.h`. The build gives your files no path into the
-firmware's `src/`, so an internal header fails to compile. That is on purpose:
+firmware's `src/`, so an internal header fails to compile, the HAL's own
+headers among them: `tfw/hal.h` brings the types it needs. That is on purpose:
 the public headers are the interface that stays stable across firmware
 versions.
 
@@ -162,25 +165,23 @@ Both calls take an offset into your region, `[0, config_len)`, and return
 `TFW_ERR_RANGE` outside it. The application writes the region with
 `tfw_app_config_write(off, buf, len)`: in `run`, one byte per call, as above.
 
-A host writes the same bytes with the Go SDK's `Device.EEPROMWrite`
-(`sdk/go/commands.go`) at address `0x160 + offset` (`tfw.AppConfigBase +
+A host writes the same bytes with the Go SDK's `Device.EEPROMWrite` at address `0x160 + offset` (`tfw.AppConfigBase +
 offset`); the device refuses a write below 0x140. Your region never overlaps
 the network block `[0x140, 0x160)`, which is reserved on every image, Ethernet
 or not; a host write into that block needs an authenticated operator session
-where the image has one (`src/caps/storage.c`). Put a layout version in the
+where the image has one. Put a layout version in the
 first byte, and validate everything you read: any host with wire access can
 write the region. Do not store secrets there.
 
-An out-of-tree application whose config was stored at 0x140, before #640 moved
-the region to 0x160, finds its region erased or holding other bytes after the
-update: re-provision it at `0x160 + offset`.
-
 ## Update it
 
-Declare the update path you rely on in `ota_slots`. `TFW_APP_OTA_SINGLE` is
-what AVR boards have today: tfw-boot replaces the image in place.
-`TFW_APP_OTA_AB` needs a board with two slots; on any other board your
-application refuses to start rather than run without its rollback.
+Declare the update path you rely on in `ota_slots`. A board serves 1 image
+slot where tfw-boot replaces the image in place, 2 where it keeps the previous
+image and swaps back to it (`TFW_OTA_SLOTS` in `include/tfw/config.h`: the
+ATmega2560, and an MPS2 board built with `BOOT_AB=1`) and on the ESP32 boards
+(ESP-IDF's ota_0 and ota_1), and 0 on a board with neither. `TFW_APP_OTA_SINGLE` needs one,
+`TFW_APP_OTA_AB` needs two. On a board that serves fewer, your application
+refuses to start rather than run without its rollback.
 
 Before the device resets into the bootloader, the firmware calls
 `tfw_app_before_update` and then `tfw_app_shutdown`: on `RESET` mode 1, on

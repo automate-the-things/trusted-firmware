@@ -1,0 +1,3 @@
+### Fixed
+
+- **`make tfm-flash` refuses an image set whose BL2 programs option bytes** (#608 slice 9, Refs #608): `make tfm-layout` now reads TF-M's `boot_hal_cfg.h` and prints `BL2_SETS_OB`, 1 when BL2 is built with `TFM_ENABLE_SET_OB`. At the pin, the STM32H573I-DK's BL2 sets the secure watermarks, WRP and HDP itself on its first boot, so `tfm-flash` refuses that set rather than let it write option bytes no recipe here may write. `scripts/tfm-layout-check.sh` requires the line once, as 0 or 1. The host tests' H573I-DK layout now uses the pin's offsets: BL2 at 0x0C010000, the secure image at 0x0C038000.

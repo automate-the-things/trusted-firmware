@@ -30,19 +30,27 @@
  * region. Its start is aligned (ALIGN on the section, not inside it): it is a
  * segment of its own in the bootloader image, and the ROM refuses a segment
  * that loads at an address that is not word-aligned, which .iram_loader.text's
- * end need not be. The region is declared by bootloader.ld, read after: ld
- * warns that it is not yet declared, then that bootloader.ld redeclares it, and
- * the declaration applies. iram_loader_seg is where the app never loads (its
- * memory map ends at bootloader_iram_loader_seg_start, bootloader.ld's ASSERT
- * on it).
+ * end need not be. iram_loader_seg is where the app never loads (its memory
+ * map ends at bootloader_iram_loader_seg_start, bootloader.ld's ASSERT on it).
+ *
+ * iram_loader_seg is declared once, by bootloader.ld's MEMORY, and this script
+ * never names it as a region: read first, a "> iram_loader_seg" here made ld
+ * create the region undeclared, and bootloader.ld then redeclared it
+ * (DS-11412). So the section takes an address, the end of .iram_loader.text
+ * rounded up to 16 bytes, as layer0.ld's does, and its LMA is that address.
+ * The ASSERT keeps the bound "> iram_loader_seg" kept: ORIGIN and LENGTH are
+ * evaluated once every script is read and declare nothing.
  */
 SECTIONS
 {
-  .iram_loader.text.l0 : ALIGN (16)
+  .iram_loader.text.l0 ALIGN (ADDR (.iram_loader.text) + SIZEOF (.iram_loader.text), 16) : ALIGN (16)
   {
     *libmain.a:l0_gate.*(.literal .text .literal.* .text.*)
     *libmain.a:l0_floor.*(.literal .text .literal.* .text.*)
     *libmain.a:l0_floor_store.*(.literal .text .literal.* .text.*)
-  } > iram_loader_seg
+  }
+  ASSERT (ADDR (.iram_loader.text.l0) + SIZEOF (.iram_loader.text.l0)
+          <= ORIGIN (iram_loader_seg) + LENGTH (iram_loader_seg),
+          "layer0_p4.ld: .iram_loader.text.l0 overflows iram_loader_seg")
 }
 INSERT AFTER .iram_loader.text;

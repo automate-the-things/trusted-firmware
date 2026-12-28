@@ -1,0 +1,16 @@
+$ tfwctl ota-info 1
+slots 2, active 0, flags 0x04
+floor 7
+state 4
+image version 3
+measurement abababababababababababababababababababababababababababababababab
+$ tfwctl -json ota-info 1
+{
+  "active": 0,
+  "flags": 4,
+  "floor": 7,
+  "image_version": 3,
+  "measurement": "abababababababababababababababababababababababababababababababab",
+  "slots": 2,
+  "state": 4
+}

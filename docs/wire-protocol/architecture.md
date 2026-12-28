@@ -1,6 +1,6 @@
 # Wire protocol — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 The framed binary protocol between a host and the device: framing, the codec,
@@ -108,7 +108,7 @@ A reply's SHAPE extends the same way: new fields are appended, never
 inserted, and LEN already says how long the reply is, so nothing on the wire
 needs to say it grew. `CAPS` appends the algorithm bitmap after the feature
 bitmap; `SYS_INFO` appends the framer's `err_crc`/`err_format` counters after
-`reset_cause` (#5). Either way, a host built before the field existed reads
+`reset_cause`. Either way, a host built before the field existed reads
 the prefix it always has and is correct, not truncated.
 
 ## Resync
@@ -160,12 +160,20 @@ wire carried the last request: they are for the bench host that owns the pins.
   `TFW_ERR_UNKNOWN_CMD`, the reply an image without that command gives.
   `link_serial.c` admits every command; `link_eth.c` admits over Ethernet only
   `CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`, `OTA_BEGIN`,
-  `OTA_DATA`, `OTA_END` and `OTA_STATUS` (`tfw_link_eth_allows`), and
-  everything on serial.
+  `OTA_DATA`, `OTA_END`, `OTA_STATUS`, `OTA_AUTH`, `OTA_ACTIVATE` and
+  `OTA_CONFIRM` (`tfw_link_eth_allows`), and everything on serial.
 - A response frame arriving at a device (`OP` with the response bit set) is
   silently dropped by `handle()` in `transport.c` — it is either a host bug
   or the device's own echo on a shared line, and answering it would make two
-  devices on one bus argue forever.
+  devices on one bus argue forever. One whose CRC is bad is dropped too:
+  `tfw_transport_poll` counts it in `err_crc` and sends no `TFW_ERR_CRC`. The
+  transport sends that status only for a corrupted request; a command can also
+  return it, as a valid `OTA_INFO` does when the floor record is damaged
+  ([ota/api.md](../ota/api.md)). An event (`OP = 0xFF`) has the same bit
+  set. With a bad CRC the OP is itself unverified, and the rule applies to the
+  OP as received: if the corrupted bit is bit 7, a request gets no reply and
+  the host times out, or a response is still answered. For the same reason any
+  frame with a bad CRC, answered or not, ends what `OTA_AUTH` holds.
 
 ## The golden vectors
 

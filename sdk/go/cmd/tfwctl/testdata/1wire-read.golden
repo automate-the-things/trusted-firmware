@@ -1,0 +1,7 @@
+$ tfwctl 1wire-read 3 2
+dead
+$ tfwctl -json 1wire-read 3 2
+{
+  "hex": "dead",
+  "pin": 3
+}

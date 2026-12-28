@@ -40,12 +40,12 @@ HOST_BOARD ?= $(HOST_BOARD_DEFAULT)
 # compiles the command out, so it takes the alias certificate back out
 # (TFWSIM_SOFT_OFF below).
 #
-# ATTEST_CSR is NOT turned on here. The host build takes the 328P's profile,
-# which says 0 for want of flash, so this build's dispatcher has no ATTEST_CSR
-# entry and answers it TFW_ERR_UNKNOWN_CMD exactly as the 328P image does --
-# test_dispatch pins that. A -D here would also be a macro redefinition of the
-# profile's 0. tfw_csr_cmd itself is tested by test_csr, and served by
-# tfwsim-atecc608a through its overlay profile.
+# ATTEST_CSR has no -D here. The host build takes the 328P's profile, which
+# ties it to TFW_FEATURE_ALIAS_CERT, so this build's dispatcher serves it as the
+# 328P's element image does -- test_dispatch pins that -- and the soft tfwsim,
+# which takes the alias certificate back out, leaves it out with it. A -D here
+# would also reach the suites built on other boards' profiles. tfw_csr_cmd
+# itself is tested by test_csr, and served by tfwsim-atecc608a.
 HOST_EXTRA_DEFS_DEFAULT := -DTFW_FEATURE_ATTEST=1 -DTFW_FEATURE_ALIAS_CERT=1
 HOST_EXTRA_DEFS ?= $(HOST_EXTRA_DEFS_DEFAULT)
 
@@ -150,13 +150,13 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_provision.c test/unit/test_provision_mutate.c test/unit/test_auth_mutate.c test/unit/test_auth_session_mutate.c test/unit/test_auth_robust.c test/unit/test_alias.c test/unit/test_alias_mutate.c \
                             test/unit/test_csr.c test/unit/test_csr_mutate.c test/unit/test_csr_alg.c \
                             test/unit/test_model_p256.c \
-                            test/unit/test_tier_atecc608a_mutate.c \
+                            test/unit/test_tier_atecc608a_mutate.c test/unit/test_image_key.c \
                             test/unit/test_tfwsim_main_mutate.c \
                            test/unit/test_suit_emit_main_mutate.c \
                             test/unit/test_bus_element.c test/unit/test_mps2_bus.c test/unit/test_mps2_spi_row.c test/unit/test_mps2_pwm.c test/unit/test_mps2_tone.c test/unit/test_mps2_onewire.c test/unit/test_mps2_gpio_line.c test/unit/test_cm_hal_eeprom.c test/unit/test_cm_pulse.c test/unit/test_stm32h5_eeprom.c test/unit/test_mcxn94x_eeprom.c test/unit/test_rp2350_eeprom.c test/unit/test_rp2350_uart.c \
                             test/unit/test_mps2_uart.c \
                             test/unit/test_mps2_gpio.c \
-                            test/unit/test_mps2_soc.c test/unit/test_tz_regions.c \
+                            test/unit/test_mps2_soc.c test/unit/test_tz_regions.c test/unit/test_mps2_tfm_ns_map.c test/unit/test_stm32h5_tfm_ns_map.c \
                             test/unit/test_mps2_bus_regs.c test/unit/test_mps2_adc.c \
                             test/unit/test_crypto_none.c test/unit/test_uds_flash.c \
                             test/unit/test_sys_noboot.c test/unit/test_sys_store.c test/unit/test_ota_trial.c test/unit/test_ota_trial_mutate.c \
@@ -174,6 +174,8 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_imx95_adc.c \
                             test/unit/test_imx95_lpi2c.c \
                             test/unit/test_imx95_ele_mu.c test/unit/test_imx95_hsm_port.c \
+                            test/unit/test_ele_crypto_provider.c \
+                            test/unit/test_imx95_hsm_image.c \
                             test/unit/test_imx95_hsm_intake.c test/unit/test_stm32h5_tone.c \
                             test/unit/test_stm32h5_rng.c \
                             test/unit/test_h5_eth_mdio.c test/unit/test_h5_eth_mdio_regs.c \
@@ -181,29 +183,30 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_h5_eth_wire.c test/unit/test_h5_wire_transport.c \
                             test/unit/test_h5_wire_connect.c test/unit/test_h5_netif.c \
                             test/unit/test_h5_sign_yield.c \
-                            test/unit/test_imx95_tpm.c \
+                            test/unit/test_imx95_tpm.c test/unit/test_imx95_ota_gate.c \
                             test/unit/test_platform_bake.c test/unit/test_platform_bake_mutate.c \
-                            test/unit/test_optee_ta.c \
+                            test/unit/test_optee_ta.c test/unit/test_optee_vault_ta.c \
                             test/unit/test_app_none.c test/unit/test_app_cmd_none.c test/unit/test_app_cmd_gate.c \
                             test/unit/test_app_example.c \
-                            test/unit/test_w5x00.c test/unit/test_w5x00_nocs.c test/unit/test_link_eth.c test/unit/test_netcfg_mutate.c test/unit/test_ota_hold_link.c \
+                            test/unit/test_w5x00.c test/unit/test_w5x00_nocs.c test/unit/test_link_eth.c test/unit/test_eth_spi_start.c test/unit/test_netcfg_mutate.c test/unit/test_ota_hold_link.c \
                              test/unit/test_w5x00_mutate.c test/unit/test_link_eth_mutate.c test/unit/test_dhcp.c \
                             test/unit/test_dhcp_robust.c test/unit/test_w5x00_robust.c \
                            test/unit/test_link_dhcp.c \
                             test/unit/test_suit.c test/unit/test_suit_emit.c test/unit/test_suit_mutate.c test/unit/test_suit_integrated.c \
-                            test/unit/test_suit_integrated_mutate.c test/unit/test_suit_integrated_unbound.c \
+                            test/unit/test_suit_integrated_mutate.c test/unit/test_suit_integrated_unbound.c test/unit/test_suit_golden.c \
                             test/unit/test_suit_emit_mutate.c test/unit/test_tier_soft_mutate.c \
                             test/unit/test_eth_socket_mutate.c \
-                           test/unit/test_ota_stage.c test/unit/test_ota_stage_mutate.c test/unit/test_ota_ctl_mutate.c test/unit/test_ota_mutate.c test/unit/test_appstate_mutate.c test/unit/test_ota_activate_mutate.c test/unit/test_ota_prev_mutate.c test/unit/test_ota_floor_eeprom_mutate.c test/unit/test_spi_nor.c test/unit/test_spi_nor_mutate.c test/unit/test_ota_info_atecc.c test/unit/test_ota_single.c test/unit/test_ota_single_mutate.c test/unit/test_ota_manifest.c \
-                            test/unit/test_hsm_payload.c test/unit/test_hsm_engine.c test/unit/test_hsm_cmd.c test/unit/test_hsm_record.c test/unit/test_hsm_record_fail.c test/unit/test_hsm_digest.c test/unit/test_uccs_v2.c \
-                            test/unit/test_stage_marked.c test/unit/test_ota_begin_budget.c test/unit/test_esp_ota.c test/unit/test_esp_wire.c test/unit/test_esp_wire_auth.c test/unit/test_esp_app_ota.c test/unit/test_esp_prov_uds_mutate.c \
+                           test/unit/test_ota_stage.c test/unit/test_ota_stage_mutate.c test/unit/test_ota_ctl_mutate.c test/unit/test_ota_mutate.c test/unit/test_appstate_mutate.c test/unit/test_ota_activate_mutate.c test/unit/test_ota_prev_mutate.c test/unit/test_ota_floor_eeprom_mutate.c test/unit/test_spi_nor.c test/unit/test_spi_nor_nocs.c test/unit/test_spi_nor_mutate.c test/unit/test_ota_info_atecc.c test/unit/test_ota_single.c test/unit/test_ota_single_mutate.c test/unit/test_ota_manifest.c \
+                            test/unit/test_hsm_payload.c test/unit/test_hsm_engine.c test/unit/test_hsm_cmd.c test/unit/test_hsm_record.c test/unit/test_hsm_record_fail.c test/unit/test_hsm_digest.c test/unit/test_uccs_v2.c test/unit/test_uccs_v3.c \
+                            test/unit/test_stage_marked.c test/unit/test_ota_ctl_serial.c test/unit/test_ota_begin_budget.c test/unit/test_esp_ota.c test/unit/test_esp_wire.c test/unit/test_esp_wire_auth.c test/unit/test_esp_app_ota.c test/unit/test_esp_prov_uds_mutate.c \
                             test/unit/test_storage_2560.c test/unit/test_otactl_floor_mutate.c test/unit/test_sha256_small.c \
                             test/unit/test_deviceid_p256.c test/unit/test_deviceid_p256_mutate.c test/unit/test_provision_uds.c test/unit/test_provision_uds_mutate.c \
                             test/unit/test_esp_crypto_hmac_p256.c test/unit/test_esp_alias_hmac_p256.c test/unit/test_esp_board.c \
                             test/unit/test_esp_hal_eeprom.c \
                             test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c test/unit/test_dice_core.c \
-                            test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c \
-                            test/unit/test_attest_root.c, \
+                            test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c test/unit/test_dice_client_psa.c \
+                            test/unit/test_ota_fwu_psa.c test/unit/test_mcuboot_image.c test/unit/test_attest_root.c \
+                            test/unit/test_ota_gate_trailer.c, \
                             $(wildcard test/unit/test_*.c))
 TEST_BINS   := $(patsubst test/unit/%.c,$(HOST_DIR)/%,$(TEST_SRCS))
 # The crypto tiers' mutation suites (#163) have their own links below.
@@ -213,6 +216,17 @@ CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_mutate
 CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_bus_mutate
 CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_provider_mutate
 TEST_BINS   := $(filter-out $(CRYPTO_MUTATE_BINS),$(TEST_BINS))
+
+# sched.c, pwm.c, tone.c and bus.c ask each other for a pin's owner. A suite that
+# links sched.c alone takes the three stand-ins. One that links pwm.c or bus.c
+# alone takes the scheduler's own table and the stand-ins of the other two. All
+# of them resolve a pin through gpio.c. The linker drops the handlers a suite
+# does not call, which would need a clock or HAL calls it does not have.
+SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c src/caps/bus_none.c
+PWM_ALONE_SRCS   := src/caps/sched.c src/caps/gpio.c src/caps/tone_none.c src/caps/bus_none.c
+BUS_ALONE_SRCS   := src/caps/bus_held_none.c src/caps/sched.c src/caps/gpio.c \
+                    src/caps/pwm_none.c src/caps/tone_none.c
+CAPS_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
 
 # Production sources reachable from the host build. Grows as layers land.
 HOST_LIB_SRCS := src/proto/crc16.c \
@@ -242,7 +256,7 @@ HOST_LIB_SRCS := src/proto/crc16.c \
                  src/caps/tmpl.c src/caps/tmpl_digest.c \
                  src/caps/csr.c \
                  src/caps/uccs.c \
-                 src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c \
+                 src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c \
                  src/core/secure_zero.c \
                  src/core/auth_session_none.c \
                  src/core/update_request.c boot/boot_request.c \
@@ -270,6 +284,16 @@ $(HOST_DIR)/unity.o: $(UNITY_DIR)/unity.c | $(HOST_DIR)
 $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# The bus commands beside the two drivers that share SPI with them, which take
+# its pins at their start (#1712). It stays in TEST_SRCS; this explicit rule
+# takes the place of the pattern rule.
+BUS_DRIVER_SRCS := src/store/spi_nor.c src/net/w5x00.c src/net/w5500.c
+
+$(HOST_DIR)/test_bus: test/unit/test_bus.c $(HOST_LIB_SRCS) $(BUS_DRIVER_SRCS) \
+                      $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/net \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The ATECC608A driver against the software element. A separate link because
 # the model IS the I2C HAL here -- linking it beside the mock would be two
 # definitions of tfw_hal_i2c_xfer, and choosing between them with a flag would
@@ -278,7 +302,7 @@ $(HOST_DIR)/test_atecc: test/unit/test_atecc.c $(ELEMENT_MODEL) \
                         src/crypto/atecc608a/atecc.c \
                         src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -289,7 +313,7 @@ $(HOST_DIR)/test_atecc: test/unit/test_atecc.c $(ELEMENT_MODEL) \
 $(HOST_DIR)/test_atecc_cdi_clear: test/unit/test_atecc_cdi_clear.c $(ELEMENT_MODEL) \
                                   src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                                   src/crypto/sha256.c \
-                                  src/core/handoff.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                                  src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -314,7 +338,7 @@ $(HOST_DIR)/test_crypto_auto: test/unit/test_crypto_auto.c $(ELEMENT_MODEL) \
                               src/core/ota_floor_auto.c $(HOST_DIR)/floor_auto_soft.o $(HOST_DIR)/floor_auto_element.o \
                               src/core/auth_session_auto.c \
                               src/crypto/sha256.c test/mock/uds_mock.c \
-                              src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                              src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -325,7 +349,7 @@ $(HOST_DIR)/test_crypto_auto_mutate: test/unit/test_crypto_auto_mutate.c $(ELEME
                               src/core/ota_floor_auto.c $(HOST_DIR)/floor_auto_soft.o $(HOST_DIR)/floor_auto_element.o \
                               src/core/auth_session_auto.c \
                               src/crypto/sha256.c test/mock/uds_mock.c \
-                              src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                              src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -357,9 +381,24 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
-                       src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The i.MX 95 M7's install-time OTA gate (#1440 slice 11), the same link plus
+# the gate and the emitter that signs its cases, with the frdm-imx95-m7
+# profile: board id 0x41 and that board's SUIT class id.
+IMX95_GATE_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/frdm-imx95-m7 ,$(HOST_CFLAGS)) -Itools/suit-emit
+$(HOST_DIR)/test_imx95_ota_gate: test/unit/test_imx95_ota_gate.c $(ELEMENT_MODEL) \
+                       src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c src/core/suit.c tools/suit-emit/emit.c \
+                       boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
+                       src/crypto/atecc608a/atecc.c \
+                       src/crypto/atecc608a/provider.c \
+                       src/crypto/sha256.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(IMX95_GATE_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The integrated-payload reader (docs/hsm-self-defence/ row 1), the same link
@@ -372,17 +411,19 @@ SUIT_UNBOUND_CFLAGS := $(filter-out -DTFW_FEATURE_ATTEST=% -DTFW_FEATURE_ALIAS_C
                          $(subst -Iboards/$(HOST_BOARD) ,-Iboards/attiny85 ,$(HOST_CFLAGS)))
 $(HOST_DIR)/test_suit_integrated_unbound: CFLAGS_SUIT = $(SUIT_UNBOUND_CFLAGS)
 $(HOST_DIR)/test_suit_integrated: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS)
+# The golden envelopes (docs/public-surface-stability/): files in test/data/suit/.
+$(HOST_DIR)/test_suit_golden: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -DSUIT_GOLDEN_DIR='"$(CURDIR)/test/data/suit"'
 # The mutation test signs its cases with the build's emitter.
 $(HOST_DIR)/test_suit_integrated_mutate: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -Itools/suit-emit
 $(HOST_DIR)/test_suit_integrated_mutate: tools/suit-emit/emit.c
 $(HOST_DIR)/test_suit_integrated $(HOST_DIR)/test_suit_integrated_mutate \
-$(HOST_DIR)/test_suit_integrated_unbound: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
+$(HOST_DIR)/test_suit_integrated_unbound $(HOST_DIR)/test_suit_golden: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
                        src/core/suit.c src/core/suit_integrated.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
-                       src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(CFLAGS_SUIT) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -423,11 +464,17 @@ $(HOST_DIR)/test_hsm_digest: test/unit/test_hsm_digest.c src/core/hsm_digest.c s
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_uccs_v2  the version-2 claims set, eat_profile and the A6 Detached
 #               Submodule Digest under submods (#283), in an HSM build
-$(HOST_DIR)/test_uccs_v2: EXTRA_CFLAGS += -DTFW_FEATURE_HSM=1
 $(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/caps/uccs_v2.c src/core/writer.c src/core/hsm_digest.c \
                           src/core/hsm_record.c src/core/hsm_store_ram.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# test_uccs_v3  the version-3 claims set of the claims-layout ADR (#1555): fw
+#               and fw+app vectors, versions 1 and 2 unchanged beside it
+$(HOST_DIR)/test_uccs_v3: test/unit/test_uccs_v3.c src/caps/uccs.c src/caps/uccs_v2.c src/caps/uccs_v3.c \
+                          src/core/writer.c src/core/writer16.c src/core/hsm_digest.c src/core/hsm_record.c \
+                          src/core/hsm_store_ram.c src/crypto/sha256.c \
+                          $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
                        $(ELEMENT_MODEL) src/core/suit.c src/core/suit_integrated.c \
@@ -435,7 +482,7 @@ $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
-                       src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -492,7 +539,7 @@ $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate: $(HOST_DIR)/%: test/unit/%
                         src/core/reader.c src/core/writer.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c src/caps/attest.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                         boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
@@ -506,11 +553,100 @@ $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $
                       src/core/reader.c src/core/writer.c \
                       src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                       src/crypto/sha256.c src/caps/attest.c \
-                      src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                      src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                       boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                       $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The version-2 alias certificate and CSR (#283): the same arrangement as
+# test_alias and test_csr, with alias_tmpl_v1.c swapped for alias_tmpl_v2.c, its
+# claims encoder and the record's digest, as mk/firmware.mk selects them for an
+# image that keeps the record. The record's store is each test's own.
+TFW_V2_TEST_SRCS := $(ELEMENT_MODEL) \
+                    src/caps/alias.c src/caps/alias_tmpl_v2.c src/caps/tmpl.c src/caps/tmpl_digest.c \
+                    src/caps/uccs.c src/caps/uccs_v2.c \
+                    src/core/hsm_digest.c src/core/hsm_record.c \
+                    src/core/reader.c src/core/writer.c \
+                    src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
+                    src/crypto/sha256.c src/caps/attest.c \
+                    src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                    boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
+                    $(HOST_DIR)/unity.o
+# The defines ride in the recipe, not in a target-specific EXTRA_CFLAGS +=:
+# coverage and test-asan set EXTRA_CFLAGS on the command line, which overrides
+# the +=, and the v2 template would build against the v1 header.
+TFW_V2_TEST_DEFS := -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
+$(HOST_DIR)/test_alias_v2: test/unit/test_alias_v2.c $(TFW_V2_TEST_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V2_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V2_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# test_csr_v3     the version-3 alias certificate and CSR (#1555 slice 3): the
+#                 mint fills the "fw" and "app" layers and hwmodel, built as
+#                 mk/firmware.mk selects it for an image with an application
+#                 (alias_tmpl_v3_app.h, the 82-form extensions)
+# test_csr_v3_fw  the same test for an image with "fw" alone (alias_tmpl_v3.h)
+# test_csr_v3_hsm, test_csr_v3_fw_hsm  the same two in an image that keeps the
+#                 security-event record (alias_tmpl_v3_app_hsm.h, _hsm.h)
+# Both read the tag-id and software version of testdata/uccs_vectors.h's
+# TFWV_UCCS_V3_TAG_ID and TFWV_UCCS_V3_SWVER from testdata/alias-v3-id, the
+# stand-in for the alias_v3_id.h and alias_v3_layout.h mk/firmware.mk writes
+# for an image.
+TFW_V3_TEST_DEFS := -Itestdata/alias-v3-id
+TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
+                    src/caps/alias.c src/caps/alias_tmpl_v3.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c \
+                    src/caps/uccs.c src/caps/uccs_v3.c \
+                    src/core/reader.c src/core/writer.c src/core/writer16.c \
+                    src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
+                    src/crypto/sha256.c src/caps/attest.c \
+                    src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                    boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
+                    $(HOST_DIR)/unity.o
+# The record's digest and log. test_csr_v3 and test_csr_v3_fw link them too: the
+# test file's calls, which those two never reach, stay in an unoptimised or
+# sanitized object.
+TFW_V3_HSM_SRCS := src/core/hsm_digest.c src/core/hsm_record.c
+TFW_V3_HSM_BINS := $(HOST_DIR)/test_csr_v3_hsm $(HOST_DIR)/test_csr_v3_fw_hsm
+$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v3_hsm: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app_hsm.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v3_fw_hsm: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_hsm.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+
+# test_alias_v3_forms     the version-3 certificate as DER with a 43-character
+#                         version (#1644): each head around the claims set in
+#                         the form its length needs, read from
+#                         testdata/alias-v3-id-long ("fw" and "app": all 82)
+# test_alias_v3_forms_fw  the same for "fw" alone ([3] and SEQUENCE OF in 82)
+# test_alias_v3_forms_xl{,_fw}  the same with a 120-character version, from
+#                         testdata/alias-v3-id-xl: the claims set past 255
+#                         bytes (ADR decision 4's uint16 length), every head 82
+TFW_V3_LONG_ID := testdata/alias-v3-id-long/alias_v3_id.h testdata/alias-v3-id-long/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_XL_ID   := testdata/alias-v3-id-xl/alias_v3_id.h testdata/alias-v3-id-xl/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_LONG_DEFS := -Itestdata/alias-v3-id-long -DTFWT_V3_VERSION_LEN=43u -DTFWT_V3_PAST_255=0u
+TFW_V3_XL_DEFS   := -Itestdata/alias-v3-id-xl -DTFWT_V3_VERSION_LEN=120u -DTFWT_V3_PAST_255=1u
+$(HOST_DIR)/test_alias_v3_forms: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_fw: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_xl: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_XL_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_XL_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_xl_fw: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_XL_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_XL_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 # ATTEST_CSR's refusal of a signature that is not ES256. No shipped provider
 # gives a public key and signs under anything else, so the provider and the
@@ -538,15 +674,15 @@ $(HOST_DIR)/test_attest_root: test/unit/test_attest_root.c src/caps/attest.c \
 # functions, which bus.c's other handlers reference as one translation unit.
 $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                $(ELEMENT_MODEL) \
-                               src/caps/bus.c src/caps/bus_held_none.c \
+                               src/caps/bus.c $(BUS_ALONE_SRCS) \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                                src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                                src/crypto/sha256.c \
-                               src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
+                               src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
                                src/proto/crc16.c src/proto/crc16_update.c \
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 bus registers (#628): the image's sbcon.c and pl022.c, built under
@@ -618,13 +754,13 @@ $(HOST_DIR)/test_mps2_adc: test/unit/test_mps2_adc.c src/hal/cortex-m/mps2/hal_a
 # TFW_CM_SPI, as its profile.mk's SPI=1 builds them, and SPI_XFER from
 # src/caps/bus.c through hal_bus.c to the suite's modelled PL022. Its board
 # directory comes ahead of HOST_CFLAGS' so board_profile.h is the MPS2 one.
-$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c src/caps/bus_held_none.c \
+$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c $(BUS_ALONE_SRCS) \
                                src/hal/cortex-m/mps2/hal_bus.c test/mock/mps2_gpio_line_idle.c \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/mps2-an505/board.c \
                                $(MPS2_BUS_REGS_OBJS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Itest/model -DTFW_CM_SPI=1 \
-	   $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(MPS2_BUS_REGS_WRAP) $(EXTRA_LDFLAGS)
+	   $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(MPS2_BUS_REGS_WRAP) $(EXTRA_LDFLAGS)
 
 # The MPS2 byte link (row cortex-m): src/hal/cortex-m/mps2/hal_uart.c, unchanged,
 # on mps2-an505's profile. test/model/cortex-m/ goes first so its cm_regs.h
@@ -697,7 +833,7 @@ $(HOST_DIR)/test_mps2_pwm: test/unit/test_mps2_pwm.c src/hal/cortex-m/mps2/hal_p
 # nothing without the tier that refuses everything instead.
 $(HOST_DIR)/test_crypto_none: test/unit/test_crypto_none.c \
                         src/crypto/none/provider.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c test/mock/uds_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -706,7 +842,7 @@ $(HOST_DIR)/test_crypto_none: test/unit/test_crypto_none.c \
 # tfw_secure_zero records what it is handed.
 $(HOST_DIR)/test_crypto_none_mutate: test/unit/test_crypto_none_mutate.c \
                         src/crypto/none/provider.c \
-                        src/core/handoff.c src/core/handoff_seed.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c test/mock/uds_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -718,7 +854,7 @@ $(HOST_DIR)/test_crypto_none_mutate: test/unit/test_crypto_none_mutate.c \
 $(HOST_DIR)/test_uds_flash: $(HOST_DIR)/%: test/unit/%.c \
                         src/crypto/soft/uds_flash.c src/crypto/soft/provider.c src/crypto/sha256.c \
                         $(SOFT_ID_SRCS) $(HOST_DIR)/uECC.o \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -736,12 +872,15 @@ $(HOST_DIR)/test_sys_noboot: test/unit/test_sys_noboot.c \
 # test_sys_store is the 2560 stage image's side (#52, one update path per
 # image): the whole host library with update_request_store.c where
 # update_request.c would be, which is exactly what mk/firmware.mk links where
-# BOOT_AB and OTA_STAGE=1.
+# BOOT_AB and OTA_STAGE=1. Its slot count is that image's own flag, not the
+# host library's default.
 $(HOST_DIR)/test_sys_store: test/unit/test_sys_store.c \
                         $(filter-out src/core/update_request.c,$(HOST_LIB_SRCS)) \
                         src/core/update_request_store.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
+	@defs=$$($(MAKE) -s --no-print-directory feature-defs BOARD=atmega2560 OTA_STAGE=1) || exit 1; slots=; \
+	for d in $$defs; do case $$d in -DTFW_OTA_SLOTS=*) slots=$$d ;; esac; done; \
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $$slots $(EXTRA_CFLAGS) -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The no-boot stand-ins (#130): the four files a build without tfw-boot links
 # where the handoff, the platform block, the stager and PREV would be. No host
@@ -771,7 +910,7 @@ $(HOST_DIR)/test_none_mutate: test/unit/test_none_mutate.c \
 # The same stand-ins on the wire (#130): the whole host library with them where
 # handoff.c and platform_id.c would be, so ATTEST answers as a no-boot board's.
 $(HOST_DIR)/test_noboot_wire: test/unit/test_noboot_wire.c \
-                        $(filter-out src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_LIB_SRCS)) \
+                        $(filter-out src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_LIB_SRCS)) \
                         src/core/handoff_none.c src/core/platform_id_none.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -779,7 +918,7 @@ $(HOST_DIR)/test_noboot_wire: test/unit/test_noboot_wire.c \
 # OTA_INFO on that build (#130): test_ota_stage's link with the same two
 # stand-ins in place of handoff.c and platform_id.c.
 $(HOST_DIR)/test_noboot_ota: test/unit/test_noboot_ota.c \
-                        $(filter-out src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_STAGE_LIB_SRCS)) \
+                        $(filter-out src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_STAGE_LIB_SRCS)) \
                         src/core/handoff_none.c src/core/platform_id_none.c \
                         src/core/ota_stage.c src/core/ota_prev.c src/store/spi_nor.c test/model/spi_nor_model.c test/model/spi_nor_hal.c \
                         src/core/ota_ctl.c src/core/ota_activate.c src/core/ota_manifest_none.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c src/core/ota_trial_none.c \
@@ -793,7 +932,7 @@ $(HOST_DIR)/test_noboot_ota: test/unit/test_noboot_ota.c \
 # test_ota_trial_mutate mutates that block on the same link.
 $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate: $(HOST_DIR)/%: test/unit/%.c src/core/ota_trial.c src/core/ota_trial_block.c \
                         test/mock/runner_fake.c \
-                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c \
+                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -801,7 +940,7 @@ $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate: $(HOST_DIR)/%: tes
 
 # test_ota_trial_block_mutate pins tfw_ota_trial_on on its own (#163).
 $(HOST_DIR)/test_ota_trial_block_mutate: test/unit/test_ota_trial_block_mutate.c src/core/ota_trial_block.c \
-                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c \
+                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -811,6 +950,14 @@ $(HOST_DIR)/test_ota_trial_block_mutate: test/unit/test_ota_trial_block_mutate.c
 # real board has -- so it links board_lookup.c and the mock HAL without
 # boards/$(HOST_BOARD)/board.c, whose tables would be second definitions.
 $(HOST_DIR)/test_pin_coord: test/unit/test_pin_coord.c src/core/board_lookup.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# handoff.c with no CDI store, as the element, OPTIGA and unattested tiers link it (#55).
+HOST_EXTRA_BINS += $(HOST_DIR)/test_handoff_cdi_none
+$(HOST_DIR)/test_handoff_cdi_none: test/unit/test_handoff_cdi_none.c src/core/handoff_cdi_none.c \
                         test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -847,12 +994,12 @@ $(HOST_DIR)/test_mcxn_ctimer_pwm: test/unit/test_mcxn_ctimer_pwm.c src/hal/corte
 # src/hal/cortex-m/ ahead of test/mock gives the port's own hal_types.h.
 HOST_MCXN_CFLAGS = -Isrc/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m \
                    -Iboards/frdm-mcxn947 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
-$(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c src/core/reader.c \
+$(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                         src/core/board_lookup.c boards/frdm-mcxn947/board.c \
                         src/hal/cortex-m/mcxn94x/hal_gpio.c src/hal/cortex-m/mcxn94x/hal_pwm.c \
                         src/hal/cortex-m/mcxn94x/ctimer_pwm.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MCXN94x gpio HAL (hal_gpio.c) alone against the suite's register file:
 # test/model/cortex-m/ ahead of src/hal/cortex-m/ gives the cm_regs.h that
@@ -917,20 +1064,20 @@ $(HOST_DIR)/test_imx95_hal: test/unit/test_imx95_hal.c test/model/imx95_model.c 
 # board's own table, so a refusal is checked to leave the pin's direction.
 $(HOST_DIR)/test_imx95_tpm: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/hal_pwm.c \
                         src/hal/cortex-m/imx95/hal_gpio.c src/hal/cortex-m/imx95/soc_calc.c \
-                        src/caps/pwm.c src/core/reader.c src/core/board_lookup.c \
+                        src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The same suite with the TPM known, at the model's stand-in base: no pad can
 # yet be handed between the TPM and RGPIO (TFW_IMX95_PWM_PAD_HANDOFF), so
 # PWM_WRITE(128), PWM_WRITE(0) then DIGITAL_WRITE leave the pad on RGPIO.
 $(HOST_DIR)/test_imx95_tpm_base: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/hal_pwm.c \
                         src/hal/cortex-m/imx95/hal_gpio.c src/hal/cortex-m/imx95/soc_calc.c \
-                        src/caps/pwm.c src/core/reader.c src/core/board_lookup.c \
+                        src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 -DTFW_IMX95_TPM_BASE=0x10000000uL \
-	  $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	  $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The board's descriptor suite on the PWM=1 image, with profile.mk's
 # BOARD_DEFS for it: board-sweep compiles the default PWM=0 only, so the PWM
@@ -1029,11 +1176,13 @@ $(HOST_DIR)/test_imx95_gpt_nobase: test/unit/test_imx95_gpt.c test/model/imx95_m
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -DTFW_IMX95_GPT_BASE=0uL \
 	    '-DTFW_IMX95_GPT_REG(off)=(*tfw_test_gpt_reg(off))' -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The SCMI messages the M7 sends the System Manager: scmi.c has no register
-# access and is linked alone, as soc_calc.c is.
-$(HOST_DIR)/test_imx95_scmi: test/unit/test_imx95_scmi.c src/hal/cortex-m/imx95/scmi.c \
+# The SCMI messages the M7 sends the System Manager, and the console's clock
+# request over the board's channel, against the register model.
+$(HOST_DIR)/test_imx95_scmi: test/unit/test_imx95_scmi.c test/model/imx95_model.c \
+                        src/hal/cortex-m/imx95/console_pins.c \
+                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Isrc/hal/cortex-m/imx95 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The SCMI channel over the MU doorbell, against the register model's MU and
 # shared memory, compiled as test_imx95_hal's SoC files are.
@@ -1051,12 +1200,14 @@ $(HOST_DIR)/test_imx95_console_pins: test/unit/test_imx95_console_pins.c test/mo
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The response engine's port, A1 and A2 (slice 5), A4 and S3 (slice 6), over
-# the same channels and model, compiled against the board's zero ids.
+# the same channels and model, compiled against the board's zero ids; the
+# tenant key (#50 slice 2) against the verify the HSM image links.
 $(HOST_DIR)/test_imx95_hsm_port: test/unit/test_imx95_hsm_port.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/ele_mu.c \
                         src/hal/cortex-m/imx95/hsm_intake.c \
                         src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
-                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+                        src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # test_imx95_hsm_intake  slice 10's intake (S1, S2, S5) through the loop's
@@ -1067,17 +1218,53 @@ $(HOST_DIR)/test_imx95_hsm_intake: test/unit/test_imx95_hsm_intake.c test/model/
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# test_imx95_hsm_image  #50 slice 9: the real engine, the SUIT reader and the
+# soft verifier over the board's own port on the register model, the board's
+# zero ids and zero tenant key. test_imx95_hsm_image_ids is the same file with
+# stand-in ids and the test vectors' tenant key (SUIT_TENANT_PUB) by -D; the
+# stand-ins are test values, no source names the board's.
+IMX95_HSM_IMAGE_SRCS = test/unit/test_imx95_hsm_image.c test/model/imx95_model.c \
+                       src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/hsm_intake.c \
+                       src/hal/cortex-m/imx95/ele_mu.c \
+                       src/hal/cortex-m/imx95/scmi.c src/hal/cortex-m/imx95/scmi_mu.c \
+                       src/core/hsm_engine.c src/core/hsm_payload.c src/core/hsm_cmd.c \
+                       src/core/hsm_loop.c src/core/hsm_record.c src/core/hsm_store_ram.c \
+                       src/core/reader.c src/core/writer.c \
+                       src/core/suit.c src/core/suit_integrated.c tools/suit-emit/emit.c \
+                       src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o
+IMX95_HSM_IMAGE_IDS = -DTFW_HSM_IMAGE_IDS=1 \
+                      -DTFW_IMX95_HSM_PHY_POWER=0x21u -DTFW_IMX95_HSM_A55_POWER=0x22u \
+                      -DTFW_IMX95_HSM_S1_PROTO=0x81u -DTFW_IMX95_HSM_S1_MSG=0x01u \
+                      -DTFW_IMX95_ELE_MU_BASE=0x60200000uL -DTFW_IMX95_ELE_DEL_CMD=0x99u \
+                      '-DTFW_IMX95_HSM_TENANT_PUB={0x68,0xec,0x7c,0xf0,0x8c,0xd4,0x10,0x6e,0x43,0xb1,0x4d,0xe8,0x95,0x42,0x65,0x22,0xbd,0x0a,0x45,0x15,0x0c,0x02,0x7e,0x45,0xc7,0x95,0x34,0x34,0xd7,0x47,0xe7,0xba,0xe3,0xaf,0x39,0xa8,0x8e,0xbb,0xee,0x86,0x79,0xbb,0x61,0xe7,0x84,0x5c,0x3a,0x89,0xcb,0x9b,0x5a,0x32,0x37,0xc3,0xfd,0xb0,0xb0,0x58,0x7d,0xba,0xf4,0x15,0x11,0x8d}'
+$(HOST_DIR)/test_imx95_hsm_image: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_imx95_hsm_image_ids: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(IMX95_HSM_IMAGE_IDS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The model enclave (#1440 slice 2) signs with micro-ecc, the model's uECC.o.
 $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_model.c \
+                        test/model/imx95_ele_model.c src/hal/cortex-m/imx95/ele_mu.c \
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The crypto provider over the enclave (#1440 slice 3), against the model
+# enclave: in no image and no tier until slice 6.
+$(HOST_DIR)/test_ele_crypto_provider: test/unit/test_ele_crypto_provider.c \
+                        src/crypto/ele/provider.c src/crypto/sha256.c \
+                        test/model/imx95_model.c test/model/imx95_ele_model.c \
                         src/hal/cortex-m/imx95/ele_mu.c \
-                        $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The bench bake image's decision (mk/platform-bake.mk), through the mock HAL.
 # Its own link because tools/platform-bake/ is in no other object list -- not
 # the firmware's, and not this file's HOST_LIB_SRCS -- and must stay that way.
 $(HOST_DIR)/test_platform_bake: test/unit/test_platform_bake.c tools/platform-bake/bake.c \
                         boot/boot_platform.c \
-                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o tools/platform-bake/bake.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -Itools/platform-bake $(EXTRA_CFLAGS) -o $@ \
@@ -1099,6 +1286,31 @@ $(HOST_DIR)/test_optee_ta: test/unit/test_optee_ta.c optee/ta/tfw_ta.c optee/ta/
 	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include -Ioptee/check $(EXTRA_CFLAGS) \
 	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
 
+# The vault TA's interface (#1389): every literal of tfw_vault_ta.h against
+# optee/testdata/vault_vectors.h and the GP headers' host doubles, and the
+# access rules of optee/vault/tfw_vault_core.c (owner ruling 1876, item 491),
+# and the TA, optee/vault/tfw_vault_ta.c, through test/mock/gp_bridge.c. Its own
+# link: both TAs define the TA_*EntryPoint symbols, so it cannot join
+# test_optee_ta. The maintenance identity is the build's, as the dev kit's is.
+# The guest check's vault cases, optee/check/vault.c, run against the same TA
+# (slice 4), built with the heap the crypto mock's TEE_Malloc budget stands for.
+$(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c optee/vault/tfw_vault_core.c \
+                              optee/vault/tfw_vault_ta.c test/mock/gp_bridge.c \
+                              optee/check/check.c optee/check/vault.c \
+                              optee/check/check.h optee/testdata/vectors.h \
+                              test/mock/gp/tee_crypto_mock.c test/mock/gp/tee_session_mock.c \
+                              $(HOST_DIR)/unity.o optee/vault/tfw_vault_core.h \
+                              optee/ta/include/tfw_vault_ta.h optee/ta/include/tfw_ta.h \
+                              optee/testdata/vault_vectors.h test/mock/gp/tee_internal_api.h \
+                              test/mock/gp/tee_client_api.h test/mock/gp_bridge.h \
+                              test/mock/gp/tee_crypto_mock.h \
+                              test/mock/gp/tee_session_mock.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock -Itest/mock/gp -Ioptee/ta/include -Ioptee/vault \
+	   -Ioptee/check -DTFW_VAULT_DATA_SIZE=16384u \
+	   -DTFW_VAULT_MAINT_LOGIN=0x00000006u \
+	   -DTFW_VAULT_MAINT_UUID=0x4d,0x41,0x49,0x4e,0x54,0x2d,0x40,0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x01 \
+	   $(EXTRA_CFLAGS) -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
+
 # The same decision against the test's own nvm read, EEPROM write and UART
 # byte, not the mock: a failed write, a failed read-back and a busy UART are
 # paths the mock cannot take (issue #163).
@@ -1119,7 +1331,7 @@ $(HOST_DIR)/test_auth_session $(HOST_DIR)/test_auth_mutate $(HOST_DIR)/test_auth
                                 src/core/reader.c src/core/writer.c \
                                 src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                                 src/crypto/sha256.c src/proto/crc16.c src/proto/crc16_update.c \
-                                src/core/platform_id.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                                src/core/platform_id.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                                 src/core/update_request.c boot/boot_request.c \
                                 boot/boot_platform.c boot/boot_handoff.c \
                                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
@@ -1143,7 +1355,7 @@ $(HOST_DIR)/test_model_p256: test/unit/test_model_p256.c $(ELEMENT_MODEL) \
 # with the project's warning set, since it is linked into the image. Like
 # unity.o, WITHOUT $(EXTRA_CFLAGS): the object outlives one invocation.
 APP_HOST_BASE_CFLAGS := -std=c11 -g -O1 $(APP_WARN_CFLAGS) \
-                        -Iinclude -Itest/mock -Iboards/$(HOST_BOARD) \
+                        -Iinclude -Itest/mock/app -Iboards/$(HOST_BOARD) \
                         -DTFW_BOARD_HEADER='"board_profile.h"' $(HOST_EXTRA_DEFS)
 
 # test_app_none: the build with no application, which is every build without
@@ -1197,7 +1409,7 @@ $(HOST_DIR)/test_app_example: test/unit/test_app_example.c \
 # w5x00.c's would write one pair and `make coverage` would read a stamp
 # mismatch. Hence the model is w5x00_model.c, after its header.
 W5X_TEST_SRCS := test/unit/test_w5x00.c test/model/w5x00_model.c src/net/w5x00.c \
-                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                 src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100: $(W5X_TEST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1210,7 +1422,7 @@ $(HOST_DIR)/test_w5500: $(W5X_TEST_SRCS) src/net/w5500.c $(HOST_DIR)/unity.o | $
 # The same drivers with the chip select on A7, which has no digital port on the
 # host atmega328p: the board lookup refuses it before the bus is touched.
 W5X_NOCS_SRCS := test/unit/test_w5x00_nocs.c test/model/w5x00_model.c src/net/w5x00.c \
-                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                 src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_nocs: $(W5X_NOCS_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1220,11 +1432,18 @@ $(HOST_DIR)/test_w5500_nocs: $(W5X_NOCS_SRCS) src/net/w5500.c $(HOST_DIR)/unity.
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=2 \
 	   -DTFW_ETH_CS_PIN=21u -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The simavr net-bridge's loopback socket (#55): its read cap and its EOF and
+# error outcomes, on a real loopback TCP pair; no simulator.
+$(HOST_DIR)/test_boot_harness_bridge: test/unit/test_boot_harness_bridge.c \
+        test/integration/simavr/boot_harness_bridge.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/integration/simavr \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The DHCP client (src/net/dhcp.c, DHCP=1) on the same drivers and model, its
 # server the test, which reads each datagram off the model's wire and hands
 # replies up behind the header the chip prepends. The clock is the suite's.
 DHCP_TEST_SRCS := test/unit/test_dhcp.c test/model/w5x00_model.c src/net/w5x00.c src/net/dhcp.c \
-                  src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                  src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_dhcp_w5100: $(DHCP_TEST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1238,7 +1457,7 @@ $(HOST_DIR)/test_dhcp_w5500: $(DHCP_TEST_SRCS) src/net/w5500.c $(HOST_DIR)/unity
 # model's tfw_hal_spi_xfer at link time to rewrite what the socket registers
 # answer, so the driver and the model are linked exactly as above.
 W5X_MUT_SRCS := test/unit/test_w5x00_mutate.c test/model/w5x00_model.c src/net/w5x00.c \
-                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_mutate: $(W5X_MUT_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1260,7 +1479,7 @@ $(HOST_DIR)/test_w5100_spi_mutate: test/unit/test_w5100_spi_mutate.c src/net/w51
 # The DHCP client against hostile replies, judged by the suite's own reading of
 # RFC 2131 and the row: linked exactly as test_dhcp is.
 DHCP_ROBUST_SRCS := test/unit/test_dhcp_robust.c test/model/w5x00_model.c src/net/w5x00.c src/net/dhcp.c \
-                    src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                    src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_dhcp_robust_w5100: $(DHCP_ROBUST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1274,7 +1493,7 @@ $(HOST_DIR)/test_dhcp_robust_w5500: $(DHCP_ROBUST_SRCS) src/net/w5500.c $(HOST_D
 # wrapped, oversized, hung up on and flipped.
 W5X_ROBUST_SRCS := test/unit/test_w5x00_robust.c test/model/w5x00_model.c src/net/w5x00.c \
                    src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
-                   src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                   src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_robust: $(W5X_ROBUST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1291,6 +1510,16 @@ $(HOST_DIR)/test_w5500_robust: $(W5X_ROBUST_SRCS) src/net/w5500.c $(HOST_DIR)/un
 $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_netcfg_mutate: $(HOST_DIR)/%: test/unit/%.c \
                         $(filter-out src/proto/link_serial.c,$(HOST_LIB_SRCS)) \
                         src/proto/link_eth.c src/net/netcfg.c src/net/dhcp_none.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 \
+	   -DEEPROM_GOLDEN_DIR='"$(CURDIR)/test/data/eeprom"' -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The same link with the W5500 driver behind it and no external store: when the
+# image switches SPI on.
+$(HOST_DIR)/test_eth_spi_start: test/unit/test_eth_spi_start.c \
+                        $(filter-out src/proto/link_serial.c,$(HOST_LIB_SRCS)) \
+                        src/proto/link_eth.c src/net/netcfg.c src/net/dhcp_none.c \
+                        src/net/w5x00.c src/net/w5500.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1346,6 +1575,15 @@ $(HOST_DIR)/test_ota_single_mutate: test/unit/test_ota_single_mutate.c $(HOST_ST
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/model -Isrc/core -Isrc/crypto -DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_ACTIVATE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The other half (#618): a two-slot board's image without the stager, whose
+# OTA_INFO, OTA_AUTH and OTA_CONFIRM stand beside ota_stage_none.c, which
+# HOST_LIB_SRCS carries.
+$(HOST_DIR)/test_ota_ctl_serial: test/unit/test_ota_ctl_serial.c $(HOST_LIB_SRCS) \
+                        src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c src/core/ota_trial_none.c \
+                        src/core/ota_floor_eeprom.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/core -Isrc/crypto -DTFW_FEATURE_OTA_CTL=1 -o $@ $^ $(EXTRA_LDFLAGS)
+
 # OTA_AUTH's hold through the transport (#137): test_link_eth's link with
 # test_ota_single's stager and OTA_ACTIVATE, so a request the Ethernet link
 # refuses sits between OTA_AUTH and OTA_ACTIVATE.
@@ -1378,8 +1616,8 @@ $(HOST_DIR)/test_ota_manifest: test/unit/test_ota_manifest.c $(ELEMENT_MODEL) \
                         src/core/ota_activate.c src/core/ota_manifest.c src/core/ota_auth.c src/core/auth_session_none.c \
                         src/core/suit.c boot/boot_image.c boot/boot_platform.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c src/crypto/sha256.c \
-                        src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/core/board_lookup.c boards/atmega2560/board.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/caps/bus_none.c src/core/board_lookup.c boards/atmega2560/board.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) -Itest/model -Isrc/core -Isrc/crypto -DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_ACTIVATE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1392,7 +1630,7 @@ STORAGE_2560_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/atmega2560 ,\
                          $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)))
 $(HOST_DIR)/test_storage_2560: test/unit/test_storage_2560.c src/caps/storage.c \
                                src/core/reader.c src/core/writer.c test/mock/hal_mock.c \
-                               src/core/handoff.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                               src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                                src/core/secure_zero.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(STORAGE_2560_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1401,6 +1639,14 @@ $(HOST_DIR)/test_spi_nor: test/unit/test_spi_nor.c $(HOST_LIB_SRCS) \
                         src/store/spi_nor.c test/model/spi_nor_model.c test/model/spi_nor_hal.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/model -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The store driver with its chip select on A7, which has no digital port on the
+# host atmega328p, beside the real bus.c, which must stay off.
+$(HOST_DIR)/test_spi_nor_nocs: test/unit/test_spi_nor_nocs.c test/unit/board_profile_nocs.h \
+                        $(HOST_LIB_SRCS) src/store/spi_nor.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/unit \
+	   -UTFW_BOARD_HEADER -DTFW_BOARD_HEADER='"board_profile_nocs.h"' \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 # test_spi_nor's link under seeded mutation (#163).
 $(HOST_DIR)/test_spi_nor_mutate: test/unit/test_spi_nor_mutate.c $(HOST_LIB_SRCS) \
@@ -1431,7 +1677,7 @@ $(HOST_DIR)/test_atecc_provider_mutate: test/unit/test_atecc_provider_mutate.c $
                         src/crypto/atecc608a/atecc.c \
                         src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c \
-                        src/core/handoff.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1482,6 +1728,61 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# A slot of TF-M's Measured Boot service, as the DICE partition checks it.
+$(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/dice_boot_record.c \
+                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
+# own development inputs over the soft provider, never a copied constant.
+TFM_SMOKE_EXPECTED := $(HOST_DIR)/tfm_smoke/tfw_dice_smoke_expected.h
+$(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm/dice_inputs_dev.c \
+                                src/tz/dice_core.c src/tz/dice_crypto_soft.c \
+                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                src/core/reader.c src/core/writer.c \
+                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                $(HOST_DIR)/uECC.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -o $@ $^ $(EXTRA_LDFLAGS)
+$(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
+	@mkdir -p $(@D)
+	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
+## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest header, from the partition's development inputs on the host
+tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
+	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
+.PHONY: tfm-smoke-expected
+# The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
+# The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
+# device-attest-01 test runs (#608 slice 6).
+.PHONY: dice-psa-evidence
+dice-psa-evidence: $(HOST_DIR)/test_dice_client_psa
+$(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_client_psa.c src/tz/tfm/dice_partition.c \
+                                  test/mock/psa_fake.c src/tz/dice_core.c src/tz/dice_crypto_soft.c src/caps/attest.c \
+                                  src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                  src/core/reader.c src/core/writer.c \
+                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The stager over the PSA Firmware Update API, against a fake of TF-M's service
+# (#1692), with the real install gate and the soft tier's verify.
+$(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
+                              boot/boot_image.c src/core/ota_auth.c \
+                              src/core/ota_gate_trailer.c src/core/suit.c boot/boot_cose.c \
+                              tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
+                              test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
+                              src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
+                              $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The install gate of a board with no tfw-boot, its signatures made by micro-ecc
+# and checked by the soft tier's verify (#1692).
+$(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c \
+                              tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
+                              boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
+                              src/proto/crc16.c src/proto/crc16_update.c \
+                              $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The reader of an MCUboot image's length and security counter (#1692).
+$(HOST_DIR)/test_mcuboot_image: test/unit/test_mcuboot_image.c src/tz/mcuboot_image.c boot/boot_platform.c \
+                                src/proto/crc16.c src/proto/crc16_update.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The tenant-key verify an HSM image links in place of the soft provider's
 # refusal (mk/firmware.mk HSM_SRCS), on the literal policy signature.
 $(HOST_DIR)/test_verify_p256: test/unit/test_verify_p256.c src/crypto/soft/verify_p256.c \
@@ -1509,12 +1810,23 @@ HOST_HMAC_LIB_SRCS := $(filter-out src/crypto/soft/id_p256.c,$(HOST_LIB_SRCS)) s
 $(HOST_DIR)/test_dice_evidence: test/unit/test_dice_evidence.c $(HOST_HMAC_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_HMAC_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# The same chain on tier 5 (#426): the MCXN947's enclave provider in the soft
+# provider's place, over the ELS driver and its register model (the model's
+# cm_regs.h is the one els.c's soc_regs.h finds).
+HOST_ENCLAVE_LIB_SRCS := $(filter-out src/crypto/soft/provider.c src/crypto/soft/id_hmac.c,$(HOST_HMAC_LIB_SRCS)) \
+                         src/crypto/mcxn94x/provider_els.c src/hal/cortex-m/mcxn94x/els.c
+$(HOST_DIR)/test_dice_evidence_enclave: test/unit/test_dice_evidence.c $(HOST_ENCLAVE_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Itest/model/cortex-m/mcxn94x -Isrc/crypto \
+	    $(HOST_CFLAGS) $(HOST_APP_DEFS) -DTFW_DICE_EVIDENCE_ENCLAVE -DTFW_ELS_WAIT_POLLS=64u -idirafter src/hal/cortex-m/mcxn94x $(EXTRA_CFLAGS) \
+	    -o $@ $< $(HOST_ENCLAVE_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
 # The eFuse-UDS provisioning backend (issue #48) under the shared wire
 # handlers, over a mock part in place of src/hal/esp32/prov_uds.c.
 $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR)/%: test/unit/%.c src/caps/provision.c \
                                 src/caps/provision_uds.c test/mock/prov_uds_mock.c \
                                 src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                                boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                                 $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) \
 	   -DTFW_FEATURE_PROVISION=1 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1613,7 +1925,7 @@ $(HOST_DIR)/test_esp_pulse_rmt: test/unit/test_esp_pulse_rmt.c src/hal/esp32/hal
 # the DeviceID and signature pinned to test_deviceid_p256's literals.
 $(HOST_DIR)/test_esp_crypto_hmac_p256: test/unit/test_esp_crypto_hmac_p256.c \
                                        src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
-                                       src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                                       src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
                                        src/core/secure_zero.c boot/boot_handoff.c \
                                        src/proto/crc16.c src/proto/crc16_update.c \
                                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1626,18 +1938,18 @@ $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
                                       src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c \
                                       src/caps/attest.c src/core/reader.c src/core/writer.c \
                                       src/core/platform_id.c boot/boot_platform.c \
-                                      src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                                      src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
                                       src/core/secure_zero.c boot/boot_handoff.c \
                                       src/proto/crc16.c src/proto/crc16_update.c \
                                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
 	    -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 # The P4's operator session (row #606): auth_session.c over that provider, the
-# operator key bound to the faked UDS (docs/multi-arch/esp32-p4-design.md 2.5).
-$(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c \
+# operator key bound to the faked UDS (docs/esp32-p4/architecture.md 2.5).
+$(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c src/caps/provision_uds.c \
                              src/core/platform_id.c src/core/reader.c src/core/writer.c \
                              src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
-                             src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                             src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
                              src/core/secure_zero.c boot/boot_handoff.c boot/boot_platform.c \
                              src/proto/crc16.c src/proto/crc16_update.c \
                              $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1675,11 +1987,11 @@ $(HOST_DIR)/test_cm_hal_eeprom: test/unit/test_cm_hal_eeprom.c src/hal/cortex-m/
 # write's masked time is checked against millis and a deadline.
 $(HOST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c boot/hal/cortex-m/mcxn94x/mcxn_flash.c \
                                  src/core/secure_zero.c src/hal/cortex-m/mcxn94x/hal_eeprom.c \
-                                 src/caps/sched.c src/core/reader.c src/core/writer.c \
+                                 src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                  src/hal/cortex-m/hal_tick.c src/hal/cortex-m/cm_cycles.h \
                                  test/model/cortex-m/mcxn94x/cm_tick_model.h \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/frdm-mcxn947 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ \
+	@$(HOST_CC) -Iboards/frdm-mcxn947 $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ \
 	  $(filter %.o,$^) $(filter-out %/mcxn94x/hal_eeprom.c %/hal_tick.c,$(filter %.c,$^)) $(EXTRA_LDFLAGS)
 
 # test_mcxn_boot_flash compiles tfw-boot's MCXN947 flash write,
@@ -1729,6 +2041,35 @@ $(HOST_DIR)/test_tz_regions_%: test/unit/test_tz_regions.c src/hal/cortex-m/tz/t
 	@$(HOST_CC) -include src/hal/cortex-m/tz/tz_map_$*.h -Isrc/hal/cortex-m/tz $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
 	  -o $@ test/unit/test_tz_regions.c src/hal/cortex-m/tz/tz_regions.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# test_mps2_map_ns and test_mps2_map_s check mps2-an505's map under TF-M (#608
+# slice 9c, ruling 109): one source, built with profile.mk's TFM_NS=1 defines
+# (NS_CODE_START as the test fixture of scripts/test_tfm_ns_layout.py reads it)
+# and without them, the Secure build.
+$(HOST_DIR)/test_mps2_map_ns: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/board_profile.h \
+                              $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/mps2-an505 -DTFW_MPS2_TFM_NS=1 -DTFW_MPS2_TFM_NS_CODE_START=0x180400uL \
+	  $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ test/unit/test_mps2_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_mps2_map_s: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/board_profile.h \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/mps2-an505 $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
+	  -o $@ test/unit/test_mps2_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
+# test_stm32h5_map_ns and test_stm32h5_map_s check the STM32H573I-DK's flash
+# map under TF-M (#608 slice 9) the same way: profile.mk's TFM_NS=1 defines,
+# with TF-M v2.3.1's non-secure primary slot less BL2's header as the code
+# region (STM32H5_TFM_NS_CODE_*, overridable to try another), and without them.
+STM32H5_TFM_NS_CODE_START ?= 0x08088400uL
+STM32H5_TFM_NS_CODE_SIZE  ?= 0x0008FC00uL
+$(HOST_DIR)/test_stm32h5_map_ns: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
+                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/stm32h573i-dk -DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(STM32H5_TFM_NS_CODE_START) \
+	  -DTFW_H5_TFM_NS_CODE_SIZE=$(STM32H5_TFM_NS_CODE_SIZE) \
+	  $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ test/unit/test_stm32h5_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_stm32h5_map_s: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
+                                $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/stm32h573i-dk $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
+	  -o $@ test/unit/test_stm32h5_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
 # test_rp2350_eeprom links the RP2350's flash EEPROM and tfw-boot's
 # read-modify-write and the Cortex-M millisecond clock over a NOR, TIMER0 and
 # SysTick model; the model's cm_regs.h comes ahead of src/hal/cortex-m/.
@@ -1740,14 +2081,16 @@ $(HOST_DIR)/test_rp2350_eeprom: test/unit/test_rp2350_eeprom.c src/hal/cortex-m/
 	@$(HOST_CC) -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 -Itest/model/cortex-m/rp2350/eeprom -Isrc/hal/cortex-m/rp2350 \
 	  -Iboot/hal/cortex-m/rp2350 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_attest_root \
-                    $(HOST_DIR)/test_bus_element $(HOST_DIR)/test_mps2_bus $(HOST_DIR)/test_mps2_spi_row $(HOST_DIR)/test_mps2_pwm $(HOST_DIR)/test_mps2_tone $(HOST_DIR)/test_mps2_onewire $(HOST_DIR)/test_mps2_gpio_line $(HOST_DIR)/test_crypto_none $(HOST_DIR)/test_uds_flash \
+HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_nocs $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_eth_spi_start $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2 $(HOST_DIR)/test_csr_v3 $(HOST_DIR)/test_csr_v3_fw $(HOST_DIR)/test_alias_v3_forms $(HOST_DIR)/test_alias_v3_forms_fw $(HOST_DIR)/test_alias_v3_forms_xl $(HOST_DIR)/test_alias_v3_forms_xl_fw $(HOST_DIR)/test_attest_root \
+                    $(HOST_DIR)/test_ota_ctl_serial $(HOST_DIR)/test_bus_element $(HOST_DIR)/test_mps2_bus $(HOST_DIR)/test_mps2_spi_row $(HOST_DIR)/test_mps2_pwm $(HOST_DIR)/test_mps2_tone $(HOST_DIR)/test_mps2_onewire $(HOST_DIR)/test_mps2_gpio_line $(HOST_DIR)/test_crypto_none $(HOST_DIR)/test_uds_flash \
                     $(HOST_DIR)/test_mps2_uart \
                     $(HOST_DIR)/test_board_nrf54l15_i2c0 $(HOST_DIR)/test_board_nrf54l15_i2c1 \
                     $(HOST_DIR)/test_mps2_gpio \
                     $(HOST_DIR)/test_mps2_soc \
                     $(HOST_DIR)/test_mps2_bus_regs $(HOST_DIR)/test_mps2_adc \
                     $(HOST_DIR)/test_tz_regions_mps2_an505 $(HOST_DIR)/test_tz_regions_nucleo_h563zi \
+                    $(HOST_DIR)/test_mps2_map_ns $(HOST_DIR)/test_mps2_map_s \
+                    $(HOST_DIR)/test_stm32h5_map_ns $(HOST_DIR)/test_stm32h5_map_s \
                     $(HOST_DIR)/test_auth_session $(HOST_DIR)/test_auth_mutate $(HOST_DIR)/test_auth_session_mutate $(HOST_DIR)/test_auth_robust $(HOST_DIR)/test_pin_coord \
                     $(HOST_DIR)/test_mcxn_lpuart $(HOST_DIR)/test_mcxn_lpi2c \
                     $(HOST_DIR)/test_mcxn_ctimer_pwm \
@@ -1765,6 +2108,8 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_rp2350-pico2w_default \
                     $(HOST_DIR)/test_imx95_lpi2c \
                     $(HOST_DIR)/test_imx95_ele_mu $(HOST_DIR)/test_imx95_hsm_port \
+                    $(HOST_DIR)/test_ele_crypto_provider \
+                    $(HOST_DIR)/test_imx95_hsm_image $(HOST_DIR)/test_imx95_hsm_image_ids \
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
                     $(HOST_DIR)/test_stm32h5_rng \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \
@@ -1772,13 +2117,14 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_h5_eth_wire $(HOST_DIR)/test_h5_wire_transport \
                     $(HOST_DIR)/test_h5_wire_connect $(HOST_DIR)/test_h5_netif \
                     $(HOST_DIR)/test_h5_sign_yield \
+                    $(HOST_DIR)/test_boot_harness_bridge \
                     $(HOST_DIR)/test_imx95_tpm $(HOST_DIR)/test_imx95_tpm_base \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_pwm $(HOST_DIR)/test_board_frdm-imx95-m7_pwm_base \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_pwm_handoff \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_adc_pwm_base \
                     $(HOST_DIR)/test_platform_bake $(HOST_DIR)/test_platform_bake_mutate \
-                    $(HOST_DIR)/test_optee_ta \
-                    $(HOST_DIR)/test_tier_atecc608a_mutate \
+                    $(HOST_DIR)/test_optee_ta $(HOST_DIR)/test_optee_vault_ta \
+                    $(HOST_DIR)/test_tier_atecc608a_mutate $(HOST_DIR)/test_image_key \
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
                     $(HOST_DIR)/test_app_none $(HOST_DIR)/test_app_example \
@@ -1789,17 +2135,21 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_w5100_mutate $(HOST_DIR)/test_w5500_mutate \
                     $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_emit $(HOST_DIR)/test_suit_mutate \
                     $(HOST_DIR)/test_suit_emit_mutate $(HOST_DIR)/test_tier_soft_mutate \
+                    $(HOST_DIR)/test_imx95_ota_gate \
                     $(HOST_DIR)/test_eth_socket_mutate \
                     $(HOST_DIR)/test_storage_2560 $(HOST_DIR)/test_sha256_small $(HOST_DIR)/test_sha256_small_mutate \
                     $(HOST_DIR)/test_board_lookup_mutate \
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
-                    $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition \
+                    $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition $(HOST_DIR)/test_dice_client_psa \
+                    $(HOST_DIR)/test_ota_fwu_psa $(HOST_DIR)/test_mcuboot_image $(HOST_DIR)/test_ota_gate_trailer \
+                    $(HOST_DIR)/test_dice_core_els \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \
                     $(HOST_DIR)/test_suit_integrated_mutate \
                     $(HOST_DIR)/test_suit_integrated_unbound \
+                    $(HOST_DIR)/test_suit_golden \
                     $(HOST_DIR)/test_hsm_payload \
-                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_verify_p256 \
+                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
                     $(HOST_DIR)/boot/test_boot_p256_rom $(HOST_DIR)/boot/test_boot_flash_span \
                     $(HOST_DIR)/boot/test_boot_rp2350_flash \
@@ -1820,6 +2170,7 @@ $(HOST_DIR)/test_tfwsim_boot_option: test/unit/main/test_tfwsim_boot_option.c to
 	  -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
+HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_ota_begin_budget
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mcxn_boot_flash
@@ -2024,13 +2375,14 @@ $(HOST_DIR)/test_avr_adc_mutate_t85: test/unit/hal/test_avr_adc_mutate.c src/hal
 	    $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)) -DREFS2=4 -DTFW_TEST_ADC_PART=2 \
 	    $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_pwm_mutate
-$(HOST_DIR)/test_avr_pwm_mutate: test/unit/hal/test_avr_pwm_mutate.c src/hal/avr/hal_pwm.c \
-                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(AVR_HAL_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-
 # hal_tone.c with -Wno-conversion, as hal_uart_soft.c: the compare value, a
 # uint32_t from an unsigned long F_CPU expression, narrows on the host only.
+# The PWM suite links it too: PWM and tone share Timer2.
+HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_pwm_mutate
+$(HOST_DIR)/test_avr_pwm_mutate: test/unit/hal/test_avr_pwm_mutate.c src/hal/avr/hal_pwm.c \
+                                 src/hal/avr/hal_tone.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(AVR_HAL_TEST_CFLAGS) -Wno-conversion -DF_CPU=16000000UL $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_tone_mutate
 $(HOST_DIR)/test_avr_tone_mutate: test/unit/hal/test_avr_tone_mutate.c src/hal/avr/hal_tone.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2113,6 +2465,28 @@ $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/h
 	    -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
+# The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
+# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
+# operator key's tag from the burned block to tfw_crypto_verify_operator, with the
+# HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
+# floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
+$(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
+                            $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim
+
+$(HOST_DIR)/test_efuse_sim_uds: test/unit/test_efuse_sim_uds.c test/mock/esp32/efuse_sim.c \
+                                src/hal/esp32/prov_uds.c src/hal/esp32/prov_bind.c \
+                                src/caps/provision_uds.c src/hal/esp32/crypto_hmac_p256.c \
+                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
+                                boot/boot_handoff.c boot/boot_platform.c \
+                                src/proto/crc16.c src/proto/crc16_update.c \
+                                $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 \
+	    -Itest/mock/esp32/prov -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim_uds
+
 # The ESP32 pin HALs (#163): src/hal/esp32/hal_gpio.c, hal_pulse.c, hal_pwm.c,
 # hal_tone.c and hal_adc.c against the gpio, LEDC and oneshot ADC drivers and
 # clock in test/mock/esp_pins_mock.c. src/hal/esp32 goes
@@ -2159,7 +2533,7 @@ $(HOST_DIR)/test_stubs_none: test/unit/test_stubs_none.c \
                         src/caps/bus_none.c src/core/handoff_seed_none.c \
                         src/core/ota_manifest_none.c src/core/ota_prev_none.c \
                         src/core/ota_stage_none.c src/core/ota_trial_none.c \
-                        src/core/handoff.c src/core/secure_zero.c boot/boot_handoff.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2179,8 +2553,8 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_stubs_none
 # in the recipe and never at parse time.
 BOOT_ROWS_STAMP := $(HOST_DIR)/boot/boot-supported.txt
 $(BOOT_ROWS_STAMP): FORCE | $(HOST_DIR)/boot
-	@printf '%s\n' '$(strip $(BOOT_SUPPORTED))' > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' '$(strip $(BOOT_SUPPORTED))' > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
 $(HOST_DIR)/boot/test_boot_rows_2560: test/unit/boot/test_boot_rows_2560.c \
                                       $(HOST_DIR)/unity.o $(BOOT_ROWS_STAMP) | $(HOST_DIR)/boot
@@ -2213,7 +2587,11 @@ $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c 
 # runs once when one make is asked for both. The binaries themselves stay
 # prerequisites, or make would take those only a pattern rule names for
 # intermediates and delete them after the run.
-HOST_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
+# The tier-5 DICE evidence build (#426): docs/boards/frdm-mcxn947.md cites its
+# frame test, so host-test runs it (#1567).
+HOST_EXTRA_BINS += $(HOST_DIR)/test_dice_evidence_enclave
+HOST_ALL_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
+HOST_TEST_BINS := $(HOST_ALL_TEST_BINS)
 
 $(HOST_DIR)/%.run: $(HOST_DIR)/%
 	@./$< > $<.out 2>&1; echo $$? > $<.rc; printf -- '--- %s\n%s\n' '$<' "$$(< $<.out)"
@@ -2223,8 +2601,21 @@ test-verdict = fail=0; for t in $(1); do read -r rc < $$t.rc; \
                  if [ "$$rc" != 0 ]; then echo "FAILED: $$t (exit $$rc)"; fail=1; fi; \
                done; exit $$fail
 
+# After the verdict, every C test a document cites that a host-test source
+# defines must have printed a Unity PASS line, from its own file, in the
+# result of a binary this host-test ran (#1567): a cited test the runner never
+# runs, or ignores, fails here, and so does a listed result file that is
+# missing. The check reads only the files DOC_CITE_RAN_BINS names (boot.mk
+# adds its nested suites under $(HOST_DIR)/boot), never a stale .out left in
+# the directory. C tests of the harnesses host-test does not run need a
+# RUN_TEST registration or a call from the harness's main. It runs only when
+# host-test runs all of HOST_ALL_TEST_BINS: test-asan-host-1 runs host-test
+# over half of them, and the other half's PASS lines are not there to read
+# (the full host-test gate runs the check).
+DOC_CITE_RAN_BINS += $(HOST_TEST_BINS)
 host-test: $(HOST_TEST_BINS) $(addsuffix .run,$(HOST_TEST_BINS))
 	@$(call test-verdict,$(HOST_TEST_BINS))
+	@$(if $(filter-out $(HOST_TEST_BINS),$(HOST_ALL_TEST_BINS)),echo 'doc-cite --ran: not run (this host-test runs a subset of HOST_ALL_TEST_BINS)',python3 -B scripts/doc-cite-check.py $(foreach b,$(sort $(DOC_CITE_RAN_BINS)),--ran $(b).out))
 
 # The TZ=1 QEMU case's fault-report parse (#591) over fixed CRLF and LF
 # reports: no QEMU, so host-test carries it.
@@ -2300,12 +2691,24 @@ coverage:
 	@# files are out, as no host test links one.
 	@# The OP-TEE TA's dispatch, optee/ta/tfw_ta.c, and its check,
 	@# optee/check/check.c, are in (test_optee_ta); the check's main.c is out.
+	@# So are the vault TA, optee/vault/tfw_vault_ta.c, and its access rules,
+	@# optee/vault/tfw_vault_core.c (test_optee_vault_ta).
 	@# boot_cose.c, OTA_AUTH's COSE_Sign1 check, is in (the boot suites that
 	@# link it). So are the address providers, dhcp.c (test_dhcp_w5100,
 	@# test_dhcp_w5500, test_link_dhcp) and dhcp_none.c (test_link_eth), the
 	@# soft root's identities, id_p256.c (test_soft_id_p256) and id_hmac.c
 	@# (test_dice_evidence), and the OPTIGA Trust M driver, optiga_i2c.c,
 	@# optiga_cmd.c and optiga_crypto.c, on the software part (test_optiga_*).
+	@# The image sealer, tools/image-seal/seal.c, is in (test_image_seal and
+	@# test_image_seal_cli). So is tfwsim's Ethernet stand-in,
+	@# tools/tfwsim/eth_socket.c, against a loopback peer (test_eth_socket_mutate).
+	@# So is the soft tier's operator check, src/crypto/soft/verify_p256.c
+	@# (test_verify_p256), and the MPS2 boards' memory image store,
+	@# src/store/mem.c (test_store_mem, a boot suite). tfwsim's software tier
+	@# seam, tools/tfwsim/tier_soft.c, is in (test_tier_soft_mutate). So is
+	@# tfwsim-manifest's image-slot key, tools/tfwsim/image_key.c (test_image_key),
+	@# and the element tier's seam, tools/tfwsim/tier_atecc608a.c
+	@# (test_tier_atecc608a_mutate). tfwsim's main.c is out, as the tools' are.
 	@# src/third_party/ is out: vendored code, measured by its own upstream.
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
@@ -2313,13 +2716,14 @@ coverage:
 	       --filter 'src/crypto/(sha256|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
-	       --filter 'src/store/spi_nor\.c' \
+	       --filter 'src/store/(spi_nor|mem)\.c' --filter 'src/crypto/soft/verify_p256\.c' \
+	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|tier_atecc608a|image_key)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
 	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
 	       --filter 'boot/boot_prev\.c' --filter 'src/crypto/sha256_small\.c' \
 	       --filter 'tools/(suit-emit/emit|platform-bake/bake)\.c' \
-	       --filter 'optee/(ta/tfw_ta|check/check)\.c' \
+	       --filter 'optee/(ta/tfw_ta|check/check|vault/tfw_vault_core|vault/tfw_vault_ta)\.c' \
 	       --exclude 'src/hal/avr/' --print-summary \
 	       --html-details coverage/index.html --fail-under-line $(COVERAGE_FLOOR)
 
@@ -2355,8 +2759,14 @@ LINT_CPPCHECK = cppcheck --enable=warning,style,performance,portability \
 	          --suppress=unusedFunction \
 	          -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_PROGMEM= \
 	          -Iinclude -Isrc
-LINT_ARCH_RUNS := cortex-m:mps2-an505:mps2 cortex-m:stm32h573i-dk:stm32h5 cortex-m:nucleo-h563zi:stm32h5 cortex-m:rp2350-pico2w:rp2350 cortex-m:nrf54l15-dk:nrf54l cortex-m:frdm-mcxn947:mcxn94x
-lint-arch-dirs = src/hal/$(1) boot/hal/$(1) boards/$(2)
+LINT_ARCH_RUNS := cortex-m:mps2-an505:mps2 cortex-m:stm32h573i-dk:stm32h5 cortex-m:nucleo-h563zi:stm32h5 cortex-m:rp2350-pico2w:rp2350 cortex-m:nrf54l15-dk:nrf54l cortex-m:frdm-mcxn947:mcxn94x cortex-m:frdm-imx95-m7:imx95
+# A board that builds no tfw-boot (TFW_BOOT_REGION_SIZE 0) leaves the boot HAL
+# out of its run: under its header the application region sits at 0, as under
+# the 328P's, and the boot HAL's findings would be about a build that does not
+# exist. The boot HAL is still analysed in the other rows of its architecture.
+# frdm-imx95-m7 boots under AHAB alone (#1440 slice 8).
+LINT_NO_BOOT_BOARDS := frdm-imx95-m7
+lint-arch-dirs = src/hal/$(1) $(if $(filter $(2),$(LINT_NO_BOOT_BOARDS)),,boot/hal/$(1)) boards/$(2)
 # A SoC whose HAL files are built only in a named row is analysed in that row:
 # the rp2350's PWM, converter, tone and flash EEPROM are PERIPH=1 only (the
 # SPEC gate, boards/rp2350-pico2w/profile.mk), and under the default header
@@ -2710,8 +3120,10 @@ TFWSIM_COMMON := tools/tfwsim/main.c tools/tfwsim/tier.h tools/tfwsim/sim_boot.h
 # the controller (tools/tfwsim/eth_socket.c), off until `--eth`; without it the
 # socket answers as an absent controller and the serial behaviour is the serial
 # image's. -DTFW_FEATURE_ETHERNET is NOT passed: all it does is reserve the
-# shield's SPI and select pins, and the host's socket sits on no pin -- a
-# simulator that refused D10-D13 would only break the GPIO suites that use them.
+# shield's SPI and select pins, and the host's socket sits on no pin. The
+# stager's store (below) holds SPI from boot, as it does on that image, so
+# D10-D13 are refused; tfwsim-otaboot has no store and leaves them free until
+# the first SPI command.
 TFWSIM_LINK_SRCS := src/proto/link_eth.c src/net/netcfg.c src/net/dhcp_none.c tools/tfwsim/eth_socket.c
 # Both simulators also carry the OTA stager (issue #75), as an ETH=1 image does,
 # with test/model/spi_nor_model.c as the external store on its select. Its
@@ -2745,9 +3157,9 @@ TFWSIM_LIB_SRCS  := $(filter-out src/proto/link_serial.c src/core/update_request
 # atmega328p profile it otherwise takes (which says 0 for want of flash, a
 # constraint that does not exist on a host). The element tier is the only tier
 # that can verify an operator signature, and the simulator exists to let a host
-# exercise exactly what that tier does. ATTEST_CSR is on in it for the same
-# reason: the profile's 0 is the 328P's flash, and the element tier is the tier
-# that serves it. The override is an overlay
+# exercise exactly what that tier does. ATTEST_CSR needs no override: the
+# profile ties it to the alias certificate, which this binary carries. The
+# override is an overlay
 # profile, tools/tfwsim/element/board_profile.h, found first on the include path;
 # no firmware source or board profile is touched, and no AVR image sees it.
 TFWSIM_ELEMENT_INC := -Itools/tfwsim/element
@@ -2850,13 +3262,17 @@ $(HOST_DIR)/tfwsim$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c $(TFW
 # The 2560's other update path (#52): an image built OTA_STAGE=0, whose
 # tfw-boot opens a session over the UART (BOOT_OTA=1). The host library as it
 # is, with update_request.c, so RESET(1) is accepted, and ota_stage_none.c with
-# none of TFWSIM_STAGE_SRCS or their defines, so the store's commands answer
-# TFW_ERR_UNKNOWN_CMD as that image's do. The soft tier, no application, and
+# no stager and no OTA_ACTIVATE, so the staging commands answer
+# TFW_ERR_UNKNOWN_CMD as that image's do. OTA_INFO, OTA_AUTH and OTA_CONFIRM
+# are there, as BOOT_AB=1 links them. The soft tier, no application, and
 # tools/tfwsim/boot_none.c: the session itself is simavr's leg.
 TFWSIM_OTABOOT_SRCS := $(filter-out src/proto/link_serial.c src/core/app_runner.c test/mock/app_mock.c \
                                     src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c, \
                                     $(HOST_LIB_SRCS)) \
-                       $(TFWSIM_LINK_SRCS) src/core/app_runner_none.c src/core/ota_trial_none.c
+                       $(TFWSIM_LINK_SRCS) src/core/app_runner_none.c src/core/ota_trial_none.c \
+                       src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c \
+                       src/core/ota_floor_eeprom.c
+TFWSIM_OTABOOT_DEFS := -DTFW_FEATURE_OTA_CTL=1
 
 ## tfwsim-otaboot: build the soft simulator of a 2560 image without the stager (OTA in tfw-boot)
 # The OTA simulators come as one set: tfwsim-otaboot also builds
@@ -2865,7 +3281,7 @@ TFWSIM_OTABOOT_SRCS := $(filter-out src/proto/link_serial.c src/core/app_runner.
 # the binaries e2e_ota_manifest_test.go fails without.
 tfwsim-otaboot: $(HOST_DIR)/tfwsim-otaboot tfwsim-manifest
 $(HOST_DIR)/tfwsim-otaboot: $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c tools/tfwsim/boot_none.c $(TFWSIM_OTABOOT_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(filter-out $(TFWSIM_SOFT_OFF),$(HOST_CFLAGS)) $(EXTRA_CFLAGS) -Itools/tfwsim -o $@ \
+	@$(HOST_CC) $(filter-out $(TFWSIM_SOFT_OFF),$(HOST_CFLAGS)) $(TFWSIM_OTABOOT_DEFS) $(EXTRA_CFLAGS) -Itools/tfwsim -o $@ \
 	   tools/tfwsim/main.c tools/tfwsim/tier_soft.c tools/tfwsim/boot_none.c $(TFWSIM_OTABOOT_SRCS) $(EXTRA_LDFLAGS)
 	@echo "built $@"
 
@@ -2879,16 +3295,43 @@ TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_paylo
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
 TFWSIM_HSM_DEFS := -DTFW_FEATURE_HSM=1
+# The alias claims set's version these two simulators mint (#283). Version 2 by
+# default, as a firmware image that keeps the security-event record mints
+# (mk/firmware.mk): the pinned go-xkms (xkms/go.mod, v0.67.0-alpha, go-xkms#2569)
+# accepts its eat_profile and submods in device-attest-01, so enrolment and the
+# tfwsim field-link tests run on it (docs/plans/283.md slice 5). v2 swaps
+# alias_tmpl_v1.c for alias_tmpl_v2.c with its claims encoder and the record's
+# digest, and names version 2's numbers' header. TFWSIM_ALIAS_TMPL=v1 keeps the
+# version-1 leg, which xkms-test-v1 (mk/go.mk) runs in its own build directory.
+# File selection only.
+TFWSIM_ALIAS_TMPL ?= v2
+ifeq ($(TFWSIM_ALIAS_TMPL),v2)
+TFWSIM_HSM_SRCS += src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
+TFWSIM_HSM_DEFS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
+TFWSIM_TMPL_V1  := src/caps/alias_tmpl_v1.c
+else ifeq ($(TFWSIM_ALIAS_TMPL),v1)
+TFWSIM_TMPL_V1  :=
+else
+$(error TFWSIM_ALIAS_TMPL must be v1 or v2, not '$(TFWSIM_ALIAS_TMPL)')
+endif
+# The binaries' paths do not change with TFWSIM_ALIAS_TMPL, and a template file
+# dropped from the link never makes make relink (#1447): so the links that
+# select a template depend on a stamp holding the value, rewritten only when it
+# changes, as mk/app.mk's selection stamp.
+TFWSIM_TMPL_STAMP := $(HOST_DIR)/tfwsim-alias-tmpl.config
+$(TFWSIM_TMPL_STAMP): FORCE | $(HOST_DIR)
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' 'TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL)' > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 # The element tier's image-slot key where there is none (tools/tfwsim/image_key.h):
 # on every element variant's list but tfwsim-manifest's, which links image_key.c.
 TFWSIM_IMAGE_KEY_NONE := tools/tfwsim/image_key_none.c
 
 ## tfwsim-atecc608a: build the element-tier simulator (real ATECC608A driver, software element)
 tfwsim-atecc608a: $(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX)
-$(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) $(TFWSIM_ELEMENT_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
+$(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) $(TFWSIM_TMPL_STAMP) | $(HOST_DIR)
 	@$(HOST_CC) $(TFWSIM_ELEMENT_INC) $(HOST_CFLAGS) $(APP_DEFS) $(TFWSIM_STAGE_DEFS) $(TFWSIM_HSM_DEFS) $(EXTRA_CFLAGS) \
 	   -Itools/tfwsim $(MODEL_INC) -o $@ \
-	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_IMAGE_KEY_NONE) $(TFWSIM_ELEMENT_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
+	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
 	@echo "built $@"
 
 # The element tier with OTA_ACTIVATE's manifest gate (#52; docs/ota/architecture.md,
@@ -2916,10 +3359,10 @@ TFWSIM_MANIFEST_SRCS += tools/tfwsim/image_key.c
 
 ## tfwsim-manifest: build the element-tier simulator with OTA_ACTIVATE's SUIT manifest gate (OTA_MANIFEST=1)
 tfwsim-manifest: $(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX) $(HOST_DIR)/suit-emit
-$(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_MANIFEST_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
+$(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) $(TFWSIM_TMPL_STAMP) | $(HOST_DIR)
 	@$(HOST_CC) $(TFWSIM_ELEMENT_INC) $(HOST_CFLAGS) $(APP_DEFS) $(TFWSIM_STAGE_DEFS) $(TFWSIM_HSM_DEFS) $(EXTRA_CFLAGS) \
 	   -Itools/tfwsim $(MODEL_INC) -o $@ \
-	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_MANIFEST_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
+	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
 	@echo "built $@"
 
 # mk/suit.mk's emitter, built against the host board's profile and beside the
@@ -2996,9 +3439,19 @@ $(HOST_DIR)/tfwsim-auto$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc60
 # TEST_SRCS: the pattern rule there would link neither the tier nor the model.
 $(HOST_DIR)/test_tier_atecc608a_mutate: test/unit/test_tier_atecc608a_mutate.c tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) \
                                         $(ELEMENT_MODEL) src/crypto/atecc608a/atecc.c test/mock/hal_mock.c \
-                                        boot/boot_handoff.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                                        boot/boot_handoff.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                                         src/proto/crc16.c src/proto/crc16_update.c \
                                         src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim $(MODEL_INC) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# tfwsim-manifest's image-slot key (tools/tfwsim/image_key.c) on the element
+# model: the provisioned slot verifies the seed's key and no other (#163).
+$(HOST_DIR)/test_image_key: test/unit/test_image_key.c tools/tfwsim/image_key.c \
+                            $(ELEMENT_MODEL) src/crypto/atecc608a/atecc.c test/mock/hal_mock.c \
+                            boot/boot_handoff.c src/core/handoff.c src/core/handoff_cdi_none.c \
+                            src/core/handoff_seed.c src/core/secure_zero.c \
+                            src/proto/crc16.c src/proto/crc16_update.c \
+                            src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim $(MODEL_INC) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # tfwsim's shared loop (tools/tfwsim/main.c), included by the test with its
@@ -3172,11 +3625,20 @@ $(HOST_DIR)/test_app_netcfg: test/unit/test_app_netcfg.c $(HOST_LIB_SRCS) $(HOST
 $(HOST_DIR)/test_cm_reset_cause $(HOST_DIR)/test_cm_fault_frame: $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/model/cortex-m -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
-# The no-bus stand-in, src/caps/bus_none.c (#163), against the mock HAL alone:
-# HOST_LIB_SRCS carries bus.c, a second tfw_bus_init. It stays in TEST_SRCS;
-# this explicit rule takes the place of the pattern rule.
-$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c src/caps/bus_none.c \
-                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+# The no-bus, no-PWM and no-tone stand-ins (#163, #1712) against the mock HAL
+# alone: HOST_LIB_SRCS carries the files they stand in for. The suite stays in
+# TEST_SRCS; this explicit rule takes the place of the pattern rule.
+$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c $(SCHED_ALONE_SRCS) \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The scheduler beside the same stand-ins, as an image without PWM, tone or a
+# bus links it (#1712). The same arrangement as the suite above.
+$(HOST_DIR)/test_sched_no_pwm_tone: test/unit/test_sched_no_pwm_tone.c src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) \
+                        src/core/reader.c src/core/writer.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -3287,7 +3749,7 @@ $(HOST_DIR)/test_nrf54l_twim: test/unit/test_nrf54l_twim.c src/hal/cortex-m/nrf5
 # link takes the list, not $^: the test #includes src/caps/analog.c, which the
 # .d file would add to $^ a second time.
 NRF54L15_BOARD_TEST_SRCS := test/unit/test_board_nrf54l15-dk.c src/caps/gpio.c src/caps/sched.c \
-                            src/core/reader.c src/core/writer.c \
+                            $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                             src/core/board_lookup.c boards/nrf54l15-dk/board.c \
                             $(HOST_DIR)/unity.o
 
@@ -3305,10 +3767,10 @@ $(HOST_DIR)/test_board_nrf54l15_i2c1: $(NRF54L15_BOARD_TEST_SRCS) | $(HOST_DIR)
 $(HOST_DIR)/test_nrf54l_pwm: test/unit/test_nrf54l_pwm.c test/model/nrf54l_model.c \
                              src/hal/cortex-m/nrf54l/hal_pwm.c \
                              src/hal/cortex-m/nrf54l/soc_tables.c \
-                             src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c src/core/reader.c \
+                             src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              boards/nrf54l15-dk/board.c src/core/board_lookup.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The reset causes of the stm32h5, rp2350 and mcxn94x SoCs, the same way:
 # each soc_reset.c reads its registers through pointers the caller names.
@@ -3348,10 +3810,10 @@ $(HOST_DIR)/test_stm32h5_adc: test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm3
 HOST_STM32H5_CFLAGS = -DTFW_CM_MODEL_REGFILE -Itest/model/cortex-m -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m \
                       -Iboards/stm32h573i-dk $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_stm32h5_pwm: test/unit/test_stm32h5_pwm.c src/hal/cortex-m/stm32h5/hal_pwm.c \
-                              src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c \
+                              src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) \
                               src/core/board_lookup.c boards/stm32h573i-dk/board.c src/core/reader.c \
                               test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # Its byte link (hal_uart.c), on the same register file.
 $(HOST_DIR)/test_stm32h5_uart: test/unit/test_stm32h5_uart.c src/hal/cortex-m/stm32h5/hal_uart.c \
                                test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3450,11 +3912,11 @@ H5_NETIF_LWIP := $(addprefix third_party/lwip/src/core/,init.c def.c inet_chksum
 # micro-ecc (patches/0002's ladder hook).
 $(HOST_DIR)/test_h5_sign_yield: test/unit/test_h5_sign_yield.c \
                                 src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \
-                                src/caps/sched.c src/core/reader.c src/core/writer.c \
+                                src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
                                 src/core/secure_zero.c $(HOST_DIR)/uECC.o \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
 $(HOST_DIR)/test_h5_netif: test/unit/test_h5_netif.c src/hal/cortex-m/stm32h5/hal_eth_netif.c \
                            src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \
@@ -3523,9 +3985,9 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
                      -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
-                             src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c src/core/reader.c \
+                             src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes
@@ -3592,6 +4054,42 @@ $(HOST_DIR)/test_mcxn94x_tone: test/unit/test_mcxn94x_tone.c test/model/cortex-m
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The MCXN94x ELS driver (row #426 slice 3) against the suite's own reactive
+# ELS model, which defines tfw_mcxn_model_reg in place of mcxn_model.c. A
+# small wait bound keeps the hang tests' access log short.
+$(HOST_DIR)/test_mcxn94x_els: test/unit/test_mcxn94x_els.c src/hal/cortex-m/mcxn94x/els.c \
+                              $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The MCXN947 EdgeLock DICE provider (row #426 slice 4) over the ELS driver and
+# the same ELS model (test/model/cortex-m/mcxn94x/els_model.h), with the
+# model's P-256 hooks (els_model_p256.h) so keys and signatures are real.
+MCXN94X_DICE_ELS_SRCS = src/crypto/mcxn94x/dice_crypto_els.c src/hal/cortex-m/mcxn94x/els.c \
+                        src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c
+$(HOST_DIR)/test_dice_crypto_els: test/unit/test_dice_crypto_els.c $(MCXN94X_DICE_ELS_SRCS) \
+                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# test_dice_core.c's vectors, unchanged, over the EdgeLock provider in place
+# of the soft one, as test_dice_core_psa runs them over the PSA provider:
+# test/mock/dice_crypto_els_core.c brings the ELS model up around each call.
+$(HOST_DIR)/test_dice_core_els: test/unit/test_dice_core.c test/mock/dice_crypto_els_core.c \
+                                src/tz/dice_core.c $(MCXN94X_DICE_ELS_SRCS) src/caps/attest.c \
+                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                src/core/reader.c src/core/writer.c \
+                                $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) \
+	   -Dtfw_dice_crypto_soft=tfw_dice_crypto_els_core -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The application's enclave tier (row #426 slice 5a), tfw_crypto_* over the
+# ELS driver and the same model with real P-256; the suite answers tfw-boot's
+# handoff itself.
+$(HOST_DIR)/test_mcxn94x_provider_els: test/unit/test_mcxn94x_provider_els.c \
+                                       src/crypto/mcxn94x/provider_els.c src/hal/cortex-m/mcxn94x/els.c \
+                                       src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):
 # optiga_i2c.c alone, with the bus faked in the suite. It stays in TEST_SRCS;
 # this explicit rule takes the place of the pattern rule.
@@ -3639,18 +4137,19 @@ $(HOST_DIR)/test_optiga_crypto: test/unit/test_optiga_crypto.c src/crypto/optiga
 # with optiga_i2c.c in place of bus_held_none.c, the bus faked in the suite.
 # It stays in TEST_SRCS; this explicit rule takes the place of the pattern rule.
 $(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c \
+                             $(filter-out src/caps/bus_held_none.c,$(BUS_ALONE_SRCS)) \
                              src/crypto/optiga/optiga_i2c.c \
                              src/core/reader.c src/core/writer.c \
                              src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Isrc/crypto/optiga -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -Isrc/crypto/optiga -o $@ $^ $(EXTRA_LDFLAGS)
 
 # A trial whose platform block leaves TRIAL before its deadline (#163), on
 # test_ota_trial's link. It stays in TEST_SRCS; this explicit rule takes the
 # place of the pattern rule.
 $(HOST_DIR)/test_ota_trial_leave: test/unit/test_ota_trial_leave.c src/core/ota_trial.c src/core/ota_trial_block.c \
                         test/mock/runner_fake.c \
-                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c \
+                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3683,3 +4182,10 @@ $(HOST_DIR)/test_link_dhcp: test/unit/test_link_dhcp.c \
                         src/proto/link_eth.c src/net/netcfg.c src/net/dhcp.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The alias certificate vectors of testdata/uccs_vectors.h and their Go mirror,
+# derived from the header's inputs and signed by the TEST DeviceID key (#48).
+# xkms/avr/internal/vecgen's TestHeaderIsCurrent fails when they are stale.
+.PHONY: vectors
+vectors:
+	cd xkms && go run ./avr/internal/vecgen -root .. -header testdata/uccs_vectors.h -mirror xkms/avr/vectors_test.go

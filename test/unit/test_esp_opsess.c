@@ -6,9 +6,11 @@
  * the eFuse purpose lookup faked as test_esp_crypto_hmac_p256 fakes them. The
  * operator key in the platform block is the operator's only when its
  * operator_bind tag is HMAC(UDS, "tfw-opsess-v1" || key)
- * (docs/multi-arch/esp32-p4-design.md 2.5). The fake is the one place the
+ * (docs/esp32-p4/architecture.md 2.5). The fake is the one place the
  * UDS is held; the provider never sees it. Each of the tag's 32 bytes is
- * checked on its own: a tag wrong in any one byte is refused (#48).
+ * checked on its own: a tag wrong in any one byte is refused (#48). The suite
+ * bakes the tag itself, as the specification has it; one case has
+ * src/caps/provision_uds.c write it, as the PROVISION=1 image does.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -21,6 +23,7 @@
 #include "bootloader_random.h"
 #include "esp_private/adc_share_hw_ctrl.h"
 #include "auth_session.h"
+#include "caps/provision_uds.h"
 #include "boot_platform.h"
 #include "platform_id.h"
 #include "handoff.h"
@@ -121,6 +124,35 @@ tfw_status_t tfw_hal_nvm_read(uint16_t addr, uint8_t *buf, uint8_t len)
     }
     memcpy(buf, &test_nvm[addr], len);
     return nvm_err;
+}
+
+/* The provisioning image's part, over the same peripheral and block. */
+int tfw_prov_uds_present(void) { return uds_burned; }
+
+tfw_status_t tfw_prov_uds_random(uint8_t out[32])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
+
+tfw_status_t tfw_prov_uds_burn(const uint8_t in[32])
+{
+    (void)in;
+    return TFW_ERR_UNSUPPORTED;
+}
+
+tfw_status_t tfw_prov_uds_hmac(const uint8_t *msg, size_t len, uint8_t out[32])
+{
+    return esp_hmac_calculate((hmac_key_id_t)((int)uds_block - (int)EFUSE_BLK_KEY0), msg, len,
+                              out) == ESP_OK
+               ? TFW_OK
+               : TFW_ERR_CRYPTO;
+}
+
+tfw_status_t tfw_prov_uds_store_block(const uint8_t block[TFW_BOOT_EE_BLOCK_LEN])
+{
+    memcpy(test_nvm, block, TFW_BOOT_EE_BLOCK_LEN);
+    return TFW_OK;
 }
 
 /* ------------------------------------------------------------------- helpers */
@@ -440,9 +472,26 @@ static void test_verify_operator_refuses_a_signature_over_another_digest(void)
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(d2, sig, operator_pub));
 }
 
+/* The whole path: a key baked with no tag opens nothing; the provisioning
+ * image starts once, and the same key's session opens. */
+static void test_the_provisioning_images_tag_opens_the_gate(void)
+{
+    uint8_t zero[32] = {0};
+
+    bake(operator_pub, zero);
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, authenticate_with(operator_priv));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_prov_uds_bind_operator());
+    tfw_platform_id_init();
+    tfw_auth_session_init();
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, authenticate_with(stranger_priv));
+    TEST_ASSERT_EQUAL(TFW_OK, authenticate_with(operator_priv));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_auth_gate());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_provisioning_images_tag_opens_the_gate);
     RUN_TEST(test_the_bound_operators_signature_opens_the_gate);
     RUN_TEST(test_the_tag_comes_from_the_peripheral);
     RUN_TEST(test_a_bad_signature_is_refused);

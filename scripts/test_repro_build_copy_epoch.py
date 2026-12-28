@@ -96,5 +96,28 @@ class CopyEpochTest(unittest.TestCase):
         self.assertEqual(files_in(dst), ["a.txt", "sub/b.txt"])
 
 
+    def test_both_builds_get_the_original_head(self):
+        # Review #1645 item 5: HEAD is resolved once in the original
+        # checkout; both copies are archived at it and both builds are told
+        # it as SOURCE_COMMIT (last, so a forwarded one cannot win), which a
+        # copy without .git could not resolve for itself.
+        head = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        fake = os.path.join(self.tmp, "fake-make")
+        write(fake, '#!/bin/sh\nprintf "%s\\n" "$@" > "$2/args"\n'
+                    '[ -e "$2/.git" ] && exit 3\necho img > "$2/out.hex"\n')
+        os.chmod(fake, 0o755)
+        dirs = [os.path.join(self.tmp, n) for n in ("ca", "cb")]
+        with mock.patch.dict(os.environ, {"MAKEFLAGS": " -- SOURCE_COMMIT=" + "0" * 40}):
+            rc = rb.main(["--src", self.repo, "--make", fake, "--image", "out.hex",
+                          "--dir", dirs[0], "--dir", dirs[1], "--", "img"])
+        self.assertEqual(0, rc)
+        for d in dirs:
+            with open(os.path.join(d, "args")) as f:
+                args = [a for a in f.read().split("\n") if a]
+            self.assertEqual(["SOURCE_COMMIT=" + head, "SOURCE_DATE_EPOCH=" + COMMIT_TIME],
+                             args[-2:])
+
+
 if __name__ == "__main__":
     unittest.main()

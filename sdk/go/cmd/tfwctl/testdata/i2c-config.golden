@@ -1,0 +1,6 @@
+$ tfwctl i2c-config 400000
+i2c clock -> 400000 Hz
+$ tfwctl -json i2c-config 400000
+{
+  "hz": 400000
+}

@@ -41,7 +41,18 @@ func TestOTAStageThroughTfwBoot(t *testing.T) {
 	}
 
 	staged := filepath.Join(t.TempDir(), "staged.bin")
-	cmd := exec.Command(paths["TFW_BOOT_HARNESS"], paths["TFW_BOOT_ELF"], paths["TFW_APP_ELF"], "bridge", staged)
+	args := []string{paths["TFW_BOOT_ELF"], paths["TFW_APP_ELF"], "bridge", staged}
+	// TFW_PREV_IMAGE: the running image is one an earlier release recorded
+	// (test/data/release-images/), so this is the update from the previous
+	// release to this one (docs/public-surface-stability/, make
+	// integration-test-boot-upgrade).
+	if prev := os.Getenv("TFW_PREV_IMAGE"); prev != "" {
+		if _, err := os.Stat(prev); err != nil {
+			t.Fatalf("TFW_PREV_IMAGE: %v", err)
+		}
+		args = append(args, prev)
+	}
+	cmd := exec.Command(paths["TFW_BOOT_HARNESS"], args...)
 	var report bytes.Buffer
 	cmd.Stderr = &report
 	in, err := cmd.StdinPipe()
@@ -81,8 +92,9 @@ func TestOTAStageThroughTfwBoot(t *testing.T) {
 	dev := tfw.New(conn, tfw.WithTimeout(time.Minute), tfw.WithBootWait(0))
 	// OTA_INFO on the image tfw-boot handed off to (docs/ota/api.md:62): TFW_OK
 	// (0), slot 0 the running image, GOOD (2) as the harness stored it, no
-	// fallback and no trial. The floor is this CRYPTO=soft image's, the
-	// platform block's (src/core/ota_floor_eeprom.c), and is logged, not pinned.
+	// fallback and no trial. The floor is logged, not pinned: this
+	// build reports the element's counter, and a recorded release's image
+	// (TFW_PREV_IMAGE) may report the platform block's copy.
 	si, err := dev.OTAInfo(context.Background(), 0)
 	if err != nil {
 		t.Fatalf("OTA_INFO 0 under tfw-boot: %v, want TFW_OK (0)", err)
@@ -125,13 +137,14 @@ func TestOTAStageThroughTfwBoot(t *testing.T) {
 	// reset ended: idle (0, api.md:25), 0 bytes. The trial is OTA_INFO's.
 	expectSimStatus(t, dev, fmt.Sprintf("%s, 0 bytes received", tfw.OTAIdle))
 	// OTA_INFO 0 (api.md:62, :68-71): TFW_OK (0), TRIAL (3), the trial flag
-	// 0x04 set. The floor is the platform block's (ota_floor_eeprom.c, linked
-	// for CRYPTO=soft by mk/firmware.mk:330), which the harness stores as 0.
+	// 0x04 set. The floor is the one this element-tier tfw-boot enforces, the
+	// element's counter (src/core/ota_floor_auto.c), whatever the image's
+	// CRYPTO: the harness starts it at 2 and the platform block's copy at 0.
 	if si, err = dev.OTAInfo(context.Background(), 0); err != nil {
 		t.Fatalf("OTA_INFO 0 on trial: %v, want TFW_OK (0)", err)
 	}
-	if si.State != 3 || si.Flags&tfw.SlotTrial == 0 || si.Floor != 0 {
-		t.Fatalf("OTA_INFO 0 on trial: %+v, want TRIAL (3), flag 0x04, floor 0", *si)
+	if si.State != 3 || si.Flags&tfw.SlotTrial == 0 || si.Floor != 2 {
+		t.Fatalf("OTA_INFO 0 on trial: %+v, want TRIAL (3), flag 0x04, floor 2", *si)
 	}
 	// OTA_CONFIRM (api.md:64) answers TFW_OK (0); BAD_STATE (19, api.md:90)
 	// would mean no trial or no handoff.
@@ -150,8 +163,8 @@ func TestOTAStageThroughTfwBoot(t *testing.T) {
 	if si, err = dev.OTAInfo(context.Background(), 0); err != nil {
 		t.Fatalf("OTA_INFO 0 after OTA_CONFIRM: %v, want TFW_OK (0)", err)
 	}
-	if si.State != 3 || si.Floor != 0 {
-		t.Fatalf("OTA_INFO 0 after OTA_CONFIRM: %+v, want TRIAL (3) until the reset, floor 0", *si)
+	if si.State != 3 || si.Floor != 2 {
+		t.Fatalf("OTA_INFO 0 after OTA_CONFIRM: %+v, want TRIAL (3) until the reset, floor 2", *si)
 	}
 	// The settling reset: the harness asserts GOOD and the advanced floor.
 	if err := cmd.Process.Signal(syscall.SIGUSR1); err != nil {

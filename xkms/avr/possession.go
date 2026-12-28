@@ -42,8 +42,8 @@ import (
 // another identity -- is refused with ErrPossessionMismatch, never answered
 // with a signature over something else.
 //
-// The public key is the alias certificate's subject key, which in this profile
-// is the DeviceID key itself.
+// The public key is the alias certificate's subject key: the DeviceID key
+// itself on a one-key device, the per-boot alias key behind the TF-M partition.
 func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	if b.closed.Load() {
 		return nil, ErrBackendClosed
@@ -51,9 +51,9 @@ func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	if att == nil || att.Certificate == nil {
 		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "no alias certificate"}
 	}
-	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
-	if !ok || pub.Curve != elliptic.P256() {
-		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "the attested key is not P-256"}
+	pub, err := possessionKey(att)
+	if err != nil {
+		return nil, err
 	}
 	if len(att.Nonce) != tfw.AliasNonceLen {
 		return nil, &errs.Detail{
@@ -72,6 +72,19 @@ func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	s := &possessionSigner{backend: b, pub: pub}
 	copy(s.nonce[:], att.Nonce)
 	return s, nil
+}
+
+// possessionKey is the key ATTEST_CSR signs with: the alias certificate's
+// subject key, whoever signed that certificate. On the one-key tiers (soft,
+// element) it is the DeviceID key. The TrustZone tier's DICE partition keeps a
+// per-boot alias key and signs its request with that (#608 slice 9g); the
+// DeviceID key is there the certificate's issuer and signs no request.
+func possessionKey(att *Attestation) (*ecdsa.PublicKey, error) {
+	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "the attested key is not P-256"}
+	}
+	return pub, nil
 }
 
 // possessionSigner is the crypto.Signer PossessionSigner returns.

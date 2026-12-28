@@ -50,9 +50,22 @@ static tfw_writer_t w;
 
 /* A state that differs from reset: a tone sounding, a non-default reference,
  * and a PWM running, so a refusal that clears any of them is seen. */
+/* The PWM and tone records in src/caps outlive tfw_mock_reset, and a pin one of
+ * them holds refuses the other. */
+static void release_pins(void)
+{
+    unsigned pin;
+
+    for (pin = 0u; pin < TFW_PIN_COUNT; pin++) {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_pwm_release((uint8_t)pin));
+    }
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_tone_release(TFW_TONE_PIN));
+}
+
 void setUp(void)
 {
     tfw_mock_reset();
+    release_pins();
     tfw_hal_tone_start(0, TONE_HZ);
     tfw_hal_adc_set_ref(TFW_ADC_REF_INTERNAL);
 }
@@ -227,12 +240,13 @@ static void test_signal_mutate_tone_every_pin(void)
     for (pin = 0u; pin <= 0xFFu; pin++) {
         const uint8_t p[3] = { (uint8_t)pin, (uint8_t)(2000u & 0xFFu), (uint8_t)(2000u >> 8) };
 
-        if (pin != TFW_TONE_PIN) {
-            want = TFW_ERR_UNSUPPORTED;
+        want = tfw_board_pin((tfw_pin_t)pin, &pr);
+        if (want != TFW_OK) {
+            /* No such pin, or one with no digital port. */
         } else if (tfw_board_pin_flags((tfw_pin_t)pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
             want = TFW_ERR_RESERVED_PIN;
-        } else {
-            want = tfw_board_pin((tfw_pin_t)pin, &pr);
+        } else if (pin != TFW_TONE_PIN) {
+            want = TFW_ERR_UNSUPPORTED;
         }
         expect(TFW_CMD_TONE, p, 3u, want, "pin", pin, 0u);
         if (want == TFW_OK) {

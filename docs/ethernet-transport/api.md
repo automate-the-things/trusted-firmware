@@ -1,6 +1,7 @@
 # Ethernet transport — API
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-10-15
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> Conflicts with this document are defects. Fix them here first.
 
 ## Wire
 
@@ -23,18 +24,23 @@ are those of [the wire protocol](../wire-protocol/). On Ethernet:
 | `0x69` | `OTA_DATA` |
 | `0x6A` | `OTA_END` |
 | `0x6B` | `OTA_STATUS` |
+| `0x6D` | `OTA_ACTIVATE` |
+| `0x6E` | `OTA_CONFIRM` |
+| `0x6F` | `OTA_AUTH` |
 
 The list is `tfw_link_eth_allows` in `src/proto/link_eth.h`; `tfw_link_admits`
 (`src/proto/link_eth.c`) applies it on every link but serial. An id on it that
 the image does not carry still answers `TFW_ERR_UNKNOWN_CMD` (4), as it does on
-serial: `APP_INFO` needs an application, and the four `OTA_*` commands need the
-stager ([OTA API](../ota/api.md)).
+serial: `APP_INFO` needs an application, the `OTA_*` commands need the stager,
+and `OTA_CONFIRM` an image that boots a trial ([OTA API](../ota/api.md)). An
+`OTA_AUTH` authorization holds only on the connection that sent it.
 
 ## Network block
 
 32 bytes at EEPROM address `0x140` (`TFW_NETCFG_ADDR`), written over serial with `EEPROM_WRITE`.
-A write that overlaps the block calls `tfw_auth_gate` first (#233). On the
-element tier, outside an operator auth session, it answers
+A write that overlaps the block calls `tfw_auth_gate` first (#233). On an
+image that links the operator auth session (the element tier, except the
+ATmega328P's), outside a session, it answers
 `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing
 ([OTA API](../ota/api.md#eeprom_write-on-the-network-block-233)).
 Multi-byte values are big-endian (network order) except where noted.
@@ -93,8 +99,9 @@ func (c NetConfig) MarshalBinary() ([]byte, error)
 func (c *NetConfig) UnmarshalBinary(b []byte) error
 
 // NetConfigError names the field MarshalBinary or UnmarshalBinary refused: a
-// MAC that is not six bytes, an address that is not IPv4, an endpoint the
-// device would treat as absent, or ("block") a block that does not decode.
+// MAC that is not six bytes or is multicast, an address that is not IPv4, a
+// static mask that is not contiguous, an endpoint the device would treat as
+// absent, or ("block") a block that does not decode.
 type NetConfigError struct {
     Field, Reason string
 }

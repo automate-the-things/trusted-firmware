@@ -1,0 +1,7 @@
+$ tfwctl spi 10 beef
+dead
+$ tfwctl -json spi 10 beef
+{
+  "cs": 10,
+  "hex": "dead"
+}

@@ -64,14 +64,33 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 
 // writePubKey writes key, X||Y, into slot. Device.ProvWritePubKey compares
 // the slot's read-back with the key and fails with a *tfw.ReadBackError when
-// they differ.
+// they differ. An UNSUPPORTED answer is explained by explainUnsupported.
 func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) error {
 	fmt.Printf("  writing the public key into slot %d\n", slot)
 	if err := dev.ProvWritePubKey(ctx, slot, key); err != nil {
+		if errors.Is(err, tfw.StatusErrUnsupported) {
+			return explainUnsupported(ctx, dev, slot, err)
+		}
 		return fmt.Errorf("write public key into slot %d: %w", slot, err)
 	}
 	fmt.Printf("  slot %d reads back %s\n", slot, hex.EncodeToString(key))
 	return nil
+}
+
+// explainUnsupported says why the part answered refusal, an UNSUPPORTED, to the
+// write of slot. Two parts give that status: one whose UDS is an eFuse key, which
+// has no slots (src/caps/provision_uds.c), and an element that reports its
+// execution error (src/crypto/atecc608a/atecc.c). readTier tells them apart.
+func explainUnsupported(ctx context.Context, dev *tfw.Device, slot uint8, refusal error) error {
+	_, efuse, err := readTier(ctx, dev)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the part refused the write of slot %d: %w; its tier could not be read: %w", slot, refusal, err)
+	case efuse:
+		return fmt.Errorf("--write-pubkey needs a secure element; this part's UDS is an eFuse key and it has no public-key slots: %w", refusal)
+	default:
+		return fmt.Errorf("the secure element refused the write of slot %d: %w", slot, refusal)
+	}
 }
 
 // readPubKey loads the key --write-pubkey names.
