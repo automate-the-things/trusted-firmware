@@ -263,7 +263,15 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("does not show TZEN 0xB4", out)
-        self.assertIn("owner's (CA 583)", out)
+        self.assertIn("A lane may set it on this development board (company ruling 1881)", out)
+        self.assertNotIn("owner", out)
+        # The page and the step it names are the ones that say how.
+        page = re.search(rf"(docs/boards/{BOARD}\.md), TF-M bench run, step 2;", out)
+        self.assertIsNotNone(page, out)
+        section = (REPO / page.group(1)).read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
+        self.assertIn("\n2. **TZEN ", section)
+        # The new record is taken with the tool this flash reads it by.
+        self.assertIn(f"make board-record BOARD={BOARD} CM_FLASH_TOOL=stm32cubeprog CM_PROBE_SERIAL={PROBE}", out)
         self.assertEqual(self.calls(), [])
 
     def test_refuses_mixed_set(self):
@@ -664,6 +672,23 @@ class HwInputsWinOverTheirExports(unittest.TestCase):
                             self.assertEqual(rc, 0, err)
                             self.assertEqual(seen, [given])
 
+    def test_a_conflicting_exports_text_never_runs(self):
+        # make expands a recursive command-line variable to export it to the first $(shell), before any recipe's own value of it.
+        for name, (value, _, runs) in self.INPUTS.items():
+            exported = f"TFW_HW_{name}"
+            for run in runs:
+                for by_parent in (False, True):
+                    with self.subTest(run=run[0], name=name, by_parent=by_parent), tempfile.TemporaryDirectory() as tmp:
+                        mark = Path(tmp, "ran")
+                        text = f"$(shell touch {mark})"
+                        # A parent make hands its command line down with each $ doubled and each space escaped.
+                        args, env = ((), {"MAKEFLAGS": " -- " + f"{exported}={text}".replace("$", "$$").replace(" ", "\\ ")}) \
+                            if by_parent else ((f"{exported}={text}",), None)
+                        rc, seen, err = run_with_fake_go(*run, f"{name}={value}", *args, record=exported, env=env)
+                        self.assertFalse(mark.exists(), f"make executed text from {exported}")
+                        self.assertEqual(rc, 0, err)
+                        self.assertEqual(seen, [value])
+
 
 class CriDigestIsData(unittest.TestCase):
     """CRI_DIGEST is literal data as DEVICEID and APP_REFERENCE are: 64 hex digits or nothing (#608)."""
@@ -791,10 +816,16 @@ class TfmBenchProcedure(unittest.TestCase):
         self.work = Path(tempfile.mkdtemp(prefix="tfm-bench-test-"))
         self.addCleanup(shutil.rmtree, self.work)
 
-    def commands(self):
+    def commands(self, targets="tfm-[a-z-]+"):
         section = self.PAGE.read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
-        found = re.findall(rf"`(make (tfm-[a-z-]+) BOARD={BOARD}[^`]*)`", " ".join(section.split()))
+        found = re.findall(rf"`(make ({targets}) BOARD={BOARD}[^`]*)`", " ".join(section.split()))
         return {target: command for command, target in found}
+
+    def test_the_record_and_the_write_name_one_tool(self):
+        # make tfm-flash reads TZEN from the file its own CM_FLASH_TOOL's record has: another tool's is not found.
+        tools = {target: re.findall(r"CM_FLASH_TOOL=(\S+)", command)
+                 for target, command in self.commands("board-record|tfm-flash").items()}
+        self.assertEqual(tools, {"board-record": ["pyocd"], "tfm-flash": ["pyocd"]})
 
     def make(self, *args):
         r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", *args], cwd=REPO,
@@ -816,9 +847,20 @@ class TfmBenchProcedure(unittest.TestCase):
         self.assertIn("REFUSED", out)
         self.assertIn(self.commands()["tfm-secure-dev"].replace("<dir>", str(self.work)), out)
 
+    def test_the_bench_tables_wire_run_names_its_inputs(self):
+        # HW_TFM=1 refuses to start without the two.
+        adr = (REPO / "docs" / "multi-arch" / "adr-stm32h573i-dk-onboarding.md").read_text()
+        rows = [line for line in adr.splitlines() if line.startswith("| 14 | bench |")]
+        self.assertEqual(len(rows), 1, rows)
+        runs = re.findall(r"`make hw-test ([^`]*)`", rows[0])
+        self.assertEqual([[word.split("=")[0] for word in re.findall(r"[A-Z_]+=", run)] for run in runs],
+                         [["HW_TFM", "DEVICEID", "APP_REFERENCE"]])
+
     def test_the_layout_help_names_the_procedures_build(self):
-        targets = (REPO / "mk" / "arch" / "cortex-m-targets.mk").read_text()
-        lines = [line for line in targets.splitlines() if line.startswith("## tfm-layout:")]
+        # As make help prints it: help ends a description at its second ": ".
+        rc, out = self.make("help")
+        self.assertEqual(rc, 0, out)
+        lines = [line for line in out.splitlines() if re.search(r"\x1b\[36mtfm-layout +\x1b\[0m ", line)]
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("make tfm-secure-dev", lines[0])
 

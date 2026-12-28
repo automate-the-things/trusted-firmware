@@ -66,7 +66,7 @@ HW_SPI_LOOPBACK ?=
 # TFW_HW_APP_REFERENCE in the environment ($(value) keeps make from expanding
 # it), read only as "$$TFW_HW_APP_REFERENCE", and app-reference-check refuses
 # anything but 64 hex digits before the board run starts. The Makefile's first
-# lines pin APP_REFERENCE itself to its literal text. override: a
+# lines pin both names to their literal text. override: a
 # TFW_HW_APP_REFERENCE on the command line or from a parent make would
 # otherwise win over it without a message.
 hw-test hw-enroll: override export TFW_HW_APP_REFERENCE = $(APP_REFERENCE)
@@ -202,7 +202,7 @@ xkms-test-v1:
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), the TF-M partition's evidence, and the operator-configuration tests of the enrolment harness
 xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a dice-psa-evidence
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey|TestDeviceIDOfTheSoftRootIsTheSelfSignedSubjectKey|TestDeviceIDOfATwoKeyChainIsTheIssuerKeyNotTheAliasKey|TestDeviceIDOfRefusesAChainWithoutTheIssuer|TestTFMWirePortFailsOnABoardThatListens)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:

@@ -15,6 +15,9 @@ SHELL := /bin/bash
 override APP_REFERENCE := $(value APP_REFERENCE)
 override DEVICEID := $(value DEVICEID)
 override CRI_DIGEST := $(value CRI_DIGEST)
+override TFW_HW_APP_REFERENCE := $(value TFW_HW_APP_REFERENCE)
+override TFW_HW_DEVICEID := $(value TFW_HW_DEVICEID)
+override TFW_HW_CRI_DIGEST := $(value TFW_HW_CRI_DIGEST)
 
 # BOOT_PUBKEY (boot-provision-uds; mk/boot.mk) is a file name, and data the same way. Exported: the
 # recipe reads it from its environment, never as part of its own text.

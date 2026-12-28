@@ -536,7 +536,7 @@ TFM_SET      := bl2.bin s.bin ns.bin layout.env
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
+## tfm-layout: on a board with TF-M, print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
@@ -568,8 +568,8 @@ tfm-image-set:
 TFM_TZEN_GUARD = \
   ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
   if ! grep -Eq 'TZEN[[:space:]]*:[[:space:]]*$(TFM_TZEN_ON)([^0-9A-Fa-f]|$$)' "$$ob" 2>/dev/null; then \
-    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). Setting it is the owner's (CA 583); then take a new record:" >&2; \
-    echo "  make board-record BOARD=$(BOARD) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
+    echo "  make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(CM_FLASH_TOOL) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
 ## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
