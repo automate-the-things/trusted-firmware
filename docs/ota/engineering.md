@@ -373,14 +373,14 @@ the "est." figures stand.
 | `src/core/ota_manifest.c`, `src/core/ota_manifest_none.c` | `OTA_ACTIVATE`'s manifest check: reads the envelope after the staged image and holds it to the staged trailer through `tfw_suit_gate`. The stub, which answers `TFW_OK`, on every stager that does not link the reader |
 | `src/core/ota_gate_imx95.c` | The i.MX 95 M7's gate behind that check (`BOARD_OTA_GATE_SRCS`, `TFW_OTA_INSTALL_GATE`): the trailer and its signature, the board id, the manifest and the floor, on a board with no tfw-boot. No image links it yet |
 | `src/core/ota_activate.c` | `OTA_ACTIVATE`, on every stager over an external store |
-| `src/core/ota_auth.c` | `OTA_AUTH`: holds the authorization for the next command only |
-| `src/core/ota_ctl.c` | `OTA_INFO` and `OTA_CONFIRM`, where the stager is on a `BOOT_AB=1` board; `ota_floor_atecc.c`, `ota_floor_eeprom.c` or `ota_floor_auto.c` beside it reads the floor |
+| `src/core/ota_auth.c` | `OTA_AUTH`: holds the authorization for the next command only, an activate or a confirm. On every stager, and on every image for a two-slot tfw-boot (`BOOT_AB=1`), with or without the stager |
+| `src/core/ota_ctl.c` | `OTA_INFO` and `OTA_CONFIRM`, on every image for a two-slot tfw-boot (`BOOT_AB=1`), with or without the stager; `ota_floor_atecc.c`, `ota_floor_eeprom.c` or `ota_floor_auto.c` beside it reads the floor |
 | `src/core/ota_prev.c`, `src/core/ota_prev_none.c` | `OTA_BEGIN`'s backup of the running image into the store's `PREV`; the stub where the board falls back to its other slot (`BOOT_AB=1`) or keeps no backup (`OTA_NO_PREV := 1`, the 328P) |
 | `src/core/ota_trial.c`, `src/core/ota_trial_none.c` | The trial boot in the application: the watchdog, armed and petted, and the confirm deadline; the stub where nothing runs a trial |
-| `src/core/ota_stage_none.c` | Linked instead where no stager is built: a no-op `tfw_stage_init`, which `main.c` calls on every image |
+| `src/core/ota_stage_none.c` | Linked instead where no stager is built: a no-op `tfw_stage_init`, which `main.c` calls on every image, and a `tfw_stage_marked` that finds no staged image, for `OTA_INFO` |
 | `src/hal/esp32/hal_ota.c` | The ESP32's stager and `OTA_INFO` on ESP-IDF's `esp_ota` (#48): the inactive app slot, ESP-IDF's image check at `OTA_END`, `OTA_ACTIVATE` writing the activate authorization to `tfw_auth` and setting the boot partition, `OTA_CONFIRM` writing the confirm request to `tfw_auth`; it marks no image valid and raises no floor: layer 0 verifies both at the next reset ([api.md](api.md), "ESP32") |
 | `src/store/spi_nor.c`, `src/store/mem.c` | The store driver the board's `OTA_STORE` names: a SPI NOR part, or memory that a reset leaves alone (`mem`, the MPS2 boards) |
-| `src/core/commands.def` | The four staging `TFW_CMD_ENTRY` rows, under `TFW_FEATURE_OTA_STAGE`; `OTA_INFO` under `TFW_FEATURE_OTA_INFO`, `OTA_ACTIVATE` and `OTA_AUTH` under `TFW_FEATURE_OTA_ACTIVATE`, `OTA_CONFIRM` under `TFW_FEATURE_OTA_CTL` |
+| `src/core/commands.def` | The four staging `TFW_CMD_ENTRY` rows, under `TFW_FEATURE_OTA_STAGE`; `OTA_INFO` under `TFW_FEATURE_OTA_INFO`, `OTA_ACTIVATE` under `TFW_FEATURE_OTA_ACTIVATE`, `OTA_CONFIRM` under `TFW_FEATURE_OTA_CTL`, `OTA_AUTH` under either of those two |
 | `src/proto/link_eth.c`, `src/proto/link_eth.h` | `tfw_link_admits` over `tfw_link_eth_allows`: the four staging ids, `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` are on the Ethernet allow-list |
 | `boot/boot_stage.c`, `boot/boot_stage_none.c` | tfw-boot reads `MARK`, checks the staged image again and copies it into the destination slot; the stub where `BOOT_STORE=0` |
 | `boot/boot_swap.c`, `boot/boot_swap_none.c` | The A/B swap-move and its EEPROM journal, on the 2560 and the MPS2 `:ab` rows; the stub on every other row but a one-slot store row with `BOOT_PREV=1`, which links `boot/boot_prev.c` |
@@ -403,10 +403,11 @@ No `#if` outside the four allowed places selects any of this.
   `ota_activate.c`, `ota_auth.c`, `ota_prev.c` or `ota_prev_none.c` and, where
   the board links the SUIT reader (`OTA_MANIFEST := 1` with `CRYPTO=atecc608a`
   or `CRYPTO=auto`, the 2560), `ota_manifest.c`, `boot/boot_image.c` and the
-  board's `BOARD_OTA_GATE_SRCS`; elsewhere `ota_manifest_none.c`. With
-  `BOOT_AB=1` it also links `ota_ctl.c` and passes
-  `-DTFW_FEATURE_OTA_CTL=1`.
-  With `OTA_STAGE=0` it links `ota_stage_none.c`. `OTA_STAGE=1` on
+  board's `BOARD_OTA_GATE_SRCS`; elsewhere `ota_manifest_none.c`.
+  With `OTA_STAGE=0` it links `ota_stage_none.c`. `BOOT_AB=1` alone links
+  `ota_ctl.c`, its floor file and `ota_auth.c`, and passes
+  `-DTFW_FEATURE_OTA_CTL=1`, so an image without the stager confirms its trial
+  too. `OTA_STAGE=1` on
   a board with no `OTA_STORE` is a build error. A serial image with the stager
   gets the `-stage` suffix; an Ethernet image without it gets `-nostage`.
   An architecture whose update path is its own names it in `ARCH_OTA_SRCS`
@@ -428,6 +429,7 @@ No `#if` outside the four allowed places selects any of this.
 | Target | Covers |
 |---|---|
 | `make test` (`test_ota_stage`) | The stager against the NOR model: begin, data, end, status, and each refusal |
+| `make host-test` (`test_ota_ctl_serial`) | `OTA_INFO`, `OTA_AUTH` and `OTA_CONFIRM` on a 2560 image without the stager: the trial and no staged image, the signed request, and the refusals that write nothing |
 | `make boot-test` (`test_boot_stage`, `test_boot_stage_2560`, `test_boot_swap`, `test_boot_trial`, `test_boot_main`) | The copy, a cut copy, the swap and every cut point, rollback, confirm, the floor; listed in [architecture.md](architecture.md). `test_boot_main` runs tfw-boot's own `boot/boot_main.c`, its `main` renamed by the link, on the host board's in-place row: arm before the watchdog and the jump, an unconfirmed trial failed at the next reset, a settle, the floor refusals, and a reset before each write |
 | `make integration-test-host` (`sdk/go/cmd/tfwctl`, `TestEthernetStagesAnImage`, `TestEthernetStagerRefusesALengthNotWholePages`, `TestE2EOTAStageResumesAfterALostFrame`) | `tfwctl ota-stage` (`Upload`) against `tfwsim` over serial and TCP, and its going on from `OTA_STATUS`'s count after a lost `OTA_DATA`, or on a board with `make hw-test HW_ETH=`; needs `make tfwsim` |
 | `make boot-test` (`test_boot_prev`, `test_boot_settle`), `make host-test` (`test_ota_stage`) | The 328P/32U4 fall-back writes `TFW_BOOT_EE_FLAG_REFUSED` after a refusal and clears it after an unconfirmed trial; the flags byte stays inside the block's CRC; `OTA_INFO` reports it as flags bit 1 beside `FAILED` only (no 328P/32U4 image links `OTA_INFO`, and the 2560 does not write the bit) |
