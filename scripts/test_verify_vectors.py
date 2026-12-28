@@ -201,7 +201,24 @@ class TestVerifyVectors(unittest.TestCase):
             self.edit(A, r"^const otaActivateSigStructure = ", lambda l: l.replace('"84', '"85'))
             self.assertFails(self.run_script(), "OTA_ACTIVATE vectors differ:")
 
-    # (10) A macro of those families that is not there is a failure too.
+    # (10) A vector that lost the escape of one byte still has every hex digit, and
+    # is a failure all the same.
+    def test_lost_escape_fails(self):
+        for name, msg in (
+                ("TFWV_CSR_CRI", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_CRI_DIGEST", "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_CSR_V2_CRI", "TFWV_CSR_V2_CRI in"),
+                ("TFWV_CSR_V2_CRI_DIGEST", "TFWV_CSR_V2_CRI_DIGEST in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE", "not \\xHH throughout: ")):
+            with self.subTest(name):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn("\\x", lines[i])
+                lines[i] = lines[i].replace("\\x", "", 1)
+                self.write(C, lines)
+                self.assertFails(self.run_script(), msg)
+
+    # (11) A macro of those families that is not there is a failure too.
     def test_missing_macro_fails(self):
         lines = self.read(C)
         names = [m.group(1) for l in lines if (m := re.match(

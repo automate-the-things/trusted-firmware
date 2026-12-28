@@ -166,8 +166,15 @@ c_text() {
          if ($0 !~ /\\$/) exit }' "$C"
 }
 c_num() { sed -n "s/^#define $1 *\(0x[0-9A-Fa-f]*\|[0-9]*\)u\( .*\)\{0,1\}$/\1/p" "$C"; }
-# \xHH text as bare lowercase hex, and the SHA-256 of the bytes it spells.
-hex() { printf '%s' "$1" | sed 's/\\x//g' | tr 'A-F' 'a-f'; }
+# \xHH text as bare lowercase hex, and the SHA-256 of the bytes it spells. Text
+# that is not \xHH throughout is named as such, which equals no hex.
+hex() {
+  if [[ $1 =~ ^(\\x[0-9A-Fa-f]{2})*$ ]]; then
+    printf '%s' "$1" | sed 's/\\x//g' | tr 'A-F' 'a-f'
+  else
+    printf 'not \\xHH throughout: %s' "$1"
+  fi
+}
 sha() { printf '%b' "$1" | sha256sum | cut -d' ' -f1; }
 
 # SHA-256, HMAC and the CSR's CertificationRequestInfo have no Go mirror: the
