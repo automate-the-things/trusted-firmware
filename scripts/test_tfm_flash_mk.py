@@ -860,7 +860,7 @@ class TfmBenchProcedure(unittest.TestCase):
         # As make help prints it: help ends a description at its second ": ".
         rc, out = self.make("help")
         self.assertEqual(rc, 0, out)
-        lines = [line for line in out.splitlines() if re.search(r"\btfm-layout\b.*\x1b\[0m ", line)]
+        lines = [line for line in out.splitlines() if re.search(r"\x1b\[36mtfm-layout +\x1b\[0m ", line)]
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("make tfm-secure-dev", lines[0])
 
