@@ -152,7 +152,9 @@ Only the three wire modes first print what the part is: `--dry-run`,
 `--verify` and `--commit` call `ProvInfo` and print the tier. A secure element
 answers with its revision, serial and zone locks, printed next. An eFuse-UDS
 part answers `UNSUPPORTED`, which selects its steps: no flag does.
-`--write-pubkey` sends no `ProvInfo`. The tiers side by side are in
+`--write-pubkey` calls `ProvInfo` only after the part has answered the write
+with `UNSUPPORTED`, so that its error can say whether the part has no slots or
+its element refused the write. The tiers side by side are in
 [the provisioning CLI](../device-provisioning/cli.md#the-two-tiers).
 
 ### Flags
@@ -242,8 +244,9 @@ tfwctl <pty-path> ping hi
 
 `make tfwsim-atecc608a` (or `make tfwsim CRYPTO=atecc608a`) builds
 `build/host/tfwsim-atecc608a`: the same firmware with the real ATECC608A driver
-and provider, and `test/model/atecc608a.c` as the I2C bus. It takes `--pty` and
-the identity options below. A start with no options is a blank, unprovisioned
+and provider, and `test/model/atecc608a.c` as the I2C bus. It takes `--pty`,
+`--eth`, `--netcfg-addr` and the identity options below. A start with no
+options is a blank, unprovisioned
 part. An unknown option, a malformed value or an unreadable file exits with
 status 2 and a message. The software `tfwsim` rejects `--eeprom`, `--eeprom-bin`,
 `--provision-element`, `--image-hash`, `--boot-tier` and `--no-element`; the
