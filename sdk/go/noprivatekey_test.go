@@ -1,20 +1,26 @@
 package tfw
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
+	gobuild "go/build"
+	"go/build/constraint"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,33 +53,128 @@ var privateKeyNames = map[string][]string{
 // resolves it; one it cannot resolve is reported.
 var ecdhMethods = map[string]bool{"GenerateKey": true, "NewPrivateKey": true}
 
+// platforms is each GOOS/GOARCH pair the toolchain builds for.
+var platforms = sync.OnceValues(func() ([]string, error) {
+	out, err := exec.Command("go", "tool", "dist", "list").Output()
+	return strings.Fields(string(out)), err
+})
+
+// tagSets returns the sets of files the go command builds together, by file
+// name: one for each platform and choice of the other tags the files name. A
+// file no set holds is an error, since nothing would check it.
+func tagSets(sources map[string][]byte, files map[string]*ast.File) ([][]string, error) {
+	pairs, err := platforms()
+	if err != nil {
+		return nil, err
+	}
+	platformTags := map[string]bool{"unix": true}
+	for _, pair := range pairs {
+		goos, goarch, _ := strings.Cut(pair, "/")
+		platformTags[goos], platformTags[goarch] = true, true
+	}
+
+	choices := map[string]bool{} // the tags a build may set or leave out
+	for _, file := range files {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				if group.Pos() > file.Package || !constraint.IsGoBuild(comment.Text) {
+					continue
+				}
+				expr, err := constraint.Parse(comment.Text)
+				if err != nil {
+					return nil, err
+				}
+				expr.Eval(func(tag string) bool {
+					if !platformTags[tag] {
+						choices[tag] = true
+					}
+					return true
+				})
+			}
+		}
+	}
+	builds := [][]string{nil}
+	for _, tag := range slices.Sorted(maps.Keys(choices)) {
+		for _, tags := range builds {
+			builds = append(builds, append(slices.Clone(tags), tag))
+		}
+	}
+
+	ctx := gobuild.Default
+	ctx.CgoEnabled, ctx.ToolTags = false, nil // cgo and the tool tags are choices too
+	ctx.OpenFile = func(name string) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(sources[name])), nil
+	}
+	names := slices.Sorted(maps.Keys(sources))
+	unbuilt := maps.Clone(sources)
+	seen := map[string]bool{}
+	var sets [][]string
+	for _, pair := range pairs {
+		ctx.GOOS, ctx.GOARCH, _ = strings.Cut(pair, "/")
+		for _, ctx.BuildTags = range builds {
+			var set []string
+			for _, name := range names {
+				match, err := ctx.MatchFile(filepath.Split(name))
+				if err != nil {
+					return nil, err
+				}
+				if match {
+					set = append(set, name)
+					delete(unbuilt, name)
+				}
+			}
+			if key := strings.Join(set, "\n"); !seen[key] {
+				seen[key] = true
+				sets = append(sets, set)
+			}
+		}
+	}
+	if len(unbuilt) != 0 {
+		return nil, fmt.Errorf("no build holds %q", slices.Sorted(maps.Keys(unbuilt)))
+	}
+	return sets, nil
+}
+
 // privateKeyUses returns each use of private-key code in the source files of
 // one directory, by file name, as "<file>:<line>: <what>".
 func privateKeyUses(std types.Importer, sources map[string][]byte) ([]string, error) {
 	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, name := range slices.Sorted(maps.Keys(sources)) {
-		file, err := parser.ParseFile(fset, name, sources[name], parser.SkipObjectResolution)
+	files := map[string]*ast.File{}
+	for name, src := range sources {
+		file, err := parser.ParseFile(fset, name, src, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, file)
+		files[name] = file
+	}
+	sets, err := tagSets(sources, files)
+	if err != nil {
+		return nil, err
 	}
 
-	// The files of every build tag are checked as one package, and only the
-	// standard library is imported, so type errors are expected: what they
-	// leave unresolved is reported below.
-	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-	conf := types.Config{Importer: std, Error: func(error) {}}
-	_, _ = conf.Check("p", fset, files, info)
-
 	var uses []string
-	for _, file := range files {
-		found, err := fileKeyUses(fset, file, info)
-		if err != nil {
-			return nil, err
+	for _, set := range sets {
+		var checked []*ast.File
+		for _, name := range set {
+			checked = append(checked, files[name])
 		}
-		uses = append(uses, found...)
+		// Only the standard library is imported, so type errors are expected:
+		// what they leave unresolved is reported below.
+		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+		conf := types.Config{Importer: std, Error: func(error) {}}
+		_, _ = conf.Check("p", fset, checked, info)
+
+		for _, file := range checked {
+			found, err := fileKeyUses(fset, file, info)
+			if err != nil {
+				return nil, err
+			}
+			for _, use := range found {
+				if !slices.Contains(uses, use) {
+					uses = append(uses, use)
+				}
+			}
+		}
 	}
 	return uses, nil
 }
@@ -243,4 +344,38 @@ func TestPrivateKeyUses(t *testing.T) {
 
 	_, err = privateKeyUses(std, map[string][]byte{"p.go": []byte("not Go")})
 	assert.Error(t, err, "a file that does not parse is not a clean one")
+}
+
+// Two files of different builds may declare one name: a harmless declaration
+// does not hide the one that makes a private key.
+func TestPrivateKeyUsesReadsEachTagSet(t *testing.T) {
+	const (
+		harmless = "package p\n\ntype gen struct{}\n\nfunc (gen) GenerateKey(any) {}\n\nvar curve gen\n"
+		ecdh     = "package p\n\nimport \"crypto/ecdh\"\n\nvar curve = ecdh.P256()\n"
+		use      = "package p\n\nfunc f() { curve.GenerateKey(nil) }\n"
+	)
+	std := importer.Default()
+	for _, tc := range []struct {
+		name                    string
+		harmlessFile, harmlessC string
+		ecdhFile, ecdhC         string
+	}{
+		{"a tag and its absence", "a.go", "//go:build !hw\n\n", "b.go", "//go:build hw\n\n"},
+		{"two tags", "a.go", "//go:build one\n\n", "b.go", "//go:build two && !one\n\n"},
+		{"unix and the rest", "a.go", "//go:build unix\n\n", "b.go", "//go:build !unix\n\n"},
+		{"file names", "a_linux.go", "", "b_windows_arm64.go", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := privateKeyUses(std, map[string][]byte{
+				tc.harmlessFile: []byte(tc.harmlessC + harmless),
+				tc.ecdhFile:     []byte(tc.ecdhC + ecdh),
+				"use.go":        []byte(use),
+			})
+			require.NoError(t, err)
+			assert.Contains(t, got, "use.go:3: crypto/ecdh .GenerateKey")
+		})
+	}
+
+	_, err := privateKeyUses(std, map[string][]byte{"p.go": []byte("//go:build linux && windows\n\npackage p\n")})
+	assert.ErrorContains(t, err, "p.go", "a file no build holds is not a clean one")
 }
