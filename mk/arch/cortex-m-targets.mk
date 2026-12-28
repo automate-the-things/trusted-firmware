@@ -504,10 +504,14 @@ tfm-ota-row:
 	@[ -n "$(IMAGE_VERSION)" ] || { \
 	  echo "tfm-ota-image: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
 	  echo "  It is the trailer's image_version, the manifest's sequence number and MCUboot's security counter."; exit 1; }
+# scripts/tfm-ns-sign.sh has one key, the TF-M build's development key, and image_flags bit 0 marks a development image (docs/ota/adr-ota-image-format-and-trust.md): both runs need it.
+	@[ $$(( ($(or $(strip $(IMAGE_FLAGS)),0)) & 1 )) -eq 1 ] || { \
+	  echo "tfm-ota-image: the image is signed for BL2 with the TF-M build's development key, so its trailer must mark a"; \
+	  echo "  development image, which a production key never signs: name IMAGE_FLAGS=0x01 in both runs (it is $(IMAGE_FLAGS))"; exit 1; }
 	@[ -n "$(SUIT_SIG)" ] && [ -n "$(IMAGE_SIG)" ] || [ -z "$(SUIT_SIG)$(IMAGE_SIG)" ] || { \
 	  echo "tfm-ota-image: name both signatures, SUIT_SIG=<file> and IMAGE_SIG=<file>, or neither to build the image they sign"; exit 1; }
 
-## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n>: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
+## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the development update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n> IMAGE_FLAGS=0x01: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
 tfm-ota-image: tfm-ota-row $(SUIT_EMIT_BIN) $(IMAGE_SEAL_BIN)
 ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
 	@out="$(TFM_NS_OUT)"; mkdir -p "$${out:?}" && \
@@ -520,7 +524,7 @@ ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
 	   ln "$$d/$$f" "$(TFM_OTA_UPDATE).$$f" || { \
 	     echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f is not this run's: another run wrote it while this one built. Sign nothing there; run this again alone"; exit 1; }; \
 	 done
-	@echo "  $(TFM_OTA_UPDATE).bin"
+	@echo "  $(TFM_OTA_UPDATE).bin, signed for BL2 with the TF-M build's development key: a development image"
 	@echo "  $(TFM_OTA_UPDATE).suit.tbs, to sign for SUIT_SIG"
 	@echo "  $(TFM_OTA_UPDATE).tbs, to sign for IMAGE_SIG"
 	@echo "  then: this command again with SUIT_SIG=<file> IMAGE_SIG=<file>"

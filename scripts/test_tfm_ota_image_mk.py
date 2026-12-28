@@ -23,7 +23,7 @@ HEADER = b"signed:"
 SPE = ("MCUBOOT_IMAGE_NUMBER 2", "MCUBOOT_IMAGE_VERSION_NS 0.0.0+0", "MCUBOOT_ALIGN_VAL 1",
        "BL2_HEADER_SIZE 0x400", "MCUBOOT_SECURITY_COUNTER_NS 1", "MCUBOOT_ENC_KEY_LEN 128",
        "MCUBOOT_S_IMAGE_MIN_VER 0.0.0+0")
-SPAN_VERSION_AND_FLAGS = 7  # include/tfw/boot.h: TFW_BOOT_TR_IMAGE_FLAGS
+FLAGS_BYTE = 7  # include/tfw/boot.h: TFW_BOOT_TR_IMAGE_FLAGS
 
 
 class TfmOtaImage(unittest.TestCase):
@@ -114,7 +114,25 @@ class TfmOtaImage(unittest.TestCase):
 
     def test_a_second_run_with_other_flags_is_refused(self):
         self.assert_ok(self.run_make())
-        self.assert_refused(self.run_make(*self.sigs, flags="0x00"), "IMAGE_FLAGS=0x00")
+        # This run's flags pass the development check: it is the span's that differ from them.
+        self.update("tbs").write_bytes(self.span_with_flags(0x00))
+        self.assert_refused(self.run_make(*self.sigs), "the span that was signed")
+
+    def span_with_flags(self, flags):
+        span = bytearray(self.update("tbs").read_bytes())
+        self.assertEqual(span[FLAGS_BYTE], 0x01)
+        span[FLAGS_BYTE] = flags
+        return bytes(span)
+
+    def test_the_span_marks_a_development_image_and_no_other_is_made(self):
+        for flags in ("0x00", None, "0x02"):  # None: mk/boot.mk's default
+            with self.subTest(run="first", IMAGE_FLAGS=flags):
+                self.assert_refused(self.run_make(flags=flags), "development key")
+        self.assert_ok(self.run_make())
+        self.assertEqual(self.update("tbs").read_bytes()[FLAGS_BYTE], 0x01)
+        for flags in ("0x00", None):
+            with self.subTest(run="second", IMAGE_FLAGS=flags):
+                self.assert_refused(self.run_make(*self.sigs, flags=flags), "development key")
 
     def test_an_image_replaced_while_the_run_signs_makes_it_fail(self):
         # What another run in the same TFM_WORK does: its image under the published name.

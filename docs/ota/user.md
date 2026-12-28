@@ -73,17 +73,21 @@ board whose `profile.mk` does not name `TFM_OTA_SRCS`. No board names it yet.
 The signatures are made outside the build, so it runs twice:
 
 ```sh
-make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n>
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> IMAGE_FLAGS=0x01
 # <dir>/tfw-ns/tfw_ns_update.bin       the image, signed for BL2
 # <dir>/tfw-ns/tfw_ns_update.suit.tbs  the manifest's span: go-xkms signs it, r||s
 # <dir>/tfw-ns/tfw_ns_update.tbs       the trailer's span: go-xkms signs it, r||s
-make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> \
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> IMAGE_FLAGS=0x01 \
      SUIT_SIG=<r||s file> IMAGE_SIG=<r||s file>
 # <dir>/tfw-ns/tfw_ns_update.stream    what ota-stage sends
 ```
 
 The second run seals the image the first one signed, and refuses if either span
 is not that image's, or if `IMAGE_VERSION` or `IMAGE_FLAGS` has changed since.
+The image is signed for BL2 with the TF-M build's development key, so it is a
+development image: both runs refuse an `IMAGE_FLAGS` without bit 0, the default
+`0x00` included, and a production key never signs its spans.
+
 Two first runs at once in one `TFM_WORK` do not mix: one of them fails, and is
 run again.
 
