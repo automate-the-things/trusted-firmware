@@ -926,13 +926,21 @@ class TfmBenchProcedure(unittest.TestCase):
         self.assertIn(self.commands()["tfm-secure-dev"].replace("<dir>", str(self.work)), out)
 
     def test_the_bench_tables_wire_run_names_its_inputs(self):
-        # HW_TFM=1 refuses to start without the two.
+        # HW_TFM=1 refuses to start without DEVICEID and APP_REFERENCE; the first three pick the board.
+        # One command, wherever it is given: the ADR's bench row and remaining slice, and the page's step 6.
         adr = (REPO / "docs" / "multi-arch" / "adr-stm32h573i-dk-onboarding.md").read_text()
         rows = [line for line in adr.splitlines() if line.startswith("| 14 | bench |")]
         self.assertEqual(len(rows), 1, rows)
-        runs = re.findall(r"`make hw-test ([^`]*)`", rows[0])
-        self.assertEqual([[word.split("=")[0] for word in re.findall(r"[A-Z_]+=", run)] for run in runs],
-                         [["HW_TFM", "DEVICEID", "APP_REFERENCE"]])
+        remaining = adr.split("\n### Remaining slices")[1].split("\n## ")[0]
+        page = (REPO / "docs" / "boards" / f"{BOARD}.md").read_text()
+        step = page.split("\n## TF-M bench run")[1].split("\n6. ")[1].split("\n## ")[0]
+        for name, text in {"bench row": rows[0], "remaining slice": remaining, "page step 6": step}.items():
+            with self.subTest(where=name):
+                runs = [run for run in re.findall(r"`make hw-test ([^`]*)`", text) if "HW_TFM=1" in run]
+                self.assertEqual([re.findall(r"([A-Z_]+)=", run) for run in runs],
+                                 [["BOARD", "PORT", "CM_PROBE_SERIAL", "HW_TFM", "DEVICEID", "APP_REFERENCE",
+                                   "CRI_DIGEST"]])
+                self.assertIn(f"BOARD={BOARD}", runs[0].split())
 
     def test_the_layout_help_names_the_procedures_build(self):
         # As make help prints it: help ends a description at its second ": ".
