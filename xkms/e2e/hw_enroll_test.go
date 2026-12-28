@@ -32,9 +32,12 @@ import (
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
 )
 
-// The hardware enrollment run (#7): one device-attest-01 enrollment, through
-// the flow the tests above prove, of a device and against an ACME server that
-// are both parameters. `make hw-enroll` sets these; run by hand\n// with none of them set it is the simulator's. CI does not run it: `make\n// xkms-test` deselects it (#163 decision 2). Procedure: docs/development/hardware-enrollment.md.
+// The hardware enrollment run: one device-attest-01 enrollment, through the
+// harness in device_attest_dice_e2e_test.go, of a device and against an ACME
+// server that are both parameters. soft_enroll_test.go proves the same flow on
+// the software root. `make hw-enroll` sets these; run by hand with none of them
+// set, it is the simulator's. CI does not run it: `make xkms-test` leaves out this package.
+// Procedure: docs/development/hardware-enrollment.md.
 const (
 	// envDevice is the board: a serial port path, or the "host:port" this
 	// host listens on for a board over Ethernet. Unset, the simulator.
@@ -105,7 +108,7 @@ type enrollTarget struct {
 	// (deviceIDFromAttestation): nothing provisioned anchors the key, so the
 	// run passes only on a software root (softRootVerdict). A soft-root run
 	// with a provisioned DeviceID admits either root: a CRYPTO=auto board
-	// whose element answers enrols on its hardware root (docs/SPEC.md #55).
+	// whose element answers enrols on its hardware root.
 	expectSoftRoot bool
 }
 
@@ -473,7 +476,7 @@ type enrollment struct {
 
 // softRootVerdict is nil when go-xkms judged this run's verified alias
 // certificate software-rooted and the certificate's signed DiceTcbInfo flags
-// include notSecure (docs/SPEC.md row #55: a soft root is told apart from a
+// include notSecure (a soft root is told apart from a
 // hardware one). Permitting notSecure and learning the DeviceID from the
 // device let issuance succeed for a software-signed certificate that claims
 // a hardware root; this refuses that run.

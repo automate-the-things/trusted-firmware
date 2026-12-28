@@ -52,9 +52,8 @@ func aliasLeaf(t *testing.T, root dice.RootType, flags *dice.OperationalFlags) *
 }
 
 // TestSoftRootVerdictRefusesAHardwareRootTemplate: a soft-root run whose
-// software-signed alias certificate is the hardware-root template (Codex
-// round 3 on #1599) fails the run's verdict; only the soft root's own
-// template passes.
+// software-signed alias certificate is the hardware-root template fails
+// the run's verdict; only the soft root's own template passes.
 func TestSoftRootVerdictRefusesAHardwareRootTemplate(t *testing.T) {
 	require.Error(t, softRootVerdict(aliasLeaf(t, dice.RootTypeHardware, &dice.OperationalFlags{})),
 		"the hardware-root template")
@@ -74,7 +73,7 @@ func TestSoftRootVerdictRefusesAHardwareRootTemplate(t *testing.T) {
 // asks for the software-root verdict only when the registry takes the
 // device's own DeviceID; with a provisioned DEVICEID the pin anchors the
 // chain, so a CRYPTO=auto board whose element answers enrols on its hardware
-// root (Codex on #1599, #1607). The simulator soft targets read the device's
+// root. The simulator soft targets read the device's
 // own key, so they always expect a software root.
 func TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID(t *testing.T) {
 	hardware := aliasLeaf(t, dice.RootTypeHardware, &dice.OperationalFlags{})
