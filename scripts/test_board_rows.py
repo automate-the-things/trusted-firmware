@@ -10,14 +10,19 @@ here, without the AVR toolchain, before firmware-matrix ever builds it.
 import os
 import subprocess
 import unittest
+from unittest import mock
+
+from test_build_dirs import SCRUB
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# The caller's build flags and make state, and the switches beside them that
+# choose a board's rows or an image's sources: a row is what the makefiles say.
+CALLER_ENV = SCRUB + ("ALIAS_UCCS_V3", "BOARD_ROWS", "BOARD_TIERS", "ETH_MAC", "HSM", "TFM_NS")
+
 
 def make(*args):
-    # Not the parent make's flags: a CRYPTO= on `make scripts-test` would
-    # otherwise reach these as a command-line variable.
-    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    env = {k: v for k, v in os.environ.items() if k not in CALLER_ENV}
     return subprocess.run(["make", "-s", "--no-print-directory", "-C", ROOT] + list(args),
                           capture_output=True, text=True, check=False, env=env)
 
@@ -155,6 +160,10 @@ class NetworkSourcesTest(unittest.TestCase):
                 self.assert_links(row, SERIAL_NET)
         # The boards whose default is serial too, not only the 2560's ETH=0 rows.
         self.assertLessEqual({"atmega2560", "atmega328p", "atmega32u4", "attiny85"}, boards)
+
+    def test_the_callers_environment_changes_no_row(self):
+        with mock.patch.dict(os.environ, {"ETH_CHIP": "w5500", "SOFT_ID": "hmac"}):
+            self.assert_links(["atmega2560", "soft"], eth_net("w5100", False))
 
     def test_an_added_source_fails_the_comparison(self):
         want = eth_net("w5100", False)
