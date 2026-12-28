@@ -405,6 +405,10 @@ static void test_begin_with_a_failed_query_keeps_the_upload(void)
     psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, begin(stream_len));
     assert_status(TFW_STAGE_RECEIVING, FRAME);
+    /* The same upload goes on to its end. */
+    send(FRAME, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
 
     /* Past the budget the answer is the budget's, whatever the service says. */
     for (unsigned i = 1u; i < TFW_OTA_BEGIN_BUDGET; i++) {
@@ -413,6 +417,7 @@ static void test_begin_with_a_failed_query_keeps_the_upload(void)
     send(0u, FRAME);
     psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    assert_status(TFW_STAGE_RECEIVING, FRAME);
     send(FRAME, stream_len);
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
     assert_staged(IMAGE_LEN);
