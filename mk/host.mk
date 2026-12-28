@@ -2679,7 +2679,8 @@ coverage:
 	@# (test_boot_p256_slot). So is src/crypto/sha256_small.c, the boot's hash
 	@# (test_sha256_small, host and boot, and the soft tiers' links). So is
 	@# src/crypto/deviceid_p256.c, the P-256 DeviceID from a UDS, against RFC
-	@# 6979 and pinned vectors (test_deviceid_p256).
+	@# 6979 and pinned vectors (test_deviceid_p256). So is
+	@# src/crypto/hsslms.c, the HSS/LMS verify, against RFC 8554 (test_hsslms).
 	@# src/net/ is in: w5x00.c, w5100.c and w5500.c against the software W5100 /
 	@# W5500 (test_w5100, test_w5500 and their _nocs links), netcfg.c through
 	@# test_link_eth. So is src/store/spi_nor.c, on the software NOR part
@@ -2719,7 +2720,7 @@ coverage:
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
 	       --filter 'boot/recovery/recovery_ota\.c' \
-	       --filter 'src/crypto/(sha256|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
+	       --filter 'src/crypto/(sha256|hsslms|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
 	       --filter 'src/store/(spi_nor|mem)\.c' --filter 'src/crypto/soft/verify_p256\.c' \

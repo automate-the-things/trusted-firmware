@@ -24,7 +24,7 @@ Measured, as the `--filter`s of the gcovr call in the `coverage` target of
   `boot/measure/measure_soft.c` and `measure_atecc608a.c`; `boot/tier/cdi_soft.c`
   and `cdi_atecc.c`; `boot/verify/verify_ed25519_donna.c`, `verify_atecc608a.c`,
   `donna_shim.c`, `verify_p256_soft.c` and `p256_key_slot.c`.
-- **`src/crypto/`:** `sha256.c`, `sha256_small.c`, `deviceid_p256.c`; the soft
+- **`src/crypto/`:** `sha256.c`, `sha256_small.c`, `hsslms.c`, `deviceid_p256.c`; the soft
   provider with `soft/uds_flash.c`, `soft/id_p256.c`, `soft/id_hmac.c` and
   `soft/verify_p256.c`; the
   none, ATECC608A (`atecc608a/atecc.c`, `atecc608a/provider.c`) and auto

@@ -95,8 +95,8 @@ static void test_rfc8554_test_case_1_verifies(void)
 }
 
 /* The second level of Test Case 1 is a tree of its own: under an HSS key of one
- * level it is the signature of the same message. */
-static void test_a_single_tree_verifies(void)
+ * level it is the signature of the same message. Returns its length. */
+static uint16_t single_tree(void)
 {
     uint16_t len = (uint16_t)(sizeof HSSLMS_TC1_SIG - SIG_SECOND);
 
@@ -104,7 +104,12 @@ static void test_a_single_tree_verifies(void)
     memcpy(&pub[PUB_LMS], &HSSLMS_TC1_SIG[SIG_CHILD], sizeof pub - PUB_LMS);
     put32(&sig[SIG_NSPK], 0u);
     memcpy(&sig[SIG_Q], &HSSLMS_TC1_SIG[SIG_SECOND], len);
-    TEST_ASSERT_EQUAL(TFW_OK, verify_len((uint16_t)(SIG_Q + len)));
+    return (uint16_t)(SIG_Q + len);
+}
+
+static void test_a_single_tree_verifies(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, verify_len(single_tree()));
 }
 
 static void test_one_changed_byte_of_message_signature_or_key_is_refused(void)
@@ -131,16 +136,36 @@ static void test_one_changed_byte_of_message_signature_or_key_is_refused(void)
     TEST_ASSERT_EQUAL(TFW_OK, verify());
 }
 
-/* The bytes behind the length are the rest of the genuine signature. One byte
- * too many is refused as well. */
+/* The bytes behind the length are the rest of the genuine signature. A level
+ * that is cut short is refused before a byte of it is hashed. One byte too many
+ * is refused as well. */
 static void test_every_prefix_of_a_signature_is_refused(void)
 {
+    uint16_t whole;
     uint16_t len;
+    uint32_t first;
 
-    for (len = 0u; len < sizeof HSSLMS_TC1_SIG; len++) {
+    for (len = 0u; len < SIG_SECOND; len++) {
         TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(len));
+        TEST_ASSERT_EQUAL_UINT32(0u, hashes);
+    }
+    /* From here the first level is whole and costs its hashes each time, so the
+     * second is cut at every value; the single tree below is cut at every byte. */
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(SIG_SECOND));
+    first = hashes;
+    for (len = SIG_SECOND + 1u; len < sizeof HSSLMS_TC1_SIG; len = (uint16_t)(len + 31u)) {
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(len));
+        TEST_ASSERT_EQUAL_UINT32(first, hashes);
     }
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(sizeof HSSLMS_TC1_SIG + 1u));
+
+    whole = single_tree();
+    for (len = 0u; len < whole; len++) {
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(len));
+        TEST_ASSERT_EQUAL_UINT32(0u, hashes);
+    }
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len((uint16_t)(whole + 1u)));
+    TEST_ASSERT_EQUAL(TFW_OK, verify_len(whole));
 }
 
 /* No hash covers a type code of the signature: only the comparison with the
