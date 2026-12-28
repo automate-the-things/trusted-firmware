@@ -197,7 +197,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_suit_emit_mutate.c test/unit/test_tier_soft_mutate.c \
                             test/unit/test_eth_socket_mutate.c \
                            test/unit/test_ota_stage.c test/unit/test_ota_stage_mutate.c test/unit/test_ota_ctl_mutate.c test/unit/test_ota_mutate.c test/unit/test_appstate_mutate.c test/unit/test_ota_activate_mutate.c test/unit/test_ota_prev_mutate.c test/unit/test_ota_floor_eeprom_mutate.c test/unit/test_spi_nor.c test/unit/test_spi_nor_nocs.c test/unit/test_spi_nor_mutate.c test/unit/test_ota_info_atecc.c test/unit/test_ota_single.c test/unit/test_ota_single_mutate.c test/unit/test_ota_manifest.c \
-                            test/unit/test_hsm_payload.c test/unit/test_hsm_engine.c test/unit/test_hsm_cmd.c test/unit/test_hsm_record.c test/unit/test_hsm_record_fail.c test/unit/test_hsm_digest.c test/unit/test_uccs_v2.c test/unit/test_uccs_v3.c \
+                            test/unit/test_hsm_payload.c test/unit/test_hsm_engine.c test/unit/test_hsm_cmd.c test/unit/test_hsm_notice.c test/unit/test_hsm_record.c test/unit/test_hsm_record_fail.c test/unit/test_hsm_digest.c test/unit/test_uccs_v2.c test/unit/test_uccs_v3.c \
                             test/unit/test_stage_marked.c test/unit/test_ota_ctl_serial.c test/unit/test_ota_begin_budget.c test/unit/test_esp_ota.c test/unit/test_esp_wire.c test/unit/test_esp_wire_auth.c test/unit/test_esp_app_ota.c test/unit/test_esp_prov_uds_mutate.c \
                             test/unit/test_storage_2560.c test/unit/test_otactl_floor_mutate.c test/unit/test_sha256_small.c \
                             test/unit/test_deviceid_p256.c test/unit/test_deviceid_p256_mutate.c test/unit/test_provision_uds.c test/unit/test_provision_uds_mutate.c \
@@ -435,17 +435,24 @@ $(HOST_DIR)/test_suit_integrated_unbound $(HOST_DIR)/test_suit_golden: $(HOST_DI
 #                     envelopes signed by the build's emitter
 $(HOST_DIR)/test_hsm_payload: src/core/hsm_payload.c
 $(HOST_DIR)/test_hsm_engine: src/core/hsm_payload.c src/core/hsm_engine.c \
+                             src/core/hsm_notice.c src/core/crc32.c \
                              src/core/hsm_record.c src/core/hsm_store_ram.c tools/suit-emit/emit.c
 # test_hsm_cmd  the channel's commands (slice 4) over the real engine, as the
 #               dispatcher calls them, on the literal envelope
 $(HOST_DIR)/test_hsm_cmd: src/core/hsm_payload.c src/core/hsm_engine.c src/core/hsm_cmd.c \
+                          src/core/hsm_notice.c src/core/crc32.c \
                           src/core/hsm_record.c src/core/hsm_store_ram.c \
                           src/core/reader.c src/core/writer.c tools/suit-emit/emit.c
 # test_hsm_loop  the superloop's pass (slice 3) over the same engine, the port's
 #                lines asserted by the test
 $(HOST_DIR)/test_hsm_loop: src/core/hsm_payload.c src/core/hsm_engine.c src/core/hsm_cmd.c \
+                           src/core/hsm_notice.c src/core/crc32.c \
                            src/core/hsm_record.c src/core/hsm_store_ram.c \
                            src/core/hsm_loop.c src/core/reader.c src/core/writer.c
+# test_hsm_notice  the tamper-event record, on the contract's literal vector
+$(HOST_DIR)/test_hsm_notice: test/unit/test_hsm_notice.c src/core/hsm_notice.c src/core/crc32.c \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_hsm_record  A6, the record (slice 11a), over the RAM store that survives
 #                  nothing; the engine's call sites append to it (slice 11b-2)
 $(HOST_DIR)/test_hsm_record: test/unit/test_hsm_record.c src/core/hsm_record.c \
@@ -1180,14 +1187,14 @@ $(HOST_DIR)/test_imx95_gpt_nobase: test/unit/test_imx95_gpt.c test/model/imx95_m
 # request over the board's channel, against the register model.
 $(HOST_DIR)/test_imx95_scmi: test/unit/test_imx95_scmi.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/console_pins.c \
-                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
+                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c src/core/crc32.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The SCMI channel over the MU doorbell, against the register model's MU and
 # shared memory, compiled as test_imx95_hal's SoC files are.
 $(HOST_DIR)/test_imx95_scmi_mu: test/unit/test_imx95_scmi_mu.c test/model/imx95_model.c \
-                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
+                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c src/core/crc32.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1195,7 +1202,7 @@ $(HOST_DIR)/test_imx95_scmi_mu: test/unit/test_imx95_scmi_mu.c test/model/imx95_
 # (owner ruling 1243, #474: LPUART7 on GPIO_IO36/37 at ALT2).
 $(HOST_DIR)/test_imx95_console_pins: test/unit/test_imx95_console_pins.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/console_pins.c \
-                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
+                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c src/core/crc32.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1205,7 +1212,7 @@ $(HOST_DIR)/test_imx95_console_pins: test/unit/test_imx95_console_pins.c test/mo
 $(HOST_DIR)/test_imx95_hsm_port: test/unit/test_imx95_hsm_port.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/ele_mu.c \
                         src/hal/cortex-m/imx95/hsm_intake.c \
-                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
+                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c src/core/crc32.c \
                         src/crypto/soft/verify_p256.c src/crypto/sha256.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1228,6 +1235,7 @@ IMX95_HSM_IMAGE_SRCS = test/unit/test_imx95_hsm_image.c test/model/imx95_model.c
                        src/hal/cortex-m/imx95/ele_mu.c \
                        src/hal/cortex-m/imx95/scmi.c src/hal/cortex-m/imx95/scmi_mu.c \
                        src/core/hsm_engine.c src/core/hsm_payload.c src/core/hsm_cmd.c \
+                       src/core/hsm_notice.c src/core/crc32.c \
                        src/core/hsm_loop.c src/core/hsm_record.c src/core/hsm_store_ram.c \
                        src/core/reader.c src/core/writer.c \
                        src/core/suit.c src/core/suit_integrated.c tools/suit-emit/emit.c \
@@ -2149,7 +2157,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_suit_integrated_unbound \
                     $(HOST_DIR)/test_suit_golden \
                     $(HOST_DIR)/test_hsm_payload \
-                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 \
+                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_notice $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
                     $(HOST_DIR)/boot/test_boot_p256_rom $(HOST_DIR)/boot/test_boot_flash_span \
                     $(HOST_DIR)/boot/test_boot_rp2350_flash \
