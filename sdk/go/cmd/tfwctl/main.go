@@ -531,7 +531,7 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 		case len(args) == 1 && args[0] == "now":
 			mode = tfw.OTAActivateResetNow
 		case len(args) != 0:
-			return fmt.Errorf("usage: ota-activate [now]")
+			return fmt.Errorf("usage: ota-activate [now] %s", otaSigUsage)
 		}
 		if !signed {
 			return needOTASig("ota-activate")
