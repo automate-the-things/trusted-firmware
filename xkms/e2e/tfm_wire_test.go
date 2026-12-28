@@ -42,13 +42,14 @@ var tfmWireBoards = map[string]bool{"stm32h573i-dk": true, "mps2-an505": true}
 var tfmWirePermitted = dice.OperationalFlags{NotSecure: true}
 
 // tfmWireOpen opens hw-test's PORT: a serial path, or tcp-listen:<addr> the board dials.
+// It fails on tcp:<addr>, which make hw-test HW_TFM=1 refuses first: a skip would pass a run that enrolled nothing.
 func tfmWireOpen(t *testing.T, port string) (*tfw.Device, string) {
 	t.Helper()
 	if addr, ok := strings.CutPrefix(port, "tcp-listen:"); ok {
 		return acceptTCPBoard(t, addr), "tcp"
 	}
 	if strings.HasPrefix(port, "tcp:") {
-		t.Skipf("%s=%s: the enrolment run listens for the board (tcp-listen:<addr>) or opens its serial port", envHWPort, port)
+		t.Fatalf("%s=%s: the enrolment run listens for the board (tcp-listen:<addr>) or opens its serial port", envHWPort, port)
 	}
 	return openSerialBoard(t, port), "serial"
 }
