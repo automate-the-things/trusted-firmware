@@ -217,7 +217,10 @@ func fileKeyUses(fset *token.FileSet, file *ast.File, info *types.Info) ([]strin
 			return true
 		}
 		if x, ok := sel.X.(*ast.Ident); ok {
-			if pkg := imported[x.Name]; slices.Contains(privateKeyNames[pkg], sel.Sel.Name) {
+			// A variable may shadow the import; an unresolved name is taken for it.
+			obj := info.Uses[x]
+			_, isPkg := obj.(*types.PkgName)
+			if pkg := imported[x.Name]; (isPkg || obj == nil) && slices.Contains(privateKeyNames[pkg], sel.Sel.Name) {
 				report(sel, pkg+"."+sel.Sel.Name)
 				return true
 			}
@@ -332,6 +335,8 @@ func TestPrivateKeyUses(t *testing.T) {
 		{"dot import of tls", `. "crypto/tls"`, ``, []string{`dot import of crypto/tls`}},
 
 		{"comment", `"crypto/ecdsa"`, "// f takes no *ecdsa.PrivateKey.\nfunc f() {}", nil},
+		{"a parameter that shadows the import", `"crypto/dsa"`,
+			"type key struct{ PrivateKey int }\nfunc f(dsa key) int { return dsa.PrivateKey }\nvar _ dsa.PublicKey", nil},
 		{"signer", `"crypto"`, `func f(crypto.Signer) {}`, nil},
 		{"public key", `"crypto/ecdsa"`, `func f(*ecdsa.PublicKey) {}`, nil},
 		{"random numbers", `"crypto/rand"`, `var _, _ = rand.Read(nil)`, nil},
