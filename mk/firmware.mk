@@ -514,9 +514,12 @@ endif
 # it names the same header's _hsm counterpart and links src/core/hsm_digest.c.
 # Selection applies where the certificate is minted:
 # an image whose alias builder is not this makefile's version-1 one (TF-M's
-# secure partition, src/tz/tfm/CMakeLists.txt; ESP-IDF's component build,
-# whose sealer measures a sealed binary and not a HEX) or that links none is
-# refused, never quietly left on version 1.
+# secure partition, src/tz/tfm/CMakeLists.txt) or that links none is
+# refused, never quietly left on version 1. ESP-IDF's component takes the
+# sources and the template header chosen here (make esp32-build,
+# mk/arch/esp32-targets.mk); the headers, the tag-id and the reference are
+# that build's own, since layer 0 measures a sealed binary and not a HEX.
+ALIAS_V3_TMPL_H = alias_tmpl_v3$(if $(APP_NAME),_app)$(if $(HSM_DEFS),_hsm).h
 ifeq ($(ALIAS_UCCS_V3),1)
 # The version's characters are the Makefile's check, on every build (review
 # #1645 round 3); it reaches the generator through the environment
@@ -542,16 +545,13 @@ endif
 ifeq ($(TFM_NS),1)
 $(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
 endif
-ifeq ($(ARCH),esp32)
-$(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
-endif
 ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 $(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
 endif
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c \
               $(if $(HSM_DEFS),src/core/hsm_digest.c)
-FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3$(if $(APP_NAME),_app)$(if $(HSM_DEFS),_hsm).h"' \
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(ALIAS_V3_TMPL_H)"' \
              -I$(ALIAS_V3_ID_DIR)
 # The software version's length and the DER length forms it decides are in a
 # header the build writes from VERSION and the layer set alone

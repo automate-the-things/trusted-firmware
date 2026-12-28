@@ -2314,7 +2314,7 @@ class AliasV3BuildTest(unittest.TestCase):
         for args, why in ((("BOARD=mps2-an505", "TFM_NS=1", "TFM_NS_INCLUDE=" + psa, "TFM_NS_CODE_START=0x00100000",
                             "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000",
                             "TFM_NS_DATA_SIZE=0x00040000"), "secure DICE partition"),
-                          (("BOARD=esp32-qemu",), "ESP-IDF"),
+                          (("BOARD=esp32-qemu", "CRYPTO=none"), "no alias certificate builder"),
                           # Review #1644 item 7: refused while make parses, so
                           # no Cortex-M toolchain is needed to see it.
                           (("BOARD=nucleo-h563zi", "TZ=1"), "the TZ=1 split build"),

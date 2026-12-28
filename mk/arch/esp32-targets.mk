@@ -4,7 +4,8 @@
 # The ESP32 port's targets.
 
 ESP_ROOT      := $(BUILD_DIR)/esp32
-ESP_OUT        = $(ESP_ROOT)/$(BOARD)-$(ESP_TARGET)-$(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov)$(APP_SUFFIX)
+# A version-3 image (ALIAS_UCCS_V3=1) has a directory of its own, as mk/firmware.mk's FW_DIR gives it.
+ESP_OUT        = $(ESP_ROOT)/$(BOARD)-$(ESP_TARGET)-$(CRYPTO)$(if $(filter 1,$(ALIAS_UCCS_V3)),-uccs-v3)$(if $(filter 1,$(PROVISION)),-prov)$(APP_SUFFIX)
 # An application (APP_DIR, mk/app.mk) is its own list, compiled with mk/firmware.mk's APP_FW_CFLAGS and not the firmware's: include/, the HAL's app/ (its hal_types.h alone) and the board only, never src/.
 ESP_APP_SRCS   = $(addprefix $(APP_ABS)/,$(APP_SRCS))
 ESP_APP_CFLAGS = $(foreach f,$(filter-out -Iinclude -I$(APP_HAL_DIR) -I$(BOARD_DIR) -DTFW_BOARD_HEADER=%,$(APP_FW_CFLAGS)),$(if $(filter -I%,$(f)),-I$(abspath $(f:-I%=%)),$(f)))
@@ -53,6 +54,60 @@ esp_list   = $(subst $(esp_space),;,$(strip $(1)))
 # ESP_SDKCONFIG_EXTRA is a space-separated list of overlays, each its own SDKCONFIG_DEFAULTS entry in the order given, so a later file wins.
 ESP_SDKCONFIG_MISSING = $(strip $(foreach f,$(ESP_SDKCONFIG_EXTRA),$(if $(wildcard $(f)),,$(f))))
 
+# ESP-IDF's command line, once for every step it is run for.
+ESP_IDF_RUN = idf.py -C $(ESP_PROJECT) -B $(abspath $(ESP_OUT))/idf -DIDF_TARGET=$(ESP_TARGET) \
+	   -DSDKCONFIG=$(abspath $(ESP_OUT))/sdkconfig \
+	   -DSDKCONFIG_DEFAULTS="$(abspath $(ESP_PROJECT)/sdkconfig.defaults);$(abspath $(BOARD_DIR)/sdkconfig.defaults);$(if $(ESP_SDKCONFIG_EXTRA),$(call esp_list,$(abspath $(ESP_SDKCONFIG_EXTRA)));)$(abspath $(ESP_OUT))/sdkconfig.build" \
+	   -DTFW_ROOT=$(CURDIR) -DTFW_BOARD_DIR=$(abspath $(BOARD_DIR)) \
+	   -DTFW_SRCS="$(call esp_list,$(abspath $(FW_SRCS) $(ARCH_EXTRA_SRCS)))" \
+	   -DTFW_DEFS="$(call esp_list,$(PROV_DEFS) $(ALIAS_DEFS) $(ESP_V3_DEFS) $(AUTH_DEFS) $(STAGE_DEFS) $(APP_DEFS) -DTFW_L0_FUSE_FLOOR=$(ESP_L0_FUSE_FLOOR))" \
+	   $(ESP_V3_DIR_ARG)-DTFW_APP_SRCS="$(call esp_list,$(ESP_APP_SRCS))" \
+	   -DTFW_APP_CFLAGS="$(call esp_list,$(ESP_APP_CFLAGS))"
+ESP_IDF_FAILED = { tail -n 40 $(ESP_OUT)/build.log; \
+	   echo "esp32-build: FAILED, full log in $(ESP_OUT)/build.log"; exit 1; }
+
+# Version 3 of the claims set (ALIAS_UCCS_V3=1, mk/firmware.mk, which refuses a tier that mints no
+# certificate). The template header reaches the component through TFW_DEFS, and the two generated
+# headers' directory through TFW_ALIAS_V3_DIR; every other image is given neither. The tag-id is
+# drawn over the build's inputs before alias_tmpl_v3.c, the one source that reads it, compiles:
+# idf.py's reconfigure writes the sdkconfig, the compile commands and the link's flags, and
+# ref_coswid.py --esp-idf-build digests those, the sources and headers they name, ESP-IDF's
+# components and the toolchain, each path named by its root and never by where it lies. "fw" is the
+# SHA-256 layer 0 measures and hands over, read back from the sealed image, and an application is
+# held to the APP_EVIDENCE_REF its app.mk names before anything is built. A reference left from an
+# earlier build goes first, so a build that fails leaves none.
+ifeq ($(ALIAS_UCCS_V3),1)
+ESP_V3_DIR     = $(ESP_OUT)/alias-v3
+ESP_V3_ID_H    = $(ESP_V3_DIR)/alias_v3_id.h
+ESP_V3_DEFS    = -DTFW_ALIAS_TMPL_HEADER=\"$(ALIAS_V3_TMPL_H)\"
+ESP_V3_DIR_ARG = -DTFW_ALIAS_V3_DIR=$(abspath $(ESP_V3_DIR)) $(esp_empty)
+ESP_V3_SET     = $(if $(APP_NAME),--app) $(if $(HSM_DEFS),--hsm)
+ESP_REF_COSWID = python -B scripts/ref_coswid.py
+esp32-build: export TFW_ALIAS_V3_VERSION = $(value VERSION)
+esp32-build: export TFW_ALIAS_V3_NAME = $(ALIAS_V3_TAG_NAME)
+esp32-build: export TFW_ALIAS_V3_IDENTITY = version=$(value VERSION) app=$(APP_NAME) \
+  appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) target=$(ESP_TARGET) idf=$(ESP_IDF_VERSION)
+esp32-build: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
+define ESP_V3_BEFORE_BUILD
+@$(if $(and $(APP_NAME),$(if $(strip $(APP_EVIDENCE_REF)),,1)),echo "esp32-build: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1,true)
+@rm -f $(ESP_OUT)/trusted-firmware.coswid && mkdir -p $(ESP_V3_DIR)
+@$(ESP_REF_COSWID) --layout-header $(ESP_V3_DIR)/alias_v3_layout.h --version-env TFW_ALIAS_V3_VERSION $(ESP_V3_SET)
+@$(ESP_IDF_RUN) \
+   reconfigure > $(ESP_OUT)/build.log 2>&1 || $(ESP_IDF_FAILED)
+@$(ESP_REF_COSWID) --id-header $(ESP_V3_ID_H) --tag-name-env TFW_ALIAS_V3_NAME \
+   --version-env TFW_ALIAS_V3_VERSION $(ESP_V3_SET) --identity-env TFW_ALIAS_V3_IDENTITY \
+   --esp-idf-build $(ESP_OUT)/idf --sdkconfig $(ESP_OUT)/sdkconfig \
+   --input-tree include --input-tree src --input-tree boot --input-tree $(BOARD_DIR) \
+   $(if $(APP_NAME),--input-tree $(APP_ABS) --input-root app=$(APP_ABS)) \
+   --input-root build=$(BUILD_DIR) --input-root idf="$$IDF_PATH"
+endef
+define ESP_V3_AFTER_SEAL
+@$(ESP_REF_COSWID) --from-header $(ESP_V3_ID_H) --sealed-image $(ESP_OUT)/trusted-firmware.bin \
+   $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out $(ESP_OUT)/trusted-firmware.coswid
+@echo "built $(ESP_OUT)/trusted-firmware.coswid, the image's reference CoSWID"
+endef
+endif
+
 ## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, ESP_SECURE_VERSION, SERIAL and OPERATOR_PUBKEY for tfw_plat)
 esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@$(if $(ESP_SDKCONFIG_MISSING),$(error esp32-build: ESP_SDKCONFIG_EXTRA names no such file: $(ESP_SDKCONFIG_MISSING)))
@@ -97,19 +152,13 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@# Regenerated from the defaults every time: a stale sdkconfig would keep
 	@# a setting the defaults no longer say.
 	@rm -f $(ESP_OUT)/sdkconfig
-	@idf.py -C $(ESP_PROJECT) -B $(abspath $(ESP_OUT))/idf -DIDF_TARGET=$(ESP_TARGET) \
-	   -DSDKCONFIG=$(abspath $(ESP_OUT))/sdkconfig \
-	   -DSDKCONFIG_DEFAULTS="$(abspath $(ESP_PROJECT)/sdkconfig.defaults);$(abspath $(BOARD_DIR)/sdkconfig.defaults);$(if $(ESP_SDKCONFIG_EXTRA),$(call esp_list,$(abspath $(ESP_SDKCONFIG_EXTRA)));)$(abspath $(ESP_OUT))/sdkconfig.build" \
-	   -DTFW_ROOT=$(CURDIR) -DTFW_BOARD_DIR=$(abspath $(BOARD_DIR)) \
-	   -DTFW_SRCS="$(call esp_list,$(abspath $(FW_SRCS) $(ARCH_EXTRA_SRCS)))" \
-	   -DTFW_DEFS="$(call esp_list,$(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(STAGE_DEFS) $(APP_DEFS) -DTFW_L0_FUSE_FLOOR=$(ESP_L0_FUSE_FLOOR))" \
-	   -DTFW_APP_SRCS="$(call esp_list,$(ESP_APP_SRCS))" \
-	   -DTFW_APP_CFLAGS="$(call esp_list,$(ESP_APP_CFLAGS))" \
-	   build > $(ESP_OUT)/build.log 2>&1 || { tail -n 40 $(ESP_OUT)/build.log; \
-	   echo "esp32-build: FAILED, full log in $(ESP_OUT)/build.log"; exit 1; }
+	$(ESP_V3_BEFORE_BUILD)
+	@$(ESP_IDF_RUN) \
+	   build > $(ESP_OUT)/build.log 2>&1 || $(ESP_IDF_FAILED)
 	@python $(ESP_L0_SEAL) seal $(ESP_OUT)/idf/trusted-firmware.bin $(ESP_OUT)/trusted-firmware.bin \
 	   --board-profile $(BOARD_DIR)/board_profile.h --version $(ESP_IMAGE_VERSION) \
 	   --image-key $(ESP_IMAGE_KEY) --sign-key $(ESP_SIGN_KEY) --suit-emit $(SUIT_EMIT_BIN)
+	$(ESP_V3_AFTER_SEAL)
 	@echo "built $(ESP_OUT)/trusted-firmware.bin ($(BOARD) on $(ESP_TARGET), $(CRYPTO) tier) and $(ESP_OUT)/tfw_plat.bin"
 	@# With no APP_DIR, the image above must hold none of an application's
 	@# symbols, and the example application is then built and linked as well
