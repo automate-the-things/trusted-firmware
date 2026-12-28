@@ -5,8 +5,45 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// An empty value is most often a shell variable nobody set. Taken for a flag
+// not given, it lets a commit go on with no template or no record, so main
+// refuses it before it opens the port or writes a file.
+func TestMainRefusesAFlagGivenEmpty(t *testing.T) {
+	dir := t.TempDir()
+	port := filepath.Join(dir, "no-such-port")
+	out := filepath.Join(dir, "out.eep")
+	serial := strings.Repeat("01", 16)
+	for _, tc := range []struct {
+		name, flag string
+		args       []string
+	}{
+		{"commit, --config", "config", []string{"--commit", "--yes-i-mean-it", "--config", "", port}},
+		{"commit, --config=", "config", []string{"--commit", "--yes-i-mean-it", "--config=", port}},
+		{"dry-run, --config", "config", []string{"--dry-run", "--config", "", port}},
+		{"verify, --record", "record", []string{"--verify", "--record", "", port}},
+		{"dry-run, --write-pubkey", "write-pubkey", []string{"--dry-run", "--write-pubkey", "", port}},
+		{"bake, --operator-pubkey", "operator-pubkey", []string{"--bake-eeprom", "--serial", serial, "--out", out, "--operator-pubkey", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, first := runMain(t, tc.args...)
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if want := "tfwprov: --" + tc.flag + " was given an empty value: give it one, or leave the flag out"; first != want {
+				t.Errorf("stderr first line = %q, want %q", first, want)
+			}
+		})
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused bake left its output file: %v", err)
+	}
+}
 
 func TestRejectBakeFlagsAcceptsAWireModeWithNoBakeFlags(t *testing.T) {
 	if err := rejectBakeFlags("", "", "", ""); err != nil {

@@ -129,6 +129,9 @@ func main() {
 	flag.Usage = usage
 	flag.Parse()
 
+	if err := rejectEmptyFlags(flag.CommandLine); err != nil {
+		fail(err)
+	}
 	if *confirm2 {
 		// Refused rather than accepted as a synonym. --force is the flag
 		// someone types from muscle memory, which is exactly the reflex this
@@ -336,6 +339,19 @@ type bakeFlagError struct {
 
 func (e *bakeFlagError) Error() string {
 	return fmt.Sprintf("--%s belongs to --bake-eeprom; --dry-run/--verify/--commit do not use it", e.flag)
+}
+
+// rejectEmptyFlags refuses a flag given with an empty value. The checks on the
+// parsed values read "" as a flag not given, so a --config "$TEMPLATE" with
+// the variable unset would let a commit go on without a template.
+func rejectEmptyFlags(fs *flag.FlagSet) error {
+	var err error
+	fs.Visit(func(f *flag.Flag) {
+		if err == nil && f.Value.String() == "" {
+			err = fmt.Errorf("--%s was given an empty value: give it one, or leave the flag out", f.Name)
+		}
+	})
+	return err
 }
 
 // rejectBakeFlags refuses any --bake-eeprom option set outside that mode.
