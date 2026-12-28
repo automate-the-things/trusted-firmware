@@ -32,17 +32,21 @@ static uint8_t  tx_sending;  /* a SEND has not yet been seen to finish */
 tfw_status_t w5x_bus_init(tfw_pinref_t *cs)
 {
     tfw_pinref_t sd;
+    tfw_status_t st;
 
-    /* The SD card shares the bus and answers whenever its select floats low,
-     * so it is parked high first -- level before direction, so the pin never
-     * drives low on the way. */
     if (tfw_board_pin(TFW_ETH_SD_CS_PIN, &sd) != TFW_OK ||
         tfw_board_pin(TFW_ETH_CS_PIN, cs) != TFW_OK) {
         return TFW_ERR_UNSUPPORTED;
     }
-    (void)tfw_hal_gpio_write(&sd, 1u);
-    (void)tfw_hal_gpio_mode(&sd, TFW_PIN_OUTPUT);
-    return tfw_bus_spi_take();
+    st = tfw_bus_spi_take();
+    if (st == TFW_OK) {
+        /* The SD card shares the bus and answers whenever its select floats
+         * low, so it is parked high before any transfer -- level before
+         * direction, so the pin never drives low on the way. */
+        (void)tfw_hal_gpio_write(&sd, 1u);
+        (void)tfw_hal_gpio_mode(&sd, TFW_PIN_OUTPUT);
+    }
+    return st;
 }
 
 void w5x_xfer(const tfw_pinref_t *cs, uint8_t *buf, uint8_t len)

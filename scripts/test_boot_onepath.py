@@ -84,9 +84,21 @@ class BootOnePath(unittest.TestCase):
                     self.assertIn("src/core/update_request.c", s)
                     self.assertIn("src/core/ota_stage_none.c", s)
                     for f in ("src/core/update_request_store.c", "src/core/ota_stage.c",
-                              "src/core/ota_activate.c", "src/core/ota_ctl.c",
-                              "src/store/spi_nor.c"):
+                              "src/core/ota_activate.c", "src/store/spi_nor.c"):
                         self.assertNotIn(f, s)
+
+    def test_an_image_without_the_stager_links_the_confirm(self):
+        """A trial tfw-boot's session installed is confirmed by its image (#618)."""
+        floors = {"CRYPTO=atecc608a": "src/core/ota_floor_atecc.c",
+                  "CRYPTO=soft": "src/core/ota_floor_eeprom.c",
+                  "CRYPTO=auto": "src/core/ota_floor_auto.c"}
+        for eth in ("ETH=0", "ETH=1"):
+            for tier, floor in floors.items():
+                with self.subTest(eth=eth, tier=tier):
+                    s = srcs(eth, tier, "OTA_STAGE=0")
+                    for f in ("src/core/ota_ctl.c", "src/core/ota_auth.c",
+                              "boot/boot_trial.c", floor):
+                        self.assertIn(f, s)
 
     def test_the_ethernet_default_is_the_store_path(self):
         s = srcs()

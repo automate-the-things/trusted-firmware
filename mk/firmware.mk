@@ -454,9 +454,9 @@ IDENTITY_SRCS += src/core/ota_trial.c
 else
 IDENTITY_SRCS += src/core/ota_trial_none.c
 endif
-# OTA_INFO, OTA_CONFIRM and OTA_ACTIVATE, by file selection: only where tfw-boot runs the trial (BOOT_AB) and the image stages into the store, the block ACTIVATE verifies.
-ifeq ($(BOOT_AB)$(OTA_STAGE),11)
-OTACTL_SRCS := src/core/ota_ctl.c boot/boot_trial.c boot/boot_image.c \
+# OTA_INFO, OTA_AUTH and OTA_CONFIRM, by file selection: on every image whose tfw-boot runs the trial (BOOT_AB), whether the application stages the update or tfw-boot's own session installs it. OTA_ACTIVATE is the stager's (STAGE_SRCS above).
+ifeq ($(BOOT_AB),1)
+OTACTL_SRCS := src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c \
                $(if $(filter atecc608a,$(CRYPTO)),src/core/ota_floor_atecc.c,$(if $(filter auto,$(CRYPTO)),src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c src/core/ota_floor_auto.c,src/core/ota_floor_eeprom.c))
 FW_CFLAGS   += -DTFW_FEATURE_OTA_CTL=1
 else

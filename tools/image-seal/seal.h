@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The build's image sealer for tfw-boot rows (row ota; ADR decision 2): it
+ * The build's image sealer (row ota; ADR decision 2): it
  * gives trailer v1's signed span for an application image, and lays out the
  * signed trailer in the two images a device takes.
  *
@@ -11,7 +11,8 @@
  *                TFW_BOOT_TRAILER_LEN bytes
  *   the region   the application region as tfw-boot's serial session writes
  *                it (boot/boot_ota.c), and as tfw_boot_stage_copy leaves it:
- *                the image from the base, the trailer at the region's end
+ *                the image from the base, the trailer at the region's end.
+ *                A board another bootloader starts has none (tfw_seal_update)
  *
  * NO SIGNING CODE. The key is go-xkms's (ADR decision 10): this tree emits the
  * 48 bytes to sign and assembles what comes back, as tools/suit-emit/ does for
@@ -70,6 +71,23 @@ uint32_t tfw_seal_stream_len(uint32_t len, uint16_t env_len);
 void tfw_seal_stream(const uint8_t *image, uint32_t len,
                      const uint8_t *env, uint16_t env_len,
                      const uint8_t trailer[TFW_BOOT_TRAILER_LEN], uint8_t *out);
+
+/*
+ * The stream for a board whose image tfw-boot does not start: `image` is what
+ * that board's own bootloader takes, its header and signature included, and
+ * the trailer measures all of it. The application checks the trailer and the
+ * manifest before it installs, so the stream always carries the envelope;
+ * nothing on the board reads a region.
+ *
+ * Writes the stream to `out`, which holds tfw_seal_stream_len(len, env_len)
+ * bytes, and that length to `total`. TFW_ERR_BAD_ARGC without an envelope,
+ * and tfw_seal_trailer's refusals; a refusal writes neither.
+ */
+tfw_status_t tfw_seal_update(const uint8_t *image, uint32_t len,
+                             const uint8_t tbs[TFW_BOOT_TR_SIGNED_LEN],
+                             const uint8_t sig[TFW_BOOT_SIG_LEN],
+                             const uint8_t *env, uint16_t env_len,
+                             uint8_t *out, uint32_t *total);
 
 /* The region, TFW_BOOT_APP_SIZE bytes into `out`. `len` is at most
  * TFW_BOOT_MAX_IMAGE_LEN, which tfw_seal_trailer has checked. */

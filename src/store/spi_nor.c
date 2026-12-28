@@ -166,11 +166,16 @@ tfw_status_t tfw_store_init(void)
     tfw_pinref_t other;
     tfw_status_t st;
 
+    /* The bus before the selects, SPI's own SS among them: a pin something
+     * else holds is left as it is. */
+    st = tfw_bus_spi_take();
+    if (st != TFW_OK) {
+        return st;
+    }
     /* The WIZnet and the SD card answer whenever their selects float low. */
     (void)deselect(TFW_ETH_CS_PIN, &other);
     (void)deselect(TFW_ETH_SD_CS_PIN, &other);
-    st = deselect(TFW_OTA_STORE_CS_PIN, &cs);
-    return (st == TFW_OK) ? tfw_bus_spi_take() : st;
+    return deselect(TFW_OTA_STORE_CS_PIN, &cs);
 }
 
 tfw_status_t tfw_store_probe(void)
