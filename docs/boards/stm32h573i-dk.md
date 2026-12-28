@@ -318,7 +318,12 @@ builds this board's to program no option byte
    carries `BL2_SETS_OB`, 1 when the file of BL2 that programs option bytes
    was compiled with `TFM_ENABLE_SET_OB` (read from the build's compile
    commands), that is when BL2 programs option bytes on its first boot, and 0
-   otherwise: 0 for this board's build. CI's tfm-secure job runs the same
+   otherwise: 0 for this board's build. `BL2_PROTECTED` is 1 only when BL2
+   was compiled to start with WRP and HDP on its own pages, and 0 when it was
+   not or the build left no record. This board's build gives 0: a development
+   BL2, never for a shipped board, and `make tfm-secure-dev`,
+   `make tfm-image-set` and `make tfm-flash` each print a `DEVELOPMENT BL2`
+   line. CI's tfm-secure job runs the same
    layout (`make tfm-layout`) on the v2.3.1 checkout and shows it in its
    summary; it fails when the build's `BL2_SETS_OB` is not the
    `TFM_BL2_SETS_OB` this board's `profile.mk` expects at the pin.
