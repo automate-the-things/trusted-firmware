@@ -3,7 +3,8 @@
 #
 # make tfm-image-set and make tfm-flash (row #608 slice 9) against a stub STM32_Programmer_CLI that logs
 # every call and keeps what it is given in a directory: the refusals (no record, TZEN off in the
-# record, a set that is not one build, a BL2 that programs option bytes on its first boot), the
+# record or not shown, a set that is not one build, a BL2 that programs option bytes on its first boot, a
+# secure boot address in the record that is not BL2's), the
 # addresses from TF-M's flash_layout.h, and no option-byte, RDP, erase or OTP command on any path. No
 # board, no probe.
 import json
@@ -138,12 +139,24 @@ class TfmFlashTest(unittest.TestCase):
         r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
-    def record(self, tzen):
+    def record(self, tzen, boot="0x0C0100C3"):
+        # boot is SECBOOTR_CUR: the pinned BL2's address, the boot lock open, unless the case gives another.
+        self.write_record(f"   USER_SECURE Option Bytes:\n     TZEN         : {tzen} (Trust zone)\n"
+                          f"SECBOOTR_CUR : {boot}\n")
+
+    def write_record(self, option_bytes):
         f = self.rec / f"{BOARD}-{PROBE}-20260101T000000Z.flash.bin"
         f.write_bytes(b"\xff" * FLASH_TOTAL)
         subprocess.run(f"sha256sum {f} > {f}.sha256", shell=True, check=True)
-        (self.rec / f"{BOARD}-{PROBE}-20260101T000000Z.optionbytes.txt").write_text(
-            f"   USER_SECURE Option Bytes:\n     TZEN         : {tzen} (Trust zone)\n")
+        (self.rec / f"{BOARD}-{PROBE}-20260101T000000Z.optionbytes.txt").write_text(option_bytes)
+
+    def record_command(self, tool="stm32cubeprog"):
+        return f"make board-record BOARD={BOARD} CM_FLASH_TOOL={tool} CM_PROBE_SERIAL={PROBE} CM_RECORD_DIR={self.rec}\n"
+
+    def page_section(self, out, step):
+        """The board page's bench section, which the refusal out names with its step."""
+        self.assertIn(f"docs/boards/{BOARD}.md, TF-M bench run, step {step}", out)
+        return (REPO / "docs" / "boards" / f"{BOARD}.md").read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
 
     def image_set(self):
         rc, out = self.make("tfm-image-set", f"TFM_NS_IMAGE={self.ns}")
@@ -267,13 +280,74 @@ class TfmFlashTest(unittest.TestCase):
         self.assertIn("A lane may set it on this development board (company ruling 1881)", out)
         self.assertNotIn("owner", out)
         # The page and the step it names are the ones that say how.
-        page = re.search(rf"(docs/boards/{BOARD}\.md), TF-M bench run, step 2;", out)
-        self.assertIsNotNone(page, out)
-        section = (REPO / page.group(1)).read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
-        self.assertIn("\n2. **TZEN ", section)
-        # The new record is taken with the tool this flash reads it by.
-        self.assertIn(f"make board-record BOARD={BOARD} CM_FLASH_TOOL=stm32cubeprog CM_PROBE_SERIAL={PROBE}", out)
+        self.assertIn("\n2. **TZEN", self.page_section(out, 2))
+        # The new record is taken with the tool this flash reads it by, into the directory it reads.
+        self.assertIn(self.record_command(), out)
         self.assertEqual(self.calls(), [])
+
+    def test_an_unknown_tzen_asks_for_a_new_record(self):
+        # No value, one that is neither on nor off, or two: nothing says TZEN is off, so nobody is sent to set it.
+        self.image_set()
+        boot = "SECBOOTR_CUR : 0x0C0100C3\n"
+        for text in (boot, "", "TZEN : \n" + boot, "TZEN : 0x00\n" + boot, "TZEN : 0xB45\n" + boot,
+                     "TZEN : 0xC3\nTZEN : 0xB4\n" + boot, None):
+            with self.subTest(record=text):
+                self.write_record(text or "")
+                if text is None:
+                    next(self.rec.glob("*.optionbytes.txt")).unlink()
+                rc, out = self.flash()
+                self.assertNotEqual(rc, 0)
+                self.assertIn("REFUSED", out)
+                self.assertIn("the board's state is unknown. Take a new record, which only reads the board", out)
+                self.assertIn(self.record_command(), out)
+                self.assertNotIn("step 2", out)
+                self.assertNotIn("may set it", out)
+                self.assertEqual(self.calls(), [])
+
+    def test_the_record_command_names_the_build_directorys_records(self):
+        # CM_RECORD_DIR left alone follows BUILD_DIR, and the refusal prints where that leads.
+        self.rec = self.tmp / "out" / "records"
+        self.rec.mkdir(parents=True)
+        self.record("0xC3")
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", STUB_LOG=str(self.log), STUB_MEM=str(self.mem))
+        r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", f"TFM_WORK={self.work}",
+                            f"BUILD_DIR={self.tmp / 'out'}", "tfm-flash", f"CM_PROBE_SERIAL={PROBE}"],
+                           cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(self.record_command(), r.stderr)
+
+    def test_refuses_a_boot_address_that_is_not_bl2s(self):
+        self.image_set()
+        needed = "at 0x0C010000 it needs 0x0C0100xx (SECBOOTADD 0xC0100)"
+        # The delivered board's, and one bit off at each end of SECBOOTADD.
+        for boot in ("0x0C0000C3", "0x0C0101C3", "0x8C0100C3"):
+            with self.subTest(boot=boot):
+                self.record("0xB4", boot)
+                rc, out = self.flash()
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"shows SECBOOTR_CUR {boot}, so the board does not start this set's BL2: {needed}", out)
+                self.assertIn("SECBOOTADD", self.page_section(out, 2))
+                self.assertIn(self.record_command(), out)
+                self.assertEqual(self.calls(), [])
+        # Not shown: only a new record is asked for, with the tool whose record has the line.
+        tzen = "TZEN : 0xB4\n"
+        for text, read in ((tzen, ""), (tzen + "SECBOOTR_CUR : \n", ""), (tzen + "SECBOOTR_CUR : 0x0C01\n", "0x0C01"),
+                           (tzen + "SECBOOTR_CUR : unread\n", "unread"),
+                           (tzen + "SECBOOTR_CUR : 0x0C0100C3\nSECBOOTR_CUR : 0x0C0000C3\n", "0x0C0100C3\n0x0C0000C3")):
+            with self.subTest(record=text):
+                self.write_record(text)
+                rc, out = self.flash()
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"gives no single readable SECBOOTR_CUR (read: '{read}')", out)
+                self.assertIn("needs 0x0C0100xx (SECBOOTADD 0xC0100)", out)
+                self.assertIn(self.record_command("pyocd"), out)
+                self.assertEqual(self.calls(), [])
+        # The low byte is the boot lock, open or not, and is not compared.
+        for boot in ("0x0C0100C3", "0x0C0100B4"):
+            with self.subTest(boot=boot):
+                self.record("0xB4", boot)
+                rc, out = self.flash()
+                self.assertEqual(rc, 0, out)
 
     def test_refuses_mixed_set(self):
         self.image_set()
@@ -282,6 +356,7 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("is not one build", out)
+        self.assertIn(f"Run make tfm-image-set BOARD={BOARD} TFM_WORK={self.work}\n", out)
         self.assertEqual(self.calls(), [])
 
     def test_refuses_without_set(self):
@@ -330,6 +405,7 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("REFUSED. This set's BL2 programs option bytes on its first boot", out)
+        self.assertIn(f"make tfm-secure-dev BOARD={BOARD} TFM_WORK={self.work} builds a BL2 that programs none", out)
         self.assertEqual(self.calls(), [])
 
     def test_refuses_a_set_without_the_option_byte_line(self):
@@ -342,6 +418,7 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("programs option bytes on its first boot", out)
+        self.assertIn(f"Run make tfm-image-set BOARD={BOARD} TFM_WORK={self.work}\n", out)
         self.assertEqual(self.calls(), [])
 
     def rewrite_set(self, layout, names="bl2.bin s.bin ns.bin layout.env"):

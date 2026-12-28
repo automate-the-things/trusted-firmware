@@ -78,6 +78,7 @@ TFM_IDENTITY_SRCS := src/tz/dice_client_psa.c
 TFM_FLASH_S_BASE  := 0x0C000000
 TFM_FLASH_NS_BASE := 0x08000000
 TFM_TZEN_ON       := 0xB4
+TFM_TZEN_OFF      := 0xC3
 # What TF-M's build answers for BL2_SETS_OB: 0. TF-M's boot_hal_cfg.h defines TFM_ENABLE_SET_OB, with which BL2 programs option bytes on its first boot; scripts/tfm-build.sh builds this board's BL2 without it, and without WRP and HDP (src/tz/tfm/bl2_no_option_bytes.h). make tfm-layout fails when the build answers otherwise (CI's tfm-secure job runs it); make tfm-flash refuses a 1 whatever this says.
 TFM_BL2_SETS_OB   := 0
 
