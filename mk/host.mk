@@ -205,7 +205,8 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_esp_hal_eeprom.c \
                             test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c test/unit/test_dice_core.c \
                             test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c test/unit/test_dice_client_psa.c \
-                            test/unit/test_ota_fwu_psa.c test/unit/test_mcuboot_image.c test/unit/test_attest_root.c, \
+                            test/unit/test_ota_fwu_psa.c test/unit/test_mcuboot_image.c test/unit/test_attest_root.c \
+                            test/unit/test_ota_gate_trailer.c, \
                             $(wildcard test/unit/test_*.c))
 TEST_BINS   := $(patsubst test/unit/%.c,$(HOST_DIR)/%,$(TEST_SRCS))
 # The crypto tiers' mutation suites (#163) have their own links below.
@@ -390,7 +391,7 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
 # profile: board id 0x41 and that board's SUIT class id.
 IMX95_GATE_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/frdm-imx95-m7 ,$(HOST_CFLAGS)) -Itools/suit-emit
 $(HOST_DIR)/test_imx95_ota_gate: test/unit/test_imx95_ota_gate.c $(ELEMENT_MODEL) \
-                       src/core/ota_gate_imx95.c src/core/suit.c tools/suit-emit/emit.c \
+                       src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c src/core/suit.c tools/suit-emit/emit.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -1743,13 +1744,24 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
                                   src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                   $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# The stager over the PSA Firmware Update API, against a fake of TF-M's service (#1692).
+# The stager over the PSA Firmware Update API, against a fake of TF-M's service
+# (#1692), with the real install gate and the soft tier's verify.
 $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
                               boot/boot_image.c src/core/ota_auth.c \
+                              src/core/ota_gate_trailer.c src/core/suit.c boot/boot_cose.c \
+                              tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
                               test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
-                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+                              $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The install gate of a board with no tfw-boot, its signatures made by micro-ecc
+# and checked by the soft tier's verify (#1692).
+$(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c \
+                              tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
+                              boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
+                              src/proto/crc16.c src/proto/crc16_update.c \
+                              $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The reader of an MCUboot image's length and security counter (#1692).
 $(HOST_DIR)/test_mcuboot_image: test/unit/test_mcuboot_image.c src/tz/mcuboot_image.c boot/boot_platform.c \
                                 src/proto/crc16.c src/proto/crc16_update.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2112,7 +2124,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_lookup_mutate \
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
                     $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition $(HOST_DIR)/test_dice_client_psa \
-                    $(HOST_DIR)/test_ota_fwu_psa $(HOST_DIR)/test_mcuboot_image \
+                    $(HOST_DIR)/test_ota_fwu_psa $(HOST_DIR)/test_mcuboot_image $(HOST_DIR)/test_ota_gate_trailer \
                     $(HOST_DIR)/test_dice_core_els \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \

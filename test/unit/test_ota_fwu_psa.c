@@ -9,10 +9,14 @@
  * and starts it, DATA writes what lies before the tail window and nothing of
  * the window, END holds the trailer against the image, the board and the floor,
  * and writes the image's rest and nothing of the envelope, the padding or the
- * trailer, and a session that fails leaves the component READY. The stream is
- * composed here as the row lays it out, its trailer by
+ * trailer, ACTIVATE installs only what an authorization, the trailer's
+ * signature and the manifest all name, and a session that fails leaves the
+ * component READY. The stream is composed here as the row lays it out, its trailer by
  * tfw_boot_trailer_serialise and its image from the MCUboot layout that
  * src/tz/mcuboot_image.h cites.
+ *
+ * The gate and its P-256 verify are the real ones: the trailer, the envelope
+ * and the authorizations are signed here with a derived key.
  */
 #include <stdint.h>
 #include <string.h>
@@ -20,19 +24,25 @@
 #include "unity.h"
 #include "tfw/boot.h"
 #include "tfw/config.h"
+#include "tfw/crypto.h"
 #include "tfw/protocol.h"
 #include "boot_image.h"
 #include "boot_platform.h"
+#include "boot_verify.h"
 #include "reader.h"
 #include "writer.h"
 #include "dispatch.h"
+#include "ota_auth.h"
+#include "ota_ctl.h"
 #include "ota_stage.h"
 #include "psa_fwu_fake.h"
 #include "sha256.h"
+#include "suit.h"
+#include "uECC.h"
+#include "emit.h"
 #include "../../src/tz/mcuboot_image.h"
 #include "../../src/tz/ota_fwu_psa.h"
 
-#define ENVELOPE_LEN 300u
 #define PAGE         256u
 /* An image whose length is off the write alignment, and whose rest at OTA_END
  * is larger than one psa_fwu_write. */
@@ -47,9 +57,12 @@
 #define TLV_LEN      (2u * TFW_MCUBOOT_TLV_LEN + 32u)
 #define TLV_HASH     0x10u
 
-/* src/core/ota_auth.c's view of the dispatcher; no command here reaches it. */
-uint8_t tfw_dispatch_last(void) { return 0u; }
-uint8_t tfw_dispatch_last_ok(void) { return 0u; }
+/* src/core/ota_auth.c's view of the dispatcher: the command before this one,
+ * and whether it succeeded. */
+static uint8_t last;
+static uint8_t last_ok;
+uint8_t tfw_dispatch_last(void) { return last; }
+uint8_t tfw_dispatch_last_ok(void) { return last_ok; }
 
 /* What the image that links the adapter gives it: the hash, over the
  * project's own SHA-256, and the floor. Each fails while its status is set. */
@@ -84,14 +97,56 @@ tfw_status_t tfw_fwu_floor(uint32_t *out)
     return floor_st;
 }
 
+/* And the crypto: the image key's verify through the soft tier's P-256. */
+const uint8_t tfw_boot_cose_alg = 0x26u;   /* ES256 */
+
+static uint8_t  priv[32];
+static uint8_t  pub[64];
+static uint32_t seed;
+
+tfw_status_t tfw_crypto_sha256(const uint8_t *p, uint16_t len, uint8_t out[TFW_SHA256_LEN])
+{
+    tfw_sha256(p, len, out);
+    return TFW_OK;
+}
+
+tfw_status_t tfw_crypto_verify_image(const uint8_t digest[32], const uint8_t sig[64])
+{
+    return tfw_crypto_verify_operator(digest, sig, pub);
+}
+
+static int ecdsa_rng(uint8_t *d, unsigned n)
+{
+    for (unsigned i = 0u; i < n; i++) {
+        seed = seed * 1103515245u + 12345u;
+        d[i] = (uint8_t)(seed >> 16);
+    }
+    return 1;
+}
+
+static void sign(const uint8_t *p, uint32_t len, uint8_t sig[64])
+{
+    uint8_t h[32];
+
+    tfw_sha256(p, (uint16_t)len, h);
+    TEST_ASSERT_EQUAL_INT(1, uECC_sign(priv, h, 32u, sig, uECC_secp256r1()));
+}
+
+static const uint8_t VENDOR[TFW_SUIT_ID_LEN] = TFW_SUIT_VENDOR_ID;
+static const uint8_t CLASS[TFW_SUIT_ID_LEN]  = TFW_SUIT_CLASS_ID;
+
 static uint8_t            stream[PSA_FWU_FAKE_MAX_SIZE];
 static uint32_t           stream_len;
 static tfw_boot_trailer_t trailer;
 
-/* The trailer at the stream's end, as it now stands. */
+/* The trailer at the stream's end, signed as it now stands. */
 static void seal(void)
 {
-    tfw_boot_trailer_serialise(&trailer, &stream[stream_len - (uint32_t)TFW_BOOT_TRAILER_LEN]);
+    uint8_t *raw = &stream[stream_len - (uint32_t)TFW_BOOT_TRAILER_LEN];
+
+    tfw_boot_trailer_serialise(&trailer, raw);
+    sign(raw, TFW_BOOT_TR_SIGNED_LEN, trailer.signature);
+    tfw_boot_trailer_serialise(&trailer, raw);
 }
 
 static void put_tlv(uint32_t at, uint16_t type, uint32_t len)
@@ -120,20 +175,42 @@ static void compose_image(uint32_t len)
     put_tlv(tlv_at + TFW_MCUBOOT_TLV_LEN, TLV_HASH, 32u);
 }
 
+/* The signed envelope, behind its length, of the first image_len bytes of the
+ * stream, for a board of class_id. Returns the envelope's length. */
+static uint32_t put_envelope(uint32_t image_len, const uint8_t class_id[TFW_SUIT_ID_LEN])
+{
+    uint8_t digest[32];
+    uint8_t man[160];
+    uint8_t tbs[192];
+    uint8_t sig[64];
+    size_t  mn;
+    size_t  tn;
+    size_t  n;
+
+    tfw_sha256(stream, (uint16_t)image_len, digest);
+    mn = tfw_suit_emit_manifest(man, sizeof man, digest, image_len, VERSION, VENDOR, class_id);
+    tn = tfw_suit_emit_tbs(tbs, sizeof tbs, man, mn);
+    TEST_ASSERT_NOT_EQUAL(0u, mn);
+    TEST_ASSERT_NOT_EQUAL(0u, tn);
+    sign(tbs, (uint32_t)tn, sig);
+    n = tfw_suit_emit_envelope(&stream[image_len + 2u], TFW_SUIT_ENVELOPE_MAX, man, mn, sig);
+    TEST_ASSERT_NOT_EQUAL(0u, n);
+    tfw_boot_wr_u16(&stream[image_len], (uint16_t)n);
+    return (uint32_t)n;
+}
+
 /* [image][u16 envelope length][envelope][0xFF padding][trailer v1], a whole
  * number of pages, for a trailer that says trailer_image_len and measures that
  * many bytes. */
 static void compose(uint32_t image_len, uint32_t trailer_image_len)
 {
-    uint32_t used = image_len + 2u + ENVELOPE_LEN + (uint32_t)TFW_BOOT_TRAILER_LEN;
+    uint32_t used = image_len + 2u + (uint32_t)TFW_BOOT_TRAILER_LEN;
 
-    stream_len = (used + PAGE - 1u) / PAGE * PAGE;
-    TEST_ASSERT_LESS_OR_EQUAL_UINT32(sizeof stream, stream_len);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(sizeof stream - PAGE, used + TFW_SUIT_ENVELOPE_MAX);
     memset(stream, 0xFF, sizeof stream);
     compose_image(image_len);
-    stream[image_len]      = (uint8_t)(ENVELOPE_LEN & 0xFFu);
-    stream[image_len + 1u] = (uint8_t)(ENVELOPE_LEN >> 8);
-    memset(&stream[image_len + 2u], 0xE5, ENVELOPE_LEN);
+    used += put_envelope(image_len, CLASS);
+    stream_len = (used + PAGE - 1u) / PAGE * PAGE;
     memset(&trailer, 0, sizeof trailer);
     trailer.image_version = VERSION;
     trailer.image_len     = trailer_image_len;
@@ -240,6 +317,11 @@ static void fresh(void)
     hash_end_st   = TFW_OK;
     floor_version = 0u;
     floor_st      = TFW_OK;
+    last          = 0u;
+    last_ok       = 0u;
+    /* ota_auth.c holds nothing after a reset. */
+    (void)tfw_ota_auth_take();
+    tfw_ota_auth_settle();
     tfw_stage_init();
     compose(IMAGE_LEN, IMAGE_LEN);
 }
@@ -266,7 +348,73 @@ static uint32_t window(void)
     return (stream_len - TFW_FWU_TAIL_MAX) / ALIGN * ALIGN;
 }
 
-void setUp(void) { fresh(); }
+/* The composed stream, staged. */
+static void stage(void)
+{
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+}
+
+static uint8_t auth[TFW_OTA_AUTH_SIG_LEN];
+
+/* The image key's authorization to install one image in one mode. */
+static void sign_activate(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t version,
+                          uint8_t mode)
+{
+    uint8_t tbs[TFW_BOOT_COSE_ACTIVATE_MAX];
+
+    sign(tbs, tfw_boot_cose_activate(tbs, measurement, version, mode), auth);
+}
+
+static void send_auth(void)
+{
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, run(tfw_ota_auth_cmd, auth, (uint8_t)sizeof auth));
+    last    = TFW_CMD_OTA_AUTH;
+    last_ok = 1u;
+}
+
+static tfw_status_t activate(uint8_t mode)
+{
+    tfw_status_t st = run(tfw_otactl_cmd_activate, &mode, 1u);
+
+    last    = TFW_CMD_OTA_ACTIVATE;
+    last_ok = st == TFW_OK;
+    return st;
+}
+
+/* Nothing is installed, and the image waits for its authorization. */
+static void assert_still_staged(void)
+{
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_CANDIDATE, psa_fwu_fake_state());
+    assert_status(TFW_STAGE_COMPLETE, stream_len);
+    assert_staged(IMAGE_LEN);
+}
+
+/* The composed stream is staged and rightly authorized, and ACTIVATE refuses
+ * it: nothing is installed, now or by another authorization. */
+static void assert_activate_refuses(tfw_status_t want)
+{
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    assert_failed(want, activate(0u));
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    fresh();
+}
+
+void setUp(void)
+{
+    seed = 0x1692u;
+    for (uint8_t i = 0u; i < sizeof priv; i++) {
+        priv[i] = (uint8_t)(0x21u + i);
+    }
+    uECC_set_rng(ecdsa_rng);
+    TEST_ASSERT_EQUAL_INT(1, uECC_compute_public_key(priv, pub, uECC_secp256r1()));
+    fresh();
+}
 void tearDown(void) {}
 
 static void test_begin_starts_the_component(void)
@@ -405,6 +553,10 @@ static void test_begin_with_a_failed_query_keeps_the_upload(void)
     psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, begin(stream_len));
     assert_status(TFW_STAGE_RECEIVING, FRAME);
+    /* The same upload goes on to its end. */
+    send(FRAME, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
 
     /* Past the budget the answer is the budget's, whatever the service says. */
     for (unsigned i = 1u; i < TFW_OTA_BEGIN_BUDGET; i++) {
@@ -413,6 +565,7 @@ static void test_begin_with_a_failed_query_keeps_the_upload(void)
     send(0u, FRAME);
     psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    assert_status(TFW_STAGE_RECEIVING, FRAME);
     send(FRAME, stream_len);
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
     assert_staged(IMAGE_LEN);
@@ -666,6 +819,243 @@ static void test_a_service_error_fails_the_stage_and_drops_the_candidate(void)
     assert_staged(IMAGE_LEN);
 }
 
+static void test_a_refusal_whose_cleanup_fails_reports_the_cleanup(void)
+{
+    static const struct {
+        psa_fwu_fake_call_t call;
+        uint8_t             left;
+    } step[] = { { PSA_FWU_FAKE_QUERY,  PSA_FWU_WRITING },
+                 { PSA_FWU_FAKE_CANCEL, PSA_FWU_WRITING },
+                 { PSA_FWU_FAKE_CLEAN,  PSA_FWU_FAILED } };
+
+    for (size_t i = 0u; i < sizeof step / sizeof step[0]; i++) {
+        fresh();
+        trailer.board_id = (uint8_t)(TFW_BOARD_ID + 1u);
+        seal();
+        upload();
+        /* Not the trailer's TFW_ERR_UNSUPPORTED: the staged bytes are there. */
+        psa_fwu_fake_fail(step[i].call, PSA_ERROR_STORAGE_FAILURE);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, end());
+        TEST_ASSERT_EQUAL_UINT8(step[i].left, psa_fwu_fake_state());
+        assert_status(TFW_STAGE_FAILED, stream_len);
+
+        /* Failed while they are: a BEGIN the service does not answer. */
+        psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, begin(stream_len));
+        TEST_ASSERT_EQUAL_UINT8(step[i].left, psa_fwu_fake_state());
+        assert_status(TFW_STAGE_FAILED, stream_len);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, 1u));
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, end());
+        TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+
+        /* The BEGIN that drops them starts a whole session. */
+        compose(IMAGE_LEN, IMAGE_LEN);
+        upload();
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+        assert_staged(IMAGE_LEN);
+    }
+}
+
+static void test_activate_installs_only_after_the_gate(void)
+{
+    sign_activate(trailer.measurement, VERSION, 0u);
+
+    /* Not before OTA_END, whatever is authorized. */
+    upload();
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_STAGED, psa_fwu_fake_state());
+    assert_staged(IMAGE_LEN);
+
+    /* A retry whose reply was lost, then a new attempt and a new session. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, tfw_stage_authorize(auth, 0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, tfw_stage_activate());
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_STAGED, psa_fwu_fake_state());
+}
+
+static void test_activate_without_authorization_is_refused(void)
+{
+    stage();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, tfw_stage_activate());
+    assert_still_staged();
+
+    /* One that another command followed. */
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    last = TFW_CMD_OTA_STATUS;
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+    assert_still_staged();
+
+    /* The image is still there for its own. */
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+}
+
+static void test_activate_refuses_an_authorization_for_another_image_or_mode(void)
+{
+    uint8_t other[TFW_BOOT_MEASURE_LEN];
+
+    memcpy(other, trailer.measurement, sizeof other);
+    other[0] ^= 0x01u;
+    stage();
+    for (unsigned i = 0u; i < 4u; i++) {
+        switch (i) {
+        case 0u: sign_activate(other, VERSION, 0u);                    break;
+        case 1u: sign_activate(trailer.measurement, VERSION + 1u, 0u); break;
+        case 2u: sign_activate(trailer.measurement, VERSION, 1u);      break;
+        default: /* another key's */
+            priv[0] ^= 0x01u;
+            sign_activate(trailer.measurement, VERSION, 0u);
+            priv[0] ^= 0x01u;
+            break;
+        }
+        send_auth();
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_CRYPTO, activate(0u));
+        assert_still_staged();
+        /* It is used up. */
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+    }
+
+    /* Its own mode does not help the one for mode 1, which has no reset yet. */
+    sign_activate(trailer.measurement, VERSION, 1u);
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_UNSUPPORTED, activate(1u));
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, activate(2u));
+    assert_still_staged();
+
+    /* A refused authorization takes back one that was accepted. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_stage_authorize(auth, 1u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_CRYPTO, tfw_stage_authorize(auth, 0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, tfw_stage_activate());
+    assert_still_staged();
+
+    /* So does a new upload, of the same image even. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_stage_authorize(auth, 1u));
+    stage();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, tfw_stage_activate());
+    assert_still_staged();
+}
+
+static void test_activate_refuses_a_bad_trailer_signature_and_installs_nothing(void)
+{
+    /* OTA_END does not read the signature: only the gate does. */
+    stream[stream_len - TFW_BOOT_TRAILER_LEN + TFW_BOOT_TR_SIGNATURE] ^= 0x01u;
+    assert_activate_refuses(TFW_ERR_CRYPTO);
+}
+
+static void test_activate_refuses_a_bad_manifest_and_installs_nothing(void)
+{
+    uint8_t  other[TFW_SUIT_ID_LEN];
+    uint32_t room;
+
+    /* The manifest's last byte, after its signature. */
+    stream[IMAGE_LEN + 1u + tfw_boot_rd_u16(&stream[IMAGE_LEN])] ^= 0x01u;
+    assert_activate_refuses(TFW_ERR_CRYPTO);
+
+    /* A signed one for another board. */
+    memcpy(other, CLASS, sizeof other);
+    other[0] ^= 0x01u;
+    (void)put_envelope(IMAGE_LEN, other);
+    assert_activate_refuses(TFW_ERR_UNSUPPORTED);
+
+    /* None: erased padding, a length of 0, one past the largest envelope, and
+     * one that runs into the trailer. */
+    tfw_boot_wr_u16(&stream[IMAGE_LEN], 0xFFFFu);
+    assert_activate_refuses(TFW_ERR_RANGE);
+    tfw_boot_wr_u16(&stream[IMAGE_LEN], 0u);
+    assert_activate_refuses(TFW_ERR_RANGE);
+    tfw_boot_wr_u16(&stream[IMAGE_LEN], TFW_SUIT_ENVELOPE_MAX + 1u);
+    assert_activate_refuses(TFW_ERR_RANGE);
+    room = stream_len - TFW_BOOT_TRAILER_LEN - IMAGE_LEN - 2u;
+    TEST_ASSERT_LESS_THAN_UINT32(TFW_SUIT_ENVELOPE_MAX, room);
+    tfw_boot_wr_u16(&stream[IMAGE_LEN], (uint16_t)(room + 1u));
+    assert_activate_refuses(TFW_ERR_RANGE);
+}
+
+static void test_activate_refuses_an_image_with_no_room_for_a_manifest(void)
+{
+    /* The image and the trailer fill the stream, but for one byte. */
+    const uint32_t len = 20u * PAGE - TFW_BOOT_TRAILER_LEN - 1u;
+
+    compose(len, len);
+    stream_len = 20u * PAGE;
+    seal();
+    assert_activate_refuses(TFW_ERR_RANGE);
+}
+
+static void test_activate_holds_the_image_to_the_floor(void)
+{
+    sign_activate(trailer.measurement, VERSION, 0u);
+
+    /* Raised since OTA_END. */
+    stage();
+    floor_version = VERSION + 1u;
+    send_auth();
+    assert_failed(TFW_ERR_PROTECTED_REGION, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+
+    /* One that cannot be read is not 0. */
+    fresh();
+    stage();
+    floor_st = TFW_ERR_BUSY;
+    send_auth();
+    assert_failed(TFW_ERR_BUSY, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+}
+
+static void test_activate_reports_an_install_the_service_refused(void)
+{
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_INSTALL, PSA_ERROR_INVALID_SIGNATURE);
+    assert_failed(TFW_ERR_CRYPTO, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    /* It is no pending install: no retry is answered for it. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+}
+
+static void test_a_reset_before_activate_drops_the_candidate(void)
+{
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_stage_authorize(auth, 0u));
+
+    tfw_stage_init();
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_READY, psa_fwu_fake_state());
+    assert_status(TFW_STAGE_IDLE, 0u);
+    assert_staged(0u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, tfw_stage_activate());
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+
+    /* The same image is uploaded and authorized again. */
+    stage();
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+
+    /* After the reset that installs it, no retry is answered. */
+    tfw_stage_init();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -688,5 +1078,15 @@ int main(void)
     RUN_TEST(test_end_refuses_a_version_that_is_not_mcuboots_counter);
     RUN_TEST(test_status_reports_state_and_received);
     RUN_TEST(test_a_service_error_fails_the_stage_and_drops_the_candidate);
+    RUN_TEST(test_a_refusal_whose_cleanup_fails_reports_the_cleanup);
+    RUN_TEST(test_activate_installs_only_after_the_gate);
+    RUN_TEST(test_activate_without_authorization_is_refused);
+    RUN_TEST(test_activate_refuses_an_authorization_for_another_image_or_mode);
+    RUN_TEST(test_activate_refuses_a_bad_trailer_signature_and_installs_nothing);
+    RUN_TEST(test_activate_refuses_a_bad_manifest_and_installs_nothing);
+    RUN_TEST(test_activate_refuses_an_image_with_no_room_for_a_manifest);
+    RUN_TEST(test_activate_holds_the_image_to_the_floor);
+    RUN_TEST(test_activate_reports_an_install_the_service_refused);
+    RUN_TEST(test_a_reset_before_activate_drops_the_candidate);
     return UNITY_END();
 }
