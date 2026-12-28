@@ -118,7 +118,13 @@ static uint8_t  s_derived_label[TFW_DICE_KEY_COUNT][32];
 static uint8_t  s_derived_label_len[TFW_DICE_KEY_COUNT];
 
 static uint8_t  s_last_hash[32];
-static int      s_last_hash_has_ueid;
+/* The bytes the provider's sha256 was last given, and the structure the
+ * core must have built for the DeviceID signature in flight (set by the
+ * signing-rule test; NULL means no DeviceID signature is expected). */
+static uint8_t        s_last_in[512];
+static uint16_t       s_last_in_len;
+static const uint8_t *s_want_in;
+static uint16_t       s_want_in_len;
 static unsigned s_dev_signs, s_dev_unbound;
 
 static int contains(const uint8_t *hay, uint16_t n, const uint8_t *needle, uint16_t m);
@@ -142,7 +148,9 @@ static tfw_status_t c_sha256(const uint8_t *data, uint16_t len, uint8_t out[32])
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_crypto_soft.sha256(data, len, out));
     mark(out, 32u, 0xFFu);
     memcpy(s_last_hash, out, 32u);
-    s_last_hash_has_ueid = contains(data, len, UEID, sizeof UEID);
+    TEST_ASSERT_TRUE(len <= sizeof s_last_in);
+    memcpy(s_last_in, data, len);
+    s_last_in_len = len;
     return TFW_OK;
 }
 
@@ -169,12 +177,20 @@ static tfw_status_t c_sign(tfw_dice_key_t key, const uint8_t digest[32], uint8_t
     if (refuse(OP_SIGN)) { return TFW_ERR_CRYPTO; }
     memcpy(s_signed[key], digest, 32u);
     /* The signing rule (ADR #15): a DeviceID signature is only ever over the
-     * provider's hash, just taken, of bytes carrying the core's UEID, never
-     * over a digest the caller passed. */
+     * provider's hash, just taken, of bytes the core laid out: the SHA-256 of
+     * the bytes sha256 was given must be the digest signed, and those bytes
+     * must be the structure the operation in flight builds (the alias TBS,
+     * the ATTEST frame or the CRI), never a digest the caller passed. */
     if (key == TFW_DICE_KEY_DEVICEID) {
+        uint8_t h[32];
+
         s_dev_signs++;
-        if (memcmp(digest, s_last_hash, 32u) != 0 || !s_last_hash_has_ueid ||
-            memcmp(digest, DIGEST, 32u) == 0) {
+        tfw_sha256(s_last_in, s_last_in_len, h);
+        mark(h, 32u, 0xFFu);
+        if (memcmp(digest, s_last_hash, 32u) != 0 || memcmp(digest, h, 32u) != 0 ||
+            memcmp(digest, DIGEST, 32u) == 0 || s_want_in == NULL ||
+            s_last_in_len != s_want_in_len ||
+            memcmp(s_last_in, s_want_in, s_want_in_len) != 0) {
             s_dev_unbound++;
         }
     }
@@ -266,6 +282,8 @@ void setUp(void)
     s_fail_op = -1;
     s_fail_nth = 0u;
     s_mark = 0u;
+    s_want_in = NULL;
+    s_want_in_len = 0u;
     reset_counts();
 }
 
@@ -487,7 +505,7 @@ static void test_every_answer_comes_from_the_provider(void)
 
 /* The frame the soft tier's ATTEST answers for NONCE's first 16 bytes, read
  * page by page off the wire handler. */
-static void soft_attest(uint8_t frame[TFW_ATTEST_LEN])
+static void soft_attest(const uint8_t *nonce, uint8_t frame[TFW_ATTEST_LEN])
 {
     uint8_t      out[TFW_MAX_PAYLOAD];
     uint8_t      page = 0u, got = 0u;
@@ -495,7 +513,7 @@ static void soft_attest(uint8_t frame[TFW_ATTEST_LEN])
     tfw_writer_t w;
 
     tfw_attest_reset_state();
-    tfw_reader_init(&r, NONCE, TFW_ATTEST_NONCE_LEN);
+    tfw_reader_init(&r, nonce, TFW_ATTEST_NONCE_LEN);
     while (got < TFW_ATTEST_LEN) {
         uint8_t len;
 
@@ -517,7 +535,7 @@ static void test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid(void)
 
     TEST_ASSERT_EQUAL(TFW_OK, init_with(&tfw_dice_crypto_soft));
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_attest(NONCE, BOOT, UPTIME, frame));
-    soft_attest(ref);
+    soft_attest(NONCE, ref);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, frame, TFW_ATTEST_LEN);
     TEST_ASSERT_EQUAL_HEX8(TFW_ALG_ECDSA_P256_SHA256_SOFT, frame[73]);
     tfw_sha256(frame, 73u, digest);
@@ -580,11 +598,12 @@ static void soft_csr(uint8_t sig[64])
 }
 
 /* The CertificationRequestInfo csr.c emits for NONCE with subject pub. */
-static uint16_t reference_cri(const uint8_t pub[64], uint8_t *buf, uint16_t cap)
+static uint16_t reference_cri(const uint8_t *nonce, const uint8_t pub[64], uint8_t *buf,
+                              uint16_t cap)
 {
     uint16_t off = 0u, total = 0u;
     uint8_t  got = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, pub, NULL, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { nonce, UEID, FW_HASH, pub, NULL, TFW_CRYPTO_SOFTWARE };
 
     do {
         TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cri(&p, off, buf + off, 200u, &total, &got));
@@ -604,7 +623,7 @@ static void test_soft_csr_is_the_soft_tier_signature_by_deviceid(void)
     soft_csr(ref);
     /* Deterministic ES256 over the same CertificationRequestInfo. */
     TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, sig, 64);
-    n = reference_cri(SEED_PUB, cri, sizeof cri);
+    n = reference_cri(NONCE, SEED_PUB, cri, sizeof cri);
     tfw_sha256(cri, n, digest);
     TEST_ASSERT_EQUAL_INT(1, uECC_verify(SEED_PUB, digest, 32u, sig, uECC_secp256r1()));
 }
@@ -625,7 +644,7 @@ static void test_csr_signs_the_providers_hash_of_the_cri(void)
     /* The subject is the provider's (marked) DeviceID point, the digest the
      * provider's (marked) hash, the answer the provider's signature. */
     for (uint8_t i = 0u; i < 64u; i++) { pub[i] = (uint8_t)(SEED_PUB[i] ^ 0x5Au); }
-    n = reference_cri(pub, cri, sizeof cri);
+    n = reference_cri(NONCE, pub, cri, sizeof cri);
     tfw_sha256(cri, n, digest);
     for (uint8_t i = 0u; i < 32u; i++) { digest[i] ^= 0xFFu; }
     TEST_ASSERT_EQUAL_HEX8_ARRAY(digest, s_signed[TFW_DICE_KEY_DEVICEID], 32);
@@ -662,32 +681,91 @@ typedef struct {
     const char *name;
     run_fn      run;
     unsigned    deviceid_signs;
+    uint16_t  (*want)(uint8_t *buf); /* what a DeviceID signature must be over */
 } core_op_t;
+
+/* The bytes a DeviceID-signing operation must hash for the caller's DIGEST:
+ * the soft tier's own structures for the same inputs. buf holds 512 bytes. */
+#define ATTEST_SIGNED_LEN 73u /* the frame before its AlgID */
+
+static uint16_t want_tbs(uint8_t *buf)
+{
+    uint8_t  pub[64], sig[64], cert[1024], digest[32], h[32], got = 0u;
+    uint16_t total = 0u, off = 0u, n;
+    tfw_alias_parts_t p = { DIGEST, UEID, FW_HASH, pub, sig, TFW_CRYPTO_SOFTWARE };
+
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_public(TFW_DICE_KEY_ALIAS, pub));
+    memset(sig, 0, sizeof sig);
+    do {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_cert(&p, off, cert + off, 200u, &total, &got));
+        TEST_ASSERT_TRUE(total <= sizeof cert);
+        off = (uint16_t)(off + got);
+    } while (off < total);
+    /* The certificate's first element, after its own SEQUENCE header, is the
+     * TBSCertificate: a SEQUENCE with two length bytes. */
+    TEST_ASSERT_EQUAL_HEX8(0x30u, cert[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x82u, cert[5]);
+    n = (uint16_t)(4u + (((uint16_t)cert[6] << 8) | cert[7]));
+    TEST_ASSERT_TRUE(n <= 512u && 4u + n <= total);
+    memcpy(buf, cert + 4, n);
+    /* ... and it is the TBS whose digest the soft tier signs. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tbs_digest(&p, digest));
+    tfw_sha256(buf, n, h);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(digest, h, 32);
+    return n;
+}
+
+static uint16_t want_frame(uint8_t *buf)
+{
+    soft_attest(DIGEST, buf);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(UEID, &buf[17], sizeof UEID);
+    return ATTEST_SIGNED_LEN;
+}
+
+static uint16_t want_cri(uint8_t *buf)
+{
+    uint8_t  pub[64];
+    uint16_t n;
+
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_public(TFW_DICE_KEY_DEVICEID, pub));
+    n = reference_cri(DIGEST, pub, buf, 512u);
+    TEST_ASSERT_TRUE(contains(buf, n, UEID, sizeof UEID));
+    return n;
+}
 
 /* Every tfw_dice_core_* in dice_core.h; a new one joins this list. The
  * caller's bytes are DIGEST wherever the operation takes any. */
 static const core_op_t OPS[] = {
-    { "init",         run_init,          0u },
-    { "deviceid_pub", run_deviceid,      0u },
-    { "alias_pub",    run_alias_pub,     0u },
+    { "init",         run_init,          0u, NULL       },
+    { "deviceid_pub", run_deviceid,      0u, NULL       },
+    { "alias_pub",    run_alias_pub,     0u, NULL       },
     /* The one operation that signs the caller's digest: with the alias key. */
-    { "alias_sign",   run_sign,          0u },
-    { "alias_cert",   run_cert_chosen,   1u },
-    { "attest",       run_attest_chosen, 1u },
-    { "csr",          run_csr_chosen,    1u },
-    { "clear",        run_clear,         0u },
+    { "alias_sign",   run_sign,          0u, NULL       },
+    { "alias_cert",   run_cert_chosen,   1u, want_tbs   },
+    { "attest",       run_attest_chosen, 1u, want_frame },
+    { "csr",          run_csr_chosen,    1u, want_cri   },
+    { "clear",        run_clear,         0u, NULL       },
 };
 
 static void test_no_operation_signs_caller_chosen_bytes_with_deviceid(void)
 {
     uint8_t buf[255];
+    uint8_t want[512];
 
     for (size_t i = 0u; i < sizeof OPS / sizeof OPS[0]; i++) {
         if (OPS[i].run != run_init) {
             TEST_ASSERT_EQUAL(TFW_OK, init_with(&COUNTING));
         }
+        s_want_in     = NULL;
+        s_want_in_len = 0u;
+        if (OPS[i].want != NULL) {
+            s_want_in_len = OPS[i].want(want);
+            s_want_in     = want;
+        }
         memset(s_signed, 0, sizeof s_signed);
         memset(s_last_hash, 0, sizeof s_last_hash);
+        memset(s_last_in, 0, sizeof s_last_in);
+        s_last_in_len = 0u;
         s_dev_signs = 0u;
         s_dev_unbound = 0u;
         TEST_ASSERT_EQUAL_MESSAGE(TFW_OK, OPS[i].run(buf), OPS[i].name);
@@ -698,6 +776,35 @@ static void test_no_operation_signs_caller_chosen_bytes_with_deviceid(void)
                                                  OPS[i].name);
         }
     }
+    s_want_in = NULL;
+}
+
+/* The guard above bites: the provider's hash, just taken, of the caller's
+ * digest, or the caller's digest itself, signed by the DeviceID key while
+ * the core is building the alias certificate, is counted unbound; the hash of
+ * the TBS the core must build is not. */
+static void test_the_signing_guard_counts_a_hash_of_caller_bytes(void)
+{
+    uint8_t want[512], h[32], sig[64];
+
+    TEST_ASSERT_EQUAL(TFW_OK, init_with(&COUNTING));
+    s_want_in_len = want_tbs(want);
+    s_want_in     = want;
+    s_dev_signs   = 0u;
+    s_dev_unbound = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.sha256(DIGEST, 32u, h));
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_sign(TFW_DICE_KEY_DEVICEID, h, sig));
+    TEST_ASSERT_EQUAL_UINT(1u, s_dev_unbound);
+
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_sign(TFW_DICE_KEY_DEVICEID, DIGEST, sig));
+    TEST_ASSERT_EQUAL_UINT(2u, s_dev_unbound);
+
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.sha256(want, s_want_in_len, h));
+    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_sign(TFW_DICE_KEY_DEVICEID, h, sig));
+    TEST_ASSERT_EQUAL_UINT(2u, s_dev_unbound);
+    TEST_ASSERT_EQUAL_UINT(3u, s_dev_signs);
+    s_want_in = NULL;
 }
 
 int main(void)
@@ -719,5 +826,6 @@ int main(void)
     RUN_TEST(test_csr_signs_the_providers_hash_of_the_cri);
     RUN_TEST(test_csr_refusals_clear_and_write_nothing);
     RUN_TEST(test_no_operation_signs_caller_chosen_bytes_with_deviceid);
+    RUN_TEST(test_the_signing_guard_counts_a_hash_of_caller_bytes);
     return UNITY_END();
 }
