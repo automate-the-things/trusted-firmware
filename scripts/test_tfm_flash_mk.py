@@ -53,8 +53,9 @@ LAYOUT = """#define FLASH_AREA_SCRATCH_OFFSET (0x0)
 PIN_LAYOUT = ["BL2_AT=0x0C010000", "S_AT=0x0C038000", "NS_AT=0x08088000"]
 
 # The platform's boot_hal_cfg.h, its HAL include and all: TF-M v2.3.1's defines TFM_DEV_MODE, and with it
-# TFM_ENABLE_SET_OB, so its BL2 programs the secure watermarks, WRP and HDP itself on its first boot
-# (low_level_security.c, LL_SECU_CheckStaticProtections). CFG_NO_SET_OB is the same file without it.
+# TFM_ENABLE_SET_OB, so a BL2 built from it as it stands programs the secure watermarks, WRP and HDP itself on
+# its first boot (low_level_security.c, LL_SECU_CheckStaticProtections). CFG_NO_SET_OB is the same file without
+# it, as scripts/tfm-build.sh's build of this board leaves it (scripts/test_tfm_build.py).
 CFG_SET_OB = """#include "stm32h5xx_hal.h"
 #define TFM_DEV_MODE
 #define TFM_WRP_PROTECT_ENABLE
@@ -183,7 +184,7 @@ class TfmFlashTest(unittest.TestCase):
 
     def test_layout_reads_whether_bl2_sets_option_bytes(self):
         (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
-        rc, out = self.make("tfm-layout")
+        rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=1")
         self.assertEqual(rc, 0, out)
         self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=1"])
 
@@ -212,17 +213,17 @@ class TfmFlashTest(unittest.TestCase):
         self.assertEqual(self.layout_sets_ob(), ["BL2_SETS_OB=1"])
 
     def test_layout_compares_the_expected_value(self):
-        # The board's profile.mk states BL2_SETS_OB at the pinned TF-M (1): equal passes, different fails, the
+        # The board's profile.mk states what its build answers for BL2_SETS_OB (0): equal passes, different fails, the
         # output's format unchanged either way; a board that states none passes with a note on stderr.
-        rc, out = self.make("tfm-layout")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("expects TFM_BL2_SETS_OB=1", out)
-        (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
         r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", f"TFM_WORK={self.work}",
                             "tfm-layout"], cwd=REPO, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.split(), PIN_LAYOUT + ["BL2_SETS_OB=1"])
-        rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=0")
+        self.assertEqual(r.stdout.split(), PIN_LAYOUT + ["BL2_SETS_OB=0"])
+        rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("expects TFM_BL2_SETS_OB=1", out)
+        (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
+        rc, out = self.make("tfm-layout")
         self.assertNotEqual(rc, 0)
         self.assertIn("expects TFM_BL2_SETS_OB=0", out)
         r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", f"TFM_WORK={self.work}",
@@ -232,10 +233,10 @@ class TfmFlashTest(unittest.TestCase):
         self.assertIn("states no TFM_BL2_SETS_OB", r.stderr)
 
     def test_profile_states_the_pinned_value(self):
-        # TF-M v2.3.1's stm32h573i_dk BL2 programs option bytes on its first boot; CI's tfm-secure job runs
-        # make tfm-layout on that build, so a build that answers otherwise fails there.
+        # scripts/tfm-build.sh builds the stm32h573i_dk BL2 to program no option byte; CI's tfm-secure job runs make
+        # tfm-layout on that build, so a build that answers otherwise fails there.
         profile = (REPO / "boards" / BOARD / "profile.mk").read_text()
-        self.assertRegex(profile, r"(?m)^TFM_BL2_SETS_OB\s*:=\s*1\s*$")
+        self.assertRegex(profile, r"(?m)^TFM_BL2_SETS_OB\s*:=\s*0\s*$")
 
     def test_layout_without_boot_hal_cfg_fails(self):
         (self.inc / "boot_hal_cfg.h").unlink()
