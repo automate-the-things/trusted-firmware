@@ -28,8 +28,7 @@
 #define WDOG_TIMEOUT_S 8u
 #define WDOG_TOVAL     ((TFW_IMX95_WDOG_LPO_HZ / 256u) * WDOG_TIMEOUT_S)
 
-/* A constant, not soc_calc.c's arithmetic: tfw-boot links this file without
- * the rest of the SoC directory (mk/boot.mk's BOOT_SOC_SRCS). */
+/* A compile-time constant, so the assertion below checks it. */
 _Static_assert(WDOG_TOVAL > 0u && WDOG_TOVAL <= 0xFFFFu,
                "the watchdog's timeout is TOVAL's 16 bits");
 

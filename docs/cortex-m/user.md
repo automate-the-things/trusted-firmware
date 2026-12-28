@@ -79,7 +79,7 @@ a pty and runs the tfwctl wire suite (`make hw-test`) against it, resetting
 the guest through QMP where a board's DTR line would
 (`test/integration/cortex-m/qemu_wire_test.sh`). It also boots the image for
 the reset-cause and fault rows (and, on mps2-an500, the MPU rows), then runs
-the store, two-slot, SPI, I2C, tone, pulse, 1-Wire and PWM rows. The [README](README.md) lists every row's tests per
+the store, two-slot, SPI, I2C, tone, pulse, 1-Wire and PWM rows. [engineering.md](engineering.md#the-suite-rows-per-board) lists every row's tests per
 board.
 
 What they prove: the core, tfw-boot's verification, OTA through the store and

@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The tamper-response loop (src/core/hsm_loop.c, docs/hsm-self-defence/
- * m7-design.md slice 3): one pass of the superloop at a time, over the real
+ * engineering.md slice 3): one pass of the superloop at a time, over the real
  * engine and the channel's commands that share it (hsm_cmd.c). The port is a
  * mock whose lines this file asserts and whose actions it records; the clock
  * is this file's.

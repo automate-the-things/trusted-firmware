@@ -19,7 +19,7 @@
  * trailer v1, which the build appends after the image's digest and inside the
  * span secure boot v2 signs, bound to this board, at or above the floor,
  * naming that measurement, signed by the image key whose hash tfw_plat pins
- * (docs/multi-arch/esp32-p4-design.md section 2.2). The CDI is HMAC(UDS, measurement)
+ * (docs/esp32-p4/architecture.md section 2.2). The CDI is HMAC(UDS, measurement)
  * computed by the HMAC peripheral from the eFuse key block whose purpose is
  * HMAC_UP; the UDS never reaches software. The result goes into the handoff
  * block (boot/boot_handoff.c, the AVR's encoder) in RTC-retained memory, where

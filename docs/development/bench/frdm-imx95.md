@@ -284,7 +284,7 @@ arm-none-eabi-objcopy -O binary build/imx95-imxboot/m7-at-0/frdm-imx95-m7/soft/t
 
 The container tool was a bench-only script, since removed from this
 repository: trusted-imx95 owns the boot container
-([imx95-design R12](../../multi-arch/imx95-design.md)). The same ITCM-0
+([imx95 R12](../../imx95/engineering.md)). The same ITCM-0
 image is now built with
 `make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`
 ([board page](../../boards/frdm-imx95-m7.md)).

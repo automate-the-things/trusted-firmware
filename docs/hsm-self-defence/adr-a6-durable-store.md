@@ -15,7 +15,7 @@ waits on them.
 The A6 record keeps what the engine saw, decided and did
 ([architecture.md](architecture.md), A6). It sits in a RAM store
 (`src/core/hsm_store_ram.c`) that a reset empties. Slice 11b-3 of
-[m7-design.md](m7-design.md) is a store that survives reset, as another file
+[engineering.md](engineering.md#slices) is a store that survives reset, as another file
 behind `src/core/hsm_store.h`. This ADR names that store and says what the
 repository settles about it and what it does not.
 

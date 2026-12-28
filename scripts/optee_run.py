@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: commercial
 #
 # The console side of `make optee-run` (mk/optee.mk; the design is
-# docs/optee-trustzone/README.md): boots QEMU virt with the OP-TEE stack
+# docs/optee-trustzone/architecture.md): boots QEMU virt with the OP-TEE stack
 # headless, logs in on the normal world's console, runs one command there and
 # exits with that command's status.
 #

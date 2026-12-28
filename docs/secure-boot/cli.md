@@ -254,8 +254,9 @@ No flags. Runs `integration-test-boot-1`, `-2` and `-3` in order, all on
 `atmega2560` under simavr:
 
 - part 1: `uecc-avr-vectors-run`; `boot-harness-run` on the element row with
-  `BOOT_OTA=1`; the store row (`BOOT_STORE=1`) in the `store`, `net`,
-  `net-gate`, `net-attest` (W5100 and W5500) and `net-dhcp` modes;
+  `BOOT_OTA=1`; the store row (`BOOT_STORE=1`) in the `store`, `net` and
+  `net-attest` (each on the W5100 and the W5500), `net-gate` and `net-dhcp`
+  modes;
   `boot-bridge-run`; `integration-test-boot-upgrade`;
 - part 2: the soft row in `soft` mode;
 - part 3: the soft row in `net-identity` mode.

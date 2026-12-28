@@ -1,0 +1,4 @@
+DefaultBaud const untyped int = 115200
+List func() ([]string, error)
+Open func(path string, baud int) (io.ReadWriteCloser, error)
+package serialport

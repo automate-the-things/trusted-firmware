@@ -18,7 +18,7 @@ nothing: the choice is the owner's (open question 1). It changes no code, no
 `mk/` file, no board profile and no `docs/SPEC.md` row. On main, option (a)
 is built: lwIP vendored under `third_party/lwip` with the driver and netif in
 `src/hal/cortex-m/stm32h5/` (`hal_eth_mac.c`, `hal_eth_netif.c`,
-`hal_eth_wire_tcp.c`), and it runs on the board (#581, "The hardware" below).
+`hal_eth_wire_tcp.c`), and it runs on the board ("The hardware" below).
 The decision status stays the owner's.
 
 ## Context
@@ -30,8 +30,9 @@ The decision status stays the owner's.
   ([`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)).
 - **The onboarding ADR defers the Ethernet port.** Its section 4 cables the
   Ethernet port "when a later slice needs it", and its board facts say only
-  that the board has 10/100 Ethernet from the MCU's MAC. The board page marks
-  the PHY part and the connector **not confirmed**. This is that later slice.
+  that the board has 10/100 Ethernet from the MCU's MAC. The board page records
+  the PHY, a LAN8742A, verified on the board, and an RJ45 connector. This is
+  that later slice.
 - **The `ethernet-transport` row** carries the existing frames unchanged over
   one TCP connection that the device opens to the control plane's
   device-facing endpoint. The Ethernet link admits only the commands in
@@ -64,9 +65,9 @@ The decision status stays the owner's.
   boundary"), and its HAL is substituted at link time, with SoC peripherals
   under `src/hal/cortex-m/<SOC>/`.
 - **The budget.** The board profile gives the application a 128 KiB slot at
-  `0x08008000` and SRAM1, 256 KiB. The figures below for each stack are
-  estimates from the projects' published figures, **not measured here**;
-  slice 2 measures the chosen row.
+  `0x08008000` and SRAM1, 256 KiB. The figures below for each option are
+  estimates from the projects' published figures; the chosen row, option (a),
+  is measured (the `ETH_MAC=1` application in "The hardware").
 - **No ST PDF is in the tree.** UM3143 (the board's user manual), RM0481 and
   DS14121 have not been read (board page). Every board-level value below is
   marked **to confirm on the board**.
@@ -75,14 +76,14 @@ The decision status stays the owner's.
 
 | | Value | Status |
 |---|---|---|
-| MAC | the STM32H573's Ethernet MAC with its own DMA and descriptor rings, 10/100 | MAC present: UM3143 introduction (board page). Its MAC, MTL and DMA registers and descriptors as RM0481 gives them: **verified on the board** (#581), frames sent and received |
-| MII or RMII | RMII | **verified on the board** (#579): the PHY answers over MDIO with SBS PMCR set to RMII; ST's pin data for the kit, `ETH.MediaInterface=HAL_ETH_RMII_MODE` |
-| PHY part | a Microchip LAN8742A: PHYID1 `0x0007`, PHYID2 `0xC131` (model `0x13`, revision 1) | **verified on the board** (#579), read over MDIO; board page "Ethernet PHY" |
-| PHY address on MDIO | 0 | **verified on the board** (#579): the scan of 0–31 found it at 0; the driver keeps scanning, so the value is never assumed |
-| RMII pins | REF_CLK PA1, MDIO PA2, CRS_DV PA7, MDC PC1, RXD0 PC4, RXD1 PC5, TX_EN PG11, TXD1 PG12, TXD0 PG13, each on alternate function 11 | ST's pin data for the kit (`STM32_open_pin_data` at the commit the board page pins, the kit's board file); MDIO and MDC **verified on the board** (#579); the data pins **verified on the board** (#581), a DHCP exchange through them |
+| MAC | the STM32H573's Ethernet MAC with its own DMA and descriptor rings, 10/100 | MAC present: UM3143 introduction (board page). Its MAC, MTL and DMA registers and descriptors as RM0481 gives them: **verified on the board**, frames sent and received |
+| MII or RMII | RMII | **verified on the board**: the PHY answers over MDIO with SBS PMCR set to RMII; ST's pin data for the kit, `ETH.MediaInterface=HAL_ETH_RMII_MODE` |
+| PHY part | a Microchip LAN8742A: PHYID1 `0x0007`, PHYID2 `0xC131` (model `0x13`, revision 1) | **verified on the board**, read over MDIO; board page "Ethernet PHY" |
+| PHY address on MDIO | 0 | **verified on the board**: the scan of 0–31 found it at 0; the driver keeps scanning, so the value is never assumed |
+| RMII pins | REF_CLK PA1, MDIO PA2, CRS_DV PA7, MDC PC1, RXD0 PC4, RXD1 PC5, TX_EN PG11, TXD1 PG12, TXD0 PG13, each on alternate function 11 | ST's pin data for the kit (`STM32_open_pin_data` at the commit the board page pins, the kit's board file); MDIO and MDC **verified on the board**; the data pins **verified on the board**, a DHCP exchange through them |
 | Reference clock | 50 MHz to REF_CLK, from the PHY or a crystal on the board | **to confirm** against UM3143 |
-| Connector | an RJ45 on the board | **verified on the board** (#579): cabled, the PHY reports link up |
-| IP stack | lwIP 2.2.1 (`STABLE-2_2_1_RELEASE`), `NO_SYS`, raw API, over our MAC and descriptor driver (option (a)); vendored unmodified under `third_party/lwip`, built with `ETH_MAC=1` | **verified on the board** (#581): a DHCP lease, the console line `eth: dhcp bound`; the `ETH_MAC=1` application measured 35 816 bytes of flash and 45 004 bytes of RAM (lwIP's heap 8 KiB, 8 pool buffers) |
+| Connector | an RJ45 on the board | **verified on the board**: cabled, the PHY reports link up |
+| IP stack | lwIP 2.2.1 (`STABLE-2_2_1_RELEASE`), `NO_SYS`, raw API, over our MAC and descriptor driver (option (a)); vendored unmodified under `third_party/lwip`, built with `ETH_MAC=1` | **verified on the board**: a DHCP lease, the console line `eth: dhcp bound`; the `ETH_MAC=1` application measured 35 816 bytes of flash and 45 004 bytes of RAM (lwIP's heap 8 KiB, 8 pool buffers) |
 
 **Provenance of the vendored lwIP.** `third_party/lwip` is pinned to upstream
 lwIP `STABLE-2_2_1_RELEASE`, commit `77dcd25a72509eb83f72b033d219b1d40cd8eb95`
@@ -182,17 +183,18 @@ fall-back, at the price of the ownership-boundary exception.
 
 Exactly as on the `ethernet-transport` row; nothing on the wire changes.
 
-- The image is built with `ETH=1 DHCP=1` and links `link_eth.c`. The H573's
-  `tfw_eth_*` and `tfw_dhcp_*` replace `src/net/w5x00.c` and `src/net/dhcp.c`
-  by file selection, never by `#if` in logic.
+- The image is built with `ETH_MAC=1` and links `hal_eth_wire.c` in place of
+  `link_serial.c` (`mk/firmware.mk` refuses `ETH_MAC=1` with `ETH=1`; the
+  board's row is `soft:ETH_MAC=1`). The H573's network files replace
+  `src/net/w5x00.c` and `src/net/dhcp.c` by file selection, never by `#if` in
+  logic.
 - `tfw_dhcp_poll` starts lwIP's DHCP client and reports the lease once bound;
   `tfw_dhcp_due` and `tfw_dhcp_renew` defer to lwIP's own T1 and T2 timers.
   A block whose flags ask for a static address uses it, as `dhcp_none.c` does.
 - The device opens the one TCP connection to the endpoint in its network
   block; it listens on nothing. The frames, command ids and wire vectors are
   unchanged.
-- The `ETH_MAC=1` image built today (`hal_eth_wire.c` in place of
-  `link_serial.c`) does the same: `hal_eth_wire_tcp.c` dials the block's peer
+- In that image `hal_eth_wire_tcp.c` dials the block's peer
   and port once the netif has an address, redials a refused or dropped
   connection after 1 s (doubling per refusal up to 16 s, the block read again
   each time), and binds no port. `hal_eth_netif.c` takes the address, mask, gateway and MAC
@@ -204,7 +206,7 @@ Exactly as on the `ethernet-transport` row; nothing on the wire changes.
   from DHCP starts or stops the client, and a changed MAC is reprogrammed with
   the link brought up again; no dial runs until the netif is up on that block.
   The sign yield runs lwIP's timers and the lease-expiry check while ATTEST
-  computes a signature (`tfw_h5_eth_service_deadlines`, #584).
+  computes a signature (`tfw_h5_eth_service_deadlines`).
 - The Ethernet link admits only the commands of `tfw_link_eth_allows` (see
   Context); serial (the ST-LINK Virtual COM port) keeps provisioning and every
   other command.
@@ -225,7 +227,7 @@ Exactly as on the `ethernet-transport` row; nothing on the wire changes.
 1. **This ADR** (docs only).
 2. **Driver and DHCP, built in CI**, on the owner's choice of stack: the stack
    pinned, the driver, the `tfw_eth_*` and `tfw_dhcp_*` calls over it, the
-   board's `ETH=1 DHCP=1` row built in CI with its flash and RAM figures, and
+   board's `ETH_MAC=1` row built in CI with its flash and RAM figures, and
    host unit tests of the descriptor ring and the PHY sequence against a
    register model. Not run on the board.
 3. **The hardware run, after #535**: the board record first (onboarding ADR
@@ -234,17 +236,19 @@ Exactly as on the `ethernet-transport` row; nothing on the wire changes.
    evidence goes on the board page, with no address, host name or device path.
 
 Slice 2 is built with option (a). Slice 3's link, DHCP lease and wire over
-TCP ran on the board (#579, #581; "The hardware" above).
+TCP ran on the board ("The hardware" above).
 
 ## Open questions for the owner
 
 1. **The stack.** (a), (b), (c) or (d)? This ADR recommends (a).
 2. **The pin.** If (a) or (b): which lwIP release is pinned, and is it vendored
    into the tree or fetched at build time by a pinned commit, as the ST sources
-   the board page cites are read?
-3. **The slot.** If the `ETH=1 DHCP=1` row does not fit the 128 KiB
+   the board page cites are read? Answered by the build: lwIP 2.2.1, vendored
+   unmodified under `third_party/lwip`.
+3. **The slot.** If the `ETH_MAC=1` row does not fit the 128 KiB
    application slot, may slice 2 grow the slot in `boards/stm32h573i-dk/`
-   (bank 1 has room), or must the row shed something?
+   (bank 1 has room), or must the row shed something? Answered by the build:
+   the row fits the slot unchanged (35 816 bytes of flash, "The hardware").
 4. **The row's wording.** Should the `ethernet-transport` row's "No IP stack
    ... of ours runs on the device" be reworded to name the composed stack on
    parts with a bare MAC, in the change that lands slice 2?

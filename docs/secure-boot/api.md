@@ -177,7 +177,7 @@ refused for application writes by `src/caps/storage.c`:
 | 50 | 2 | `boot_fail_count` | |
 | 52 | 16 | `device_serial` | baked into the `.eep` image by `tfwprov --bake-eeprom` before the part is ever flashed — there is no wire command that writes it |
 | 68 | 64 | `operator_pubkey` | the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, P-256 as X‖Y; element tier only, baked in the same way as `device_serial`; see [../security/threat-model.md](../security/threat-model.md) |
-| 132 | 32 | `operator_bind` | `TFW_BOOT_EE_O_OPERATOR_BIND`, `TFW_BOOT_OPERATOR_BIND_LEN`; on the ESP32-P4 the operator key's binding tag `HMAC-SHA256(UDS, "tfw-opsess-v1" ‖ operator_pubkey)` (row #606, [../multi-arch/esp32-p4-design.md](../multi-arch/esp32-p4-design.md#25-the-operator-session-bound-to-the-efuse-uds-row-606)); every other tier leaves it zero and never reads it. Inside the CRC span, and kept across a write-back of the block (`boot/boot_platform.c`'s static asserts) |
+| 132 | 32 | `operator_bind` | `TFW_BOOT_EE_O_OPERATOR_BIND`, `TFW_BOOT_OPERATOR_BIND_LEN`; on the ESP32-P4 the operator key's binding tag `HMAC-SHA256(UDS, "tfw-opsess-v1" ‖ operator_pubkey)` (row #606, [../esp32-p4/architecture.md](../esp32-p4/architecture.md#25-the-operator-session-bound-to-the-efuse-uds)); every other tier leaves it zero and never reads it. Inside the CRC span, and kept across a write-back of the block (`boot/boot_platform.c`'s static asserts) |
 | 164 | 26 | reserved | |
 | 190 | 2 | `crc16` | over bytes `[0, 190)` — corruption detection, **not** integrity against an attacker; anyone who can write the region can recompute it |
 

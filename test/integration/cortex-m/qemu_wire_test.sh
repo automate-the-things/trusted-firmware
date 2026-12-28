@@ -31,7 +31,7 @@
 #   tfw-boot's span (TestFirmwareEEPROM). The refusal rows run
 #   instead of what it lacks: each of those families' commands is refused
 #   as unknown (e2e_refusal_test.go, e2e_refusal_board_test.go).
-#   docs/cortex-m/README.md tables every row per board.
+#   docs/cortex-m/engineering.md tables every row per board.
 #
 #   boot-unprovisioned.bin, the same boot with its UDS slot left erased,
 #   runs TestFirmwareAttestRefusedUnprovisioned alone: the soft root reports

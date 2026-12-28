@@ -9,7 +9,7 @@
 # community AVR image. Pinned by the digest of the
 # multi-architecture index; the tag is recorded beside it for a reader.
 BASE_IMAGE=debian:trixie-slim
-BASE_DIGEST=sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+BASE_DIGEST=sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Go, for sdk/go, xkms/ and test/integration/esp32. At least 1.27.1 because
 # xkms/ requires go-xkms, whose go.mod says `go 1.27.1`; 1.27.3 because
@@ -58,17 +58,14 @@ GOLANGCI_VERSION=v2.14.0
 HELD_GOLANGCI="the fleet template's pin (ci-template v1.20 checks v2.14.0 outside the CUSTOMIZE blocks); the next one comes from the Company Agent's versions.conf (devops.md §9)"
 # The workflow linter, for .github/workflows.
 ACTIONLINT_VERSION=v1.7.12
-GOSEC_VERSION=v2.30.0
+GOSEC_VERSION=v2.31.0
 # gosec is built against this x/tools: an x/tools older than v0.52.0 cannot read
 # the export data (version 5) Go 1.27 writes, so every import fails to type-check.
-# gosec v2.30.0's go.mod names v0.52.0 itself; the pin keeps the floor explicit.
+# gosec v2.31.0's go.mod names v0.54.0 itself; the pin keeps the floor explicit.
 XTOOLS_VERSION=v0.54.0
-# gosec v2.30.0's go.mod names x/net v0.61.0 (indirect); the image's trivy gate
-# flags it (DS-11202), so the gosec build raises it. The order named v0.62.0,
-# but XTOOLS_VERSION v0.53.0 requires x/net v0.63.0 and go get refuses a lower
-# x/net beside it, so the pin was v0.63.0. x/net v0.63.0 then carried
-# CVE-2026-97044 and -97047 (fixed in v0.64.0; #1634), so the pin is the
-# newest release, v0.65.0, with x/tools at its newest, v0.54.0.
+# gosec v2.31.0's go.mod names x/net v0.65.0 itself. The pin keeps the build off
+# v0.63.0 and older, which the image's trivy gate flags (DS-11202;
+# CVE-2026-97044 and -97047, fixed in v0.64.0; #1634).
 XNET_VERSION=v0.65.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"

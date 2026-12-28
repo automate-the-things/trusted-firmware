@@ -3,7 +3,7 @@
 /*
  * The network block: where the device is and where it connects. See
  * include/tfw/eth.h for the layout and docs/ethernet-transport/ for why it is
- * static, provisioned data rather than DHCP.
+ * provisioned data; a flag asks for a DHCP lease instead of the static address.
  */
 
 #include "tfw/eth.h"

@@ -1,9 +1,7 @@
 # AVR Device Backend — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-
-Feature: `xkms-adapter`.
-Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`. Package: `xkms/avr` · Import path
 `github.com/jeremyhahn/trusted-firmware/xkms/avr`. The root package `xkms`
@@ -73,8 +71,8 @@ what CI runs.
    test or import check in that project (requirements 4 and 5), with nothing to
    change here.
 3. **Owner decision.** The SPEC row's "enrollment and downstream migration
-   work (#20, #19)" names no file in this repository, and #19 elsewhere in
-   these docs is the `SPI_XFER` hang (`docs/wire-protocol/engineering.md`); the
+   work (#20, #19)" names no file in this repository, and in `src/main.c`
+   #19 is the ADC that never ran; the
    owner says whether that work is open and where it lives before a lane can
    be seated on it.
 
@@ -139,8 +137,9 @@ property of the part or the protocol.
 
 ## Invariants
 
-- **The backend holds no private key** and needs no locked memory. Nothing here
-  reaches `go-enclave`, and if that ever changes the layering changes with it.
+- **The backend holds no private key** and needs no locked memory. No
+  package of this module imports `go-enclave` itself; it is in the build only
+  through go-xkms's `pkg/types`.
 - **Attestation level comes from the crypto tier.** Not from the attestation
   feature bit, not from the algorithms on offer, not from whether a chain
   happened to verify.
@@ -223,9 +222,10 @@ A software-tier device built with the HMAC identity (`BOARD_SOFT_ID := hmac`:
 the ATmega32U4; the ATmega328P names the same identity but has no software
 tier: `boards/atmega328p/profile.mk` refuses `CRYPTO=soft`) asked to mint an alias certificate answers the first: it knows what
 a certificate is and has no public half to certify. The ATmega2560's soft root
-has one, a P-256 DeviceID (#48, #130), and mints the certificate. The second says
-the feature was compiled out. One is a part to change and the other is a build
-to change.
+has one, a P-256 DeviceID (#48, #130), and its default `CRYPTO=auto` image mints
+the certificate; a `CRYPTO=soft` image links no alias builder and answers the
+first too. The second says `CAPS` reports no attestation command at all. The
+first is a part or a crypto tier to change, the second a build to change.
 
 Device failures are returned as `errs.Joined`, so both sides stay reachable:
 `errors.Is` against a sentinel above says what to do, and `errors.As` against
@@ -321,16 +321,14 @@ each other about something wrong.
 
 Checked against SPEC row `device-security-event-evidence`
 (`docs/SPEC.md`, status in progress; ROADMAP: #283, go-xkms #1765). The
-row is owner item 181 (#283), option (b), which carries
-forward item 173: "option (b) xkms evidence
-through the tf xkms adapter, the new command id is allowed"
-(`docs/hsm-self-defence/m7-design.md`, O9). Paths are from the repository
-root; a test is `file: name`.
+evidence goes through the xkms adapter, and the record has a wire command id
+of its own (`docs/hsm-self-defence/architecture.md` §8, O9). Paths are from the
+repository root; a test is `file: name`.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
 | 1 | The device keeps a security-event record (#50, A6): what the engine saw, decided and did | partial: the record runs over a RAM store that survives no reset; the durable store is row `hsm-self-defence`'s slice 11b-3 (`docs/hsm-self-defence/adr-a6-durable-store.md`) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c: test_each_kind_reads_back_in_order`; `test/unit/test_hsm_record.c: test_a_full_record_keeps_the_first_and_counts_the_rest` |
-| 2 | The new command id of item 173 reads the record over the wire | done: `HSM_RECORD_READ` (`0x7C`), `TFW_FEATURE_HSM` images only | `include/tfw/protocol.h` (`TFW_CMD_HSM_RECORD_READ`), `src/core/hsm_cmd.c` (`tfw_hsm_cmd_record_read`), `sdk/go/hsm.go` (`HSMRecordRead`, `HSMRecordReadAll`) | `test/unit/test_hsm_cmd.c: test_one_entry_reads_back_with_every_field`; `test/unit/test_hsm_cmd.c: test_an_empty_record_reads_range`; `sdk/go/hsm_test.go: TestHSMRecordReadAllStopsAtTheEndOfTheRecord`; `sdk/go/hsm_record_tfwsim_test.go: TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe` |
+| 2 | The record's own command id reads it over the wire | done: `HSM_RECORD_READ` (`0x7C`), `TFW_FEATURE_HSM` images only | `include/tfw/protocol.h` (`TFW_CMD_HSM_RECORD_READ`), `src/core/hsm_cmd.c` (`tfw_hsm_cmd_record_read`), `sdk/go/hsm.go` (`HSMRecordRead`, `HSMRecordReadAll`) | `test/unit/test_hsm_cmd.c: test_one_entry_reads_back_with_every_field`; `test/unit/test_hsm_cmd.c: test_an_empty_record_reads_range`; `sdk/go/hsm_test.go: TestHSMRecordReadAllStopsAtTheEndOfTheRecord`; `sdk/go/hsm_record_tfwsim_test.go: TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe` |
 | 3 | Device-signed EAT evidence over the Verifier nonce | done (what the digest would ride in): the UCCS claims set with `eat_nonce` in the DeviceID-signed alias certificate and `ATTEST_CSR` | `src/caps/uccs.c` (`tfw_uccs_encode`), `src/caps/alias.c`, `src/caps/csr.c`; host check `xkms/avr/attestation.go` (`checkAliasCertificate`) | `test/unit/test_uccs.c: test_the_claims_set_is_the_bytes_the_vector_pins`; `test/unit/test_uccs.c: test_the_claim_keys_are_the_registered_ones`; `xkms/avr/attestation_test.go: TestAttestKeyRefusesAReplayedCertificate` |
 | 4 | The record is bound as a Detached Submodule Digest inside that evidence | partial: the version-2 alias template takes the digest at each `ATTEST_CERT` and the `ATTEST_CSR` carries the claims set that certificate carried (plan slices 2 to 4); the element simulator mints version 2 by default (`TFWSIM_ALIAS_TMPL ?= v2` in `mk/host.mk`; `make xkms-test-v1` keeps the version-1 leg). Left: no board image links both the record and the alias builder | `src/core/hsm_digest.c`, `src/caps/uccs_v2.c` (`tfw_uccs_encode_v2`), `src/caps/alias_tmpl_v2.c`, `src/caps/alias.c` (`mint`), `src/caps/csr.c`, `sdk/go/appevidence.go` (`SecurityEventDigest`) | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim`; `test/unit/test_alias_v2.c: test_each_mint_takes_the_digest_afresh`; `test/unit/test_alias_v2.c: test_a_page_read_does_not_retake_the_digest`; `test/unit/test_csr_v2.c: test_the_csr_carries_the_claims_the_certificate_carried`; `sdk/go/appevidence_test.go: TestSecurityEventDigestReturnsTheA6Entry`; `sdk/go/hsm_record_tfwsim_test.go: TestSimAliasCarriesTheRecordDigest` |
 | 5 | The xkms adapter's route for the new command id carries the digest | done (#1446): `AttestKey` takes the digest from the verified claims set (`tfw.SecurityEventDigest`), reads the record with `HSM_RECORD_READ` under the same wire lock, rebuilds the Claims-Set and its digest with go-xkms's `securityevent` and compares them in constant time; a mismatch is retaken once, then refused with `ErrSecurityEventMismatch`; a version-1 claims set sends no `0x7C` frame. Proved on recorded version-2 frames | `xkms/avr/record.go` (`Backend.readSecurityEventRecord`, `checkSecurityEventRecord`), `xkms/avr/attestation.go` (`Backend.AttestKey`), `xkms/avr/errors.go` (`ErrSecurityEventMismatch`) | `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseEntryChanged`; `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseDroppedCountChanged`; `xkms/avr/record_test.go: TestAttestKeyRetakesOnceWhenTheRecordMovedUnderTheRead`; `xkms/avr/record_test.go: TestAttestKeyReadsNoRecordFromAVersion1Device`; `xkms/avr/record_test.go: TestTheRecordReadHoldsTheWireWithTheCertificate` |

@@ -83,12 +83,13 @@ Each choice is an ADR before any code.
   [`adr-se052f-onboarding.md`](adr-se052f-onboarding.md).
   On the i.MX 95 the key tier is the EdgeLock Enclave and AHAB secure boot
   verifies the M7 image; no tfw-boot is built for the M7
-  ([`imx95-design.md`](imx95-design.md)). On the MCXN947 the key tier is the
+  ([`../imx95/architecture.md`](../imx95/architecture.md)). On the MCXN947 the key tier is the
   EdgeLock secure subsystem (ELS)
   ([`../boards/frdm-mcxn947.md`](../boards/frdm-mcxn947.md)).
 - **ESP32**: secure boot v2, flash encryption and the HMAC peripheral:
   [#16](../../../../issues/16). The P-256 DeviceID, layer 0's ES256 gate, OTA
-  on `esp_ota` and the port's slices: [`esp32-p4-design.md`](esp32-p4-design.md).
+  on `esp_ota`: [`../esp32-p4/architecture.md`](../esp32-p4/architecture.md); the port's
+  slices: [`../esp32-p4/engineering.md`](../esp32-p4/engineering.md).
 
 ## 7. Support matrix
 
@@ -102,7 +103,7 @@ The crypto tiers are each board's `BOARD_TIERS` in its `profile.mk` (default
 | AVR | ATmega32U4 | `soft`, `atecc608a` | supported |
 | AVR | ATtiny85 | `none` only | supported |
 | Cortex-M33 | Arm AN505 on QEMU `mps2-an505` (`boards/mps2-an505`) | `soft` | in progress ([#161](../../../../issues/161)): tfw-boot verifies a P-256 signature in software and boots the firmware; CI runs `make integration-test-cortex-m` |
-| Cortex-M7 | Arm AN500 on QEMU `mps2-an500` (`boards/mps2-an500`) | `soft` | in progress: tfw-boot and the application run in QEMU, with MPU-only isolation; CI runs `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` ([`../cortex-m/engineering.md`](../cortex-m/engineering.md) R3, R13) |
+| Cortex-M7 | Arm AN500 on QEMU `mps2-an500` (`boards/mps2-an500`) | `soft` | in progress: tfw-boot and the application run in QEMU, with MPU guard regions (the privileged/unprivileged split is not built); CI runs `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` ([`../cortex-m/engineering.md`](../cortex-m/engineering.md) R3, R13) |
 | Cortex-M7 | NXP i.MX 95 M7 on the FRDM-IMX95-PRO (`boards/frdm-imx95-m7`) | `soft`; the EdgeLock Enclave provider (`src/crypto/ele/`) is host-tested, not a board tier | in progress (SPEC row `imx95`, [#49](../../../../issues/49)): built in CI, not run on the board ([`../boards/frdm-imx95-m7.md`](../boards/frdm-imx95-m7.md)) |
 | Cortex-M33 | NXP FRDM-MCXN947 (`boards/frdm-mcxn947`) | `soft`, `enclave` (EdgeLock ELS) | in progress (SPEC row `mcxn947`): built in CI and host-tested, not run on the board ([`../boards/frdm-mcxn947.md`](../boards/frdm-mcxn947.md)) |
 | Cortex-M33 | ST STM32H573I-DK (`boards/stm32h573i-dk`) | `soft`, `stm32h5` | in progress (SPEC row `stm32h5`): run on the board ([`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)) |

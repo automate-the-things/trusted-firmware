@@ -3,7 +3,7 @@
 /*
  * The HMAC/P-256 crypto tier: `CRYPTO=hmac-p256`, on an ESP32 part with an HMAC
  * peripheral (the ESP32-P4, and the ESP32-C3 Espressif's QEMU emulates). The
- * design is docs/multi-arch/esp32-p4-design.md section 2.1, option (a); the
+ * design is docs/esp32-p4/architecture.md section 2.1, option (a); the
  * ADR is docs/multi-arch/adr-esp-idf-integration.md.
  *
  * ONE eFuse key, an HMAC_UP key, the UDS. Software never reads it; it asks the
@@ -269,7 +269,7 @@ tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[32],
     tfw_status_t st   = TFW_ERR_CRYPTO;
 
     /* The key is the operator's only if this part's UDS bound it (row #606,
-     * docs/multi-arch/esp32-p4-design.md 2.5): a key rewritten in flash
+     * docs/esp32-p4/architecture.md 2.5): a key rewritten in flash
      * without the peripheral has no tag that matches. The tag is checked
      * before any curve arithmetic, and compared in constant time. */
     if (!have_uds) {

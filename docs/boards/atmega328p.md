@@ -130,7 +130,7 @@ The row that ships is `atmega328p:atecc608a:atecc608a:atecc608a:0:0` in
 `BOOT_SUPPORTED` in `mk/boot.mk`: the element tier, no boot-side OTA session
 and no store driver in the bootloader. The measured sizes and margin are in
 [`../secure-boot/cli.md`](../secure-boot/cli.md) and
-[`../ota/`](../ota/architecture.md#atmega328p-and-atmega32u4-store-staged-one-internal-slot);
+[`../ota/`](../ota/architecture.md#atmega32u4-store-row-unsupported-candidate-and-the-atmega328p);
 this page does not copy them.
 
 ## EEPROM regions

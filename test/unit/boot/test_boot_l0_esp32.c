@@ -779,7 +779,7 @@ static void test_an_activate_signature_does_not_confirm(void)
                           tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
 }
 
-/* Golden ESP32 tfw_auth records (docs/public-surfaces.md), named with the
+/* Golden ESP32 tfw_auth records (docs/public-surface-stability/), named with the
  * release whose application wrote them: the image key's public half (64
  * bytes), the trial image's measurement (32) and image_version (4, little
  * endian), the activate authorization in mode 0 and in mode 1

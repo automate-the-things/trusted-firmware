@@ -46,7 +46,9 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   then the crypto tier, per the go-xkms EAT profile section 3) and measurements (273):
   one CoSWID whose evidence file item holds one file-entry per layer, `"fw"`
   always and `"app"` when the image links an application. eat_profile is not
-  written: go-xkms's profile refuses this set's software-version (below). Pinned by `TFWV_UCCS_V3_FW`
+  written yet: the go-xkms EAT profile names its identifier (section 1) and
+  requires the claim (section 5), but refuses this set's software-version
+  (below). Pinned by `TFWV_UCCS_V3_FW`
   (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
   `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
@@ -80,8 +82,9 @@ The device knows its root: the crypto tier (`TFW_CRYPTO_NONE`,
 which CAPS reports. The alias certificate's DiceTcbInfo carries `flags`, where
 a software root sets notSecure, and `vendorInfo`, naming the root type
 (`soft_root` in `src/caps/alias.c`). Versions 1 and 2 of the claims set carry
-no root type. Version 3 carries oemid and hwmodel; the tier behind a hwmodel
-is stated in a CoRIM endorsement, which is go-xkms's.
+no root type. Version 3 carries oemid and hwmodel; hwmodel holds the board number and
+the crypto tier, and the tier a verifier reports comes from the CoRIM
+endorsement, which is go-xkms's.
 
 ### The host decoders
 
@@ -111,18 +114,45 @@ test file.
 | 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | done under `ALIAS_UCCS_V3=1` | `src/caps/uccs_v3.c`, `src/caps/alias_tmpl_v3.c` | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c`; `sdk/go/appevidence_test.go: TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersReadsTheVersion3Certificates` |
 | 4 | S: the boot stage is a measured layer in the claims set | blocked: no boot hand-off carries a measurement of the stage; waits for a decision | — | — |
 | 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | names fixed and decoded (`"boot"`, `"s"`, `"m7"`, `"ta"`); no image emits one | `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestVersion3EveryLayerName` |
-| 6 | S: the claims set names the type of the device's hardware root | version 3: oemid and hwmodel; the tier is in the CoRIM endorsement | `src/caps/uccs_v3.c`, `src/caps/alias.c` (`tfw_alias_hwmodel`) | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c` |
+| 6 | S: the claims set names the type of the device's hardware root | version 3: oemid and hwmodel, which holds the board number and the crypto tier; the tier a verifier reports comes from the CoRIM endorsement | `src/caps/uccs_v3.c`, `src/caps/alias.c` (`tfw_alias_hwmodel`) | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c` |
 | 7 | E: every claims-set length stays a constant pinned by a vector, versions 1 and 2 at or under 255 | done | `src/caps/uccs.h`, `src/caps/uccs_v2.h`, `src/caps/uccs_v3.h` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v2.c`, `test/unit/test_uccs_v3.c` |
 | 8 | E: `sdk/go` decodes each layer and the root, and `ApplicationEvidence` still answers on every version | done | `sdk/go/appevidence.go`, `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` |
 | 9 | E: the SDK's decoders survive every mutation of the new vector | done | — | `sdk/go/cbor_mutate_test.go: TestDeviceLayersMutations` |
 
+## Test strategy
+
+Host tests pin the bytes, the SDK tests pin the decoding, and a simulator round
+must join the two. Requirement numbers are those of "Requirements".
+"Blocked" means the case waits for the decision named under "What is left".
+
+| Req. | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| 1, 2, 3 | host | `test/unit/test_uccs_v3.c`: `test_v3_fw_is_the_bytes_the_vector_pins`, `test_v3_fw_app_is_the_bytes_the_vector_pins`; `test/unit/test_csr_v3.c`: `test_the_mint_fills_the_layers_and_the_root` | none | the claims set equals the vector byte for byte |
+| 1, 2, 3, 8 | simavr/QEMU | none on version 3; the decoder is held by `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Certificates` | an image built with `ALIAS_UCCS_V3=1` and an application answers `ATTEST_CERT`, and `tfw.DeviceLayers` reads the certificate | exactly `fw` then `app`; `fw` equals the image's measurement and `app` the application's reported evidence |
+| 3 | simavr/QEMU | host only: `test/unit/test_csr_v3.c`: `test_an_application_with_no_evidence_is_a_zero_layer` | the same round with an application that reports no evidence | `app` is present and all zero; `fw` is unchanged |
+| 4 | host, then simavr/QEMU | `sdk/go/appevidence_test.go`: `TestVersion3EveryLayerName` (the name only) | blocked: the board's boot unit test writes the stage's measurement to the hand-off, and the simulator round reads it | `boot` equals the digest the host computes over the boot stage; a hand-off without the field is refused, never reported as zero |
+| 5 | host | `sdk/go/appevidence_test.go`: `TestVersion3EveryLayerName` | blocked: one vector per new layer set (`s`, `m7`, `ta`) in `test/unit/test_uccs_v3.c` | the bytes equal the vector and the length is that set's constant |
+| 5 | QEMU or bench, per board | none | blocked: the board's test that the measurement is the layer's | changing one byte of the layer changes its measurement and no other layer's |
+| 6 | host | `test/unit/test_uccs_v3.c`: `test_v3_oemid_is_pen_29377_and_hwmodel_the_callers` | none | oemid is 29377 and hwmodel is the caller's |
+| 7 | host | `test/unit/test_uccs_v3.c`: `test_v3_length_heads_follow_the_layer_set`, `test_v1_is_unchanged`, `test_v2_is_unchanged` | none until a layer set is added | each length equals its constant; versions 1 and 2 do not change |
+| 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
+| 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
+| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | when a refusal is lifted, that image joins the simulator round | a refused build fails before it compiles |
+
+The host tier runs in `make host-test`, `make sdk-test` and
+`make scripts-test`. No bench run is needed for requirements 1 to 3: the
+simulator round runs the same mint. A bench run is needed for a layer only the
+silicon can measure.
+
 ## What is left
 
 - **eat_profile.** Version 3 writes none, so go-xkms does not appraise its
-  layers yet. go-xkms v0.70.13-alpha publishes the profile (the OID
-  `1.3.6.1.4.1.29377.102.2`), but it refuses the `software-version` (13) that
-  version 3's CoSWID carries: either the profile takes the item or the ADR
-  drops it ([open question 8](adr-claims-layout.md#open-questions-go-xkms2933)).
+  layers yet. go-xkms v0.70.25-alpha, the version this repository pins,
+  publishes the profile (section 1 names its identifier, the OID
+  `1.3.6.1.4.1.29377.102.2`, and section 5 requires the claim), but it refuses
+  the `software-version` (13) that version 3's CoSWID carries: either the
+  profile takes the item or the ADR drops it
+  ([open question 8](adr-claims-layout.md#open-questions-go-xkms2933)).
   The rest of the set verifies there. This is slice 8.
 - **Boot-stage measurement** (requirement 4). The boot hand-off per platform
   (tfw-boot on AVR, layer 0 on the ESP32) carries no measurement of the boot

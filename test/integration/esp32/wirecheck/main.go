@@ -196,7 +196,7 @@ func main() {
 }
 
 // provision is the jig's round on a PROVISION=1 image with no UDS yet
-// (docs/multi-arch/esp32-p4-design.md section 2.4): PROV_GENKEY returns a
+// (docs/esp32-p4/architecture.md section 2.4): PROV_GENKEY returns a
 // P-256 point, PROV_PUBKEY reads the same point back, and a second
 // PROV_GENKEY is refused because the UDS is burned. ATTEST is not asked: the
 // image's provider found no UDS at boot, and the next normal boot is where

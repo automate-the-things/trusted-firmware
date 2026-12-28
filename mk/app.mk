@@ -80,19 +80,42 @@ endif
 APP_WARN_CFLAGS := -Wall -Wextra -Werror -Wconversion -Wshadow \
                    -Wpointer-arith -Wcast-qual -Wstrict-prototypes
 
-## app-sdk-check: build the example application from outside the tree and run it on tfwsim
+## app-sdk-check: build the example application, and the example as the last release published it, from outside the tree and run each on tfwsim
+# APP_SDK_RELEASES: the snapshots under test/app/release-<tag>/, each test/app/example at a release tag, byte for byte,
+# with the tag in RELEASE (test/app/release-*/README.md says how one is renewed). They are built before the current
+# example, and a snapshot that does not build is never edited: the application interface broke for that release.
+APP_SDK_RELEASES ?= $(patsubst %/RELEASE,%,$(wildcard test/app/release-*/RELEASE))
 app-sdk-check:
+	@rels='$(strip $(APP_SDK_RELEASES))'; \
+	[ -n "$$rels" ] || { echo "app-sdk-check: no release snapshot test/app/release-<tag>/ with a RELEASE file to build"; exit 1; }; \
+	for r in $$rels; do \
+	  tag=$$(cat "$$r/RELEASE" 2>/dev/null); \
+	  [ -n "$$tag" ] || { echo "app-sdk-check: $$r records no release tag in $$r/RELEASE"; exit 1; }; \
+	  [ -s "$$r/app.mk" ] || { echo "app-sdk-check: the snapshot of $$tag in $$r has no app.mk, or an empty one"; exit 1; }; \
+	  srcs=$$(ls "$$r"/*.c 2>/dev/null); [ -n "$$srcs" ] || { echo "app-sdk-check: the snapshot of $$tag in $$r has no .c file"; exit 1; }; \
+	  for c in $$srcs; do [ -s "$$c" ] || { echo "app-sdk-check: the snapshot of $$tag has an empty $$c"; exit 1; }; done; \
+	done; \
+	for r in $$rels; do \
+	  tag=$$(cat "$$r/RELEASE"); \
+	  $(MAKE) --no-print-directory app-sdk-build APP_SDK_SRC="$$r" APP_SDK_WHAT="the example of $$tag" || \
+	    { echo "app-sdk-check: the example as release $$tag published it ($$r) no longer builds and runs on this tree:"; \
+	      echo "  the application interface broke for applications written for $$tag. Never edit $$r to make it pass."; exit 1; }; \
+	done; \
+	$(MAKE) --no-print-directory app-sdk-build APP_SDK_SRC=test/app/example APP_SDK_WHAT="the example" || exit 1; \
+	echo "app-sdk-check: the example, and the example of $$(for r in $$rels; do cat "$$r/RELEASE"; done | paste -sd, -), build out of tree and run"
+
+# One application directory of app-sdk-check (APP_SDK_SRC), copied out of the tree, built into tfwsim and run.
+app-sdk-build:
 	@t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
-	cp -a test/app/example/. "$$t/" && \
+	cp -a $(APP_SDK_SRC)/. "$$t/" && \
 	d=$$($(MAKE) --no-print-directory -s app-obj-dirs APP_DIR="$$t") && \
 	rm -rf $$d && trap 'rm -rf "$$t" '"$$d" EXIT && \
 	$(MAKE) --no-print-directory tfwsim APP_DIR="$$t" > "$$t.log" 2>&1 || \
-	  { cat "$$t.log"; rm -f "$$t.log"; echo "app-sdk-check: the example did not build from $$t"; exit 1; }; \
+	  { cat "$$t.log" 2>/dev/null; rm -f "$$t.log"; echo "app-sdk-check: $(APP_SDK_WHAT) did not build from $$t"; exit 1; }; \
 	rm -f "$$t.log"; \
-	name=$$(sed -n 's/^APP_NAME *:*= *//p' test/app/example/app.mk); \
+	name=$$(sed -n 's/^APP_NAME *:*= *//p' $(APP_SDK_SRC)/app.mk); \
 	./$(HOST_DIR)/tfwsim-app-$$name < /dev/null > /dev/null || \
-	  { echo "app-sdk-check: tfwsim-app-$$name did not exit cleanly"; exit 1; }; \
-	echo "app-sdk-check: the example builds out of tree and runs"
+	  { echo "app-sdk-check: tfwsim-app-$$name, $(APP_SDK_WHAT), did not exit cleanly"; exit 1; }
 
 ## tfwsim-app-example: build the software- and element-tier simulators with the example application linked
 tfwsim-app-example:
@@ -139,49 +162,91 @@ app-firmware-check-selftest:
 	  { echo "selftest: app_symbols.py missed the kept application"; exit 1; }; \
 	echo "app-firmware-check-selftest: a discarded application is refused, a kept one found"
 
-## app-header-check: every public header compiles on its own, with an application's flags, against every board
-APP_HEADER_ROOT   ?= .
-APP_HEADER_CFLAGS  = -std=c11 $(APP_WARN_CFLAGS) -Iinclude -Itest/mock \
-                     -DTFW_BOARD_HEADER='"board_profile.h"' -fsyntax-only
+## app-header-check: every public header compiles on its own against every board, under each flag set an application is built with
+# The sets are the builds' own variables, read in a make run per board (BOARD set to it): fw = mk/firmware.mk's
+# APP_FW_CFLAGS, host (HOST_BOARD, the one board host builds take) = mk/host.mk's APP_HOST_BASE_CFLAGS, esp (ESP32 boards) = mk/arch/esp32-targets.mk's ESP_APP_CFLAGS plus the
+# include/, HAL and board directories mk/arch/esp32/main/CMakeLists.txt gives the tfw_app library. Machine, code-generation,
+# optimisation and debug flags are dropped, so the host's gcc parses every board's set; the board header define is put back quoted.
+APP_HEADER_ROOT     ?= .
+APP_HEADER_HOSTCC_OUT := -m% -f% -O% -g -g% -specs=% --specs=% -DTFW_BOARD_HEADER=%
+APP_HEADER_SYNTAX    = -DTFW_BOARD_HEADER='"board_profile.h"' -fsyntax-only
+APP_HEADER_SETS      = fw $(if $(filter $(HOST_BOARD),$(BOARD)),host) $(if $(filter esp32,$(ARCH)),esp)
+APP_HEADER_CFLAGS_fw   = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(APP_FW_CFLAGS)) $(APP_HEADER_SYNTAX)
+APP_HEADER_CFLAGS_host = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(APP_HOST_BASE_CFLAGS)) $(APP_HEADER_SYNTAX)
+APP_HEADER_CFLAGS_esp  = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(ESP_APP_CFLAGS)) -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) $(APP_HEADER_SYNTAX)
+APP_HEADER_VAR_fw    := APP_FW_CFLAGS
+APP_HEADER_VAR_host  := APP_HOST_BASE_CFLAGS
+APP_HEADER_VAR_esp   := ESP_APP_CFLAGS
+# The private headers a probe includes: the runner's, by the two paths an -Isrc or an -I. would open.
+APP_HEADER_PRIVATE  := core/app_runner.h src/core/app_runner.h
 app-header-check:
-	@cd $(APP_HEADER_ROOT) && t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
-	hdrs=$$(ls include/tfw/*.h 2>/dev/null); boards=$$(ls -d boards/*/ 2>/dev/null); \
+	@cd $(APP_HEADER_ROOT) && hdrs=$$(ls include/tfw/*.h 2>/dev/null); boards=$$(ls -d boards/*/ 2>/dev/null); \
 	[ -n "$$hdrs" ] && [ -n "$$boards" ] || \
 	  { echo "app-header-check: no include/tfw/*.h or no boards/*/ under $(APP_HEADER_ROOT)"; exit 1; }; \
-	b0=$$(printf '%s\n' $$boards | head -n 1); \
+	cd $(CURDIR) && fail=0; units=0; \
+	for b in $$boards; do b=$${b%/}; b=$${b#boards/}; \
+	  out=$$($(MAKE) --no-print-directory -s app-header-board BOARD=$$b 2>&1) || fail=1; \
+	  printf '%s\n' "$$out" | grep -v '^app-header-units ' || true; \
+	  n=$$(printf '%s\n' "$$out" | sed -n 's/^app-header-units //p'); units=$$((units + $${n:-0})); \
+	done; \
+	[ $$fail -eq 0 ] || exit 1; \
+	echo "app-header-check: $$(printf '%s\n' $$hdrs | wc -l) headers compile on their own against $$(printf '%s\n' $$boards | wc -l) boards under each of their flag sets ($$units units)"
+
+# One board of app-header-check, run with BOARD set to it.
+app-header-board:
+	@cd $(APP_HEADER_ROOT) && t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
+	hdrs=$$(ls include/tfw/*.h); b=$(BOARD_DIR); fail=0; n=0; \
 	mkdir -p "$$t/plant/tfw" && \
 	printf '#ifndef TFW_PLANT_H\n#define TFW_PLANT_H\nuint8_t tfw_plant(void);\n#endif\n' > "$$t/plant/tfw/plant.h" && \
 	printf '#include "tfw/plant.h"\n' > "$$t/plant.c" && \
-	if $(CC) $(APP_HEADER_CFLAGS) -I"$$t/plant" -I"$$b0" "$$t/plant.c" > /dev/null 2>&1; then \
-	  echo "app-header-check: a header that needs <stdint.h> included before it was accepted"; exit 1; fi; \
-	for inc in core/app_runner.h src/core/app_runner.h; do \
+	$(foreach s,$(APP_HEADER_SETS),\
+	if $(CC) $(APP_HEADER_CFLAGS_$(s)) -I"$$t/plant" "$$t/plant.c" > /dev/null 2>&1; then \
+	  echo "app-header-check: a header that needs <stdint.h> included before it was accepted against $$b with the $(s) flags"; fail=1; fi; \
+	for inc in $(APP_HEADER_PRIVATE); do \
 	  printf '#include "%s"\n' "$$inc" > "$$t/internal.c"; \
-	  if $(CC) $(APP_HEADER_CFLAGS) -I"$$b0" "$$t/internal.c" > /dev/null 2>&1; then \
-	    echo "app-header-check: an application reached $$inc"; exit 1; fi; \
+	  if $(CC) $(APP_HEADER_CFLAGS_$(s)) "$$t/internal.c" > /dev/null 2>&1; then \
+	    echo "app-header-check: an application reached $$inc against $$b with the $(s) flags ($(APP_HEADER_VAR_$(s)))"; fail=1; fi; \
 	done; \
-	fail=0; n=0; \
-	for b in $$boards; do for h in $$hdrs; do \
+	for h in $$hdrs; do \
 	  i=$${h#include/}; n=$$((n + 1)); \
 	  printf '#include "%s"\n#include "%s"\n' "$$i" "$$i" > "$$t/h.c"; \
-	  $(CC) $(APP_HEADER_CFLAGS) -I"$$b" "$$t/h.c" > "$$t/h.log" 2>&1 || \
-	    { echo "app-header-check: $$i does not compile on its own against $$b"; head -n 5 "$$t/h.log"; fail=1; }; \
-	done; done; \
-	[ $$fail -eq 0 ] || exit 1; \
-	echo "app-header-check: $$(printf '%s\n' $$hdrs | wc -l) headers compile on their own against $$(printf '%s\n' $$boards | wc -l) boards ($$n units)"
+	  $(CC) $(APP_HEADER_CFLAGS_$(s)) "$$t/h.c" > "$$t/h.log" 2>&1 || \
+	    { echo "app-header-check: $$i does not compile on its own against $$b with the $(s) flags ($(APP_HEADER_VAR_$(s)))"; head -n 5 "$$t/h.log"; fail=1; }; \
+	done; ) \
+	echo "app-header-units $$n"; exit $$fail
 
-## app-header-check-selftest: the header gate rejects a header that is not self-contained, and names it
+# The flag sets app-header-board compiles with for BOARD, one "<set>: <flags>" line each.
+app-header-sets:
+	@$(foreach s,$(APP_HEADER_SETS),printf '%s\n' '$(s): $(subst ','\'',$(APP_HEADER_CFLAGS_$(s)))';)
+
+## app-header-check-selftest: the header gate rejects a header that is not self-contained, and one that reaches src/ under any flag set
+APP_HEADER_ESP_BOARD := esp32-qemu
 app-header-check-selftest:
 	@t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
-	mkdir -p "$$t/boards" "$$t/test" && cp -a include "$$t/" && cp -a test/mock "$$t/test/" && \
-	cp -a boards/$(HOST_BOARD) "$$t/boards/" && \
-	$(MAKE) --no-print-directory app-header-check APP_HEADER_ROOT="$$t" > /dev/null || \
-	  { echo "selftest: the unplanted copy was rejected"; exit 1; }; \
+	mkdir -p "$$t/boards" "$$t/test" "$$t/src/core" && cp -a include "$$t/" && cp -a test/mock "$$t/test/" && \
+	cp -a boards/$(HOST_BOARD) boards/$(APP_HEADER_ESP_BOARD) "$$t/boards/" && cp -a src/hal "$$t/src/" && \
+	printf '#ifndef TFW_PLANT_PRIVATE_H\n#define TFW_PLANT_PRIVATE_H\n#include <stdint.h>\nuint8_t tfw_plant_private(void);\n#endif\n' \
+	  > "$$t/src/core/tfw_plant_private.h" && \
+	out=$$($(MAKE) --no-print-directory app-header-check APP_HEADER_ROOT="$$t" 2>&1) || \
+	  { echo "selftest: the unplanted copy was rejected"; printf '%s\n' "$$out"; exit 1; }; \
+	for inc in core/tfw_plant_private.h src/core/tfw_plant_private.h tfw_plant_private.h; do \
+	  printf '#ifndef TFW_REACH_H\n#define TFW_REACH_H\n#include "%s"\n#endif\n' "$$inc" > "$$t/include/tfw/reach.h"; \
+	  if out=$$($(MAKE) --no-print-directory app-header-check APP_HEADER_ROOT="$$t" 2>&1); then \
+	    echo "selftest: the gate passed tfw/reach.h, which includes the private $$inc"; exit 1; fi; \
+	  for want in 'boards/$(HOST_BOARD) with the fw' 'boards/$(HOST_BOARD) with the host' \
+	              'boards/$(APP_HEADER_ESP_BOARD) with the fw' \
+	              'boards/$(APP_HEADER_ESP_BOARD) with the esp'; do \
+	    case "$$out" in *"tfw/reach.h does not compile on its own against $$want flags"*) ;; \
+	      *) echo "selftest: tfw/reach.h including $$inc was not refused against $$want flags"; printf '%s\n' "$$out"; exit 1 ;; esac; \
+	  done; \
+	done; \
+	rm -f "$$t/include/tfw/reach.h" && \
 	printf '#ifndef TFW_LEAN_H\n#define TFW_LEAN_H\nsize_t tfw_lean(void);\n#endif\n' > "$$t/include/tfw/lean.h" && \
 	if out=$$($(MAKE) --no-print-directory app-header-check APP_HEADER_ROOT="$$t" 2>&1); then \
 	  echo "selftest: the gate passed tfw/lean.h, which needs <stddef.h>"; exit 1; fi; \
 	case "$$out" in *'tfw/lean.h does not compile on its own'*) ;; \
 	  *) echo "selftest: the failure did not name tfw/lean.h"; printf '%s\n' "$$out"; exit 1 ;; esac; \
-	echo "app-header-check rejects a header that is not self-contained and names it"
+	echo "app-header-check rejects a header that is not self-contained, and one that includes a private header under src/, under each flag set, and names it"
 
 ## app-link-check: one application per image, and the runner the only caller of its hooks
 APP_LINK_SRC  ?= src
@@ -231,5 +296,5 @@ app-link-check-selftest:
 host-test: app-header-check app-link-check
 security: app-header-check-selftest app-link-check-selftest app-firmware-check-selftest
 
-.PHONY: app-sdk-check app-firmware-check app-obj-dirs app-image tfwsim-app-example app-header-check app-header-check-selftest \
+.PHONY: app-sdk-check app-sdk-build app-firmware-check app-obj-dirs app-image tfwsim-app-example app-header-check app-header-board app-header-sets app-header-check-selftest \
         app-link-check app-link-check-selftest app-firmware-check-selftest

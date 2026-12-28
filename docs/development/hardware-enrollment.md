@@ -29,13 +29,18 @@ cd xkms && TFWSIM_DIR=$PWD/../build/host go test -tags codec_json ./e2e/
 
 ## Which board, which tier
 
-Only the element tier enrolls through ACME. The evidence has to be signed by a
-provisioned DeviceID key that the device cannot export.
+The element tier enrolls by default: a DeviceID key that the device cannot
+export signs the evidence. A soft root enrolls only when the run sets
+`SOFT_ROOT=1` (see the variables below). It needs an image that links the alias
+certificate and `ATTEST_CSR`, as the Mega's default `CRYPTO=auto` does and
+`CRYPTO=soft` does not, and a UDS handed over by `tfw-boot`; without one the
+device answers `NOT_PROVISIONED`.
 
 | Board | Element | Can enrol |
 |---|---|---|
 | Arduino Mega 2560 | ATECC608C on the MIKROE-6774 Click board (build name `CRYPTO=atecc608a`) | yes, once the preconditions below are met |
-| Arduino Nano (ATmega328P) | the same | yes, once the preconditions below are met: its image answers `ATTEST_CSR` (`boards/atmega328p/board_profile.h`). It also needs the ISP programmer below. No Nano has enrolled on hardware yet |
+| Arduino Mega 2560 | none: the soft root of the default `CRYPTO=auto` image | yes, with `SOFT_ROOT=1`; no board run is recorded |
+| Arduino Nano (ATmega328P) | the same | yes, once the preconditions below are met: its image answers `ATTEST_CSR` (`boards/atmega328p/board_profile.h`), and `size-check` fails any build whose deepest stack path does not fit. It also needs the ISP programmer below. No Nano has enrolled on hardware yet |
 
 The dev-complete criterion is both boards enrolling and
 attesting **over Ethernet** against the go-trusted-platform test control
@@ -46,7 +51,7 @@ below).
 
 | Precondition | Why |
 |---|---|
-| ATECC608C on a MIKROE-6774, wired to the board | the element tier |
+| ATECC608C on a MIKROE-6774, wired to the board | the element tier; a `SOFT_ROOT=1` run needs none |
 | An ISP programmer | `tfw-boot`, which measures the image into the DICE handoff, is written over ISP (`make boot-flash`). The fuses and the platform block are ISP too (`docs/device-provisioning/user.md`). The Nano has no other route |
 | A route from the operator's host to the development network | the test control plane, and the Ethernet boards |
 | A signed production image: trailer v1 for the board id, signed with the image key the element holds | `tfw-boot` boots nothing else (`docs/secure-boot/user.md`, "Install the application under tfw-boot"). `make firmware` writes no trailer, and this tree holds no signing key: `make image-seal` builds the tool that emits the bytes to sign and lays out the signed trailer. The key is go-xkms's |

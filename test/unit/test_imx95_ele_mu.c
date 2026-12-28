@@ -15,7 +15,7 @@
  * taken from the code under test.
  *
  * The MU's base and PAR are the test's: no document gives the M7 an ELE MU
- * (docs/multi-arch/imx95-design.md question 3).
+ * (docs/imx95/architecture.md question 3).
  */
 #include <string.h>
 
