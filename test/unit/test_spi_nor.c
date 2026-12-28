@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The SPI NOR store driver (src/store/spi_nor.c, issue #75) against the
  * software part: the chunk limit, the page split, the JEDEC ID probe (#167)
