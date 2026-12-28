@@ -191,7 +191,7 @@ Categories, by what raises them:
 
 | layer | statuses |
 |---|---|
-| framing/transport (below the dispatcher) | `TFW_ERR_CRC`; a bad LEN or an idle timeout sends no status |
+| framing/transport (below the dispatcher) | `TFW_ERR_CRC`; a bad LEN or an idle timeout sends no status. A valid request gets `TFW_ERR_CRC` too, from a command that finds a stored record damaged or whose secure element exchange fails its CRC |
 | length and structure (`OTA_END` short of its bytes, a reply past its buffer, a secure element's answer) | `TFW_ERR_FRAMING`, `TFW_ERR_TOO_LONG` |
 | dispatch (request never reached a capability) | `TFW_ERR_UNKNOWN_CMD`, `TFW_ERR_BAD_ARGC` |
 | capability argument validation | `TFW_ERR_BAD_PIN`, `TFW_ERR_UNSUPPORTED`, `TFW_ERR_BUSY`, `TFW_ERR_TIMEOUT`, `TFW_ERR_NACK`, `TFW_ERR_RANGE`, `TFW_ERR_NO_SLOT`, `TFW_ERR_RESERVED_PIN` |
