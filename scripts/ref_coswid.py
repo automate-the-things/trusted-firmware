@@ -22,9 +22,15 @@ src/caps/uccs_v3.c's order, every head in its shortest form.
 """
 import argparse
 import hashlib
+import importlib.metadata
+import importlib.util
+import json
 import os
 import re
+import shlex
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -269,25 +275,26 @@ def cbor_head_len(n):
     return 1 if n < 24 else 2 if n < 256 else 3
 
 
-def der_forms(version_len, has_app):
+def der_forms(version_len, has_app, has_hsm=False):
     """The DER length form, 1 (81 n) or 2 (82 n n), of each head around the
     claims set in the alias certificate's evidence extension, innermost first
     (alias_tmpl_v3.c's order), and each head's content length.
 
     The claims set's own OCTET STRING head is one of them: its length is
     16 bits (claims-layout ADR decision 4, owner ruling 2040), and a version
-    up to 255 bytes long takes it to 467, which the alias template copies in
-    two 8-bit steps (alias_tmpl_v3_der.h); a longer set is refused.
+    up to 255 bytes long takes it to 467, or to 510 with the security-event
+    record's digest, which the alias template copies in two 8-bit steps
+    (alias_tmpl_v3_der.h); a longer set is refused.
 
-    The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN without the HSM
-    submods (version 3 refuses HSM_DEFS); each wider head lengthens what
-    contains it, so each form is chosen from the length the heads inside it
+    The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN, with the HSM
+    submods' 43 bytes where has_hsm; each wider head lengthens what contains
+    it, so each form is chosen from the length the heads inside it
     left. The software root's extensions [3] and SEQUENCE OF carry one byte
     more (its DiceTcbInfo's longer version); a version whose extra byte would
     change their form is refused, since one template serves both."""
     coswid = 24 + 11 + 3 + 43 + (45 if has_app else 0) + 2 + 1 \
         + cbor_head_len(version_len) + version_len
-    claims = 70 + 8 + cbor_head_len(coswid) + coswid
+    claims = 70 + (43 if has_hsm else 0) + 8 + cbor_head_len(coswid) + coswid
 
     def form(n):
         if not 0x80 <= n <= 0xFFFF:
@@ -311,14 +318,229 @@ def der_forms(version_len, has_app):
     return forms, lens
 
 
-def id_header(tag_name, version, has_app):
+# What an ESP-IDF image is built from beside this tree: ESP-IDF's components
+# (sources, headers, linker scripts and fragments, prebuilt archives) and the
+# CMake that drives them.
+IDF_TREES = ("components", os.path.join("tools", "cmake"))
+TREE_SKIP = (".git", "__pycache__")
+HEADER_SUFFIXES = (".h", ".def", ".inc")
+# The programs the driver runs, and the archives the link takes from the
+# toolchain; the ones a build may do without are named as absent.
+DRIVER_PROGRAMS = ("cc1", "cc1plus", "collect2", "as", "ld")
+TOOLCHAIN_ARCHIVES = ("libc.a", "libm.a", "libgcc.a", "libstdc++.a", "libnosys.a")
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def pathless(text, roots):
+    """text with each root's path replaced by the root's name, the innermost
+    first, and the checkout's (the working directory) by ".". A path that
+    only begins as a root does (ROOT-2/x) is left as it is."""
+    places = {os.path.abspath(d): name for name, d in [(".", os.getcwd())] + list(roots)}
+    for place in sorted(places, key=len, reverse=True):
+        if os.path.dirname(place) != place:
+            text = re.sub(re.escape(place) + r"(?![\w.+-])", lambda _, n=places[place]: n, text)
+    return text
+
+
+def tree_files(tree, suffixes=None):
+    """The files under tree, those that end in one of suffixes where given.
+    A tree that is not there is refused: it would add nothing, unseen."""
+    if not os.path.isdir(tree):
+        raise ValueError(f"{tree} is not a directory")
+    for top, dirs, names in os.walk(tree):
+        dirs[:] = [d for d in dirs if d not in TREE_SKIP]
+        for name in names:
+            if name not in TREE_SKIP and (suffixes is None or name.endswith(suffixes)):
+                yield os.path.join(top, name)
+
+
+def digest_lines(paths, roots):
+    """One line per file, its name (input_key) and its SHA-256, in name
+    order. A link to nothing is named so. A file outside the checkout and
+    every root has no name but its path, and is refused."""
+    lines = {}
+    for path in paths:
+        key = input_key(path, roots)
+        if os.path.isabs(key):
+            raise ValueError(f"{path} is outside the checkout, the build directory, the "
+                             "application and ESP-IDF, so the tag-id has no name for it")
+        gone = os.path.islink(path) and not os.path.exists(path)
+        lines[key] = "link to nothing" if gone else file_sha256(path)
+    return [f"{key} {lines[key]}" for key in sorted(lines)]
+
+
+def compile_commands(build):
+    """ESP-IDF's compile_commands.json as [(source, [compiler, argument...])]:
+    a launcher in front of the compiler (ccache) is no part of what it
+    compiles, and is dropped."""
+    path = os.path.join(build, "compile_commands.json")
+    with open(path, encoding="utf-8") as f:
+        entries = json.load(f)
+    out = []
+    for e in entries:
+        words = shlex.split(e["command"])
+        first = next((i for i, w in enumerate(words) if w.startswith(("-", "@"))), 0)
+        if first == 0:
+            raise ValueError(f"{path}: no compiler and options in {e['command']!r}")
+        out.append((os.path.join(e["directory"], e["file"]), words[first - 1:]))
+    if not out:
+        raise ValueError(f"{path} names no source")
+    return out
+
+
+def link_settings(build):
+    """The flags and libraries of the image's link, from build.ninja."""
+    path = os.path.join(build, "build.ninja")
+    out, inside = [], False
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("build "):
+                inside = re.match(r"build \S+\.elf: \S*EXECUTABLE_LINKER", line) is not None
+            elif inside and re.match(r"  (FLAGS|LINK_FLAGS|LINK_LIBRARIES|LINK_PATH) = ", line):
+                out.append(line.strip())
+    if not any(line.startswith("LINK_LIBRARIES") for line in out):
+        raise ValueError(f"{path} holds no link of an .elf with its libraries")
+    return out
+
+
+def tool_says(*command):
+    r = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, text=True, env=dict(os.environ, LC_ALL="C"))
+    if r.returncode != 0:
+        raise ValueError(f"{' '.join(command)} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def compiler_lines(compiler, options):
+    """What a compiler is: its version text, and its own, its programs' and
+    its archives' bytes, so one replaced in place moves the tag-id and the
+    same one at another path does not."""
+    lines = [os.path.basename(compiler) + " " + file_sha256(compiler),
+             tool_says(compiler, "--version")]
+    machine = [w for w in options if w.startswith(("-m", "-specs=", "--specs="))]
+    asked = [("-print-prog-name=", n) for n in DRIVER_PROGRAMS] \
+        + [("-print-file-name=", n) for n in TOOLCHAIN_ARCHIVES]
+    for question, name in asked:
+        path = tool_says(compiler, *machine, question + name)
+        if not os.path.isabs(path) and name in DRIVER_PROGRAMS:
+            path = shutil.which(path) or path
+        if os.path.isabs(path):
+            lines.append(f"{name} {file_sha256(path)}")
+        elif name in ("cc1", "collect2", "as", "ld"):
+            raise ValueError(f"{compiler} finds no {name}, which the build runs")
+        else:
+            lines.append(f"{name} absent")
+    return lines
+
+
+def esp_idf_identity(build, sdkconfig, trees, roots):
+    """The text an ESP-IDF image's tag-id is drawn over (mk/arch/esp32-targets.mk),
+    from a configured build directory, before anything in it compiles: the
+    sdkconfig, every compile command, the link's settings, the bytes of each
+    source they name, of every header under trees and of ESP-IDF's own
+    components, the toolchain and the esptool that makes the image of the
+    ELF. A source under the build directory is written by the build from
+    those, and is named and not read, so a second build of one directory
+    draws what the first did.
+
+    Every path is named by its root, so two checkouts of one tree agree. The
+    path of the secure-boot key is left out with its line: the key signs the
+    image after layer 0's measurement is taken, and each build directory has
+    its own."""
+    roots = [(n, p) for name, d in roots for n, p in ((name, d), (name, os.path.realpath(d)))]
+    idf = dict(roots).get("idf")
+    if idf is None:
+        raise ValueError("--esp-idf-build needs --input-root idf=DIR")
+    commands = compile_commands(build)
+    compilers = {}
+    for _, words in commands:
+        compilers.setdefault(words[0], words[1:])
+    named = roots + [("toolchain", os.path.dirname(os.path.dirname(c))) for c in compilers]
+    made = os.path.realpath(build) + os.sep
+    files = [src for src, _ in commands if not os.path.realpath(src).startswith(made)]
+    for tree in trees:
+        files += tree_files(tree, HEADER_SUFFIXES)
+    for tree in IDF_TREES:
+        files += tree_files(os.path.join(idf, tree))
+    with open(sdkconfig, encoding="utf-8") as f:
+        config = [line for line in f.read().splitlines()
+                  if not line.startswith("CONFIG_SECURE_BOOT_SIGNING_KEY=")]
+    options = []
+    for _, words in commands:
+        options.append(json.dumps([os.path.basename(words[0])] + words[1:],
+                                  ensure_ascii=False))
+        for word in words[1:]:
+            if word.startswith("@"):
+                with open(os.path.join(build, word[1:]), encoding="utf-8") as f:
+                    options.append(json.dumps([word, f.read()]))
+    try:
+        esptool = importlib.metadata.version("esptool")
+    except importlib.metadata.PackageNotFoundError:
+        raise ValueError("this Python has no esptool: run under ESP-IDF's") from None
+    text = ["sdkconfig"] + config \
+        + ["commands"] + sorted({pathless(o, named) for o in options}) \
+        + ["link"] + link_settings(build) \
+        + ["tools"] + [line for c in sorted(compilers, key=os.path.basename)
+                       for line in compiler_lines(c, compilers[c])] \
+        + ["esptool " + esptool, "files"] + digest_lines(files, roots)
+    return pathless("\n".join(text), named)
+
+
+L0_SEAL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "boot", "hal", "esp32", "l0_seal.py")
+
+
+def load_l0_seal():
+    """boot/hal/esp32/l0_seal.py, which knows the sealed image's layout. It
+    needs cryptography, which ESP-IDF's Python carries."""
+    spec = importlib.util.spec_from_file_location("l0_seal", L0_SEAL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def sealed_measurement(path, tag_id):
+    """The SHA-256 layer 0 measures of the sealed ESP-IDF image at path, and
+    hands to the firmware as its measurement (boot/hal/esp32/boot_l0.c): the
+    image's appended one, checked against the image and against the trailer
+    the sealer wrote after it. An image that is not sealed is refused, since
+    sealing changes the digest, and so is one that does not carry tag_id: the
+    reference would describe another build's image."""
+    try:
+        l0_seal = load_l0_seal()
+    except ImportError as e:
+        raise ValueError(f"--sealed-image needs ESP-IDF's Python: {e}") from None
+    with open(path, "rb") as f:
+        img = f.read()
+    try:
+        unsigned, digest = l0_seal.unsigned_image(img)
+    except l0_seal.SealError as e:
+        raise ValueError(f"{path}: {e}") from None
+    measurement = unsigned[digest:]
+    signed = img[len(unsigned):][:l0_seal.TR_SIGNED_LEN]
+    if not img.startswith(unsigned) or not signed.startswith(
+            l0_seal.TRAILER_MAGIC.to_bytes(4, "little")) or not signed.endswith(measurement):
+        raise ValueError(f"{path} is not a sealed image: no trailer names its SHA-256")
+    if tag_id not in unsigned[:digest]:
+        raise ValueError(f"{path} does not carry the tag-id {tag_id.hex()}: it is another build's")
+    return measurement
+
+
+def id_header(tag_name, version, has_app, has_hsm=False):
     """The header the firmware build writes for alias_tmpl_v3.c alone: the
     image's tag-id and software version. Nothing else includes it, so a new
     tag-id recompiles that one object (the layout numbers are in
     layout_header's file, which does not depend on the tag-id)."""
     check_version(version)
     check_tag_name(tag_name)
-    der_forms(len(version), has_app)
+    der_forms(len(version), has_app, has_hsm)
     tag_id = tag_id_for(tag_name)
     if len(tag_id) != 16:
         raise ValueError(f"a tag-id is a 16-byte UUID, not {len(tag_id)} bytes")
@@ -332,24 +554,27 @@ def id_header(tag_name, version, has_app):
     return "\n".join(lines) + "\n"
 
 
-def layout_header(version, has_app, both_sets=False):
-    """The header alias_tmpl_v3.h and alias_tmpl_v3_app.h include: the
-    software version's length and the DER forms of the layer set's heads
-    around the claims set (both sets' with both_sets, for the host tests'
-    shared stand-in). It depends on the version and the layer set only, never
-    on the tag-id, which is a fixed 16 bytes."""
+def layout_header(version, has_app, both_sets=False, has_hsm=False):
+    """The header alias_tmpl_v3.h, alias_tmpl_v3_app.h and their _hsm
+    counterparts include: the software version's length and the DER forms of
+    the layer set's heads around the claims set (both sets' with both_sets,
+    for the host tests' shared stand-in), named _HSM where has_hsm, the image
+    keeping the security-event record. It depends on the version and the
+    layer set only, never on the tag-id, which is a fixed 16 bytes."""
     check_version(version)
+    record = "_HSM" if has_hsm else ""
     lines = [
         "/* Written by scripts/ref_coswid.py --layout-header for one image: do not edit.",
         f" * layers {'fw, app' if has_app or both_sets else 'fw'} */",
         f"#define TFW_ALIAS_V3_SW_VERSION_LEN {len(version)}u",
         "/* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the",
-        " * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP). */",
+        " * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP,",
+        " * and _HSM with the security-event record). */",
     ]
     sets = (("FW", False), ("APP", True))
     for name, app in sets if both_sets else [sets[1 if has_app else 0]]:
-        forms, _ = der_forms(len(version), app)
-        lines += [f"#define TFW_ALIAS_V3_{name}_F_{k} {forms[k]}" for k in DER_HEADS]
+        forms, _ = der_forms(len(version), app, has_hsm)
+        lines += [f"#define TFW_ALIAS_V3_{name}{record}_F_{k} {forms[k]}" for k in DER_HEADS]
     return "\n".join(lines) + "\n"
 
 
@@ -502,6 +727,9 @@ def main(argv=None):
     ap.add_argument("--app", action="store_true",
                     help="with --id-header or --layout-header: the image carries the "
                          "\"app\" layer")
+    ap.add_argument("--hsm", action="store_true",
+                    help="with --id-header or --layout-header: the image keeps the "
+                         "security-event record and its claims set carries the digest")
     ap.add_argument("--identity-env", metavar="VAR",
                     help="with --id-header: the environment variable holding the "
                          "build's identity text, digested into the tag name")
@@ -526,6 +754,18 @@ def main(argv=None):
                          "build's identity")
     ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
                     help="with --id-header: name the inputs under DIR as NAME/...")
+    ap.add_argument("--esp-idf-build", metavar="DIR",
+                    help="with --id-header: a configured ESP-IDF build directory, whose "
+                         "compile commands, sources, link and tools are part of the "
+                         "build's identity (with --sdkconfig and --input-root idf=DIR)")
+    ap.add_argument("--sdkconfig", metavar="FILE",
+                    help="with --esp-idf-build: the sdkconfig it was configured with")
+    ap.add_argument("--input-tree", action="append", default=[], metavar="DIR",
+                    help="with --esp-idf-build: a directory whose headers are part of the "
+                         "build's identity")
+    ap.add_argument("--sealed-image", metavar="FILE",
+                    help="with --from-header: the ESP32 image layer 0's sealer wrote; its "
+                         "measurement is the \"fw\" layer")
     ap.add_argument("--from-header", metavar="FILE",
                     help="take the tag-id and version from an --id-header FILE")
     a = ap.parse_args(argv)
@@ -548,11 +788,23 @@ def main(argv=None):
             print("ref_coswid: --layout-header needs --version", file=sys.stderr)
             return 2
         try:
-            text = layout_header(a.version, a.app)
+            text = layout_header(a.version, a.app, has_hsm=a.hsm)
         except ValueError as e:
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
         return write_or_refuse(a.layout_header, text.encode("ascii"))
+    if a.esp_idf_build is None and (a.sdkconfig is not None or a.input_tree):
+        print("ref_coswid: --sdkconfig and --input-tree need --esp-idf-build",
+              file=sys.stderr)
+        return 2
+    if a.esp_idf_build is not None and not (a.id_header and a.identity_env and a.sdkconfig):
+        print("ref_coswid: --esp-idf-build needs --id-header, --identity-env and --sdkconfig",
+              file=sys.stderr)
+        return 2
+    if a.sealed_image is not None and (a.from_header is None
+                                       or any(s.startswith("fw=") for s in a.layer)):
+        print("ref_coswid: --sealed-image needs --from-header, and gives \"fw\" itself", file=sys.stderr)
+        return 2
     if a.id_header is not None:
         if not (a.tag_name and a.version):
             print("ref_coswid: --id-header needs --tag-name and --version", file=sys.stderr)
@@ -591,13 +843,16 @@ def main(argv=None):
                 if a.tools:
                     with open(a.tools, encoding="utf-8", errors="replace") as f:
                         identity += "\ntools=" + f.read()
+                if a.esp_idf_build:
+                    identity += "\nesp-idf=" + esp_idf_identity(a.esp_idf_build, a.sdkconfig,
+                                                                a.input_tree, roots)
                 name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
                                       ordered=a.object, linked=linked)
             except (OSError, ValueError) as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2
         try:
-            text = id_header(name, a.version, a.app)
+            text = id_header(name, a.version, a.app, a.hsm)
         except ValueError as e:
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
@@ -625,8 +880,10 @@ def main(argv=None):
             return 2
         layers.append((fs_name, bytes.fromhex(digest)))
     try:
+        if a.sealed_image is not None:
+            layers.insert(0, ("fw", sealed_measurement(a.sealed_image, tag_id)))
         tag = reference(tag_id, version, layers)
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         print(f"ref_coswid: {e}", file=sys.stderr)
         return 2
     return write_or_refuse(a.out, tag)

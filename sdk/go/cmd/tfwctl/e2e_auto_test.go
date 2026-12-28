@@ -144,14 +144,13 @@ func TestE2EAutoWithNoElementEveryCapabilityAnswers(t *testing.T) {
 	}{
 		{"ping", []string{"hello"}, true},
 		{"sys", nil, true},
-		{"mode", []string{"13", "out"}, true},
-		{"write", []string{"13", "1"}, true},
+		{"mode", []string{"7", "out"}, true},
+		{"write", []string{"7", "1"}, true},
 		{"read", []string{"12"}, true},
-		{"timer", []string{"13", "1", "5s"}, true},
-		{"timer-cancel", []string{"13"}, true},
+		{"timer", []string{"7", "1", "5s"}, true},
+		{"timer-cancel", []string{"7"}, true},
 		{"analog", []string{"14"}, true},
 		{"pwm", []string{"3", "128"}, true},
-		{"tone", []string{"11", "1000"}, true},
 		{"notone", []string{"11"}, true},
 		{"eeprom-write", []string{"0x200", "deadbeef"}, true},
 		{"eeprom-read", []string{"0x200", "4"}, true},
@@ -160,6 +159,8 @@ func TestE2EAutoWithNoElementEveryCapabilityAnswers(t *testing.T) {
 		{"spi", []string{"10", "0102"}, true},
 		// The soft root has no UDS here: a status, not an unknown command.
 		{"attest", []string{hex.EncodeToString(attestNonce(0x01))}, false},
+		// The tone pin is MOSI, and the image's store holds the bus.
+		{"tone", []string{"11", "1000"}, false},
 		{"pulse-in", []string{"2", "1", "10ms"}, false},
 		{"i2c", []string{"0x20", "01", "2"}, false},
 		{"1wire-reset", []string{"4"}, false},

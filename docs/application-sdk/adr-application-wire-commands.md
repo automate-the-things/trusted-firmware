@@ -1,6 +1,6 @@
 # ADR: application-defined wire commands
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED. Decisions 1-6 are accepted as recommended, with the
@@ -50,11 +50,19 @@ preprocessor conditionals stay in the four places.
 - The hooks are strong symbols the application defines. Weak defaults and a
   table of function pointers are both rejected
   ([architecture.md](architecture.md#rejected-alternatives)).
-- On the element tier `tfw_auth_gate()` guards `RESET` mode 1, the reserved
-  EEPROM reads, EEPROM writes into the network block, `OTA_ACTIVATE` and
-  `OTA_CONFIRM`. Every other tier links the permissive gate
-  (`src/core/auth_session_none.c`). The application
-  may include only `include/tfw/*.h` and has no interface to the auth session.
+- Where the image links the operator session, `tfw_auth_gate()` guards `RESET`
+  mode 1, the reserved EEPROM reads, EEPROM writes into the network block,
+  `OTA_ACTIVATE` and `OTA_CONFIRM`. The board and the tier decide that together
+  (`TFW_FEATURE_AUTH_SESSION`, `mk/firmware.mk`). `atecc608a`, `auto` and
+  `optiga` link it unless the board's profile turns it off, as the
+  ATmega328P's does. The ESP32's `hmac-p256` links it only where the board's
+  profile turns it on, as the ESP32-P4's does. Every other image links the
+  permissive gate (`src/core/auth_session_none.c`), and `CRYPTO=auto` picks the
+  element's gate or a permissive one at boot
+  (`src/core/auth_session_auto.c`). Below, "element tier" stands for an image
+  whose gate asks for the session, and "other tiers" for one whose gate is
+  permissive. The application may include only `include/tfw/*.h` and has no
+  interface to the auth session.
 
 ## Decisions
 
@@ -70,7 +78,7 @@ author.
 | Option | Ids spent | Commands an application gets | Cost |
 |---|---|---|---|
 | **A. One id, a sub-op byte (recommended)** | 1 | 256 | one byte of each request |
-| B. A block of ids, `0x78..0x7E` | 7 | 7 | the provisioning group's last free ids; an application with an eighth command has nowhere to go |
+| B. A block of ids, `0x7D..0x7E` | 2 | 2 | the provisioning group's last free ids; an application with a third command has nowhere to go |
 | C. A second OP namespace (an escape OP, or a wider OP) | 1 or 0 | 256 or more | a frame format change, every host and every vector |
 
 A keeps the firmware's namespace almost whole. B lets a future firmware

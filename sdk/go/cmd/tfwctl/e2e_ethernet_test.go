@@ -7,6 +7,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -24,6 +26,7 @@ import (
 	"github.com/jeremyhahn/trusted-firmware/sdk/go"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/peer"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/simproc"
+	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/vectors"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/tfwsim"
 )
 
@@ -241,25 +244,95 @@ func TestEthernetDeviceAttestsOverTCP(t *testing.T) {
 }
 
 func TestEthernetDeviceIssuesItsAliasCertificateOverTCP(t *testing.T) {
-	p := startEthernet(t)
-	nonce := aliasNonce(0x40)
+	require.NoError(t, ethernetAliasCert(t, startEthernet(t), aliasNonce(0x40)))
+}
+
+// ethernetAliasCert asks p for nonce's certificate over TCP and says what is
+// wrong with it.
+func ethernetAliasCert(t *testing.T, p ethPeer, nonce []byte) error {
+	t.Helper()
 	cert := parseCert(t, cliAttestCert(t, p.eth, nonce))
-	require.NoError(t, cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature))
-	got, _, _ := claimsOf(t, uccsOf(t, cert))
-	assert.Equal(t, nonce, got, "eat_nonce")
+	if _, err := certSubject(cert, p.tier(t), p.deviceID(t)); err != nil {
+		return err
+	}
+	if got, _, _ := claimsOf(t, uccsOf(t, cert)); !bytes.Equal(got, nonce) {
+		return fmt.Errorf("eat_nonce is %x, want %x", got, nonce)
+	}
+	return nil
 }
 
 func TestEthernetDeviceSignsTheCSRDigestOverTCP(t *testing.T) {
-	p := startEthernet(t)
-	b := make([]byte, tfw.AliasNonceLen)
-	for i := range b {
-		b[i] = byte(i)
-	}
-	cliAttestCert(t, p.eth, b)
+	assert.True(t, ethernetCSRVerifies(t, startEthernet(t)),
+		"the signature does not verify under the certificate's subject key over the pinned digest")
+}
+
+// ethernetCSRVerifies reports whether the request p signs over TCP for
+// b = 00 01 .. 1f is its certificate's subject key's, over the pinned digest.
+func ethernetCSRVerifies(t *testing.T, p ethPeer) bool {
+	t.Helper()
+	b := aliasNonce(0)
+	key := csrKey(t, p.serialPeer, p.eth, b)
 	sig, err := cliCSR(t, p.eth, b)
 	require.NoError(t, err)
-	assert.True(t, csrVerifiesUnder(t, p.deviceID(t), sig, p.criDigest(t)),
-		"the signature does not verify under the DeviceID key over the pinned digest")
+	return csrVerifiesUnder(t, key, sig, p.criDigest(t))
+}
+
+// twoKeyPeer is a fake board of the TrustZone tier: its certificate names a
+// per-boot alias key, issuer signs it, and requester signs the request. The
+// simulator's one key is both, so only this peer tells the two apart. The
+// keys are made here, and the row learns the DeviceID key and the request's
+// digest as a board's run does, from the environment.
+func twoKeyPeer(t *testing.T, deviceID, alias, issuer, requester *ecdsa.PrivateKey) ethPeer {
+	t.Helper()
+	point, err := deviceID.PublicKey.Bytes()
+	require.NoError(t, err)
+	digest := sha256.Sum256([]byte("certification request info"))
+	t.Setenv(deviceIDEnv, hex.EncodeToString(point[1:]))
+	t.Setenv(criDigestEnv, hex.EncodeToString(digest[:]))
+
+	bench := &benchDevice{}
+	dev := startFakeDevice(t, func(f tfw.Frame) (tfw.Status, []byte) {
+		switch {
+		case f.Cmd() == tfw.CmdAttestCert && len(f.Payload) == tfw.AliasNonceLen:
+			uccs := bytes.Replace([]byte(vectors.AppEvWithUccs), aliasNonce(0), f.Payload, 1)
+			bench.cert = aliasCertFor(uccs, &alias.PublicKey, issuer)
+		case f.Cmd() == tfw.CmdAttestCSR:
+			r, s, err := ecdsa.Sign(rand.Reader, requester, digest[:])
+			if err != nil {
+				return tfw.StatusErrCrypto, nil
+			}
+			sig := make([]byte, tfw.CSRSigLen)
+			r.FillBytes(sig[:tfw.CSRSigLen/2])
+			s.FillBytes(sig[tfw.CSRSigLen/2:])
+			return tfw.StatusOK, sig
+		}
+		st, payload := bench.answer(f)
+		if f.Cmd() == tfw.CmdCaps {
+			payload[9] = byte(tfw.CryptoTrustZone)
+		}
+		return st, payload
+	})
+	return ethPeer{serialPeer: serialPeer{serial: dev, board: true}, eth: dev}
+}
+
+// The certificate row and the request row each want one key of a two-key
+// device, and refuse the other in its place.
+func TestE2EEthernetRowsTellTheDeviceIDKeyFromTheAliasKey(t *testing.T) {
+	deviceID, alias := newP256Key(), newP256Key()
+
+	t.Run("each key in its place", func(t *testing.T) {
+		p := twoKeyPeer(t, deviceID, alias, deviceID, alias)
+		assert.NoError(t, ethernetAliasCert(t, p, aliasNonce(0x40)))
+		assert.True(t, ethernetCSRVerifies(t, p), "the alias key's request is refused")
+	})
+	t.Run("the alias key issues its own certificate", func(t *testing.T) {
+		p := twoKeyPeer(t, deviceID, alias, alias, alias)
+		assert.ErrorContains(t, ethernetAliasCert(t, p, aliasNonce(0x40)), "does not verify")
+	})
+	t.Run("the DeviceID key signs the request", func(t *testing.T) {
+		p := twoKeyPeer(t, deviceID, alias, deviceID, deviceID)
+		assert.False(t, ethernetCSRVerifies(t, p), "the DeviceID key's request is accepted")
+	})
 }
 
 // Off the allow-list, a command is answered UNKNOWN_CMD over TCP and does

@@ -165,6 +165,40 @@ class TestEsp32QemuHelpers(unittest.TestCase):
             self.assertEqual(key[4][0], 8 * n + 1)
         self.assertEqual(w[76:], [0] * 8)
 
+    def test_the_fused_secure_version_counts_its_own_bits(self):
+        path = Path(self.tmp.name) / "efuse-sv.bin"
+        for word, want in ((0, 0), (1 << 14, 1), (0b11 << 14, 2), (0xffff << 14, 16),
+                           (0xffffffff & ~(0xffff << 14), 0)):
+            w = [0] * 84
+            w[4] = word
+            path.write_bytes(struct.pack("<84I", *w))
+            self.assertEqual(self.h.fused_secure_version(path), want, f"word 4 {word:#010x}")
+        w = [0xffffffff] * 84
+        w[4] = 0
+        path.write_bytes(struct.pack("<84I", *w))
+        self.assertEqual(self.h.fused_secure_version(path), 0, "the other words")
+
+    # The provisioning image's operator key is the one the harness signs with.
+    def test_the_operator_key_is_the_one_the_makefile_bakes(self):
+        text = Path(REPO, "mk", "arch", "esp32-targets.mk").read_text()
+        baked = re.search(r"^ESP_QEMU_OPERATOR := ([0-9a-f]{128})$", text, re.M).group(1)
+        pub = ec.derive_private_key(self.h.OPERATOR_KEY, ec.SECP256R1()).public_key().public_numbers()
+        self.assertEqual(baked, f"{pub.x:064x}{pub.y:064x}")
+
+    def test_a_bound_block_changes_in_its_tag_and_crc_alone(self):
+        baked = bytes(range(192))
+        bound = bytearray(baked)
+        bound[132:164] = hmac.new(self.h.UDS, b"tfw-opsess-v1" + baked[68:132], hashlib.sha256).digest()
+        bound[190:192] = b"\xaa\xbb"
+        self.assertEqual(self.h.bound_block(baked, bytes(bound), self.h.UDS), "")
+        for i in range(190):
+            bad = bytearray(bound)
+            bad[i] ^= 1
+            with self.subTest(byte=i):
+                self.assertRegex(self.h.bound_block(baked, bytes(bad), self.h.UDS),
+                                 "^the tag " if 132 <= i < 164 else "^a byte ")
+        self.assertRegex(self.h.bound_block(baked, bytes(bound), bytes(32)), "^the tag ")
+
     # (5) the boot log's lines, in boot order
     def test_boot_facts_of_two_boots(self):
         m1, m2 = "a" * 64, "b" * 64
@@ -217,7 +251,7 @@ class TestEsp32QemuParts(unittest.TestCase):
 
     def test_each_round_runs_in_one_ota_part(self):
         names = [n for n, _ in self.h.ROUNDS]
-        self.assertEqual(names, ["unauthorized", "rollback", "confirmed", "forged"])
+        self.assertEqual(names, ["unauthorized", "rollback", "confirmed", "unchanged", "forged"])
         self.assertEqual({p for _, p in self.h.ROUNDS}, set(self.h.OTA_PARTS) - {"ota"})
 
     def test_named_parts_run_alone(self):
@@ -268,7 +302,8 @@ class TestEsp32QemuMainParts(unittest.TestCase):
         image = types.SimpleNamespace(stored_digest=b"\x00" * 32, data_length=0x100)
         patches = {name: step(name) for name in self.STEPS}
         patches.update(
-            ARGV=["qemu_test.py", str(out), machine, "wc", "suit-emit", str(out.parent / "prov")],
+            ARGV=["qemu_test.py", str(out), machine, "wc", "suit-emit", str(out.parent / "prov"),
+                  str(out.parent / "app"), str(out.parent / "opsess")],
             PARTS_ASKED=asked,
             LoadFirmwareImage=lambda *a: image,
             make_flash=lambda out, machine, path: path.write_bytes(b"\xff" * 0x20000),

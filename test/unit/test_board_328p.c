@@ -307,12 +307,21 @@ static void test_the_uart_rings_are_the_ones_the_ram_budget_assumes(void)
     TEST_ASSERT_EQUAL_UINT8(16u, TFW_UART_TX_RING);
 }
 
+/* The number a host names and the port bit the HAL drives are one pin. */
+static void test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits(void)
+{
+    expect_pin(TFW_SPI_PIN_MOSI, TFW_ADDR_PINB, TFW_SPI_BIT_MOSI);
+    expect_pin(TFW_SPI_PIN_SCK,  TFW_ADDR_PINB, TFW_SPI_BIT_SCK);
+    expect_pin(TFW_SPI_PIN_SS,   TFW_ADDR_PINB, TFW_SPI_BIT_SS);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_click_element_is_on_the_twi_pins_at_0x36);
     RUN_TEST(test_the_click_element_does_not_collide_with_the_ethernet_shield);
     RUN_TEST(test_the_uart_rings_are_the_ones_the_ram_budget_assumes);
+    RUN_TEST(test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits);
     RUN_TEST(test_digital_0_through_7_map_to_port_d);
     RUN_TEST(test_digital_8_through_13_map_to_port_b);
     RUN_TEST(test_analog_0_through_5_map_to_port_c);

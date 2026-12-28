@@ -1,6 +1,6 @@
 # Device capabilities: architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -101,7 +101,7 @@ two places here, and both refuse rather than weaken the primitive:
 
 | protected resource | enforced in | refusal |
 |---|---|---|
-| EEPROM `[0x000, 0x140)` on every board (`TFW_BOOT_EE_LEN`) — bootloader pubkey hash, serial, boot counter, operator key, OTA state, and on the ATmega2560 the swap journal and confirm request | `src/caps/storage.c` | `TFW_ERR_PROTECTED_REGION` on write |
+| EEPROM `[0x000, 0x140)` on every board (`TFW_BOOT_EE_LEN`) — bootloader pubkey hash, serial, boot counter, operator key, OTA state, and on the ATmega2560 and the MPS2 two-slot builds the swap journal and confirm request | `src/caps/storage.c` | `TFW_ERR_PROTECTED_REGION` on write |
 | EEPROM network block `[0x140, 0x160)` (`TFW_NETCFG_ADDR`, `TFW_NETCFG_LEN`) | `src/caps/storage.c`, `tfw_auth_gate` | `TFW_ERR_AUTH_REQUIRED` on write without a session, on a build that has one |
 | I2C address `0x60` (`TFW_I2C_RESERVED_ADDR`) and the board profile's element address (`TFW_ELEMENT_I2C_ADDR`, `0x36` for the ATECC608C (MIKROE-6774 Click board) on the Nano and Mega), refused whether fitted or not; `0x30` on a build that links the OPTIGA Trust M transport (`src/caps/bus_held_none.c` everywhere else) | `src/caps/bus.c` | `TFW_ERR_PROTECTED_REGION` |
 | SPI chip-select flagged `TFW_PIN_RESERVED`/`TFW_PIN_IN_USE` — a TPM's CS, or the UART's pins | `src/caps/bus.c` | `TFW_ERR_PROTECTED_REGION` |

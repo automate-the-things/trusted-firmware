@@ -50,13 +50,13 @@ static void test_tone_on_the_shields_mosi_is_refused_and_drives_nothing(void)
     TEST_ASSERT_EQUAL_UINT(0u, tfw_writer_len(&w));
 }
 
-/* The pin check comes before the reservation check: the shield's SCK is not
- * the tone pin on any build, so it is unsupported, not reserved. */
-static void test_tone_on_the_shields_sck_is_unsupported_and_drives_nothing(void)
+/* The reservation is checked before the tone pin: the shield's SCK is the tone
+ * pin on no build, and answers as the shield's other pins do. */
+static void test_tone_on_the_shields_sck_is_reserved_and_drives_nothing(void)
 {
     const uint8_t on[3] = { 13u, 0x10u, 0x27u };             /* D13, 10000 Hz */
 
-    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, run(TFW_CMD_TONE, on, 3u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_TONE, on, 3u));
     TEST_ASSERT_EQUAL_UINT16(0u, tfw_mock_tone_hz());
     TEST_ASSERT_FALSE(tfw_mock_pin_is_output(TFW_ADDR_PINB, 5u));   /* D13 = PB5 */
     TEST_ASSERT_EQUAL_UINT(0u, tfw_writer_len(&w));
@@ -133,7 +133,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_the_build_reserves_the_tone_pin_for_the_shield);
     RUN_TEST(test_tone_on_the_shields_mosi_is_refused_and_drives_nothing);
-    RUN_TEST(test_tone_on_the_shields_sck_is_unsupported_and_drives_nothing);
+    RUN_TEST(test_tone_on_the_shields_sck_is_reserved_and_drives_nothing);
     RUN_TEST(test_a_low_tone_on_the_shields_mosi_is_reserved_not_out_of_range);
     RUN_TEST(test_pwm_on_the_shields_pins_is_refused_and_drives_nothing);
     RUN_TEST(test_pin_mode_and_write_on_the_shields_pins_are_refused_and_drive_nothing);

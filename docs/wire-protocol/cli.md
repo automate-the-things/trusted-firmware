@@ -1,10 +1,10 @@
 # Wire protocol — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 No CLI surface of its own: the protocol is exercised through `tfwctl` (and,
-for provisioning, `tfwprov`), documented in `../host-sdk/architecture.md`. This file
+for provisioning, `tfwprov`), documented in [`../host-sdk/cli.md`](../host-sdk/cli.md). This file
 maps the wire-protocol commands this folder documents to the `tfwctl` verbs
 that exercise them, so a reader does not have to cross-reference by hand.
 
@@ -54,7 +54,9 @@ a Unix socket, which tfwctl dials and talks to as to a serial port.
 
 Flags: `--baud` (default `serialport.DefaultBaud`, 115200, matching
 `TFW_UART_BAUD`), `--json` (structured output instead of text), `--timeout`
-(default 10s, matching `Device`'s default in `device.go`), `--boot-wait`
+(default 10s, matching `Device`'s default in `device.go`; it also bounds the
+wait for a device to connect on `tcp://` and the dial on `unix:`),
+`--boot-wait`
 (default `tfw.DefaultBootWait`, 2s: how long to wait for the firmware's BOOT
 event after opening the port; `0` disables the wait).
 
@@ -62,9 +64,10 @@ The analog, PWM, tone, pulse and bus commands have `tfwctl` verbs too, mapped
 in [`../device-capabilities/cli.md`](../device-capabilities/cli.md); the
 attestation verbs (`attest`, `attest-cert`, `attest-csr`) are in
 [`../dice-attestation/cli.md`](../dice-attestation/cli.md) and `tfwctl -h`.
-The rule is `../host-sdk/architecture.md`'s: "if a command exists on the wire
-and is not reachable from `tfwctl`, that is a gap in `tfwctl`," not a gap in
-the protocol.
+Every command on the wire is reachable from `tfwctl`, or from `tfwprov` for
+the provisioning ones
+([the rule](../device-capabilities/cli.md#the-rule-this-cli-is-measured-against)).
+One that is not is a gap in the tool, not in the protocol.
 
 ## Examples
 

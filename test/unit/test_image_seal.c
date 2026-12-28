@@ -225,6 +225,68 @@ static void test_the_envelope_follows_the_image_with_its_length(void)
     TEST_ASSERT_EQUAL_INT(TFW_OK, boot_region(7u));
 }
 
+/* MCUboot's image: a 32-byte header in a 0x400-byte one, the payload, and its
+ * TLV area, whose u16 total length ends the image. */
+#define MCUBOOT_HDR_LEN     0x400u
+#define MCUBOOT_PAYLOAD_LEN 500u
+#define MCUBOOT_TLV_LEN     40u
+#define MCUBOOT_LEN         (MCUBOOT_HDR_LEN + MCUBOOT_PAYLOAD_LEN + MCUBOOT_TLV_LEN)
+
+static void mcuboot_image(void)
+{
+    static const uint8_t hdr[16] = {
+        0x3Du, 0xB8u, 0xF3u, 0x96u,                  /* IMAGE_MAGIC */
+        0u, 0u, 0u, 0u,                              /* load address */
+        0x00u, 0x04u, 0u, 0u,                        /* header size, no protected TLVs */
+        (uint8_t)MCUBOOT_PAYLOAD_LEN, (uint8_t)(MCUBOOT_PAYLOAD_LEN >> 8), 0u, 0u,
+    };
+    static const uint8_t tlv[4] = { 0x07u, 0x69u, MCUBOOT_TLV_LEN, 0u };
+
+    memset(image, 0, MCUBOOT_HDR_LEN);
+    memcpy(image, hdr, sizeof hdr);
+    memcpy(&image[MCUBOOT_HDR_LEN + MCUBOOT_PAYLOAD_LEN], tlv, sizeof tlv);
+}
+
+/* Another bootloader's image: its header and TLVs are inside what the trailer
+ * measures, the envelope follows them, and without an envelope, which the
+ * application's gate needs, nothing is sealed. */
+static void test_seals_an_mcuboot_signed_image_for_a_board_without_tfw_boot(void)
+{
+    const uint32_t     want = 2048u;   /* 1564 + 2 + 259 + 128, in whole pages */
+    static uint8_t     env[259];
+    uint8_t            tbs[TFW_BOOT_TR_SIGNED_LEN], sig[TFW_BOOT_SIG_LEN], m[32];
+    tfw_boot_trailer_t tr;
+    uint32_t           total = 0u;
+
+    memset(env, 0x84, sizeof env);
+    mcuboot_image();
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_seal_tbs(image, MCUBOOT_LEN, 7u, 0u, tbs));
+    sign_span(tbs, sig);
+
+    memset(stream, 0xA5, sizeof stream);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_BAD_ARGC, tfw_seal_update(image, MCUBOOT_LEN, tbs, sig, env, 0u, stream, &total));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_seal_update(image, MCUBOOT_LEN - 1u, tbs, sig, env,
+                                                          (uint16_t)sizeof env, stream, &total));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xA5u, stream, sizeof stream);
+    TEST_ASSERT_EQUAL_UINT32(0u, total);
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_seal_update(image, MCUBOOT_LEN, tbs, sig, env,
+                                                  (uint16_t)sizeof env, stream, &total));
+    TEST_ASSERT_EQUAL_UINT32(want, total);
+    TEST_ASSERT_EQUAL_MEMORY(image, stream, MCUBOOT_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0x03u, stream[MCUBOOT_LEN]);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, stream[MCUBOOT_LEN + 1u]);
+    TEST_ASSERT_EQUAL_MEMORY(env, &stream[MCUBOOT_LEN + 2u], sizeof env);
+
+    /* The device's own reading of the stream's last bytes. */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_boot_trailer_parse(&stream[want - TFW_BOOT_TRAILER_LEN], &tr));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_boot_binding_permit(&tr, (uint8_t)TFW_BOARD_ID));
+    TEST_ASSERT_EQUAL_UINT32(MCUBOOT_LEN, tr.image_len);
+    TEST_ASSERT_EQUAL_UINT32(7u, tr.image_version);
+    tfw_sha256(image, (uint16_t)MCUBOOT_LEN, m);
+    TEST_ASSERT_EQUAL_MEMORY(m, tr.measurement, sizeof m);
+}
+
 static void test_the_largest_image_boots(void)
 {
     uint8_t trailer[TFW_BOOT_TRAILER_LEN];
@@ -401,6 +463,7 @@ int main(void)
     RUN_TEST(test_the_stream_is_page_padded_with_the_trailer_last);
     RUN_TEST(test_an_envelope_counts_in_the_stream_length);
     RUN_TEST(test_the_envelope_follows_the_image_with_its_length);
+    RUN_TEST(test_seals_an_mcuboot_signed_image_for_a_board_without_tfw_boot);
     RUN_TEST(test_the_largest_image_boots);
     RUN_TEST(test_what_tfw_boot_refuses_is_never_spanned);
     RUN_TEST(test_a_span_for_another_image_is_refused);

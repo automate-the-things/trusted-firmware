@@ -1,6 +1,6 @@
 # STM32H573I-DK
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
 SPEC rows: `stm32h5`, `cortex-m`. Scope: `boards/stm32h573i-dk/`,
 `src/hal/cortex-m/stm32h5/` and `boot/hal/cortex-m/stm32h5/`.
@@ -178,8 +178,8 @@ upstream TF-M platform at **v2.3.1**; the NUCLEO-H563ZI is not.
 
 The secure image is TF-M Profile Medium with our DICE partition
 (`src/tz/tfm`, #608), built by `make tfm-secure BOARD=stm32h573i-dk`; nothing of
-it has been flashed. In that build tfw-boot has no row: "none; BL2 is MCUboot"
-(ADR #15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
+it has been flashed. In that build BL2 is MCUboot and tfw-boot has no row (ADR
+#15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
 Footprint, `scripts/tfm-measure.sh`:
 
 | Partition | flash | RAM |
@@ -199,8 +199,8 @@ RAM; BL2 and the secure image with the partition together are 135232 B
 ## Bench run
 
 At the #535 bench run the board ran with TrustZone off (OPTSR2 TZEN `0xC3`, the
-factory state), no option byte written; TZEN has been `0xB4` since (the
-"Security state" row above). Its factory record is taken first and kept on the
+factory state), no option byte written; the current state is the
+"Security state" row above. Its factory record is taken first and kept on the
 bench, not in the repository.
 
 - **The plain build leaves the board silent.** `make boot-flash` then `make
@@ -273,14 +273,18 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    the newest record (`0xB4` on, the factory `0xC3` off) and refuses while it
    shows off. TF-M's `regression.sh` also sets SECBOOTADD, which is not one of
    the two; no recipe here writes it (step 5).
-3. **The secure image.** `make tfm-secure BOARD=stm32h573i-dk` builds BL2
-   (MCUboot) and TF-M v2.3.1 with our DICE partition.
+3. **The secure image.** `make tfm-secure-dev BOARD=stm32h573i-dk
+   TFM_WORK=<dir>` builds BL2 (MCUboot) and TF-M v2.3.1 with our DICE
+   partition on fixed test inputs: a development image, never for a shipped
+   board, and the one whose DeviceID key the host can derive for step 6. `make
+   tfm-secure` builds the same without the test inputs.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
    reads the non-secure code and data region from the TF-M build
    (`scripts/tfm-ns-layout.sh`), links our application there with
    `TFM_NS=1`, and signs it with TF-M's development non-secure key
    (`scripts/tfm-ns-sign.sh`) to `TFM_WORK/tfw-ns/tfw_ns_signed.bin`;
-   `make tfm-image-set BOARD=stm32h573i-dk TFM_NS_IMAGE=<signed image>` gathers BL2, the secure
+   `make tfm-image-set BOARD=stm32h573i-dk TFM_WORK=<dir>
+   TFM_NS_IMAGE=<signed image>`, with step 3's `<dir>`, gathers BL2, the secure
    image and it with their addresses from the build's `flash_layout.h`
    (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. The layout also
    carries `BL2_SETS_OB`, 1 when the build's `boot_hal_cfg.h` defines
@@ -290,7 +294,9 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    tfm-layout`) on the v2.3.1 checkout and shows it in its summary; it fails
    when the build's `BL2_SETS_OB` is not the `TFM_BL2_SETS_OB` this board's
    `profile.mk` expects at the pin.
-5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
+5. **The write.** `make tfm-flash BOARD=stm32h573i-dk TFM_WORK=<dir>
+   CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>`, with the same `<dir>` and
+   step 1's tool, whose record it reads,
    copies the set into a directory of its own, checks the copy, writes the
    three from it and reads each back. It refuses without a whole record,
    when the record does not show TZEN on, when the copy does not match its
@@ -305,13 +311,27 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    is open: [#608](https://github.com/automate-the-things/trusted-firmware/issues/608),
    [plan 608](../plans/608.md) slice 9.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
-   CM_PROBE_SERIAL=<serial> HW_TFM=1 APP_REFERENCE=<hex 32 bytes>` runs the
-   tfwctl suite, then
+   CM_PROBE_SERIAL=<serial> HW_TFM=1 DEVICEID=<hex X||Y>
+   APP_REFERENCE=<hex 32 bytes> [CRI_DIGEST=<hex 32 bytes>]` runs the tfwctl
+   rows a TF-M image answers
+   ([a TF-M board](../development/hardware-enrollment.md#a-tf-m-board)), then
    `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
    the wire, and the enrolment through device-attest-01 accepted by go-xkms.
-   `APP_REFERENCE` is the approved image's reference, read over serial as for
-   `make hw-enroll` (`docs/development/hardware-enrollment.md`); `HW_TFM=1`
-   refuses without it.
+   `HW_TFM=1` needs `DEVICEID` and `APP_REFERENCE`, and refuses to start
+   without either:
+   - `DEVICEID` is the board's 64-byte DeviceID public key, 128 hex digits.
+     The board sends its alias certificate alone, and that key signs it
+     without being in it, so the run cannot take the key from the wire. Step
+     3's development image has the key `make tfm-smoke-expected` derives on
+     the host, `TFW_DICE_SMOKE_DEVICEID_PUB` in the header it names.
+   - `APP_REFERENCE` is the approved image's reference, read over serial as
+     for `make hw-enroll`
+     ([the application reference](../development/hardware-enrollment.md#the-application-reference)).
+     For the development image it is also the last 32 bytes of the header's
+     `TFW_DICE_SMOKE_ATTEST_HEAD`.
+   - `CRI_DIGEST` is optional and adds the two rows that check the request's
+     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` for the
+     development image.
 
 What the run shows and what it does not:
 
@@ -500,7 +520,8 @@ only the owner makes: option bytes or provisioning).
   the NUCLEO-H563ZI.
 - **The `stm32h5` row's "enrolling over Ethernet"**: this board has Ethernet on
   board, so no W5x00 module is needed for it. With no hardware TCP/IP stack,
-  an IP stack runs on the MCU; which one is the Ethernet ADR's open question 1
+  an IP stack runs on the MCU: the `ETH_MAC=1` image builds lwIP 2.2.1, and the
+  choice is still the Ethernet ADR's open question 1
   ([`../multi-arch/adr-stm32h5-ethernet.md`](../multi-arch/adr-stm32h5-ethernet.md)).
 
 ## Owner question

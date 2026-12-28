@@ -354,7 +354,8 @@ func TestFirmwareSoftwareTierStillCannotIssueACertificate(t *testing.T) {
 	// entry for it (docs/dice-attestation/engineering.md, "Error semantics"). A
 	// CRYPTO=auto image that fell back to the soft root links it and reports it
 	// in caps, and the soft root refuses it, having no identity without a UDS
-	// from tfw-boot (#7). Which of the two this device is, its caps say.
+	// from tfw-boot (#7); so does mps2-an505's soft image, which links it too
+	// (#283). Which of the two this device is, its caps say.
 	d := startPeer(t, simproc.Software).serial
 	want := tfw.StatusErrUnknownCmd
 	if cliCaps(t, d).Has(tfw.FeatureAliasCert) {

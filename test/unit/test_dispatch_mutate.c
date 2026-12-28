@@ -105,6 +105,18 @@ static void dump(const uint8_t *p, unsigned n)
     printf("\n");
 }
 
+/* Stop the PWM an earlier payload left on a pin SPI needs. */
+static void pwm_off(uint8_t pin)
+{
+    const uint8_t off[2] = { pin, 0u };
+    tfw_reader_t  r;
+    tfw_writer_t  w;
+
+    tfw_reader_init(&r, off, (uint8_t)sizeof off);
+    tfw_writer_init(&w, NULL, 0u);
+    (void)tfw_dispatch(TFW_CMD_PWM_WRITE, &r, &w);
+}
+
 /* One request, in exactly-sized heap buffers, under the contract every call
  * must keep whatever the bytes were. */
 static tfw_status_t feed(uint8_t cmd, const uint8_t *payload, unsigned n)
@@ -124,6 +136,10 @@ static tfw_status_t feed(uint8_t cmd, const uint8_t *payload, unsigned n)
         tfw_reader_init(&r, timer_seed, (uint8_t)sizeof timer_seed);
         tfw_writer_init(&w, out, (uint8_t)TFW_MAX_PAYLOAD);
         TEST_ASSERT_EQUAL(TFW_OK, tfw_dispatch(TFW_CMD_TIMER_SET, &r, &w));
+    }
+    if (cmd == TFW_CMD_SPI_XFER || cmd == TFW_CMD_SPI_CONFIG) {
+        pwm_off(TFW_SPI_PIN_SS);
+        pwm_off(TFW_SPI_PIN_MOSI);
     }
     tfw_reader_init(&r, in, (uint8_t)n);
     tfw_writer_init(&w, out, (uint8_t)TFW_MAX_PAYLOAD);

@@ -1,11 +1,12 @@
 # Application SDK — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The C interface between the firmware and an application, and the build
-contract. Nothing here is a wire change: the application interface adds no
-command, no status code and no frame.
+contract. An image with an application answers two more commands,
+[APP_INFO](#app_info) and [APP_CMD](#app_cmd); the interface adds no status
+code and no frame, and an image without one is unchanged on the wire.
 
 ## `include/tfw/app.h`
 
@@ -91,10 +92,19 @@ where a verifier matches them against the reference registered for this
 application. They are signed under the DeviceID with the rest of the claims
 set. When the hook returns anything but `TFW_OK`, or no application runs, the
 claim carries the firmware hash `tfw-boot` measured, never zeros. A partial
-write of a refused call is discarded. The layout is in
+write of a refused call is discarded. With `ALIAS_UCCS_V3=1` (off by default)
+the claim has a layer for each instead: `fw` always carries the firmware hash,
+and an image that links an application adds `app`: the application's bytes, or
+32 zero bytes when it supplies none, which match no reference
+(`src/caps/alias_tmpl_v3.c`). An image that links no application has no `app`
+layer.
+The layout is in
 [dice-attestation/api.md](../dice-attestation/api.md), and the host reads the
 bytes with `tfw.ApplicationEvidence(uccs)` after `tfw.AliasUCCS(der)`, or
-from `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`.
+from `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`. On a
+version 3 claims set with no `app` layer both fail with an `*EvidenceError`;
+without `-json`, `tfwctl` still prints the certificate, and `tfw.DeviceLayers`
+reads the layers there are.
 
 `tfw_app_command` is called only while the application runs, once for each
 `APP_CMD` request, with the request's `app_op` in `op`, the arguments after it
@@ -106,8 +116,11 @@ read them, that `tfw_reader_remaining(r) == 0`, and answers
 sub-op that actuates may ask `tfw_app_session_ok()`, which answers whether an
 authenticated session is open, and refuse with `TFW_ERR_AUTH_REQUIRED`
 without one. It is a read-only view: it gives the application no key and no
-way to open a session. On a tier with no auth session it answers true, as the
-firmware's own gate is permissive there.
+way to open a session. In an image that links no auth session it answers true,
+as the firmware's own gate is permissive there. The board and the tier decide
+that together (`TFW_FEATURE_AUTH_SESSION`): the ATmega328P's element image
+links none, and the ESP32-P4's `hmac-p256` image links one. `CAPS` reports it
+as feature bit 14.
 
 A host tells three refusals apart, with no new status code:
 
@@ -152,14 +165,16 @@ When each is called, what it may do and its budget are in
 `progmem.h`, and `reader.h` and `writer.h` for an application with
 `tfw_app_command` (the request's arguments and the reply). `crypto.h` and `boot.h` are public for the firmware's own layers;
 an application has no business with keys or the bootloader and does not call
-them.
+them. Of the HAL only `hal.h` is included; it brings the architecture's
+`hal_types.h` itself, and no other header of a HAL directory is on the
+application's include path.
 
 ## Knobs, `include/tfw/config.h`
 
 | Knob | Default | Meaning |
 |---|---|---|
 | `TFW_APP_RUN_BUDGET_MS` | `2u` | a `run` that takes longer counts one overrun |
-| `TFW_OTA_SLOTS` | `1u` | image slots this board's update path has; a board profile with A/B raises it |
+| `TFW_OTA_SLOTS` | `1u` | image slots this board's update path has: 2 on a board built with two slots (`BOOT_AB=1`: the ATmega2560, and the MPS2 boards where it is chosen) and on the ESP32 boards |
 
 ## `app.mk`, in the application's directory
 
@@ -169,6 +184,7 @@ them.
 | `APP_SRCS` | yes | `.c` files, relative to the application directory |
 | `APP_CFLAGS` | no | extra flags for the application's own files, such as `-I$(APP_DIR)/include` or a `-D` |
 | `APP_COMMANDS` | no | empty, or `yes` for an application that defines `tfw_app_command`; any other value is refused before anything is compiled. Empty links `src/core/app_cmd_none.c`. `yes` without the hook is a missing symbol, and the hook without `yes` a duplicate one: both fail at link time |
+| `APP_EVIDENCE_REF` | no | 64 hex digits, the digest of the application's evidence: the reference for the `app` layer. With `ALIAS_UCCS_V3=1`, any other value fails the build, and `make coswid-ref` refuses an application that names none |
 
 ## Make targets
 
@@ -177,7 +193,7 @@ them.
 | `make firmware APP_DIR=<path> BOARD=<board> [CRYPTO=<tier>]` | `build/<board>/<tier>-app-<name>/trusted-firmware.hex` |
 | `make tfwsim APP_DIR=<path>` | `build/host/tfwsim-app-<name>` |
 | `make tfwsim CRYPTO=atecc608a APP_DIR=<path>` | `build/host/tfwsim-atecc608a-app-<name>` |
-| `make app-sdk-check` | builds and runs the example from outside the tree |
+| `make app-sdk-check` | builds and runs, from outside the tree, the last release's snapshot of the example (`test/app/release-<tag>/`) and then the current example |
 | `make app-firmware-check` | builds the example's firmware image for `BOARD` |
 | `make app-header-check` | compiles each `include/tfw/` header alone against every board, with an application's flags |
 

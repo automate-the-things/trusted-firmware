@@ -72,6 +72,9 @@ class ReadDefinesTest(unittest.TestCase):
         self.assertNotIn("FN", got)
         self.assertEqual(got["TWICE"], "4")
 
+    def test_a_two_line_comment_before_the_value_keeps_it(self):
+        self.assertEqual(self.defines("#define WIDTH /* bits,\n   not bytes */ 32\n"), {"WIDTH": "32"})
+
 
 class BoardMacrosTest(unittest.TestCase):
     def setUp(self):

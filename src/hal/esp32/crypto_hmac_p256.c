@@ -49,10 +49,6 @@
 #include "../../core/secure_zero.h"
 #include "hal_esp32.h"
 
-/* The operator-session binding's label (row #606), beside the DeviceID's. */
-#define TFW_OPSESS_LABEL     "tfw-opsess-v1"
-#define TFW_OPSESS_LABEL_LEN (sizeof TFW_OPSESS_LABEL - 1u)
-
 static const char *TAG = "tfw-id";
 
 static uint8_t       cdi[32];
@@ -93,10 +89,10 @@ static int deviceid_seed(uint8_t seed[32])
 static int operator_bind(const uint8_t pubkey[TFW_BOOT_OPERATOR_PUBKEY_LEN],
                          uint8_t tag[TFW_BOOT_OPERATOR_BIND_LEN])
 {
-    uint8_t msg[TFW_OPSESS_LABEL_LEN + TFW_BOOT_OPERATOR_PUBKEY_LEN];
+    uint8_t msg[TFW_BOOT_OPERATOR_BIND_LABEL_LEN + TFW_BOOT_OPERATOR_PUBKEY_LEN];
 
-    memcpy(msg, TFW_OPSESS_LABEL, TFW_OPSESS_LABEL_LEN);
-    memcpy(&msg[TFW_OPSESS_LABEL_LEN], pubkey, TFW_BOOT_OPERATOR_PUBKEY_LEN);
+    memcpy(msg, TFW_BOOT_OPERATOR_BIND_LABEL, TFW_BOOT_OPERATOR_BIND_LABEL_LEN);
+    memcpy(&msg[TFW_BOOT_OPERATOR_BIND_LABEL_LEN], pubkey, TFW_BOOT_OPERATOR_PUBKEY_LEN);
     return esp_hmac_calculate(uds_key, msg, sizeof msg, tag) == ESP_OK;
 }
 

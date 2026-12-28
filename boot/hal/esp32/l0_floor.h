@@ -13,10 +13,10 @@
 #include "tfw/status.h"
 
 /*
- * The fuse-backed floor (ESP32 eFuse secure_version) is held beside the
- * software floor only when a build sets TFW_L0_FUSE_FLOOR=1. It is OFF by
- * default (owner, 2026-11-30); with it off nothing in layer 0 reads or writes
- * a fuse for the floor.
+ * The fuse-backed floor (the ESP32's eFuse secure version) is a number of its
+ * own beside the software floor: the image's secure_version is held against
+ * it only when a build sets TFW_L0_FUSE_FLOOR=1. It is OFF by default; with it
+ * off nothing in layer 0 reads or writes a fuse for the floor.
  */
 #ifndef TFW_L0_FUSE_FLOOR
 #define TFW_L0_FUSE_FLOOR 0
@@ -70,13 +70,15 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
                                const uint8_t b[TFW_L0_FLOOR_LEN], uint32_t *floor);
 
 /*
- * The floor in force. Flag off: the software floor. Flag on: the higher of the
- * software floor and the fuse floor, read by the board HAL's read-only
- * tfw_l0_fuse_floor_read(uint32_t *out), declared above under the flag and
- * defined in boot_hal_esp32.c over esp_efuse_read_secure_version; a failed fuse read is returned with *out
- * untouched (fail closed: the caller boots nothing).
+ * The image's secure_version, ESP-IDF's anti-rollback number, apart from the
+ * software floor, which holds image_version alone. TFW_ERR_PROTECTED_REGION
+ * when it is above the trailer's image_version: the eFuse would then rise past
+ * what the signed trailer names. Flag on, also when it is below the fuse
+ * floor, read by the board HAL's read-only tfw_l0_fuse_floor_read, declared
+ * above and defined in boot_hal_esp32.c over esp_efuse_read_secure_version; a
+ * failed fuse read is returned (fail closed: the caller boots nothing).
  */
-tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out);
+tfw_status_t tfw_l0_secure_version_check(uint32_t secure_version, uint32_t image_version);
 
 /* The image's security version against the floor: TFW_OK, or TFW_ERR_PROTECTED_REGION below it. */
 tfw_status_t tfw_l0_floor_check(uint32_t version, uint32_t floor);
@@ -92,11 +94,11 @@ tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor
                                  uint32_t *next);
 
 /*
- * The floor layer 0 gates with: both copies read through the HAL
- * (tfw_l0_floor_read, l0_gate.h), tfw_l0_floor_load, then
- * tfw_l0_floor_in_force. Both copies erased is floor 0 and TFW_OK; a damaged
- * record or a missing partition is the HAL's or the load's error with *floor
- * untouched, and the caller boots nothing (decision 8).
+ * The floor layer 0 gates image_version with: both copies read through the HAL
+ * (tfw_l0_floor_read, l0_gate.h), then tfw_l0_floor_load. Both copies erased
+ * is floor 0 and TFW_OK; a damaged record or a missing partition is the HAL's
+ * or the load's error with *floor untouched, and the caller boots nothing
+ * (decision 8).
  */
 tfw_status_t tfw_l0_floor_now(uint32_t *floor);
 

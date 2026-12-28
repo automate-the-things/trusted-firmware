@@ -251,7 +251,8 @@ uint32_t tfw_ele_header(uint32_t command, uint32_t size, uint32_t tag);
 /* Send `cmd` and read the response into `rsp`. The response must carry
  * version 0x06, the response tag, the command's id and `rsp_words` as its
  * size, and the status word must say success; `status`, when set, gets the
- * status word whenever one was read. Returns 0 or a TFW_ELE_E_ code. */
+ * status word whenever one was read. The words after a refused header are
+ * read and dropped, for the next call's sake. Returns 0 or a TFW_ELE_E_ code. */
 int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd,
                      uint32_t rsp_words, struct tfw_ele_msg *rsp, uint32_t *status);
 

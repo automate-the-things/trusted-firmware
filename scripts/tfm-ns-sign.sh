@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# scripts/tfm-ns-sign.sh WORK IN OUT
+# scripts/tfm-ns-sign.sh [--update] WORK IN OUT
 #
 # Signs the non-secure image IN for BL2's non-secure slot of the TF-M build in
 # WORK (#608 slice 9e; make tfm-ns-image), writing OUT. The arguments are the
@@ -12,11 +12,30 @@
 # BL2 takes the image as it takes test/tfm/ns_dice_smoke's. That key is the
 # build's development key (plan Q8), never a provisioned one. The wrapper runs
 # under WORK/venv's Python (TFM_PYTHON overrides).
+#
+# IMAGE_VERSION=<n> in the environment, a decimal number in 1..4294967295, is
+# the image's security counter and its MCUboot version, in place of the
+# build's. It is the number trailer v1 and the SUIT manifest carry, so a
+# flashed image and its updates count on one line. The version is n's 32 bits
+# in MCUboot's major (8), minor (8) and revision (16), which it compares in
+# that order: a higher n is a higher version.
+#
+# --update signs what a device downloads (make tfm-ota-image): no padding to
+# the slot and no confirmation, since the device writes the slot's trailer when
+# it installs. It needs IMAGE_VERSION.
 set -euo pipefail
 
 die() { echo "tfm-ns-sign: $*" >&2; exit 1; }
 
-[ $# -eq 3 ] || die "usage: tfm-ns-sign.sh WORK IN OUT"
+update=
+[ "${1:-}" != --update ] || { update=1; shift; }
+[ $# -eq 3 ] || die "usage: tfm-ns-sign.sh [--update] WORK IN OUT"
+n=${IMAGE_VERSION:-}
+[ -z "$update" ] || [ -n "$n" ] || die "--update needs IMAGE_VERSION=<n>, the update's image version"
+if [ -n "$n" ]; then
+	[[ $n =~ ^[1-9][0-9]{0,9}$ ]] && [ "$n" -le 4294967295 ] ||
+		die "IMAGE_VERSION=$n is not a decimal number in 1..4294967295"
+fi
 # Every path is made absolute here: the wrapper runs after a cd into the
 # export, so a relative WORK (TFM_WORK=../tfm) or TFM_PYTHON would name a
 # file under that directory. A TFM_PYTHON without a slash stays a PATH lookup.
@@ -50,14 +69,20 @@ cfg() {
 }
 on() { case ${1^^} in ON | TRUE | YES | 1) return 0 ;; esac; return 1; }
 
-n=$(cfg MCUBOOT_IMAGE_NUMBER) || die "MCUBOOT_IMAGE_NUMBER is not in $spe"
-[ "$n" -gt 1 ] || die "MCUBOOT_IMAGE_NUMBER is $n: the build signs one combined image, not a non-secure one"
+images=$(cfg MCUBOOT_IMAGE_NUMBER) || die "MCUBOOT_IMAGE_NUMBER is not in $spe"
+[ "$images" -gt 1 ] || die "MCUBOOT_IMAGE_NUMBER is $images: the build signs one combined image, not a non-secure one"
 for v in MCUBOOT_IMAGE_VERSION_NS MCUBOOT_ALIGN_VAL BL2_HEADER_SIZE MCUBOOT_SECURITY_COUNTER_NS \
 	MCUBOOT_ENC_KEY_LEN MCUBOOT_S_IMAGE_MIN_VER; do
 	cfg "$v" >/dev/null || die "$v is not in $spe"
 done
 
-args=(--version "$(cfg MCUBOOT_IMAGE_VERSION_NS)"
+version=$(cfg MCUBOOT_IMAGE_VERSION_NS) counter=$(cfg MCUBOOT_SECURITY_COUNTER_NS)
+if [ -n "$n" ]; then
+	version=$((n >> 24)).$((n >> 16 & 255)).$((n & 65535))+0
+	counter=$n
+fi
+
+args=(--version "$version"
 	--layout "$api/image_signing/layout_files/signing_layout_ns.o"
 	--key "$api/image_signing/keys/image_ns_signing_private_key.pem")
 if on "$(cfg MCUBOOT_HW_KEY || echo OFF)"; then
@@ -65,11 +90,14 @@ if on "$(cfg MCUBOOT_HW_KEY || echo OFF)"; then
 else
 	args+=(--public-key-format hash)
 fi
-args+=(--align "$(cfg MCUBOOT_ALIGN_VAL)" --pad --pad-header
-	-H "$(cfg BL2_HEADER_SIZE)" -s "$(cfg MCUBOOT_SECURITY_COUNTER_NS)"
+args+=(--align "$(cfg MCUBOOT_ALIGN_VAL)" --pad-header
+	-H "$(cfg BL2_HEADER_SIZE)" -s "$counter"
 	-L "$(cfg MCUBOOT_ENC_KEY_LEN)" -d "(0, $(cfg MCUBOOT_S_IMAGE_MIN_VER))")
 [ "$(cfg MCUBOOT_UPGRADE_STRATEGY || true)" != OVERWRITE_ONLY ] || args+=(--overwrite-only)
-! on "$(cfg MCUBOOT_CONFIRM_IMAGE || echo OFF)" || args+=(--confirm)
+if [ -z "$update" ]; then
+	args+=(--pad)
+	! on "$(cfg MCUBOOT_CONFIRM_IMAGE || echo OFF)" || args+=(--confirm)
+fi
 ! on "$(cfg MCUBOOT_ENC_IMAGES || echo OFF)" || die "MCUBOOT_ENC_IMAGES is on: an encrypted image is not signed here"
 ! on "$(cfg MCUBOOT_IMAGE_BINDING || echo OFF)" || die "MCUBOOT_IMAGE_BINDING is on: a bound image is not signed here"
 ! on "$(cfg MCUBOOT_MEASURED_BOOT || echo OFF)" || args+=(--measured-boot-record)

@@ -278,6 +278,12 @@ typedef struct {
 #define TFW_BOOT_OPERATOR_PUBKEY_LEN 64u
 #define TFW_BOOT_OPERATOR_BIND_LEN   32u
 
+/* What the tag is taken over, before the key: one label for the image that
+ * writes it (src/caps/provision_uds.c) and the one that checks it
+ * (src/hal/esp32/crypto_hmac_p256.c). */
+#define TFW_BOOT_OPERATOR_BIND_LABEL     "tfw-opsess-v1"
+#define TFW_BOOT_OPERATOR_BIND_LABEL_LEN (sizeof TFW_BOOT_OPERATOR_BIND_LABEL - 1u)
+
 /* boot_state: what the last attempt to run an application achieved.
  *
  * TFW_BOOT_STATE_STAGED is the one that earns its keep. An OTA that is

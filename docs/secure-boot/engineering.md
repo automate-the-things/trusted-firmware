@@ -1,6 +1,6 @@
 # tfw-boot — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 See [architecture.md](architecture.md) for component boundaries and data
@@ -245,9 +245,11 @@ typedef enum { TFW_BOOT_SESSION_CONTINUE, TFW_BOOT_SESSION_COMMIT, TFW_BOOT_SESS
 
 ## Error semantics — fail closed
 
-`tfw_boot_evaluate` returns `TFW_OK` or the first reason it refuses, and every
-non-`TFW_OK` return reaches `tfw_boot_recovery`, which never returns to the boot
-path:
+`tfw_boot_evaluate` returns `TFW_OK` or the first reason it refuses. On a row
+that keeps a previous image (A/B or PREV), a refused pending image first falls
+back (`tfw_boot_swap_fall_back`), and the previous image is evaluated in its
+place. Every other refusal, and a refusal of that previous image, reaches
+`tfw_boot_recovery`, which never returns to the boot path:
 
 | Status | Source | Meaning |
 |---|---|---|
@@ -259,7 +261,7 @@ path:
 | `TFW_ERR_CRYPTO` | `tfw_boot_evaluate` (measurement compare), `tfw_boot_trailer_parse` (`image_version == 0`), `tfw_boot_verify` | the flash does not hash to the recorded measurement, or the signature does not verify |
 | `TFW_ERR_NOT_PROVISIONED` | `tfw_boot_check_pubkey_pin` | the bootloader's key is not the one reserved EEPROM pins, or (`tfw_boot_platform_load`) the region was never provisioned |
 | `TFW_ERR_BAD_STATE` | `boot_main.c` (`tfw_boot_trial_at_reset`) | a reset found the trial still running, with no `OTA_CONFIRM` request to settle it and no previous image to fall back to (`tfw_boot_swap_at_reset`, A/B or PREV): the image never confirmed and does not run again; recovery is another OTA round |
-| `TFW_ERR_BAD_STATE` | `recovery_ota.c` (`tfw_boot_trial_begin_permit`), as an `OTA_BEGIN` response | an image is pending its trial |
+| `TFW_ERR_BAD_STATE` | `recovery_ota.c` (`tfw_boot_trial_begin_permit`), as an `OTA_BEGIN` response | an image is pending its trial, or a confirmed trial is not settled yet |
 
 `tfw_boot_check_pubkey_pin` returning `TFW_ERR_UNSUPPORTED` is **not** a
 refusal reaching `tfw_boot_evaluate`'s caller as an error — it means the
@@ -278,7 +280,8 @@ a half-erased application region (`0xFF`, which decodes as a long run of
 `SBRS` on AVR) is not a decision `tfw_boot_evaluate` needs to make twice.
 
 There is no status meaning "boot anyway." Every reachable failure ends in
-`tfw_boot_recovery`, and none of its backends (`boot/recovery/recovery_ota.c`,
+a previous image that passes the same gate or in `tfw_boot_recovery`, and none
+of its backends (`boot/recovery/recovery_ota.c`,
 `boot/hal/avr/recovery_halt.c`, `boot/hal/cortex-m/recovery_halt.c`) returns.
 
 ## Configuration
@@ -363,7 +366,8 @@ that use it:
 
 Integration (`test/integration/simavr/boot_harness.c`, `make
 integration-test-boot`, part of `make ci`): the real `tfw-boot.elf` and the
-real application `.elf` on emulated `atmega2560` silicon with `BOOT_OTA=1`,
+real application `.elf` on emulated `atmega2560` silicon, on the `BOOT_OTA=1`,
+the store and the soft base rows. The element rows run
 with an ATECC608A modelled below the driver on the emulated TWI bus — so the
 element protocol arrives through `src/hal/avr/hal_bus.c`'s real state
 machine rather than through a seam. It asserts things no status byte carries:

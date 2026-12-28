@@ -165,7 +165,15 @@ wire carried the last request: they are for the bench host that owns the pins.
 - A response frame arriving at a device (`OP` with the response bit set) is
   silently dropped by `handle()` in `transport.c` — it is either a host bug
   or the device's own echo on a shared line, and answering it would make two
-  devices on one bus argue forever.
+  devices on one bus argue forever. One whose CRC is bad is dropped too:
+  `tfw_transport_poll` counts it in `err_crc` and sends no `TFW_ERR_CRC`. The
+  transport sends that status only for a corrupted request; a command can also
+  return it, as a valid `OTA_INFO` does when the floor record is damaged
+  ([ota/api.md](../ota/api.md)). An event (`OP = 0xFF`) has the same bit
+  set. With a bad CRC the OP is itself unverified, and the rule applies to the
+  OP as received: if the corrupted bit is bit 7, a request gets no reply and
+  the host times out, or a response is still answered. For the same reason any
+  frame with a bad CRC, answered or not, ends what `OTA_AUTH` holds.
 
 ## The golden vectors
 

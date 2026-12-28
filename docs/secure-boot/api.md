@@ -1,6 +1,6 @@
 # tfw-boot — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 One transport: the framed UART protocol (`src/proto/frame.c`), polled, no
@@ -120,10 +120,14 @@ or brown-out flag beside it. `tfw_boot_request_take` clears it unconditionally b
 anything else in `main()`, so an abandoned or timed-out session never repeats.
 Shared encoder/validator: `boot/boot_request.{c,h}`; the application's side is
 `src/core/update_request.c` (`update_request_none.c` on boards with no boot
-section, `update_request_store.c` on a 2560 store image).
+section, `update_request_arch.c` on the ESP32, `update_request_store.c` on a
+two-slot image built for the store: `BOOT_AB=1` with `OTA_STAGE=1`; the three
+refuse mode 1 with `TFW_ERR_UNSUPPORTED`).
 
-`tfw-boot` also emits one unsolicited `EVENT` frame on entry to recovery,
-carrying the `tfw_status_t` reason it refused to boot — the same set
+`tfw-boot` also emits one unsolicited `EVENT` frame on entry to recovery
+(with `BOOT_OTA=0`, the Cortex-M one repeats it for each frame it receives and
+the AVR one sends nothing), carrying the `tfw_status_t` reason it refused to
+boot — the same set
 `tfw_boot_evaluate` can return (see [engineering.md](engineering.md)'s error
 table).
 
@@ -176,7 +180,7 @@ refused for application writes by `src/caps/storage.c`:
 | 49 | 1 | `ota_state` | `TFW_BOOT_OTA_IDLE`(0) / `RECEIVING`(1) / `VERIFIED`(2) / `FAILED`(3) / `PENDING`(4) |
 | 50 | 2 | `boot_fail_count` | |
 | 52 | 16 | `device_serial` | baked into the `.eep` image by `tfwprov --bake-eeprom` before the part is ever flashed — there is no wire command that writes it |
-| 68 | 64 | `operator_pubkey` | the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, P-256 as X‖Y; element tier only, baked in the same way as `device_serial`; see [../security/threat-model.md](../security/threat-model.md) |
+| 68 | 64 | `operator_pubkey` | the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, P-256 as X‖Y; read only by an image that links the session (not the ATmega328P's), baked in the same way as `device_serial`; see [../security/threat-model.md](../security/threat-model.md) |
 | 132 | 32 | `operator_bind` | `TFW_BOOT_EE_O_OPERATOR_BIND`, `TFW_BOOT_OPERATOR_BIND_LEN`; on the ESP32-P4 the operator key's binding tag `HMAC-SHA256(UDS, "tfw-opsess-v1" ‖ operator_pubkey)` (row #606, [../esp32-p4/architecture.md](../esp32-p4/architecture.md#25-the-operator-session-bound-to-the-efuse-uds)); every other tier leaves it zero and never reads it. Inside the CRC span, and kept across a write-back of the block (`boot/boot_platform.c`'s static asserts) |
 | 164 | 26 | reserved | |
 | 190 | 2 | `crc16` | over bytes `[0, 190)` — corruption detection, **not** integrity against an attacker; anyone who can write the region can recompute it |

@@ -71,8 +71,10 @@ serial only, except on the ESP32, whose TCP wire admits every command (below); `
 are on the Ethernet allow-list too, and an authorization
 holds only on the connection that sent it. `OTA_ACTIVATE` is linked on
 every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
-`OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`). An image
-without one answers `TFW_ERR_UNKNOWN_CMD` (4).
+`OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`), whether
+it stages the update or tfw-boot's own serial session installs it; `OTA_AUTH`
+with either feature. An image without one answers `TFW_ERR_UNKNOWN_CMD` (4).
+An image without the stager has no store, so its slot 1 is never pending.
 
 | Id | Command | Request | Reply |
 |---|---|---|---|
@@ -294,9 +296,14 @@ same way.
 **Anti-rollback.** `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is on for every ESP32
 board (`mk/arch/esp32/sdkconfig.defaults`). ESP-IDF's anti-rollback is on where the board profile names the target
 in `ESP_ANTI_ROLLBACK_TARGETS`: the esp32c3 under QEMU only, whose eFuses
-are a file. There the build stamps `ESP_IMAGE_VERSION` into both the trailer's
-`image_version` and the app's `secure_version`, `OTA_ACTIVATE` and layer 0
-refuse an image where they differ (`TFW_ERR_PROTECTED_REGION`, 16), and
+are a file. The build stamps two numbers: `ESP_IMAGE_VERSION` into the
+trailer's `image_version`, and there `ESP_SECURE_VERSION` into the app's
+`secure_version` (default 1; the build refuses one above 16 or above
+`ESP_IMAGE_VERSION`). `OTA_ACTIVATE` and layer 0 refuse an image whose
+`secure_version` is above its trailer's `image_version`
+(`TFW_ERR_PROTECTED_REGION`, 16): the eFuse never rises past what the signed
+trailer names. A release keeps `ESP_SECURE_VERSION` unless it closes a security
+hole, so most releases burn nothing.
 ESP-IDF's bootloader raises the eFuse floor to the image's `secure_version` as it
 loads the entry layer 0 wrote `ESP_OTA_IMG_VALID` (`test/integration/esp32/qemu_test.py`,
 step 11). No application code raises it. On a real board no release advances the eFuse
@@ -317,9 +324,11 @@ older copy, reads it back, and only then marks the slot
 The `tfw_auth` sector is cleared last. The eFuse floor counts in layer 0 only
 in a build with `TFW_L0_FUSE_FLOOR=1`. `mk/arch/esp32-targets.mk` sets that
 only where `ESP_ANTI_ROLLBACK` is set, the esp32c3 under QEMU, and
-there the higher of the two floors is in force. `OTA_ACTIVATE` and `OTA_INFO`
-in the application read the same floor: both copies through layer 0's parser
-(`boot/hal/esp32/l0_floor.c`), and the fuse beside it under the same flag. The
+there each floor is held against its own number: the record against
+`image_version`, the eFuse against `secure_version`. `OTA_ACTIVATE` holds the
+same two; it and `OTA_INFO` in the application read the record through layer
+0's parser (`boot/hal/esp32/l0_floor.c`), and `OTA_INFO`'s `floor` is the
+record alone. The
 application never writes `tfw_floor`; the writer, `l0_floor_store.c`, links
 into the bootloader only. A damaged record, or a `tfw_floor` that cannot be
 read, answers `TFW_ERR_CRC` (1) from both commands. An application on a board
@@ -334,7 +343,7 @@ bootloader's floor.
 | `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending (the boot partition is the completed slot), no `OTA_AUTH` has arrived since it, and `mode` is the pending one's: a retry, as above. The mode is held in RAM (`src/hal/esp32/hal_ota.c`, the static `activated`, set by `tfw_otactl_cmd_activate` after `tfw_stage_activate` succeeds, the `OTA_AUTH` then cleared by `tfw_ota_auth_settle`) and both are checked in `tfw_otactl_cmd_activate` while `tfw_stage_install_pending` holds, before the slot is re-checked. Nothing is written to `tfw_auth` and the boot partition is not set again |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | an activation is pending and an `OTA_AUTH`, with any signature, has arrived since it, or `mode` is not its mode (`src/hal/esp32/hal_ota.c`, `tfw_otactl_cmd_activate`) |
 | `OTA_ACTIVATE` | `TFW_ERR_UNSUPPORTED` (7) | the trailer's magic or version is wrong, or its board id is not this board's |
-| `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the floor (layer 0's, above); under anti-rollback, also when it is not the app's `secure_version` |
+| `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the floor (layer 0's, above); under anti-rollback, also when the app's `secure_version` is above the trailer's version or below the eFuse |
 | `OTA_ACTIVATE`, `OTA_INFO` | `TFW_ERR_CRC` (1) | `tfw_floor` holds a damaged record and no valid one, or cannot be read |
 | `OTA_ACTIVATE` | `TFW_ERR_CRYPTO` (14) | the trailer's image length or measurement is not the slot's |
 | `OTA_CONFIRM` | `TFW_ERR_BAD_STATE` (19) | the running image is not a trial |
@@ -354,9 +363,8 @@ A failed write to `tfw_auth` returns its status, and a failed read
   this one runs: layer 0 refused that trial at its one boot. After the next
   reset that slot is `ESP_OTA_IMG_ABORTED` and reads `0x01`.
 - Slot 0 is the running partition. Its `state` is 3 (trial) or 2 (good), and
-  its `image_version` and `measurement` are real: the app description's
-  `secure_version` (0 where anti-rollback is off, since the build stamps it
-  only there) and the image's SHA-256.
+  its `image_version` and `measurement` are real: the trailer's
+  `image_version` (0 for an image with no trailer) and the image's SHA-256.
 - Slot 1 is the session's slot. `state` is the OTA state. Once that state is
   complete, `image_version` and `measurement` are the slot's; until then both
   are zero.

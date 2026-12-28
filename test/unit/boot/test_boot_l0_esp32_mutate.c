@@ -402,6 +402,13 @@ tfw_status_t tfw_l0_floor_now(uint32_t *floor)
     return TFW_OK;
 }
 
+/* l0_floor.c's check, tested in test_boot_l0_floor.c: here only that its two
+ * numbers arrive in their places and its refusal is heeded. */
+tfw_status_t tfw_l0_secure_version_check(uint32_t secure_version, uint32_t image_version)
+{
+    return secure_version > image_version ? TFW_ERR_PROTECTED_REGION : TFW_OK;
+}
+
 tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
 {
     mark('f');
@@ -1231,9 +1238,9 @@ static void test_a_gate_refusal_keeps_its_status_when_the_versions_differ(void)
     TEST_ASSERT_TRUE(logged("(status 11)"));
 }
 
-static void test_a_trailer_version_not_the_secure_version_is_refused(void)
+static void test_a_secure_version_above_the_trailer_version_is_refused(void)
 {
-    imgs[1].tr_version = 4u;
+    imgs[1].tr_version = 2u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(FACTORY_INDEX, loaded);
     TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by the trailer gate (status 16): no CDI\n"));
@@ -1242,7 +1249,7 @@ static void test_a_trailer_version_not_the_secure_version_is_refused(void)
 static void test_the_handed_off_version_is_the_trailer_s(void)
 {
     imgs[1].tr_version = 9u;
-    imgs[1].secure_version = 9u;
+    imgs[1].secure_version = 1u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
     TEST_ASSERT_EQUAL_UINT32(9u, built_version);
@@ -1638,7 +1645,7 @@ int main(void)
     RUN_TEST(test_a_digest_ending_past_the_image_length_is_refused);
     RUN_TEST(test_a_gate_refusal_logs_its_status_and_hands_off_nothing);
     RUN_TEST(test_a_gate_refusal_keeps_its_status_when_the_versions_differ);
-    RUN_TEST(test_a_trailer_version_not_the_secure_version_is_refused);
+    RUN_TEST(test_a_secure_version_above_the_trailer_version_is_refused);
     RUN_TEST(test_the_handed_off_version_is_the_trailer_s);
     RUN_TEST(test_a_trial_slot_with_its_authorization_is_loaded);
     RUN_TEST(test_a_trial_with_no_record_falls_back_unasked);
