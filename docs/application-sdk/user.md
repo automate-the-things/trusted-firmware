@@ -110,10 +110,11 @@ them something that reference can name: a SHA-256 of your configuration, say,
 or of the state you report. Keep the value current in `run` and only copy it
 out here; the call happens inside a host command and has 10 ms.
 
-Return `TFW_OK` only when `out` holds the bytes. Anything else, and the claim
-carries the firmware hash instead, never zeros and never half of what you
-wrote. In an `ALIAS_UCCS_V3=1` image the `app` layer is then 32 zero bytes,
-which match no reference. The test example returns `0xE0..0xFF`; read them back with
+Return `TFW_OK` only when `out` holds the bytes. After anything else the claim
+never carries half of what you wrote: it carries the firmware hash instead, or,
+in an `ALIAS_UCCS_V3=1` image, the `app` layer is 32 zero bytes, which match no
+reference.
+The test example returns `0xE0..0xFF`; read them back with
 `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`.
 
 ## Build it

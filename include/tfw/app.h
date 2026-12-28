@@ -51,11 +51,11 @@
 /* The application's run-time configuration starts at 0x160, the first EEPROM
  * byte above the network block (include/tfw/eth.h). [0x140, 0x160) is the
  * network block, reserved on every image, Ethernet or not, so there is one
- * map (#640, owner ruling 1234). Below it is the bootloader's
- * [0, TFW_BOOT_EE_LEN), which EEPROM_WRITE already refuses to touch. */
+ * map. Below it is the bootloader's [0, TFW_BOOT_EE_LEN), which EEPROM_WRITE
+ * refuses to touch. */
 #define TFW_APP_CONFIG_BASE  (TFW_NETCFG_ADDR + TFW_NETCFG_LEN)
 _Static_assert(TFW_APP_CONFIG_BASE == 0x160u,
-               "application config starts at 0x160 on every image (owner ruling 1234)");
+               "application config starts at 0x160 on every image");
 _Static_assert(TFW_NETCFG_ADDR >= TFW_BOOT_EE_LEN,
                "the network block starts above the bootloader's EEPROM");
 
@@ -125,8 +125,11 @@ tfw_status_t tfw_app_after_update(void);
  * signs the bytes the mint kept and does not call this again. Called only
  * while the application runs, at most once per mint, from the command
  * dispatcher. TFW_OK means out holds the evidence; any
- * other status means the application supplies none, and the firmware places
- * nothing of the application's -- never zeros in its place. Budget 10 ms. */
+ * other status means the application supplies none, and the firmware uses
+ * nothing left in out: the claim of a version 1 or 2 claims set then carries
+ * the firmware hash, and in version 3 (ALIAS_UCCS_V3=1), whose "fw" layer
+ * always carries that hash, the "app" layer is 32 zero bytes, which match no
+ * reference. Budget 10 ms. */
 #define TFW_APP_EVIDENCE_LEN 32u
 tfw_status_t tfw_app_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN]);
 
@@ -158,7 +161,13 @@ uint8_t tfw_app_session_ok(void);
 /* At file scope in the application: a compile error, rather than a device that
  * boots firmware-only, when this image lacks a capability the application needs
  * or the board has fewer update slots than it relies on. The runner checks the
- * same at boot for an application that does not use this. */
+ * same at boot for an application that does not use this.
+ *
+ * For the slots this reads TFW_OTA_SLOTS and the runner tfw_update_slots(). They
+ * differ on the attiny85 alone: with no bootloader it links
+ * src/core/update_request_none.c, which answers 0, and TFW_OTA_SLOTS stays 1. No
+ * application links there, because TFW_APP_INFO_LEN is over its
+ * TFW_MAX_PAYLOAD (src/core/app_runner.c). */
 #define TFW_APP_STATIC_CHECK(caps, ota) \
     _Static_assert(((uint32_t)(caps) & ~(uint32_t)TFW_FEATURE_BITMAP) == 0u, \
                    "this image lacks a capability the application requires"); \
