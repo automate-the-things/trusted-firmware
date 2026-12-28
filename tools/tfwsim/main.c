@@ -58,6 +58,7 @@
 #include "ota_stage.h"
 #include "ota_trial.h"
 #include "sim_boot.h"
+#include "sim_hex.h"
 #include "tier.h"
 #include "eth_socket.h"
 #include "tfw/eth.h"
@@ -118,14 +119,6 @@ static void pump(const uint8_t *in, size_t n, int out_fd)
  *   TFWSIM_BUS_RESPONSE   hex bytes an I2C read or a 1-Wire read returns
  *   TFWSIM_OW_PRESENCE    1 for a device answering a 1-Wire reset
  */
-static int hex_nibble(char c)
-{
-    if (c >= '0' && c <= '9') { return c - '0'; }
-    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
-    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
-    return -1;
-}
-
 static void preset_mock(void)
 {
     const char *v;
@@ -152,8 +145,8 @@ static void preset_mock(void)
         uint8_t b[32];
         uint8_t n = 0u;
 
-        while (n < sizeof b && hex_nibble(v[0]) >= 0 && hex_nibble(v[1]) >= 0) {
-            b[n++] = (uint8_t)((hex_nibble(v[0]) << 4) | hex_nibble(v[1]));
+        while (n < sizeof b && hex_bytes(v, 2u, &b[n], 1u) == 0) {
+            n++;
             v += 2;
         }
         tfw_mock_set_bus_response(b, n);

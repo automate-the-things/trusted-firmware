@@ -55,6 +55,7 @@
 #include <string.h>
 
 #include "tier.h"
+#include "sim_hex.h"
 #include "atecc.h"
 #include "atecc608a_model.h"
 #include "boot_measure.h"
@@ -80,30 +81,6 @@ static int fail(const char *what, const char *detail)
 {
     fprintf(stderr, "tfwsim-atecc608a: %s: %s\n", what, detail);
     return -1;
-}
-
-static int hex_nibble(char c)
-{
-    if (c >= '0' && c <= '9') { return c - '0'; }
-    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
-    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
-    return -1;
-}
-
-/* Decodes exactly n bytes of hex from s[0..len); -1 on any other shape. */
-static int hex_bytes(const char *s, size_t len, uint8_t *out, size_t n)
-{
-    size_t i;
-
-    if (len != n * 2u) { return -1; }
-    for (i = 0; i < n; i++) {
-        int hi = hex_nibble(s[2u * i]);
-        int lo = hex_nibble(s[2u * i + 1u]);
-
-        if (hi < 0 || lo < 0) { return -1; }
-        out[i] = (uint8_t)((hi << 4) | lo);
-    }
-    return 0;
 }
 
 /* The whole file, or NULL with a message. */

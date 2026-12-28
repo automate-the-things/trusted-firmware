@@ -19,40 +19,21 @@
 #include <string.h>
 
 #include "tier.h"
+#include "sim_hex.h"
 #include "boot_soft_mock.h"
 #include "uds_mock.h"
 
 static uint8_t uds[32];
 static uint8_t have_uds;
 
-static int hex_nibble(char c)
-{
-    if (c >= '0' && c <= '9') { return c - '0'; }
-    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
-    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
-    return -1;
-}
-
 int tfwsim_tier_option(int argc, char **argv)
 {
-    size_t i;
-
     if (strcmp(argv[0], "--uds") != 0) {
         return 0;
     }
-    if (argc < 2 || strlen(argv[1]) != 2u * sizeof uds) {
+    if (argc < 2 || hex_bytes(argv[1], strlen(argv[1]), uds, sizeof uds) < 0) {
         fprintf(stderr, "tfwsim: --uds: want 64 hex characters (32 bytes)\n");
         return -1;
-    }
-    for (i = 0; i < sizeof uds; i++) {
-        int hi = hex_nibble(argv[1][2u * i]);
-        int lo = hex_nibble(argv[1][2u * i + 1u]);
-
-        if (hi < 0 || lo < 0) {
-            fprintf(stderr, "tfwsim: --uds: want 64 hex characters (32 bytes)\n");
-            return -1;
-        }
-        uds[i] = (uint8_t)((hi << 4) | lo);
     }
     have_uds = 1u;
     return 2;
