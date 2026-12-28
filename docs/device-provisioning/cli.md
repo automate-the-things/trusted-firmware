@@ -70,7 +70,7 @@ refuses is also in [the host SDK CLI reference](../host-sdk/cli.md#tfwprov--prov
 | `--endpoint` | `""` | `--bake-netblock`: the host the device connects to, `a.b.c.d:port`; not `0.0.0.0`, not port 0 |
 | `--dhcp` | `false` | `--bake-netblock`: set flags bit 0, so a `DHCP=1` build leases the address, mask and gateway; bytes 12–23 are written zero. Refused beside `--ip`, `--mask` or `--gateway`; `--mac` and `--endpoint` are still required |
 | `--write-pubkey` | `""` | write a P-256 public key into an element slot through `PROV_WRITE_PUBKEY` ([api](api.md#prov_write_pubkey)). The file is the raw 64-byte X‖Y or a PEM `PUBLIC KEY` (a SubjectPublicKeyInfo, RFC 5480) holding a P-256 key; anything else — a private key, another PEM type, another algorithm or curve, a point off P-256, a second block — is refused naming why, before the port opens. Sends X, then Y, and exits 1 unless the slot reads back as the key. Its own mode: takes `--slot`, `--baud` and `--timeout` and refuses every other flag by name |
-| `--slot` | `-1` (none) | `--write-pubkey`: the slot, 0–15; the element takes `2` (the boot image-signing key) and `15` (the TrustFLEX secure-boot key) and answers `RANGE` for any other |
+| `--slot` | `-1` (none) | `--write-pubkey`: the slot, `2` (the boot image-signing key) or `15` (the TrustFLEX secure-boot key); any other is refused before the port opens |
 
 A flag given an empty value is refused in every mode, as soon as the flags are
 parsed: `--config "$TEMPLATE"` with the variable unset ends with
@@ -89,9 +89,25 @@ A bake opens no port and reads no template, so a record it starts never looks te
 `--write-pubkey` needs a part whose config zone is locked: the element takes no
 data-zone write before it (`BAD_STATE`), and none into a slot whose SlotLocked
 bit is clear (`PROTECTED_REGION`). The slot stays writable until it is
-slot-locked, so a second `--write-pubkey` replaces the first. It sends no
-`PROV_INFO` and reads no template. An eFuse-UDS part has no public-key slots
-and answers `UNSUPPORTED`; the error says so.
+slot-locked, so a second `--write-pubkey` replaces the first. It reads no
+template.
+
+After a failed write or read-back the slot's content is unknown, and the error
+says so. `BAD_STATE` and `PROTECTED_REGION` are the exceptions: the part answers
+them before it writes any of the half it was sent. If that half was Y, the slot
+holds the new X beside its old Y. A read-back that succeeds and differs from the
+key is an error that says what the slot holds.
+
+`UNSUPPORTED` to the write comes from either of two parts: one whose UDS is an
+eFuse key, which has no public-key slots, or a secure element that reports an
+execution error of its own. `--write-pubkey` then sends `PROV_INFO`, which it
+sends in no other case, to tell them apart:
+
+| `PROV_INFO` answers | The error names |
+|---|---|
+| the element's state | the secure element |
+| `UNSUPPORTED` | both: an eFuse-UDS part, or an element with older firmware |
+| anything else | neither: the part's tier could not be read |
 
 ## The two tiers
 
@@ -279,8 +295,8 @@ case. `-h` or `--help` prints the usage and exits 0. Every other failure — inc
 an eFuse-UDS part, a bake mode beside a wire mode, and
 every refusal on this page, and a `--write-pubkey` or bake mode given the wrong
 number of positional arguments — prints `tfwprov: <error>` to stderr and exits
-1. A `ProvInfo` failure at startup, other than the `UNSUPPORTED` that names the
-eFuse-UDS tier, is reported with a
+1. A `ProvInfo` failure at startup, other than the `UNSUPPORTED` that selects
+the eFuse-UDS steps, is reported with a
 hint: `(is this device running a PROVISION=1 image?)`, since an unknown-command
 error against a production image is the most common cause by far.
 
