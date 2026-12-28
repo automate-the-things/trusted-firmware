@@ -209,8 +209,9 @@ bench, not in the repository.
   BOARD=stm32h573i-dk` (`mk/arch/cortex-m-targets.mk`, with
   `cortex-m-dk-sign`) builds the signed set: tfw-boot with the bench key
   pinned, the signed application and the platform block, packed for `make
-  bench-flash`; it ran on the board (the attestation row below). The plain `make boot-flash` then `make flash` path writes no
-  pinned key and no platform block, so it halts.
+  bench-flash`; it ran on the board (the attestation row below). The plain path
+  still writes no pinned key and no platform block; `make boot-flash` says so
+  after its write and names `make cortex-m-dk-image`.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
@@ -520,8 +521,8 @@ only the owner makes: option bytes or provisioning).
   verified, the bench image (above).
 - A boot of the plain image without a provisioning step: fails, tfw-boot
   halts silently. `make cortex-m-dk-image` builds the signed set with the
-  bench key (run on the board); open, host side: the plain `make boot-flash` and `make flash` path writes no key
-  and no platform block.
+  bench key (run on the board); the plain `make boot-flash` and `make flash` path writes no key
+  and no platform block, and `make boot-flash` names that target after its write.
 - `make hw-test` on the board: runs; `boardImages` and
   `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
   `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in

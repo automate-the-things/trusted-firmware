@@ -943,7 +943,7 @@ class TfmBenchProcedure(unittest.TestCase):
                 self.assertIn(f"BOARD={BOARD}", runs[0].split())
 
     def test_the_layout_help_names_the_procedures_build(self):
-        # As make help prints it: help ends a description at its second ": ".
+        # As make help prints it.
         rc, out = self.make("help")
         self.assertEqual(rc, 0, out)
         lines = [line for line in out.splitlines() if re.search(r"\x1b\[36mtfm-layout +\x1b\[0m ", line)]

@@ -109,7 +109,8 @@ include mk/stages.mk
 
 ## help: list every target with its description
 help:
-	@grep -h '^## [A-Za-z0-9_.-]*:' $(MAKEFILE_LIST) | sed 's/^## //' | sort | awk -F': ' '{printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+	@grep -h '^## [A-Za-z0-9_.-]*:' $(MAKEFILE_LIST) | sed 's/^## //' | sort | \
+	  awk '{ i = index($$0, ": "); n = i ? i : length($$0); printf "  \033[36m%-22s\033[0m %s\n", substr($$0, 1, n - 1), i ? substr($$0, i + 2) : "" }'
 
 ## version: print the project version
 version:
