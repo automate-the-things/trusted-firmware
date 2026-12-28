@@ -8,9 +8,9 @@
  * The oracle is the command mapping of the row: BEGIN empties the component
  * and starts it, DATA writes what lies before the tail window and nothing of
  * the window, END holds the trailer against the image, the board and the floor,
- * and writes the image's rest and nothing of the envelope, the
- * padding or the trailer, and a session that fails leaves the component READY.
- * The stream is composed here as the row lays it out, its trailer by
+ * and writes the image's rest and nothing of the envelope, the padding or the
+ * trailer, and a session that fails leaves the component READY. The stream is
+ * composed here as the row lays it out, its trailer by
  * tfw_boot_trailer_serialise and its image from the MCUboot layout that
  * src/tz/mcuboot_image.h cites.
  */

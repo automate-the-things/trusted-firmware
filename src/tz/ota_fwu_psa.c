@@ -187,7 +187,6 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
     const uint8_t *p   = tfw_read_blob(r, n);
     uint32_t       end;
     uint32_t       ready;
-    tfw_status_t   st;
 
     (void)w;
     if (state != TFW_STAGE_RECEIVING) {
@@ -205,7 +204,8 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
     ready = (end < tail_at ? end : tail_at) - written;
     ready &= ~(uint32_t)(WRITE_ALIGN - 1u);
     if (ready != 0u) {
-        st = write_held(ready);
+        tfw_status_t st = write_held(ready);
+
         if (st != TFW_OK) {
             return fail(st);
         }
