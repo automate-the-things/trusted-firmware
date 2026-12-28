@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "sim_boot.h"
+#include "sim_file.h"
 #include "boot_host.h"
 #include "boot_platform.h"
 #include "hal_mock.h"
@@ -53,23 +54,16 @@ static uint8_t     enabled;
 static const char *image_path;
 static const char *floor_arg;
 
+/* The file's bytes into buf; -1, reported, when it does not fit. */
 static int read_file(const char *path, uint8_t *buf, size_t cap, size_t *len)
 {
-    FILE  *f = fopen(path, "rb");
-    size_t n;
+    uint8_t *file = sim_read_file("tfwsim", path, cap, len);
 
-    if (f == NULL) {
-        perror(path);
+    if (file == NULL) {
         return -1;
     }
-    n = fread(buf, 1u, cap, f);
-    if (n == cap && fgetc(f) != EOF) {
-        fprintf(stderr, "tfwsim: %s is longer than %zu bytes\n", path, cap);
-        (void)fclose(f);
-        return -1;
-    }
-    (void)fclose(f);
-    *len = n;
+    memcpy(buf, file, *len);
+    free(file);
     return 0;
 }
 

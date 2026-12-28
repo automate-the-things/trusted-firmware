@@ -55,6 +55,7 @@
 #include <string.h>
 
 #include "tier.h"
+#include "sim_file.h"
 #include "sim_hex.h"
 #include "atecc.h"
 #include "atecc608a_model.h"
@@ -81,39 +82,6 @@ static int fail(const char *what, const char *detail)
 {
     fprintf(stderr, "tfwsim-atecc608a: %s: %s\n", what, detail);
     return -1;
-}
-
-/* The whole file, or NULL with a message. */
-static uint8_t *slurp(const char *path, size_t *len)
-{
-    FILE    *f = fopen(path, "rb");
-    uint8_t *buf;
-    size_t   cap = 4096u, n = 0u, got;
-
-    if (!f) {
-        fprintf(stderr, "tfwsim-atecc608a: cannot open %s\n", path);
-        return NULL;
-    }
-    buf = malloc(cap);
-    while (buf && (got = fread(buf + n, 1u, cap - n, f)) > 0u) {
-        n += got;
-        if (n == cap) {
-            uint8_t *bigger;
-
-            cap *= 2u;
-            bigger = realloc(buf, cap);
-            if (!bigger) { free(buf); buf = NULL; }
-            else         { buf = bigger; }
-        }
-    }
-    if (buf && ferror(f)) { free(buf); buf = NULL; }
-    (void)fclose(f);
-    if (!buf) {
-        fprintf(stderr, "tfwsim-atecc608a: cannot read %s\n", path);
-        return NULL;
-    }
-    *len = n;
-    return buf;
 }
 
 /*
@@ -163,7 +131,7 @@ static int ihex_load(const char *text, size_t n, uint8_t *img, size_t cap)
 static int load_eeprom(const char *path, int is_hex)
 {
     size_t   n = 0u;
-    uint8_t *file = slurp(path, &n);
+    uint8_t *file = sim_read_file("tfwsim-atecc608a", path, SIZE_MAX, &n);
     size_t   cap = tfw_mock_eeprom_size();
 
     if (!file) { return -1; }
