@@ -66,24 +66,32 @@ suit-envelope: $(SUIT_EMIT_BIN)
 
 .PHONY: suit-tbs suit-envelope
 
-# The trailer's to-be-signed bytes, and the signed images (row ota; ADR decision 2): what every tfw-boot row reads before it measures.
+# The trailer's to-be-signed bytes, and the signed images (row ota; ADR decision 2): what every tfw-boot row reads before it measures,
+# and what the application of a board that names TFM_OTA_SRCS in its profile.mk checks before MCUboot takes the image.
 IMAGE_SEAL_BIN  := $(BUILD_DIR)/tools/image-seal-$(BOARD)
 IMAGE_SEAL_SRCS := tools/image-seal/main.c tools/image-seal/seal.c \
                    boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
                    src/proto/crc16.c src/proto/crc16_update.c
 IMAGE_SEAL_ROW  := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
+# The bytes a board's stager takes: its store's staging area, or with no store the application region.
+IMAGE_SEAL_STAGE := $(if $(OTA_STORE),TFW_OTA_STORE_STAGE_LEN,TFW_BOOT_APP_SIZE)
+# With no tfw-boot row there is no region to write, and the stream always carries the SUIT envelope.
+IMAGE_SEAL_REGION = $(if $(IMAGE_SEAL_ROW),$(SUIT_OUT).region,-)
+IMAGE_SEAL_SUIT   = $(if $(IMAGE_SEAL_ROW),$(MANIFEST_SRCS),$(TFM_OTA_SRCS))
 
 $(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) tools/image-seal/seal.h boot/boot_image.h include/tfw/boot.h \
                    src/core/suit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Iboot -Isrc/core -Isrc/crypto -Isrc/proto -Itools/image-seal -I$(BOARD_DIR) \
-	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(IMAGE_SEAL_SRCS)
+	   -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_SEAL_STAGE_LEN=$(IMAGE_SEAL_STAGE) \
+	   -o $@ $(IMAGE_SEAL_SRCS)
 
 image-seal-row:
-	@if [ -z "$(IMAGE_SEAL_ROW)" ]; then \
-	  echo "image-seal: $(BOARD) has no tfw-boot row in mk/boot.mk's BOOT_SUPPORTED;"; \
-	  echo "  nothing on it reads a trailer, so no image is sealed for it."; \
+	@if [ -z "$(IMAGE_SEAL_ROW)$(TFM_OTA_SRCS)" ]; then \
+	  echo "image-seal: $(BOARD) has no tfw-boot row in mk/boot.mk's BOOT_SUPPORTED and"; \
+	  echo "  names no TFM_OTA_SRCS in its profile.mk; nothing on it reads a trailer, so no"; \
+	  echo "  image is sealed for it."; \
 	  exit 1; \
 	fi
 
@@ -103,15 +111,15 @@ image-seal: image-seal-row $(IMAGE_SEAL_BIN)
 	  echo "image-seal: name go-xkms's signature over $(SUIT_OUT).tbs: IMAGE_SIG=<file>"; \
 	  exit 1; \
 	fi
-	@if [ -n "$(MANIFEST_SRCS)" ] && [ ! -f "$(SUIT_OUT).suit" ]; then \
+	@if [ -n "$(IMAGE_SEAL_SUIT)" ] && [ ! -f "$(SUIT_OUT).suit" ]; then \
 	  echo "image-seal: $(BOARD) $(CRYPTO) checks the SUIT manifest at OTA_ACTIVATE (ruling 121),"; \
 	  echo "  and refuses a stream without one: make suit-tbs and suit-envelope first."; \
 	  exit 1; \
 	fi
 	@$(IMAGE_SEAL_BIN) seal $(SUIT_OUT).bin $(SUIT_OUT).tbs $(IMAGE_SIG) \
-	   $(SUIT_OUT).stream $(SUIT_OUT).region $(if $(MANIFEST_SRCS),$(SUIT_OUT).suit)
+	   $(SUIT_OUT).stream $(IMAGE_SEAL_REGION) $(if $(IMAGE_SEAL_SUIT),$(SUIT_OUT).suit)
 	@echo "  $(SUIT_OUT).stream"
-	@echo "  $(SUIT_OUT).region"
+	$(if $(IMAGE_SEAL_ROW),@echo "  $(IMAGE_SEAL_REGION)")
 
 # The sealer's test, test/unit/test_image_seal.c: its trailer, signed as go-xkms signs, through tfw-boot's own tfw_boot_evaluate with the p256-soft backend.
 $(HOST_DIR)/test_image_seal: test/unit/test_image_seal.c tools/image-seal/seal.c \
@@ -127,7 +135,7 @@ $(HOST_DIR)/test_image_seal_cli: test/unit/test_image_seal_cli.c tools/image-sea
         boot/verify/verify_p256_soft.c src/crypto/sha256.c src/proto/crc16.c src/proto/crc16_update.c \
         test/mock/boot_hal_mock.c $(BOOT_TEST_DIR)/uecc.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) $(UECC_HOST_DEFS) -Itools/image-seal \
-	   -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ \
+	   -DTFW_SEAL_STAGE_LEN=TFW_OTA_STORE_STAGE_LEN -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ \
 	   $(filter-out %image-seal/main.c,$^) $(EXTRA_LDFLAGS)
 
 .PHONY: image-seal-row image-tbs image-seal

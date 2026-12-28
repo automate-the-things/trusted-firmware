@@ -121,11 +121,22 @@ type benchDevice struct {
 // print as app_evidence.
 var benchAliasCert = aliasCertWith([]byte(vectors.AppEvWithUccs))
 
+// aliasCertWith is a certificate of a one-key device, issued by its subject.
 func aliasCertWith(uccs []byte) []byte {
+	key := newP256Key()
+	return aliasCertFor(uccs, &key.PublicKey, key)
+}
+
+func newP256Key() *ecdsa.PrivateKey {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		panic(err)
 	}
+	return key
+}
+
+// aliasCertFor is a certificate for subject carrying uccs, signed by issuer.
+func aliasCertFor(uccs []byte, subject *ecdsa.PublicKey, issuer *ecdsa.PrivateKey) []byte {
 	val, err := asn1.Marshal(struct{ UCCS []byte }{uccs})
 	if err != nil {
 		panic(err)
@@ -139,7 +150,7 @@ func aliasCertWith(uccs []byte) []byte {
 			{Id: asn1.ObjectIdentifier{2, 23, 133, 5, 4, 6}, Critical: true, Value: val},
 		},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, subject, issuer)
 	if err != nil {
 		panic(err)
 	}

@@ -33,11 +33,20 @@
 /* The largest transfer a reply can carry. */
 #define TFW_BUS_MAX ((uint8_t)(TFW_MAX_PAYLOAD - 1u))
 
-/* 1 from the first tfw_bus_spi_take that succeeds until reset. */
-static uint8_t g_spi_held;
+/* The SPI settings of the host's transfers, in one byte with the "on" bit. */
+#define SPI_ON 0x80u
+#define SPI_SETTINGS(mode, clkdiv, lsb_first) \
+    ((uint8_t)(SPI_ON | (mode) | ((unsigned)(clkdiv) << 2) | ((unsigned)(lsb_first) << 4)))
+#define SPI_DEFAULTS SPI_SETTINGS(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV, \
+                                  TFW_SPI_DEFAULT_LSB_FIRST)
+
+/* 0 until something switches SPI on, then the host's settings until reset. A
+ * driver sets its own in the peripheral before each of its transactions, so
+ * the peripheral does not keep the host's. */
+static uint8_t g_spi;
 
 /*
- * Applies the boot default to I2C. SPI stays off until its first use
+ * Applies the boot default to I2C. SPI is off until its first use
  * (tfw_bus_spi_take): its pins are ordinary pins until then.
  *
  * The call runs unconditionally here, rather than behind a TFW_FEATURE_I2C
@@ -61,6 +70,7 @@ static uint8_t g_spi_held;
  */
 void tfw_bus_init(void)
 {
+    g_spi = 0u;
     (void)tfw_hal_i2c_init(TFW_I2C_DEFAULT_HZ);
 }
 
@@ -72,12 +82,12 @@ static uint8_t spi_pin(tfw_pin_t pin)
 
 uint8_t tfw_bus_spi_holds(tfw_pin_t pin)
 {
-    return (uint8_t)(g_spi_held && spi_pin(pin));
+    return (uint8_t)(g_spi && spi_pin(pin));
 }
 
 /* Switches SPI on with these settings, or changes them once it is on. The first
  * call takes the three pins, unless something else holds one of them. */
-static tfw_status_t spi_start(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
+static tfw_status_t spi_start(uint8_t settings)
 {
     tfw_pin_t    pin;
     tfw_status_t st;
@@ -88,18 +98,17 @@ static tfw_status_t spi_start(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
             return TFW_ERR_BUSY;
         }
     }
-    st = tfw_hal_spi_init(mode, clkdiv, lsb_first);
+    st = tfw_hal_spi_init(settings & 0x03u, (settings >> 2) & 0x03u,
+                          (settings >> 4) & 0x01u);
     if (st == TFW_OK) {
-        g_spi_held = 1u;
+        g_spi = settings;
     }
     return st;
 }
 
 tfw_status_t tfw_bus_spi_take(void)
 {
-    return g_spi_held ? TFW_OK
-                      : spi_start(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
-                                  TFW_SPI_DEFAULT_LSB_FIRST);
+    return g_spi ? TFW_OK : spi_start(SPI_DEFAULTS);
 }
 
 tfw_status_t tfw_i2c_cmd_xfer(tfw_reader_t *r, tfw_writer_t *w)
@@ -186,6 +195,9 @@ static tfw_status_t cs_resolve(tfw_pin_t cs, tfw_pinref_t *ref)
         cs == TFW_SPI_PIN_MOSI || cs == TFW_SPI_PIN_SCK) {
         return TFW_ERR_PROTECTED_REGION;
     }
+    if (TFW_SPI_PIN_CS != 0xFFu && cs != TFW_SPI_PIN_CS) {
+        return TFW_ERR_BAD_PIN;
+    }
     return TFW_OK;
 }
 
@@ -222,8 +234,9 @@ static tfw_status_t pin_xfer(pin_op_t op, tfw_reader_t *r, tfw_writer_t *w)
     if (op == OW_READ) {
         st = tfw_hal_ow_read(&ref, rd, len);
     } else {
-        /* After every check of the arguments: a refused command takes no pin. */
-        st = tfw_bus_spi_take();
+        /* After every check of the arguments: a refused command takes no pin.
+         * The settings are the host's again, whatever a driver last set. */
+        st = spi_start(g_spi ? g_spi : SPI_DEFAULTS);
         if (st == TFW_OK) {
             st = tfw_hal_spi_xfer(&ref, wr, rd, len);
         }
@@ -258,7 +271,7 @@ tfw_status_t tfw_spi_cmd_config(tfw_reader_t *r, tfw_writer_t *w)
     if (mode > 3u || clkdiv > 3u || lsb_first > 1u) {
         return TFW_ERR_RANGE;
     }
-    return spi_start(mode, clkdiv, lsb_first);
+    return spi_start(SPI_SETTINGS(mode, clkdiv, lsb_first));
 }
 
 tfw_status_t tfw_ow_cmd_reset(tfw_reader_t *r, tfw_writer_t *w)

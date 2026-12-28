@@ -240,12 +240,13 @@ static void test_signal_mutate_tone_every_pin(void)
     for (pin = 0u; pin <= 0xFFu; pin++) {
         const uint8_t p[3] = { (uint8_t)pin, (uint8_t)(2000u & 0xFFu), (uint8_t)(2000u >> 8) };
 
-        if (pin != TFW_TONE_PIN) {
-            want = TFW_ERR_UNSUPPORTED;
+        want = tfw_board_pin((tfw_pin_t)pin, &pr);
+        if (want != TFW_OK) {
+            /* No such pin, or one with no digital port. */
         } else if (tfw_board_pin_flags((tfw_pin_t)pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
             want = TFW_ERR_RESERVED_PIN;
-        } else {
-            want = tfw_board_pin((tfw_pin_t)pin, &pr);
+        } else if (pin != TFW_TONE_PIN) {
+            want = TFW_ERR_UNSUPPORTED;
         }
         expect(TFW_CMD_TONE, p, 3u, want, "pin", pin, 0u);
         if (want == TFW_OK) {

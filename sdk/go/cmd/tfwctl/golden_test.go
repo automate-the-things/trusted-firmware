@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -451,8 +452,9 @@ func TestGoldenCoversEveryDispatchedVerb(t *testing.T) {
 	}
 }
 
-// TestGoldenUsage holds the usage text tfwctl prints for -h, flags included.
-func TestGoldenUsage(t *testing.T) {
+// usageText is what tfwctl prints for -h, flags included.
+func usageText(t *testing.T) string {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$", "--", "-h") // #nosec G204 -- the test binary itself
 	cmd.Env = append(os.Environ(), mainEnv+"=1")
 	var stdout, stderr bytes.Buffer
@@ -465,7 +467,38 @@ func TestGoldenUsage(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("tfwctl -h wrote %q to stdout, want the usage on stderr only", stdout.String())
 	}
-	checkGolden(t, "help", goldenEnd(stderr.String(), "stderr"))
+	return stderr.String()
+}
+
+// TestGoldenUsage holds the usage text to its golden.
+func TestGoldenUsage(t *testing.T) {
+	checkGolden(t, "help", goldenEnd(usageText(t), "stderr"))
+}
+
+// Every verb tfwctl dispatches has an entry in the usage text: at the start of
+// a command line, or after a gap in one that lists two. The verbs the
+// Ethernet allow-list (src/proto/link_eth.h) answers are the ones it names.
+func TestUsageNamesEveryDispatchedVerb(t *testing.T) {
+	text := usageText(t)
+	verbs := dispatchedVerbs(t)
+	if len(verbs) == 0 {
+		t.Fatal("read no verb from the dispatch code")
+	}
+	for v := range verbs {
+		if !regexp.MustCompile(`(?m)^  (\S.*  )?` + regexp.QuoteMeta(v) + `( |$)`).MatchString(text) {
+			t.Errorf("%s: dispatched, but the usage text has no entry for it", v)
+		}
+	}
+	for _, v := range []string{"ota-activate [now]", "ota-confirm"} {
+		if entry := "\n  " + v + " --sig=<128 hex digits>|--sig-file=<path>\n"; !strings.Contains(text, entry) {
+			t.Errorf("the usage text has no entry %q", entry)
+		}
+	}
+	const network = "Over Ethernet the device answers only caps, app, attest, attest-cert, attest-csr, " +
+		"ota-stage, ota-status, ota-activate and ota-confirm."
+	if !strings.Contains(strings.Join(strings.Fields(text), " "), network) {
+		t.Errorf("the usage text does not say %q", network)
+	}
 }
 
 // The comparison fails, naming the line, when one line of a golden changes.

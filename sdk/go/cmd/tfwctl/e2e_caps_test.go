@@ -36,9 +36,11 @@ import (
 // instead (test/unit/test_gpio.c, test_analog.c, test_sched.c, test_storage.c,
 // test_bus.c, test_caps_wire.c).
 
+// capsStart starts the image without the stager: no store takes SPI there, so
+// pins 10 to 13 are plain GPIO until the first SPI command.
 func capsStart(t *testing.T) *tfw.Device {
 	t.Helper()
-	return tfw.New(peer.Start(t, simproc.Software), tfw.WithTimeout(5*time.Second))
+	return tfw.New(peer.Start(t, simproc.OTABoot), tfw.WithTimeout(5*time.Second))
 }
 
 // capsStatus runs one verb and returns the device status it was refused with.

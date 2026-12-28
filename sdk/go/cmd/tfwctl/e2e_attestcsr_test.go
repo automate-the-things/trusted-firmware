@@ -9,10 +9,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -27,6 +29,7 @@ import (
 
 	"github.com/jeremyhahn/trusted-firmware/sdk/go"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/simproc"
+	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/vectors"
 )
 
 // attest-csr needs a device with a DeviceID key, so these run against the
@@ -95,11 +98,59 @@ func csrVerifiesUnder(t *testing.T, pub *ecdsa.PublicKey, sig []byte, digestHex 
 // the DeviceID key, on the TrustZone tier (#608).
 func csrKey(t *testing.T, p serialPeer, dev *tfw.Device, b []byte) *ecdsa.PublicKey {
 	t.Helper()
-	subject, ok := parseCert(t, cliAttestCert(t, dev, b)).PublicKey.(*ecdsa.PublicKey)
-	require.True(t, ok, "certificate subject is not an ECDSA key")
-	require.Equal(t, p.tier(t) != tfw.CryptoTrustZone, subject.Equal(p.deviceID(t)),
-		"the certificate names the DeviceID key on every tier but TrustZone")
+	subject, err := certSubject(parseCert(t, cliAttestCert(t, dev, b)), p.tier(t), p.deviceID(t))
+	require.NoError(t, err)
 	return subject
+}
+
+// certSubject returns the key cert names, once cert verifies under deviceID,
+// its issuer on every tier: the DeviceID key itself, or on the TrustZone tier
+// the alias key, which is never the DeviceID key.
+func certSubject(cert *x509.Certificate, tier tfw.CryptoTier, deviceID *ecdsa.PublicKey) (*ecdsa.PublicKey, error) {
+	if !verifiesUnder(deviceID, cert.RawTBSCertificate, cert.Signature) {
+		return nil, errors.New("the certificate does not verify under its issuer, the DeviceID key")
+	}
+	subject, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("the certificate's subject key is a %T, not an ECDSA key", cert.PublicKey)
+	}
+	if subject.Equal(deviceID) != (tier != tfw.CryptoTrustZone) {
+		return nil, fmt.Errorf("a %s-tier certificate names the DeviceID key: %t", tier, subject.Equal(deviceID))
+	}
+	return subject, nil
+}
+
+// A certificate gives up its subject only when the pinned DeviceID key signed
+// it, and only when that subject is the key its tier names.
+func TestE2ECertSubjectNeedsTheDeviceIDKeysSignature(t *testing.T) {
+	deviceID, alias, other := newP256Key(), newP256Key(), newP256Key()
+	for name, tc := range map[string]struct {
+		tier            tfw.CryptoTier
+		subject, issuer *ecdsa.PrivateKey
+		want            string // in the error; none when empty
+	}{
+		"one key":                           {tfw.CryptoSecureElement, deviceID, deviceID, ""},
+		"alias key":                         {tfw.CryptoTrustZone, alias, deviceID, ""},
+		"DeviceID key, another key signed":  {tfw.CryptoSecureElement, deviceID, other, "does not verify"},
+		"alias key, another key signed":     {tfw.CryptoTrustZone, alias, other, "does not verify"},
+		"alias key, signed by itself":       {tfw.CryptoTrustZone, alias, alias, "does not verify"},
+		"alias key on a one-key tier":       {tfw.CryptoSecureElement, alias, deviceID, "names the DeviceID key: false"},
+		"DeviceID key on the TrustZone one": {tfw.CryptoTrustZone, deviceID, deviceID, "names the DeviceID key: true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cert := parseCert(t, aliasCertFor([]byte(vectors.AppEvWithUccs), &tc.subject.PublicKey, tc.issuer))
+
+			got, err := certSubject(cert, tc.tier, &deviceID.PublicKey)
+
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				assert.Nil(t, got, "a refused certificate gave up its subject")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, got.Equal(&tc.subject.PublicKey), "the subject returned is not the certificate's")
+		})
+	}
 }
 
 func TestFirmwareAttestCSRPrintsTheSignatureAsHex(t *testing.T) {
