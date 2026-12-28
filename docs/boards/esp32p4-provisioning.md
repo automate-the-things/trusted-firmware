@@ -82,17 +82,24 @@ tag that this part's UDS made. The provisioning image writes that tag
    `ESP_IMAGE_KEY` are the ones the board already has, since the block holds
    the serial and the image key's pin.
 
-2. **Write its `tfw_plat.bin` and app, and start it once.** The console says
+2. **Write its `tfw_plat.bin` and app, and start it once.** They are
+   `tfw_plat.bin` (`0x11000`) and `trusted-firmware.bin` (`0x20000`) of
+   `build/esp32/esp32p4-poe-esp32p4-hmac-p256-prov/`. The console says
    `prov: operator key bound to this part's UDS`. A later start finds the tag
    and writes nothing. On a part with no UDS nothing is bound until
    `PROV_GENKEY` has burned one, which is an owner-only step (below).
-3. **Write the production app** (`ota_0`, `0x20000`) and leave `tfw_plat` as it
+3. **Write the production app** (`ota_0`, `0x20000`), from
+   `build/esp32/esp32p4-poe-esp32p4-hmac-p256/`, and leave `tfw_plat` as it
    is: every build's own `tfw_plat.bin` has no tag, and a production image
    refuses an operator key without one.
 
 A new operator key takes the same three steps. If power fails while the tag is
 being written, the block can be left damaged, and the provisioning image leaves
 a damaged block alone: write `tfw_plat.bin` again and start it again.
+
+[The procedure](#the-procedure) below writes `tfw_plat` with a block that has
+no tag, so on a part with an operator key take these three steps again after
+it.
 
 Bind the operator key before flash encryption is enabled: `tfw_plat` is an
 `encrypted` partition, so from then on the part cannot read a plaintext block

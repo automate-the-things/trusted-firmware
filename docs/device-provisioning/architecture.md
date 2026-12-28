@@ -1,6 +1,6 @@
 # Device provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Provisioning is what turns a blank part into a device with an identity: fuses
@@ -43,7 +43,8 @@ tfwprov --bake-eeprom [--bake-netblock]
                     -- writes the platform block (and the network block)
                        as one .eep image; touches no device
    |
-avrdude: fuses (BOOTRST, BOOTSZ, BODLEVEL on, DWEN off)
+avrdude: the .eep image into EEPROM, then fuses (BOOTRST, BOOTSZ, BODLEVEL and
+                       EESAVE on, DWEN off)
    |
 make PROVISION=1 flash: the provisioning application only
    |
@@ -51,10 +52,14 @@ tfwprov --dry-run   -- prints the plan, writes nothing
 tfwprov --commit    -- writes config blocks, locks config zone,
                        generates the DeviceID key, seeds the UDS,
                        locks data zone            (--yes-i-mean-it required)
+tfwprov --verify    -- reads the part back, compares against the template
 tfwprov --write-pubkey <file> --slot 2|15
                     -- writes a P-256 public key into the image-signing
                        or secure-boot slot; needs the config zone locked
-tfwprov --verify    -- reads the part back, compares against the template
+   |
+make boot-flash     -- tfw-boot over ISP; the chip erase takes the
+                       provisioning image, and EESAVE keeps the EEPROM
+avrdude: the signed production application
    |
 avrdude: lock bits (BLB1/LB mode 3, BLB0 unprogrammed), only now
    |

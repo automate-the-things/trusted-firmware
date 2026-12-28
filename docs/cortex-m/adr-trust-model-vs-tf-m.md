@@ -29,7 +29,8 @@ not built. Nothing of it has run on a board.
 | Open question 1 | **closed**: (b1) on the M33 |
 | Open question 2 | **closed**: no vendor secure world: not ST's Secure Manager, and upstream TF-M rather than a vendor's build of it |
 | Open question 4 | **closed**: no PSA token is offered and no PSA or EAT verifier is added. TF-M is built without its Initial Attestation partition, or with it present but not exposed to the non-secure side |
-| Open questions 3 and 5 to 13 | open (one line each below) |
+| Open question 5 | answered by the build: `TFW_CRYPTO_TRUSTZONE` (4) and `TFW_CRYPTO_SOC_ENCLAVE` (5) in `include/tfw/types.h` |
+| Open questions 3 and 6 to 13 | open (one line each below) |
 
 Every MCU has one attestation path: TCG DICE evidence through go-xkms
 device-attest-01, with the DICE layer and the DeviceID and alias keys in the
@@ -398,9 +399,9 @@ the secure image is rejected below.
   the alias certificate (open question 6). **What go-xkms must accept:** the
   existing evidence frame, alias certificate and PKCS#10 from board ids
   `0x40`–`0x7F`, and, if the owner picks the derived alias key, a two-certificate
-  DICE chain whose alias subject key differs from the DeviceID key. If the
-  owner adds a new crypto tier value (open question 5), go-xkms must also accept
-  it.
+  DICE chain whose alias subject key differs from the DeviceID key. It must also
+  accept the crypto tier values `TFW_CRYPTO_TRUSTZONE` (4) and
+  `TFW_CRYPTO_SOC_ENCLAVE` (5) (question 5).
 - **Licence.** All the code is ours, under AGPL-3.0-or-later and commercial. A
   crypto library we link instead of writing (L2) brings its own licence. The
   candidates are TF-PSA-Crypto (Apache-2.0 OR GPL-2.0-or-later) and the
@@ -523,8 +524,7 @@ There are two shapes, and only one of them keeps the signing rule.
     (`BOOT_SUPPORTED` in `mk/boot.mk`). In the TF-M build the boot policy is
     MCUboot's, and the image format is MCUboot's TLV trailer, signed with `imgtool`, not ours. Our
     `secure-boot` feature on this core class becomes MCUboot configuration.
-  - #14 leaves tfw-boot on the M33 boards to this ADR (its HAL table: "depends
-    on #15's model"). Under (b1), the TF-M build of each bench board boots
+  - #14 leaves tfw-boot on the M33 boards to this ADR. Under (b1), the TF-M build of each bench board boots
     through MCUboot; the default build of both, `mps2-an505` while that image
     runs Secure alone, and M33 parts that take (a) use tfw-boot.
   - The `ota` row says an image is accepted only if its measurement also matches
@@ -579,8 +579,10 @@ commands. Until then the M7 image runs the `none` and `soft` crypto tiers.
 - **Evidence.** The same three structures as (a). **What go-xkms must accept:**
   the same as (a). On top of that, the evidence must let a verifier tell MPU
   isolation from TrustZone isolation: a Cortex-M board id alone must not imply a
-  secure world. How the evidence says so is ours (open question 5), and the
-  policy that acts on it is go-quicbaas's. Whether go-xkms also has to accept
+  secure world. How the evidence says so is ours: the crypto tier values name a
+  TrustZone-isolated key and an SoC enclave key, and MPU-only isolation has no
+  value of its own (question 5). The policy that acts on it is go-quicbaas's.
+  Whether go-xkms also has to accept
   the enclave's own attestation, as an endorsement of the DeviceID key, is open
   question 12.
 - **Licence.** Our code only. The enclave's interface is NXP's, so its
@@ -670,10 +672,11 @@ ones the next slice meets.
 
 None in this ADR. The attestation commands (`ATTEST` 0x60, `ATTEST_CERT` 0x63,
 `ATTEST_CSR` 0x64), their nonce widths and every vector stay as they are on
-every option. Three changes may follow from the owner's answers, and each
-extends without renumbering:
+every option. Three changes were named as possible, and each extends without
+renumbering:
 - a crypto tier value for a key isolated by TrustZone or held in an SoC enclave
-  (question 5);
+  (question 5): in `include/tfw/types.h` as `TFW_CRYPTO_TRUSTZONE` (4) and
+  `TFW_CRYPTO_SOC_ENCLAVE` (5);
 - a second certificate in the alias chain (question 6);
 - a command that returns the PSA token, if the owner wants it offered
   (question 4); **not taken**: question 4 is closed and no PSA token is
@@ -704,7 +707,8 @@ extends without renumbering:
 
 ## Open questions for the owner
 
-Questions 1, 2 and 4 are closed; the others stay open:
+Questions 1, 2 and 4 are closed, and question 5 is answered by the build; the
+others stay open:
 
 - 1, the M33 trust model: closed, (b1).
 - 2, vendor secure worlds: closed, none on the STM32H5 and nRF54L15 (not ST's
@@ -712,7 +716,9 @@ Questions 1, 2 and 4 are closed; the others stay open:
   Medium with our DICE partition, (b1).
 - 3, the PSA interfaces: open.
 - 4, the PSA token: closed, not offered, no PSA verifier.
-- 5, crypto tier values: open.
+- 5, crypto tier values: answered by the build, `TFW_CRYPTO_TRUSTZONE` (4) and
+  `TFW_CRYPTO_SOC_ENCLAVE` (5) in `include/tfw/types.h`; MPU-only isolation has
+  no value of its own.
 - 6, the alias key: open.
 - 7, where the CoRIM check runs: open.
 - 8, TF-M release policy: open.
@@ -847,11 +853,12 @@ Questions 1, 2 and 4 are closed; the others stay open:
   RAM on the STM32H573I-DK (its archive in `tfm_s.map`;
   [`engineering.md`](engineering.md#tf-m-on-the-m33)). Still open: (c)'s
   privileged layer, and (a), which has no build.
-- **F2.** Once open question 4 is answered, the coordinator files the go-xkms
-  and go-quicbaas gaps it names. This ADR touches neither repository.
+- **F2.** Question 4 is closed with no PSA token offered, so the go-xkms and
+  go-quicbaas gaps it names are not needed. This ADR touches neither
+  repository.
 - **F3.** Update `docs/multi-arch/architecture.md` §6 and the `cortex-m` and
   `stm32h5` rows to the accepted models in one change.
 - **F4.** The reference part and the CI emulation target are #14's:
   [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md).
-  #14's table gives the TF-M boards' boot as MCUboot BL2 in the TF-M build and
-  tfw-boot in the default build.
+  The TF-M build boots through MCUboot BL2; the default build boots through
+  tfw-boot on the boards that have a `BOOT_SUPPORTED` row (`mk/boot.mk`).

@@ -1,12 +1,12 @@
 # DICE attestation — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## One wire transport
 
 This repo defines exactly one framing for the command protocol, used
-regardless of the physical link (UART or USB-CDC): `include/tfw/protocol.h`.
+regardless of the link (UART, USB-CDC or Ethernet): `include/tfw/protocol.h`.
 
 ```
 off  size  field
@@ -60,8 +60,8 @@ without knowing the device's tier out of band; it is not itself signed.
 `AlgID` also names the root that signed (#130). The
 `0x1_` values are the software DICE root's: `0x10` its HMAC identity, `0x11`
 its P-256 DeviceID, whose `Signature` is the same raw r‖s as `0x01`'s. `0x01`
-comes from every hardware tier (the element, the ESP32-P4's eFuse HMAC key,
-the MCXN947's ELS); `0x11` marks a software-tier signer
+comes from every hardware tier (an element, the ESP32-P4's eFuse HMAC key,
+the MCXN947's ELS, the i.MX 95's enclave); `0x11` marks a software-tier signer
 (`src/caps/attest.c`). On a `CRYPTO=auto` Mega 2560 an element that answers at init
 gives `0x01`, and with no element the soft root gives `0x11`. A verifier that
 does not know `0x11` reads it as unrecognised, never as `0x01`. Because `AlgID`
@@ -74,12 +74,16 @@ computed outside this code.
 ## `ATTEST_CERT` — 0x63
 
 An alias certificate carrying the same challenge, in the shape TCG DICE
-Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on
-`CRYPTO=soft` and `CRYPTO=none` images built without `TFM_NS=1`, on
-`CRYPTO=optiga` images, and on `boards/attiny85` and `boards/atmega32u4`
-regardless of tier — see `engineering.md`. A `TFM_NS=1` image carries it
-whatever `CRYPTO` is (`mk/firmware.mk`). A
-`CRYPTO=auto` image carries it: with an element present the element's key is
+Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on:
+
+- `CRYPTO=soft` and `CRYPTO=none` images, unless they are built with `TFM_NS=1`
+  or the board names `ALIAS_CERT` in `BOARD_FEATURES_ON`, as the emulated
+  `mps2-an505` does (`mk/firmware.mk`);
+- `CRYPTO=optiga` images;
+- `boards/attiny85`, `boards/atmega32u4` and `boards/frdm-imx95-m7`, whatever the
+  tier — see `engineering.md`.
+
+A `CRYPTO=auto` image carries it: with an element present the element's key is
 the subject; with no element the soft fallback certifies its P-256 DeviceID,
 and answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no DeviceID
 seed. A build that carries the command under a provider with no asymmetric key
@@ -88,7 +92,7 @@ answers `TFW_ERR_UNSUPPORTED`.
 ```
 request 1: ATTEST_CERT(nonce[32])   mint, return page 0
 request 2: ATTEST_CERT(page[1])     return a later page
-response:  [page:1][total:2 little-endian][bytes:0..60]
+response:  [page:1][total:2 little-endian][bytes:1..60]
 ```
 
 `total` is 504 with neither INTEGER of the ECDSA signature padded, up to 506
@@ -184,9 +188,9 @@ Proof of possession of the DeviceID key at ACME finalize
 ([adr-possession-at-acme-finalize.md](adr-possession-at-acme-finalize.md)).
 Built beside the alias certificate (`mk/firmware.mk`): on the AVR boards the
 ATmega2560's `atecc608a` and `auto` tiers and the ATmega328P's `atecc608a` tier
-carry it. It needs `ATTEST_CERT`, so `boards/attiny85` and `boards/atmega32u4`
-have no handler; the `boards/atmega32u4` profile also turns it off by name (#6);
-see `engineering.md`. Each of the two answers `TFW_ERR_UNKNOWN_CMD` and reports
+carry it. It needs `ATTEST_CERT`, so `boards/attiny85`, `boards/atmega32u4` and
+`boards/frdm-imx95-m7` have no handler; the last two profiles also turn it off by
+name (#6); see `engineering.md`. Each of the three answers `TFW_ERR_UNKNOWN_CMD` and reports
 `CAPS` bit 15 clear. On a build that has it, a tier with no asymmetric key
 answers `TFW_ERR_UNSUPPORTED` and an unprovisioned element
 `TFW_ERR_NOT_PROVISIONED`, exactly as `ATTEST_CERT`'s mint does.
