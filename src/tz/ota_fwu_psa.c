@@ -102,21 +102,24 @@ static psa_status_t write_held(uint32_t n)
 }
 
 /* At boot: no session. A failed or a finished update is left as the service
- * reports it. */
+ * reports it. The stage is FAILED when the service does not answer, or keeps
+ * a candidate that is to be dropped. */
 void tfw_stage_init(void)
 {
     psa_fwu_component_info_t info;
+    psa_status_t             st;
 
-    state    = TFW_STAGE_IDLE;
     total    = 0u;
     received = 0u;
     begins   = 0u;
     tail_at  = 0u;
     written  = 0u;
-    if (psa_fwu_query(COMPONENT, &info) == PSA_SUCCESS &&
+    st = psa_fwu_query(COMPONENT, &info);
+    if (st == PSA_SUCCESS &&
         (info.state == PSA_FWU_WRITING || info.state == PSA_FWU_CANDIDATE)) {
-        (void)empty(info.state);
+        st = empty(info.state);
     }
+    state = st == PSA_SUCCESS ? TFW_STAGE_IDLE : TFW_STAGE_FAILED;
 }
 
 tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)

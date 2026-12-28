@@ -269,6 +269,24 @@ static void test_begin_drops_a_left_over_candidate(void)
     assert_staged(IMAGE_LEN);
 }
 
+static void test_init_reports_a_left_over_it_cannot_drop(void)
+{
+    static const psa_fwu_fake_call_t call[] = { PSA_FWU_FAKE_QUERY, PSA_FWU_FAKE_CANCEL,
+                                                PSA_FWU_FAKE_CLEAN };
+
+    for (size_t i = 0u; i < sizeof call / sizeof call[0]; i++) {
+        fresh();
+        psa_fwu_fake_set_state(PSA_FWU_WRITING);
+        psa_fwu_fake_fail(call[i], PSA_ERROR_STORAGE_FAILURE);
+        tfw_stage_init();
+        assert_status(TFW_STAGE_FAILED, 0u);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, 1u));
+        /* BEGIN drops it. */
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+        assert_status(TFW_STAGE_RECEIVING, 0u);
+    }
+}
+
 static void test_begin_budget_per_boot(void)
 {
     for (unsigned i = 0u; i < TFW_OTA_BEGIN_BUDGET; i++) {
@@ -479,6 +497,7 @@ int main(void)
     RUN_TEST(test_begin_refuses_a_length_out_of_range);
     RUN_TEST(test_begin_refuses_a_partial_page);
     RUN_TEST(test_begin_drops_a_left_over_candidate);
+    RUN_TEST(test_init_reports_a_left_over_it_cannot_drop);
     RUN_TEST(test_begin_budget_per_boot);
     RUN_TEST(test_begin_with_a_failed_query_keeps_the_upload);
     RUN_TEST(test_data_is_written_in_order_and_the_tail_is_held);
