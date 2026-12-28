@@ -848,8 +848,10 @@ class TfmBenchProcedure(unittest.TestCase):
         self.assertIn(self.commands()["tfm-secure-dev"].replace("<dir>", str(self.work)), out)
 
     def test_the_layout_help_names_the_procedures_build(self):
-        targets = (REPO / "mk" / "arch" / "cortex-m-targets.mk").read_text()
-        lines = [line for line in targets.splitlines() if line.startswith("## tfm-layout:")]
+        # As make help prints it: help ends a description at its second ": ".
+        rc, out = self.make("help")
+        self.assertEqual(rc, 0, out)
+        lines = [line for line in out.splitlines() if re.search(r"\btfm-layout\b.*\x1b\[0m ", line)]
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("make tfm-secure-dev", lines[0])
 

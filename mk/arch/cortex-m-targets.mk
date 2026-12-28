@@ -536,7 +536,7 @@ TFM_SET      := bl2.bin s.bin ns.bin layout.env
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
+## tfm-layout: on a board with TF-M, print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
