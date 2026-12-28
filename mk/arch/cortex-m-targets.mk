@@ -483,10 +483,21 @@ tfm-ns-target:
 
 # The update image of a board that names TFM_OTA_SRCS: MCUboot's signed image as the image of an ordinary OTA stream, with the SUIT envelope and trailer v1 over all of it (mk/suit.mk's tools).
 # Two runs, because the signatures are made elsewhere. The first builds and signs the image and writes the two spans; the second, given both signatures, seals that same image.
-# It is not built or signed again there: neither is known to give the same bytes twice, and a signature covers one image. The second run makes the trailer's span again from the image
-# and IMAGE_VERSION and stops if it differs from the first run's, which is written last.
+# It is not built or signed again there: neither is known to give the same bytes twice, and a signature covers one image. The second run makes both spans again from the image
+# and IMAGE_VERSION and stops if either differs from the first run's.
+# Each run works in a directory of its own, so another run in this TFM_WORK changes nothing under it. The first run removes the published set before it builds and links each file
+# into place only where there is none (the trailer's span last): two first runs at once end with one refused, and a set mixed from two runs is refused by the second run's comparison.
 # The spans end in .tbs, so `make bench-sign SUIT_OUT=<span without .tbs>` signs each (development only).
 TFM_OTA_UPDATE = $(TFM_NS_OUT)/tfw_ns_update
+
+# Shell: d, this run's own directory, removed when the run ends.
+TFM_OTA_PRIVATE = d=$$(mktemp -d "$(TFM_NS_OUT)/.update.XXXXXX"); \
+  trap 'rm -rf "$${d:?}"' EXIT; trap 'exit 1' INT TERM HUP
+
+# Shell: the manifest and both spans of $$d/bin.
+TFM_OTA_SPANS = \
+  $(SUIT_EMIT_BIN) tbs "$$d/bin" "$(IMAGE_VERSION)" "$$d/suit-manifest" "$$d/suit.tbs"; \
+  $(IMAGE_SEAL_BIN) tbs "$$d/bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$$d/tbs"
 
 tfm-ota-row:
 	@[ -n "$(TFM_OTA_SRCS)" ] || { echo "tfm-ota-image: $(BOARD) names no TFM_OTA_SRCS in its profile.mk: no image on it takes an update through TF-M"; exit 1; }
@@ -499,11 +510,16 @@ tfm-ota-row:
 ## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n>: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
 tfm-ota-image: tfm-ota-row $(SUIT_EMIT_BIN) $(IMAGE_SEAL_BIN)
 ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
-	@$(MAKE) --no-print-directory tfm-ns-bin
-	@rm -f "$(TFM_NS_OUT)/tfw_ns_update.tbs" "$(TFM_NS_OUT)/tfw_ns_update.stream"
-	@$(TFM_NS_SIGN) --update "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_OTA_UPDATE).bin"
-	@$(SUIT_EMIT_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" "$(TFM_OTA_UPDATE).suit-manifest" "$(TFM_OTA_UPDATE).suit.tbs"
-	@$(IMAGE_SEAL_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$(TFM_OTA_UPDATE).tbs"
+	@out="$(TFM_NS_OUT)"; mkdir -p "$${out:?}" && \
+	 for f in tbs suit.tbs suit-manifest bin suit stream; do rm -f "$${out:?}/tfw_ns_update.$$f" || exit 1; done
+	@set -e; $(TFM_OTA_PRIVATE); \
+	 $(MAKE) --no-print-directory tfm-ns-bin TFM_NS_OUT="$$d"; \
+	 $(TFM_NS_SIGN) --update "$(TFM_WORK)" "$$d/tfw_ns.bin" "$$d/bin"; \
+	 $(TFM_OTA_SPANS); \
+	 for f in bin suit-manifest suit.tbs tbs; do \
+	   ln "$$d/$$f" "$(TFM_OTA_UPDATE).$$f" || { \
+	     echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f is not this run's: another run wrote it while this one built. Sign nothing there; run this again alone"; exit 1; }; \
+	 done
 	@echo "  $(TFM_OTA_UPDATE).bin"
 	@echo "  $(TFM_OTA_UPDATE).suit.tbs, to sign for SUIT_SIG"
 	@echo "  $(TFM_OTA_UPDATE).tbs, to sign for IMAGE_SIG"
@@ -511,12 +527,15 @@ ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
 else
 	@[ -f "$(TFM_OTA_UPDATE).tbs" ] || { \
 	  echo "tfm-ota-image: there is no $(TFM_OTA_UPDATE).tbs: run this first without SUIT_SIG and IMAGE_SIG"; exit 1; }
-	@$(IMAGE_SEAL_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$(TFM_OTA_UPDATE).tbs-now"
-	@cmp -s "$(TFM_OTA_UPDATE).tbs" "$(TFM_OTA_UPDATE).tbs-now" || { \
-	  echo "tfm-ota-image: $(TFM_OTA_UPDATE).tbs, the span that was signed, is not this image's at IMAGE_VERSION=$(IMAGE_VERSION)"; \
-	  echo "  IMAGE_FLAGS=$(IMAGE_FLAGS): name the first run's, or run it again without SUIT_SIG and IMAGE_SIG and sign what it writes"; exit 1; }
-	@$(SUIT_EMIT_BIN) envelope "$(TFM_OTA_UPDATE).suit-manifest" "$(SUIT_SIG)" "$(TFM_OTA_UPDATE).suit"
-	@$(IMAGE_SEAL_BIN) seal "$(TFM_OTA_UPDATE).bin" "$(TFM_OTA_UPDATE).tbs" "$(IMAGE_SIG)" "$(TFM_OTA_UPDATE).stream" - "$(TFM_OTA_UPDATE).suit"
+	@set -e; $(TFM_OTA_PRIVATE); \
+	 cp "$(TFM_OTA_UPDATE).bin" "$$d/bin"; \
+	 $(TFM_OTA_SPANS); \
+	 for f in suit.tbs tbs; do cmp -s "$(TFM_OTA_UPDATE).$$f" "$$d/$$f" || { \
+	   echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f, the span that was signed, is not this image's at IMAGE_VERSION=$(IMAGE_VERSION)"; \
+	   echo "  IMAGE_FLAGS=$(IMAGE_FLAGS): name the first run's, or run it again without SUIT_SIG and IMAGE_SIG and sign what it writes"; exit 1; }; done; \
+	 $(SUIT_EMIT_BIN) envelope "$$d/suit-manifest" "$(SUIT_SIG)" "$$d/suit"; \
+	 $(IMAGE_SEAL_BIN) seal "$$d/bin" "$$d/tbs" "$(IMAGE_SIG)" "$$d/stream" - "$$d/suit"; \
+	 for f in suit stream; do out="$(TFM_NS_OUT)"; mv -f "$$d/$$f" "$${out:?}/tfw_ns_update.$$f"; done
 	@echo "  $(TFM_OTA_UPDATE).stream"
 endif
 
