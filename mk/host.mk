@@ -2947,22 +2947,31 @@ lint-no-delay:
 #                a typedef, that carries a HAL function's name, whole or without
 #                its prefix (tfw_hal_gpio_write or gpio_write), and any function
 #                pointer in the contract headers themselves;
-#   hal-address  a HAL function's name outside parentheses that is not a call:
-#                its address kept in a table or a variable.
+#   hal-address  a HAL function's name that is not a call, outside parentheses
+#                or inside ones that only group a value, which follow "=", ","
+#                or "{", open a macro body or sit directly in such a pair: its
+#                address kept in a table or a variable.
 # A parameter is neither, so a callback parameter of any name, and a HAL
 # function passed as an argument, stay legal, and so does a table of anything
 # else: the ROM entry points and the DICE core's crypto provider are not the
-# HAL. A one-word name (reset, init) counts only with its prefix. Preprocessor
-# lines are not read. A finding names the line of the identifier. The gate fails
-# closed, as lint-no-delay does, and on a contract that declares no function.
+# HAL. A one-word name (reset, init) counts only with its prefix. The body of a
+# #define is read as code of its own, so a macro may call a HAL function and may
+# not stand for one; no other preprocessor line is read. Parentheses after
+# anything else, a cast or a return among them, are taken for a call's. A
+# finding names the line of the identifier. The gate fails closed, as
+# lint-no-delay does, and on a contract that declares no function.
+#
+# In the awk, `plain` counts the outermost open parentheses that only group: a
+# name is inside no call while plain == depth. A name alone in its parentheses
+# is held until they close, as (name)(x) is a call.
 LINT_HAL_CONTRACT := include/tfw/hal.h boot/boot_hal.h
 LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
-	function start() { depth = 0; level = 0; group = 0; name = ""; kept = ""; prev = ""; \
+	function fresh() { depth = 0; plain = 0; level = 0; group = 0; name = ""; kept = ""; alone = 0; prev = "" } \
+	function start() { fresh(); macro = 0; \
 	  contract = (index(" " contracts " ", " " FILENAME " ") > 0) } \
 	function token(t, at) { \
-	  if (kept != "" && t != "(") print kept; \
-	  kept = ""; \
-	  if (contract && t == "(" && depth == 0 && prev ~ /^tfw_(hal|boot)_/) { \
+	  if (!(alone && t == ")")) { if (kept != "" && t != "(") print kept; kept = ""; alone = 0 } \
+	  if (contract && !macro && t == "(" && depth == 0 && prev ~ /^tfw_(hal|boot)_/) { \
 	    hal[prev] = 1; found = 1; bare = prev; sub(/^tfw_(hal|boot)_/, "", bare); if (bare ~ /_/) hal[bare] = 1 } \
 	  if (group == 4) { if (t != "]") return; group = 3; return } \
 	  if (group == 5 && t == "(" && (contract || (name in hal))) print where ": hal-pointer"; \
@@ -2972,19 +2981,25 @@ LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	  else if (t == "[" && group == 3) group = 4; \
 	  else if (t == ")" && group == 3) group = 5; \
 	  else group = 0; \
-	  if (t ~ /^tfw_/ && (t in hal) && depth == 0) kept = at ": hal-address"; \
-	  if (t == "(") depth++; \
-	  else if (t == ")") { if (depth > 0) depth-- } \
-	  else if (t == "{") { outer[level++] = depth; depth = 0 } \
-	  else if (t == "}") depth = level > 0 ? outer[--level] : 0; \
-	  else if (t == ";" && level == 0) depth = 0; \
+	  if (t ~ /^tfw_/ && (t in hal) && plain == depth) { kept = at ": hal-address"; alone = (prev == "(") } \
+	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^[=,{(]$$/)) plain++; depth++ } \
+	  else if (t == ")") { if (depth > 0) depth--; if (plain > depth) plain = depth } \
+	  else if (t == "{") { outer[macro, level] = depth; outer_plain[macro, level++] = plain; depth = 0; plain = 0 } \
+	  else if (t == "}") { if (level > 0) { depth = outer[macro, --level]; plain = outer_plain[macro, level] } else { depth = 0; plain = 0 } } \
+	  else if (t == ";" && level == 0) { depth = 0; plain = 0 } \
 	  prev = t } \
-	function scan(out, f,   o) { \
-	  if (out ~ /^[[:space:]]*\#/) return; \
-	  o = 0; \
+	function tokens(out, f, o) { \
 	  while (match(out, /[A-Za-z0-9_]+|[^A-Za-z0-9_[:space:]]/)) { \
 	    token(substr(out, RSTART, RLENGTH), f ":" phys(o + RSTART)); \
 	    o += RSTART + RLENGTH - 1; out = substr(out, RSTART + RLENGTH) } } \
+	function body(out, f, o,   d, p, l, g, n, w, k, a, v) { \
+	  d = depth; p = plain; l = level; g = group; n = name; w = where; k = kept; a = alone; v = prev; \
+	  fresh(); macro = 1; tokens(out, f, o); token(";", ""); macro = 0; \
+	  depth = d; plain = p; level = l; group = g; name = n; where = w; kept = k; alone = a; prev = v } \
+	function scan(out, f) { \
+	  if (out !~ /^[[:space:]]*\#/) tokens(out, f, 0); \
+	  else if (match(out, /^[[:space:]]*\#[[:space:]]*define[[:space:]]+[A-Za-z0-9_]+([(][^)]*[)])?/)) \
+	    body(substr(out, RLENGTH + 1), f, RLENGTH) } \
 	END { if (!found) { print "lint-no-vtable: no HAL function in " contracts > "/dev/stderr"; exit 1 } }
 lint-no-vtable:
 	@cd $(LINT_GREP_ROOT) || exit 1; \
@@ -3020,6 +3035,7 @@ lint-grep-selftest:
 	printf 'void tfw_hal_reset(void);\nuint8_t tfw_hal_gpio_read(uint8_t pin);\nvoid tfw_hal_each(void (*cb)(uint8_t));\n' > $$t/include/tfw/hal.h && \
 	printf 'void tfw_boot_flash_read(uint32_t addr, uint8_t *buf, uint8_t len);\n' > $$t/boot/boot_hal.h && \
 	printf 'uint8_t any(uint8_t (*gpio_read)(uint8_t), uint8_t pin) { return (*gpio_read)(pin); }\nuint8_t f(void) { return any(tfw_hal_gpio_read, 1) + tfw_hal_gpio_read(2); }\nstruct rom { void (*reset)(void); uint8_t (*sha256)(uint8_t); };\n' > $$t/src/core/callback.c && \
+	printf '#define READ(p) tfw_hal_gpio_read(p)\nuint8_t g(uint8_t p) { uint8_t x = (tfw_hal_gpio_read(p)); return x; }\n' > $$t/src/core/call.c && \
 	$(MAKE) --no-print-directory lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-no-vtable LINT_GREP_ROOT=$$t > /dev/null || \
 	  { echo "selftest: clean tree was rejected"; exit 1; }; \
 	for plant in 'conditionals:src/core/plant.c:#if TFW_PLANTED_TEXT' \
@@ -3039,6 +3055,8 @@ lint-grep-selftest:
 	             'no-vtable:src/core/plant.c:static void (*const tfw_hal_reset[2])(void); /* TFW_PLANTED_TEXT */' \
 	             'no-vtable:boot/plant.c:static const struct ops o = { .read = tfw_boot_flash_read }; /* TFW_PLANTED_TEXT */' \
 	             'no-vtable:boards/plant.c:void f(void) { g = tfw_hal_gpio_read; } /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:src/core/plant.c:fn_t f = (tfw_hal_gpio_read); /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:src/core/plant.c:#define READ tfw_hal_gpio_read /* TFW_PLANTED_TEXT */' \
 	             'no-vtable:boot/boot_hal.h:struct ops { void (*any)(void); }; /* TFW_PLANTED_TEXT */'; do \
 	  gate=$${plant%%:*}; rest=$${plant#*:}; f=$${rest%%:*}; printf '%s\n' "$${rest#*:}" > $$t/$$f; \
 	  if out=$$($(MAKE) --no-print-directory lint-$$gate LINT_GREP_ROOT=$$t 2>&1); then \
