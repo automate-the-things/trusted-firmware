@@ -683,18 +683,6 @@ static int find_response(uint8_t seq, unsigned *last_index)
 }
 
 /*
- * One exchange over a modelled wire.
- *
- * The bytes go in one per wire_cycles -- the rate the emulated USART actually
- * runs at -- rather than all at once. Delivering a whole frame in an instant would measure a
- * device that does not exist -- one whose framer is handed eight bytes with no
- * gaps and whose RX ring never has time to drain -- and it would hide the only
- * thing the latency budget is about, which is how much of the exchange is wire
- * and how much is firmware.
- *
- * Returns 0 on success and fills the four instants of exchange_t.
- */
-/*
  * The four instants an exchange is measured between.
  *
  * The harness hands a byte to the emulated USART at the moment that byte's last
@@ -711,6 +699,18 @@ typedef struct {
     avr_cycle_count_t resp_done;  /* the last response byte has finished clocking out */
 } exchange_t;
 
+/*
+ * One exchange over a modelled wire.
+ *
+ * The bytes go in one per wire_cycles -- the rate the emulated USART actually
+ * runs at -- rather than all at once. Delivering a whole frame in an instant
+ * would measure a device that does not exist -- one whose framer is handed eight
+ * bytes with no gaps and whose RX ring never has time to drain -- and it would
+ * hide the only thing the latency budget is about, which is how much of the
+ * exchange is wire and how much is firmware.
+ *
+ * Returns 0 on success and fills the four instants of exchange_t.
+ */
 static int exchange(uint8_t seq, uint8_t cmd, const uint8_t *pay, uint8_t plen,
                     exchange_t *at)
 {

@@ -61,7 +61,6 @@ static void on_marker(avr_t *avr, avr_io_addr_t addr, uint8_t v, void *param)
     stamp[v] = avr->cycle;
     last = v;
     if (v >= 0xFEu) {
-        stamp[0xFF] = avr->cycle;
         done = 1;
     }
 }

@@ -70,8 +70,7 @@ static void run_instructions(long n)
     for (long i = 0; i < n; i++) { avr_run(avr); }
 }
 
-/* Bounded the way bench_harness.c's run_until_cycle() is, and for the same
- * reason: if the emulated firmware halts or sleeps with no wake source ever
+/* Bounded: if the emulated firmware halts or sleeps with no wake source ever
  * coming, avr_run() stops advancing avr->cycle and an unguarded loop here
  * would hang make integration-test until an external timeout killed it,
  * rather than failing with a reason.
@@ -128,11 +127,9 @@ static void send(const uint8_t *b, unsigned n)
  * raising ADC_IRQ_OUT_TRIGGER with the mux the firmware just selected. A
  * conversion only ever COMPLETES -- ADCSRA's ADSC bit clearing, which is what
  * tfw_hal_adc_read() polls -- if ADEN was set first; see avr_adc_write_adcsra
- * in simavr's own source. So this is not just "feed a plausible reading": on
- * the pre-fix firmware, which never called tfw_hal_adc_init(), this callback
- * would never fire and ANALOG_READ would run out its cycle bound with no
- * reply, exactly the way #19's silent zero would have been caught had this
- * existed then.
+ * in simavr's own source. So this is not just "feed a plausible reading": in
+ * an image that does not call tfw_hal_adc_init(), this callback never fires and
+ * ANALOG_READ runs out its cycle bound with no reply.
  */
 static void on_adc_trigger(struct avr_irq_t *irq, uint32_t value, void *param)
 {
@@ -157,11 +154,9 @@ static void on_adc_trigger(struct avr_irq_t *irq, uint32_t value, void *param)
  * than a loopback of what was just transmitted, so this stands in for one:
  * every byte the firmware clocks out, it clocks a fixed byte back in.
  *
- * Before the fix, SPE was never set (#19), so avr_spi_raise's own SPE check
- * means SPIF never rises, and hal_bus.c's wait was unbounded (#16): this
- * transfer would hang the firmware forever, which the bounded
- * run_instructions() in exchange() turns into a FAILING test rather than one
- * that blocks CI.
+ * In an image that leaves SPE clear, avr_spi_raise's own SPE check means SPIF
+ * never rises. The bounded run_instructions() in exchange() turns firmware that
+ * waits on it forever into a FAILING test rather than one that blocks CI.
  */
 #define SPI_SLAVE_BYTE 0xE7u
 
@@ -267,10 +262,9 @@ static uint32_t uptime_ms(const uint8_t *out)
 
 /* Waits exactly one simulated second of AVR clock, not an instruction count,
  * then asks SYS_INFO for the uptime. avr->cycle is the counter simavr
- * increments per instruction from the part's own timing table; the former
- * run_cycles(16000000) counted calls to avr_run() instead, which execute one
- * instruction each at 1.436 cycles apiece for this firmware (measured): "one
- * simulated second" was actually ~1.44. */
+ * increments per instruction from the part's own timing table; a count of
+ * avr_run() calls would overshoot, at 1.436 cycles a call for this firmware
+ * (measured). */
 static int uptime_a_second_later(uint8_t seq, uint32_t *ms)
 {
     uint8_t status, out[64], outlen;
