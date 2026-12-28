@@ -6,7 +6,13 @@
 # (src/tz/tfm) and without TF-M's Initial Attestation service, for one TF-M
 # platform (row #608 slice 4; make tfm-secure).
 #
-# scripts/tfm-build.sh PLATFORM [WORK]
+# scripts/tfm-build.sh [--dev-inputs] PLATFORM [WORK]
+#
+# --dev-inputs (make tfm-secure-dev) builds a development image: the partition
+# initialises its DICE core from fixed test inputs (-DTFW_DICE_DEV_INPUTS=ON).
+# Without it the core stays unprovisioned. The symbol check holds each build
+# to its kind: tfw_dice_dev_inputs_marker is refused in a non-development
+# image and required in a development one.
 #
 # WORK (default /tmp/tfm-build) holds the TF-M checkout, a venv with the pinned
 # CMake and TF-M's Python tools, the build tree and the logs; it must be
@@ -30,7 +36,12 @@ PARTITION=$REPO/src/tz/tfm
 PROFILE=profile_medium
 BUILD_TYPE=MinSizeRel
 
-[ $# -ge 1 ] && [ -n "$1" ] || die "usage: tfm-build.sh PLATFORM [WORK]"
+DEV_INPUTS=OFF
+if [ "${1:-}" = --dev-inputs ]; then
+	DEV_INPUTS=ON
+	shift
+fi
+[ $# -ge 1 ] && [ -n "$1" ] || die "usage: tfm-build.sh [--dev-inputs] PLATFORM [WORK]"
 PLATFORM=$1
 
 # The work directory, absolute, refused inside the tree before anything is
@@ -68,6 +79,7 @@ cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
 	-DTFM_PARTITION_INITIAL_ATTESTATION=OFF \
 	-DTFW_PARTITION_DICE=ON \
+	-DTFW_DICE_DEV_INPUTS="$DEV_INPUTS" \
 	-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
 	-DTFM_EXTRA_PARTITION_PATHS="$PARTITION" \
 	>"$LOGS/configure.log" 2>&1 ||
@@ -98,7 +110,20 @@ for pat in '^uECC_' '^tfw_sha256' '^tfw_hmac_sha256$' '^tfm_attest_' '^initial_a
 		die "$SECURE links $bad (matches $pat)"
 	fi
 done
+# The fixed test inputs are in the image exactly when they were asked for.
+if grep -qx 'tfw_dice_dev_inputs_marker' <<<"$names"; then
+	[ "$DEV_INPUTS" = ON ] ||
+		die "$SECURE carries the fixed test DICE inputs (tfw_dice_dev_inputs_marker) without --dev-inputs"
+else
+	[ "$DEV_INPUTS" = OFF ] ||
+		die "--dev-inputs, but $SECURE has no tfw_dice_dev_inputs_marker"
+fi
 
 echo "TF-M $TFM_TAG ($TFM_COMMIT), $PLATFORM, $PROFILE, CMAKE_BUILD_TYPE=$BUILD_TYPE"
+if [ "$DEV_INPUTS" = ON ]; then
+	echo "DEVELOPMENT IMAGE: the DICE partition runs on fixed test inputs; its evidence is development evidence"
+else
+	echo "DICE inputs: none (the partition answers TFW_ERR_NOT_PROVISIONED until a UDS is provisioned)"
+fi
 echo "BL2: $BL2"
 echo "secure image: $SECURE"

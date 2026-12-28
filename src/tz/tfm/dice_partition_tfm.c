@@ -28,7 +28,8 @@
 #ifdef TFW_DICE_DEV_INPUTS
 extern const tfw_dice_crypto_t tfw_dice_crypto_psa;
 
-/* In the image only when the fixed test inputs are: scripts/tfm-build.sh
+/* In the image only when the fixed test inputs are (init_dev_inputs reads it,
+ * so it is linked whenever they are): scripts/tfm-build.sh
  * refuses it in a non-development build and requires it in a development
  * one. */
 __attribute__((used))
@@ -52,6 +53,8 @@ static tfw_status_t init_dev_inputs(void)
     tfw_dice_inputs_t in = { uds, cdi, ueid, fw_hash, TFW_CRYPTO_SOFTWARE };
     tfw_status_t st;
 
+    /* A read the linker cannot drop, so --gc-sections keeps the marker. */
+    (void)*(volatile const char *)tfw_dice_dev_inputs_marker;
     dev_value(uds, sizeof uds, 0x10u);
     dev_value(cdi, sizeof cdi, 0x30u);
     dev_value(ueid, sizeof ueid, 0x50u);
