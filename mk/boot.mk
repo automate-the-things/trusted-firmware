@@ -1268,12 +1268,27 @@ $(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE
 endif
 endif
 endif
+# The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. Refused whatever the goal is, since an application's own target can have boot-flash as a prerequisite. The rule pins them against an app.mk that sets either for one target.
+ifneq ($(filter-out file undefined,$(origin BOOT_EESAVE_FUSE) $(origin BOOT_EESAVE_BIT)),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
+endif
+BOOT_EESAVE_GOALS := boot-flash boot-flash-uds boot-provision-uds board-restore
+# By another name first: in the rule, the variable's own name is already the value app.mk gave the target. override, or a command line that sets these names would win.
+override BOOT_EESAVE_PROFILE_FUSE := $(BOOT_EESAVE_FUSE)
+override BOOT_EESAVE_PROFILE_BIT  := $(BOOT_EESAVE_BIT)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_FUSE := $(BOOT_EESAVE_PROFILE_FUSE)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 
 # On AVR the recipe reads EESAVE before the chip erase and refuses an erase that would take the EEPROM; see ARCH_BOOT_FLASH in mk/arch/$(ARCH).mk.
 boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
+# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked.
+BOOT_FLASH_ISP ?=
+ifneq ($(BOOT_FLASH_ISP),)
+boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
+endif
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(ARCH_BOOT_FLASH)
 

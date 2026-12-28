@@ -29,6 +29,8 @@ func TestMainRefusesAFlagGivenEmpty(t *testing.T) {
 		{"verify, --record", "record", []string{"--verify", "--record", "", port}},
 		{"dry-run, --write-pubkey", "write-pubkey", []string{"--dry-run", "--write-pubkey", "", port}},
 		{"bake, --operator-pubkey", "operator-pubkey", []string{"--bake-eeprom", "--serial", serial, "--out", out, "--operator-pubkey", ""}},
+		{"bake, --out empty and then named", "out", []string{"--bake-eeprom", "--serial", serial, "--out", "", "--out", out}},
+		{"bake, --mac= and then named", "mac", []string{"--bake-netblock", "--mac=", "--mac", "02:00:00:00:00:01", "--dhcp", "--endpoint", "192.0.2.1:7000", "--out", out}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, first := runMain(t, tc.args...)
@@ -42,6 +44,20 @@ func TestMainRefusesAFlagGivenEmpty(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refused bake left its output file: %v", err)
+	}
+}
+
+// The usage text names a string flag's type, and prints no error for it.
+func TestUsageDescribesAStringFlag(t *testing.T) {
+	code, usage := runMainStderr(t, "-h")
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if want := "\n  -record string\n"; !strings.Contains(usage, want) {
+		t.Errorf("usage has no %q:\n%s", want, usage)
+	}
+	if strings.Contains(usage, "panic") {
+		t.Errorf("usage reports a panic:\n%s", usage)
 	}
 }
 
