@@ -80,14 +80,17 @@ func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) e
 // explainUnsupported says why the part answered refusal, an UNSUPPORTED, to the
 // write of slot. Two parts give that status: one whose UDS is an eFuse key, which
 // has no slots (src/caps/provision_uds.c), and an element that reports its
-// execution error (src/crypto/atecc608a/atecc.c). readTier tells them apart.
+// execution error (src/crypto/atecc608a/atecc.c). An answer to PROV_INFO other
+// than UNSUPPORTED rules out the first. UNSUPPORTED there too leaves both: older
+// firmware on an element passes the execution error through PROV_INFO as well.
 func explainUnsupported(ctx context.Context, dev *tfw.Device, slot uint8, refusal error) error {
 	_, efuse, err := readTier(ctx, dev)
 	switch {
 	case err != nil:
 		return fmt.Errorf("the part refused the write of slot %d: %w; its tier could not be read: %w", slot, refusal, err)
 	case efuse:
-		return fmt.Errorf("--write-pubkey needs a secure element; this part's UDS is an eFuse key and it has no public-key slots: %w", refusal)
+		return fmt.Errorf("write public key into slot %d: either this part's UDS is an eFuse key and it has no public-key slots, "+
+			"or it is a secure element whose older firmware reports the element's own error this way: %w", slot, refusal)
 	default:
 		return fmt.Errorf("the secure element refused the write of slot %d: %w", slot, refusal)
 	}

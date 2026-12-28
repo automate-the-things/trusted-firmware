@@ -198,6 +198,20 @@ func TestWritePubKeyExplainsUnsupportedByTheTier(t *testing.T) {
 			t.Fatalf("err = %v, want slot 15 and an unread tier, with no eFuse named", err)
 		}
 	})
+	// Older firmware passes the element's execution error through PROV_INFO too.
+	t.Run("an element that answers UNSUPPORTED to both", func(t *testing.T) {
+		e := refusing(1)
+		e.infoStatus = tfw.StatusErrUnsupported
+		err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+		if !errors.Is(err, tfw.StatusErrUnsupported) {
+			t.Fatalf("err = %v, want UNSUPPORTED wrapped", err)
+		}
+		for _, w := range []string{"slot 15", "either this part's UDS is an eFuse key", "or it is a secure element"} {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("err = %q, missing %q", err, w)
+			}
+		}
+	})
 }
 
 func TestRunWritePubKeyRefusesBeforeOpeningThePort(t *testing.T) {
