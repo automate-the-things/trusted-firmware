@@ -216,6 +216,11 @@ tfw_status_t tfw_dice_client_csr_cmd(tfw_reader_t *r, tfw_writer_t *w)
     if (!nonce) {
         return TFW_ERR_BAD_ARGC;
     }
+    /* A request only for the b of the certificate last minted, refused as
+     * csr.c does: the request's 273 claim is that certificate's. */
+    if (!s_have_nonce || memcmp(nonce, s_nonce, sizeof s_nonce) != 0) {
+        return TFW_ERR_BAD_ARGC;
+    }
     in[0].base  = nonce;
     in[0].len   = TFW_DICE_PSA_CSR_IN0;
     out[0].base = sig;

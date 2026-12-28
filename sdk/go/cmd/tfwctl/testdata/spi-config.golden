@@ -1,0 +1,16 @@
+$ tfwctl spi-config 0 1 lsb
+spi -> mode 0, clkdiv 1, lsb first
+$ tfwctl -json spi-config 0 1 lsb
+{
+  "clkdiv": 1,
+  "lsb_first": true,
+  "mode": 0
+}
+$ tfwctl spi-config 3 0 msb
+spi -> mode 3, clkdiv 0, msb first
+$ tfwctl -json spi-config 3 0 msb
+{
+  "clkdiv": 0,
+  "lsb_first": false,
+  "mode": 3
+}

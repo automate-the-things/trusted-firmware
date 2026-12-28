@@ -359,12 +359,10 @@ static void test_the_ueid_hex_is_the_claims_bytes_at_the_header_offset(void)
     uint8_t          claims[TFW_ALIAS_CLAIMS_LEN];
     uint8_t          want[2u * TFW_ALIAS_CLAIMS_UEID_LEN];
     uint8_t          got[DOC_MAX];
-    uint16_t         n, i, at = 0u, seen = 0u;
-    tfw_writer_t     w;
+    uint16_t         n, i, at = 0u, seen = 0u, clen = 0u;
 
-    tfw_writer_init(&w, claims, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(&w, &p));
-    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(claims, TFW_ALIAS_CLAIMS_LEN, &clen, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, clen);
     /* The bytes there are the UEID: type 01, then the device id. */
     TEST_ASSERT_EQUAL_UINT16(1u + TFW_ATTEST_ID_LEN, TFW_ALIAS_CLAIMS_UEID_LEN);
     TEST_ASSERT_EQUAL_HEX8(0x01u, claims[TFW_ALIAS_CLAIMS_OFF_UEID]);
@@ -480,7 +478,7 @@ static void test_the_request_info_parses_as_nothing_else(void)
     /* and by the headers a reader keys on: neither the frame's version byte nor
      * the alias TBS's opening */
     TEST_ASSERT_NOT_EQUAL(TFW_ATTEST_VERSION, CRI[0]);
-    TEST_ASSERT_FALSE(memcmp(CRI, "\x30\x82\x01\x8C\xA0\x03", 6u) == 0);
+    TEST_ASSERT_FALSE(memcmp(CRI, "\x30\x82\x01\x9B\xA0\x03", 6u) == 0);
 }
 
 /* The alias TBS reads as one, and as neither of the others. It is the
@@ -490,7 +488,7 @@ static void test_the_alias_tbs_parses_as_nothing_else(void)
     const uint8_t *tbs = &CERT[4];
     uint16_t       n   = (uint16_t)(4u + (((uint32_t)tbs[2] << 8) | (uint32_t)tbs[3]));
 
-    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x30\x82\x01\x8C\xA0\x03", tbs, 6u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x30\x82\x01\x9B\xA0\x03", tbs, 6u);
     TEST_ASSERT_TRUE(reads_as_tbs(tbs, n));
     TEST_ASSERT_FALSE(reads_as_cri(tbs, n));
     TEST_ASSERT_FALSE(reads_as_evidence(tbs, n));

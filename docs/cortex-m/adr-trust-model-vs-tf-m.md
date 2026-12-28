@@ -7,10 +7,14 @@
 > the Security Extension (TrustZone-M) is the Armv8-M Architecture Reference
 > Manual's (DDI 0553), and the CI machine's board is AN505's (DAI 0505), both
 > listed in [`../reference/README.md`](../reference/README.md#cortex-m-sources) ·
-> Last verified: 2026-11-16
+> Last verified: 2026-12-10
 >
-> Nothing here is implemented. The owner accepted the trust model per core on
-> 2026-11-14; the open questions it does not answer stay open.
+> The owner accepted the trust model per core on 2026-11-14; the open
+> questions it does not answer stay open. On main, the M33's TrustZone-M split
+> and NSC veneer (`src/hal/cortex-m/tz/`, row #590) and the DICE layer as a
+> TF-M Application RoT partition (row #608) are built and tested on QEMU and
+> the host; nothing of it has run on a board, and the M7 parts of the model
+> are not built.
 > This ADR changes no code, no wire vector and no SPEC row.
 
 ## Amended by ruling 1024 (owner, 2026-11-20)

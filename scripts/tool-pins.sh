@@ -14,12 +14,13 @@ BASE_DIGEST=sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b4
 # Go, for sdk/go, xkms/ and test/integration/esp32. At least 1.27.1 because
 # xkms/ requires go-xkms, whose go.mod says `go 1.27.1`; 1.27.3 because
 # crypto/x509 before it is GO-2026-6809, which govulncheck finds in xkms/;
-# 1.27.4 because net/http before it is GO-2026-6859.
+# 1.27.4 because net/http before it is GO-2026-6859; 1.27.5 because
+# encoding/json before it is GO-2026-7038, which govulncheck finds in sdk/go.
 # GOTOOLCHAIN=local in the image means it never fetches a newer one, so this
 # pin is the Go every CI stage runs: the image job builds the toolchain image
 # from build/docker/devcontainer/Dockerfile at the PR's commit.
-GO_VERSION=1.27.4
-GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+GO_VERSION=1.27.5
+GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 HELD_GO="GO_VERSION, GO_SHA256 and GO_IMAGE name one Go and move together in one commit; CI builds its toolchain image from these pins at the PR's commit, so a bump is tested by the PR that makes it"
 
 # --- the AVR toolchain: Debian trixie's packages -----------------------------
@@ -44,7 +45,7 @@ HELD_ESP_IDF="6.x is a major-version port of the ESP32-P4 work (#48, the #16 ADR
 # (go-quicraft 0cf97cd): the tools are static (CGO_ENABLED=0) and copied into
 # the Debian toolchain stage. GO_VERSION above and this tag must name the same
 # Go. Pinned by index digest.
-GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 
 # --- CI tools (devops.md §8) -------------------------------------------------
 # The fleet template's pins (ci-template v1.18, go-quicraft 0cf97cd), built
@@ -61,12 +62,14 @@ GOSEC_VERSION=v2.30.0
 # gosec is built against this x/tools: an x/tools older than v0.52.0 cannot read
 # the export data (version 5) Go 1.27 writes, so every import fails to type-check.
 # gosec v2.30.0's go.mod names v0.52.0 itself; the pin keeps the floor explicit.
-XTOOLS_VERSION=v0.53.0
+XTOOLS_VERSION=v0.54.0
 # gosec v2.30.0's go.mod names x/net v0.61.0 (indirect); the image's trivy gate
 # flags it (DS-11202), so the gosec build raises it. The order named v0.62.0,
 # but XTOOLS_VERSION v0.53.0 requires x/net v0.63.0 and go get refuses a lower
-# x/net beside it, so the pin is v0.63.0.
-XNET_VERSION=v0.63.0
+# x/net beside it, so the pin was v0.63.0. x/net v0.63.0 then carried
+# CVE-2026-97044 and -97047 (fixed in v0.64.0; #1634), so the pin is the
+# newest release, v0.65.0, with x/tools at its newest, v0.54.0.
+XNET_VERSION=v0.65.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"
 
@@ -78,6 +81,6 @@ TRIVY_SHA256_LINUX_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babf
 
 # gh, the GitHub CLI: a release archive, checked against these digests
 # (upstream's gh_<version>_checksums.txt) before it is unpacked.
-GH_VERSION=v2.105.0
-GH_SHA256_LINUX_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
-GH_SHA256_LINUX_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+GH_VERSION=v2.108.0
+GH_SHA256_LINUX_AMD64=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+GH_SHA256_LINUX_ARM64=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02

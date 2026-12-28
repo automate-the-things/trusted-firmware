@@ -150,6 +150,46 @@ func TestFromEnvRefusesAListenAddressWithNothingToListenFor(t *testing.T) {
 	}
 }
 
+// The SPI loopback jumper (#569) is a bench declaration: 1 sets it, unset or
+// 0 leaves it off, anything else is refused, and it needs a board.
+func TestFromEnvReadsTheSPILoopbackDeclaration(t *testing.T) {
+	t.Setenv(EthEnv, "")
+	t.Setenv(EthListenEnv, "")
+	t.Setenv(ResetEnv, "")
+	for _, tc := range []struct {
+		port, loop string
+		want, bad  bool
+	}{
+		{port: "board0", loop: "", want: false},
+		{port: "board0", loop: "0", want: false},
+		{port: "board0", loop: "1", want: true},
+		{port: "board0", loop: "yes", bad: true},
+		{port: "", loop: "1", bad: true},
+		{port: "", loop: "", want: false},
+	} {
+		t.Setenv(PortEnv, tc.port)
+		board := ""
+		if tc.port != "" {
+			board = "esp32p4-poe"
+		}
+		t.Setenv(BoardEnv, board)
+		t.Setenv(SPILoopbackEnv, tc.loop)
+		got, err := FromEnv()
+		if tc.bad {
+			if err == nil {
+				t.Errorf("port %q %s=%q: want an error, got %+v", tc.port, SPILoopbackEnv, tc.loop, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("port %q %s=%q: %v", tc.port, SPILoopbackEnv, tc.loop, err)
+		}
+		if got.SPILoopback != tc.want {
+			t.Errorf("port %q %s=%q: SPILoopback = %v, want %v", tc.port, SPILoopbackEnv, tc.loop, got.SPILoopback, tc.want)
+		}
+	}
+}
+
 func TestListenIsALoopbackPortForTheSimulator(t *testing.T) {
 	// EthEnv is the board's; the simulator never listens there.
 	got, err := Target{Board: SimBoard, Eth: "192.0.2.1:5000"}.Listen()

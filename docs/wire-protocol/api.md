@@ -172,9 +172,9 @@ runs; where request shape has two forms (mint vs. page) both are listed.
 | 0x6A | `OTA_END` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[]` | none; the stager checks the trailer and the image's SHA-256, not the signature or the floor (tfw-boot does, at the next reset) |
 | 0x6B | `OTA_STATUS` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[]` | `[state:1][received:4]`, state 0 idle, 1 receiving, 2 complete, 3 failed |
 | 0x6C | `OTA_INFO` | `TFW_FEATURE_OTA_INFO` (follows `TFW_FEATURE_OTA_CTL`); serial only | `[slot:1]`, 0 running or 1 staged | `[slots:1][active:1][flags:1][floor:4][state:1][image_version:4][measurement:32]`, 44 bytes; `slot` above 1 is `TFW_ERR_RANGE`. The ESP32 answers `OTA_INFO`, `OTA_ACTIVATE` and `OTA_CONFIRM` itself, over ESP-IDF's trial (`src/hal/esp32/hal_ota.c`) ([ota/api.md](../ota/api.md#activate-confirm-and-info)) |
-| 0x6D | `OTA_ACTIVATE` | `TFW_FEATURE_OTA_ACTIVATE` (every stager); serial only | `[mode:1]`, 0 at the next reset, 1 reset now | none; re-verifies the staged image and writes `MARK`, after an `OTA_AUTH`. `mode` above 1 is `TFW_ERR_RANGE` |
-| 0x6E | `OTA_CONFIRM` | `TFW_FEATURE_OTA_CTL` (an image whose tfw-boot runs the trial); serial only | `[]` | none; writes the confirm request for the running image with the held `OTA_AUTH` signature, which tfw-boot verifies at the next reset. No held signature is `TFW_ERR_AUTH_REQUIRED`; no trial running is `TFW_ERR_BAD_STATE` |
-| 0x6F | `OTA_AUTH` | `TFW_FEATURE_OTA_ACTIVATE`; serial only | `[sig:64]`; the table admits 0 to 64 bytes | none; holds the signature for the next `OTA_ACTIVATE` or `OTA_CONFIRM`. Any length but 64 drops a held signature and is `TFW_ERR_BAD_ARGC` ([ota/api.md](../ota/api.md#authorization-by-the-row-key-137-design-code-in-slice-2)) |
+| 0x6D | `OTA_ACTIVATE` | `TFW_FEATURE_OTA_ACTIVATE` (every stager); serial and Ethernet | `[mode:1]`, 0 at the next reset, 1 reset now | none; re-verifies the staged image and writes `MARK`, after an `OTA_AUTH`. `mode` above 1 is `TFW_ERR_RANGE` |
+| 0x6E | `OTA_CONFIRM` | `TFW_FEATURE_OTA_CTL` (an image whose tfw-boot runs the trial); serial and Ethernet | `[]` | none; writes the confirm request for the running image with the held `OTA_AUTH` signature, which tfw-boot verifies at the next reset. No held signature is `TFW_ERR_AUTH_REQUIRED`; no trial running is `TFW_ERR_BAD_STATE` |
+| 0x6F | `OTA_AUTH` | `TFW_FEATURE_OTA_ACTIVATE`; serial and Ethernet | `[sig:64]`; the table admits 0 to 64 bytes | none; holds the signature for the next `OTA_ACTIVATE` or `OTA_CONFIRM` on the same connection: a frame on another connection drops it. Any length but 64 drops a held signature and is `TFW_ERR_BAD_ARGC` ([ota/api.md](../ota/api.md#authorization-by-the-row-key-137-design-code-in-slice-2)) |
 | 0x70 | `PROV_INFO` | `TFW_FEATURE_PROVISION` (jig only) | `[]` | `[revision:4][config_block0:32][lock_value:1][lock_config:1]`, 38 bytes |
 | 0x71 | `PROV_WRITE_CONFIG` | `TFW_FEATURE_PROVISION` (jig only) | `[block:1]bytes[32]` | none; blocks 0-1 refused as `TFW_ERR_PROTECTED_REGION` |
 | 0x72 | `PROV_LOCK` | `TFW_FEATURE_PROVISION` (jig only) | `[zone:1][crc:2]` | none; irreversible, and the CRC over the zone's expected contents is required nonzero |
@@ -202,8 +202,11 @@ under its own gate. `OTA_BEGIN` to `OTA_STATUS` (0x68-0x6B) are answered by
 stager (`TFW_FEATURE_OTA_STAGE`, `OTA_STAGE=1`), which streams the image into
 the external store instead of flash. An application built without it answers
 `TFW_ERR_UNKNOWN_CMD`, which tells a host to reset into the bootloader and ask
-there. `OTA_INFO` to `OTA_AUTH` (0x6C-0x6F) are the application's only, on
-serial only: the Ethernet allow-list stays 0x68-0x6B. `PROV_*` is present only
+there. `OTA_INFO` to `OTA_AUTH` (0x6C-0x6F) are the application's only. `OTA_INFO`
+is on serial only; `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D-0x6F)
+are on serial and, by owner ruling 1881 TF-1, on Ethernet: the Ethernet
+allow-list is 0x68-0x6B and 0x6D-0x6F (`src/proto/link_eth.h`), and a held
+`OTA_AUTH` is dropped when a frame comes on another connection. `PROV_*` is present only
 in a provisioning-jig build (`TFW_FEATURE_PROVISION`, default 0, so 0 in every
 fielded image); a fielded device has no handler at all and answers
 `TFW_ERR_UNKNOWN_CMD`.

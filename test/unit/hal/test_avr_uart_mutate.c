@@ -16,7 +16,17 @@
 #include "tfw/config.h"
 #include "avr/io.h"
 
-#define RING 64u     /* the unit's default, which no board here overrides */
+/* The rings the unit is built with: the board profile's, else the unit's 64. */
+#ifdef TFW_UART_RX_RING
+#define RX_RING TFW_UART_RX_RING
+#else
+#define RX_RING 64u
+#endif
+#ifdef TFW_UART_TX_RING
+#define TX_RING TFW_UART_TX_RING
+#else
+#define TX_RING 64u
+#endif
 
 void TFW_UART_RX_VECT(void);
 void TFW_UART_UDRE_VECT(void);
@@ -137,7 +147,7 @@ static void test_receive_in_order_and_empty_leaves_out_alone(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
     TEST_ASSERT_EQUAL_HEX8(0xEEu, b);
     /* Many laps of the ring, a few bytes in flight at a time. */
-    for (i = 0u; i < 5u * RING; i++) {
+    for (i = 0u; i < 5u * RX_RING; i++) {
         uint8_t got;
 
         rx_isr((uint8_t)(i * 7u));
@@ -153,16 +163,16 @@ static void test_receive_in_order_and_empty_leaves_out_alone(void)
     }
 }
 
-/* A full ring holds RING-1 bytes and drops what arrives after, keeping the oldest. */
+/* A full ring holds RX_RING-1 bytes and drops what arrives after, keeping the oldest. */
 static void test_full_receive_ring_drops_the_newest(void)
 {
     uint8_t  b;
     unsigned i;
 
-    for (i = 0u; i < RING + 5u; i++) {
+    for (i = 0u; i < RX_RING + 5u; i++) {
         rx_isr((uint8_t)(0x80u + i));
     }
-    for (i = 0u; i < RING - 1u; i++) {
+    for (i = 0u; i < RX_RING - 1u; i++) {
         TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
         TEST_ASSERT_EQUAL_HEX8((uint8_t)(0x80u + i), b);
     }
@@ -209,13 +219,13 @@ static void test_transmit_ring_holds_ring_minus_one(void)
     unsigned i, lap;
 
     for (lap = 0u; lap < 3u; lap++) {
-        for (i = 0u; i < RING - 1u; i++) {
+        for (i = 0u; i < TX_RING - 1u; i++) {
             TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(lap * 50u + i)));
         }
         *reg(R_UCSRB) = 0x98u;
         TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_try(0xAAu));    /* full */
         TEST_ASSERT_EQUAL_HEX8(0x98u, *reg(R_UCSRB));              /* refused: not armed */
-        for (i = 0u; i < RING - 1u; i++) {
+        for (i = 0u; i < TX_RING - 1u; i++) {
             TEST_ASSERT_EQUAL_INT((int)(uint8_t)(lap * 50u + i), udre_isr());
         }
         TEST_ASSERT_EQUAL_INT(-1, udre_isr());

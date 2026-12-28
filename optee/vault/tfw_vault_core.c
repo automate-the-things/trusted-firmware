@@ -2,15 +2,19 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The vault's access rules (tfw_vault_core.h). Items sit in one list; each
- * carries its owner's identity and a random handle, and every lookup matches
+ * carries its owner's identity and a handle (random bytes and the instance's
+ * serial: never guessed, never reissued), and every lookup matches
  * both, so another client's handle is indistinguishable from one never drawn.
  */
 #include "tfw_vault_core.h"
 
 #include <string.h>
 
-/* A drawn handle that is all zero or already live is drawn again, this often. */
-#define TFW_VAULT_DRAWS 4
+/*
+ * A handle is TFW_VAULT_HANDLE_RANDOM random bytes, which keep it from being
+ * guessed, then the instance's serial big-endian, which keeps it unique.
+ */
+#define TFW_VAULT_HANDLE_RANDOM (TFW_VAULT_TA_HANDLE_SIZE - sizeof(uint64_t))
 
 struct tfw_vault_item {
     tfw_vault_item_t *next;
@@ -68,43 +72,6 @@ static const tfw_vault_item_t *find_own(const tfw_vault_t *v, const tfw_vault_id
     return NULL;
 }
 
-static int handle_in(const tfw_vault_item_t *list, const uint8_t *handle)
-{
-    for (const tfw_vault_item_t *it = list; it != NULL; it = it->next) {
-        if (same_bytes(it->handle, handle, TFW_VAULT_TA_HANDLE_SIZE)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* A handle is taken while its item lives and, once wiped, for the instance's life. */
-static int handle_taken(const tfw_vault_t *v, const uint8_t *handle)
-{
-    return handle_in(v->items, handle) || handle_in(v->retired, handle);
-}
-
-/*
- * Wipe a live item (already unlinked) and keep its handle on the retired list.
- * Never fails: when no small record can be had, the zeroed item itself is kept.
- */
-static void retire(tfw_vault_t *v, tfw_vault_item_t *it)
-{
-    tfw_vault_item_t *r = v->alloc(sizeof(*r));
-    if (r == NULL) {
-        wipe_bytes(it->bytes, it->len);
-        wipe_bytes(&it->owner, sizeof(it->owner));
-        it->len = 0;
-        r = it;
-    } else {
-        memset(r, 0, sizeof(*r));
-        memcpy(r->handle, it->handle, TFW_VAULT_TA_HANDLE_SIZE);
-        drop(v, it);
-    }
-    r->next = v->retired;
-    v->retired = r;
-}
-
 static void drop_all(const tfw_vault_t *v, tfw_vault_item_t **list)
 {
     while (*list != NULL) {
@@ -114,30 +81,34 @@ static void drop_all(const tfw_vault_t *v, tfw_vault_item_t **list)
     }
 }
 
-static int handle_zero(const uint8_t *handle)
+/*
+ * Random bytes, then the serial: unique by construction while the instance
+ * lives, so no wiped handle is remembered and none is ever reissued. The
+ * serial is claimed only once the random part is drawn. STORE is refused once
+ * the serial would wrap, which cannot happen in practice: at a million STOREs
+ * a second, 2^64 handles take over half a million years.
+ */
+static uint32_t draw_handle(tfw_vault_t *v, uint8_t *handle)
 {
-    static const uint8_t zero[TFW_VAULT_TA_HANDLE_SIZE];
-    return same_bytes(handle, zero, sizeof(zero));
-}
-
-static uint32_t draw_handle(const tfw_vault_t *v, uint8_t *handle)
-{
-    for (int i = 0; i < TFW_VAULT_DRAWS; i++) {
-        if (v->rng(v->rng_ctx, handle, TFW_VAULT_TA_HANDLE_SIZE) != 0) {
-            return TFW_VAULT_TA_GENERIC;
-        }
-        if (!handle_zero(handle) && !handle_taken(v, handle)) {
-            return TFW_VAULT_TA_SUCCESS;
-        }
+    if (v->serial == UINT64_MAX) {
+        return TFW_VAULT_TA_GENERIC;
     }
-    return TFW_VAULT_TA_GENERIC;
+    if (v->rng(v->rng_ctx, handle, TFW_VAULT_HANDLE_RANDOM) != 0) {
+        return TFW_VAULT_TA_GENERIC;
+    }
+    uint64_t s = v->serial++;
+    for (size_t i = TFW_VAULT_TA_HANDLE_SIZE; i > TFW_VAULT_HANDLE_RANDOM; i--) {
+        handle[i - 1] = (uint8_t)s;
+        s >>= 8;
+    }
+    return TFW_VAULT_TA_SUCCESS;
 }
 
 void tfw_vault_init(tfw_vault_t *v, const tfw_vault_id_t *maint, tfw_vault_rng_fn rng,
                     void *rng_ctx, void *(*alloc)(size_t n), void (*release)(void *p))
 {
     v->items = NULL;
-    v->retired = NULL;
+    v->serial = 0;
     v->maint = *maint;
     v->rng = rng;
     v->rng_ctx = rng_ctx;
@@ -148,7 +119,6 @@ void tfw_vault_init(tfw_vault_t *v, const tfw_vault_id_t *maint, tfw_vault_rng_f
 void tfw_vault_fini(tfw_vault_t *v)
 {
     drop_all(v, &v->items);
-    drop_all(v, &v->retired);
 }
 
 int tfw_vault_login_ok(uint32_t login)
@@ -231,7 +201,7 @@ uint32_t tfw_vault_wipe(tfw_vault_t *v, const tfw_vault_id_t *client, const uint
         tfw_vault_item_t *it = *link;
         if (is_own(it, client, handle)) {
             *link = it->next;
-            retire(v, it);
+            drop(v, it);
             return TFW_VAULT_TA_SUCCESS;
         }
     }
@@ -303,7 +273,7 @@ uint32_t tfw_vault_maint_wipe_all(tfw_vault_t *v, const tfw_vault_id_t *client, 
     while (v->items != NULL) {
         tfw_vault_item_t *it = v->items;
         v->items = it->next;
-        retire(v, it);
+        drop(v, it);
         n++;
     }
     *wiped = n;

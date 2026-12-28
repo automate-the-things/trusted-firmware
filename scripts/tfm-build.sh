@@ -71,6 +71,13 @@ fi
 	die "pip install failed; see $LOGS/pip.log"
 export PATH="$WORK/venv/bin:$PATH"
 
+# Every secure image this script builds carries the DICE partition, which
+# signs ATTEST with deterministic ECDSA; TF-M's profiles (profile_medium on
+# the STM32H573I-DK) leave PSA_ALG_DETERMINISTIC_ECDSA out, so every platform,
+# the STM32H573I-DK's included, takes crypto_extra_config.h (#1586). TF-M
+# v2.3.1 reads the variable in secure_fw/partitions/crypto/CMakeLists.txt:129.
+EXTRA_CRYPTO=(-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="$PARTITION/crypto_extra_config.h")
+
 step "building BL2 and the secure image for $PLATFORM with the DICE partition"
 cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFM_PLATFORM="$PLATFORM" \
@@ -82,6 +89,7 @@ cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFW_DICE_DEV_INPUTS="$DEV_INPUTS" \
 	-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
 	-DTFM_EXTRA_PARTITION_PATHS="$PARTITION" \
+	"${EXTRA_CRYPTO[@]}" \
 	>"$LOGS/configure.log" 2>&1 ||
 	die "configure failed; see $LOGS/configure.log"
 cmake --build "$BUILD" -- install >"$LOGS/build.log" 2>&1 ||

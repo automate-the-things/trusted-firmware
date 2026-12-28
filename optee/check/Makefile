@@ -14,7 +14,15 @@ CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -Wconversion --sysroot=$(SYSROOT) 
 LDFLAGS := -L$(TEEC_EXPORT)/lib
 SRCS    := main.c check.c vault.c
 
+BUILD   := $(CC) $(CFLAGS) $(LDFLAGS) -lteec
+
 $(O)/tfw-ta-check: $(SRCS) check.h ../ta/include/tfw_ta.h ../testdata/vectors.h \
-                   ../ta/include/tfw_vault_ta.h ../testdata/vault_vectors.h
-	@mkdir -p $(O)
+                   ../ta/include/tfw_vault_ta.h ../testdata/vault_vectors.h $(O)/tfw-ta-check.cmd
 	$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDFLAGS) -lteec
+
+# The command it is built with, rewritten only when that changes (another heap size, toolchain or sysroot), so a warm O rebuilds the checker for it.
+$(O)/tfw-ta-check.cmd: FORCE
+	@mkdir -p $(O)
+	@printf '%s\n' '$(BUILD)' | cmp -s - $@ || printf '%s\n' '$(BUILD)' > $@
+
+.PHONY: FORCE

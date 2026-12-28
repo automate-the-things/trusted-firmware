@@ -1,6 +1,6 @@
 # lwIP import audit
 
-> **Status: REFERENCE** · Last verified: 2026-12-08
+> **Status: REFERENCE** · Last verified: 2026-12-10
 > The audit of the vendored lwIP in `third_party/lwip`, upstream lwIP's code.
 
 The record of the check that `third_party/lwip` is upstream lwIP, unmodified,

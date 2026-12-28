@@ -20,6 +20,10 @@ BOOT_BASE      := 0x3e000
 BOOT_BUDGET    := 8192
 RAM_END        := 0x21FF
 
+# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): the A/B primary, TFW_APP_REGION_SIZE = TFW_SWAP_SLOT_LEN in board_profile.h, never the whole part, whose upper half holds the secondary slot (review #1659 round 13).
+FWHASH_BASE    := 0
+FWHASH_SIZE    := 65536
+
 # EESAVE, the fuse bit that keeps the EEPROM through a chip erase: high fuse bit 3 (ATmega2560 data sheet, Memory Programming, the Fuse High Byte table).
 BOOT_EESAVE_FUSE := hfuse
 BOOT_EESAVE_BIT  := 3

@@ -179,6 +179,9 @@ static int tfw_vault_check_handle_fresh(TEEC_Session *s)
     size_t j;
     tfw_vault_check_fill_bytes(in, sizeof(in), 3u);
     for (i = 0; i < TFW_VAULT_CHECK_ROUNDS; i++) {
+        /* Cleared first: a STORE that writes no handle leaves the same bytes in
+         * every round, not a handle an earlier run left behind. */
+        memset(tfw_vault_check_fresh[i], 0, TFW_VAULT_CHECK_H);
         if (!tfw_vault_check_store(s, in, sizeof(in), tfw_vault_check_fresh[i],
                                    TFW_VAULT_TA_VEC_SUCCESS) ||
             !tfw_vault_check_wipe(s, tfw_vault_check_fresh[i], TFW_VAULT_TA_VEC_SUCCESS))

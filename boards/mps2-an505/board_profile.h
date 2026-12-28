@@ -129,7 +129,16 @@
 #define TFW_UART_RX_RING 128u
 #define TFW_UART_TX_RING 64u
 #define TFW_MPS2_FPGAIO_BASE  0x40302000u
+/* The watchdog tfw_cm_soc_early stops at reset (src/hal/cortex-m/mps2/
+ * hal_soc.c): the SSE-200's Secure watchdog, 0x5008_1000. Under TF-M
+ * (TFM_NS=1, profile.mk) the image runs Non-secure, where that address
+ * faults: it takes the Non-secure watchdog at 0x4008_1000 instead (QEMU
+ * hw/arm/armsse.c "nswatchdog", whose bite is an NMI, not a reset). */
+#if defined(TFW_MPS2_TFM_NS)
+#define TFW_MPS2_WDOG_BASE    0x40081000u
+#else
 #define TFW_MPS2_WDOG_BASE    0x50081000u
+#endif
 
 /* The shield 0 SBCon, the I2C bus on the shield header's EXP[5] (SCL) and
  * EXP[15] (SDA): AN505 (Arm DAI 0505B), its memory map's first alias of
@@ -152,8 +161,17 @@
  * 0x40000000 and interrupt 3 (AN505, Arm DAI 0505B, 3.4.4 Table 3-7 and 7
  * "Interrupt Map", Table 7-1).
  * QEMU v10.0.0 hw/arm/armsse.c maps "timer0" at 0x40000000 (and its Secure
- * alias) with IRQ 3; hw/arm/mps2-tz.c builds the AN505 on that subsystem. */
+ * alias) with IRQ 3; hw/arm/mps2-tz.c builds the AN505 on that subsystem.
+ * Under TF-M (TFM_NS=1) the image runs Non-secure and takes the Non-secure
+ * alias: TF-M v2.3.1 platform/ext/target/arm/mps2/an521/device/include/
+ * platform_retarget.h, CMSDK_TIMER0_BASE_NS 0x40000000, which target_cfg.c's
+ * ppc_configure_to_non_secure on APB PPC 0 (CMSDK_TIMER0_APB_PPC_POS) opens
+ * to the Non-secure world (ruling 109). */
+#if defined(TFW_MPS2_TFM_NS)
+#define TFW_MPS2_TIMER0_BASE  0x40000000u
+#else
 #define TFW_MPS2_TIMER0_BASE  0x50000000u
+#endif
 #define TFW_MPS2_TIMER0_IRQ   3
 
 /* The CMSDK AHB GPIO block 0, on the shield header: AN505 (Arm DAI 0505B),
@@ -180,8 +198,25 @@
 
 /* The platform block, the 192 bytes the AVR keeps in EEPROM
  * (include/tfw/boot.h): the last 4 KiB of the code bank, which tfw-boot
- * writes and the application reads. */
+ * writes and the application reads.
+ *
+ * Under TF-M (TFM_NS=1, ruling 109) the block, the image store and the
+ * application move into the memory TF-M gives the Non-secure world; their
+ * Secure homes above fault from it. TF-M v2.3.1 platform/ext/target/arm/mps2/
+ * an521/partition/region_defs.h: NS_DATA_START is NS_RAM_ALIAS(TOTAL_RAM_SIZE
+ * / 2) and NS_DATA_SIZE is TOTAL_RAM_SIZE / 2, with flash_layout.h's
+ * NS_RAM_ALIAS_BASE 0x28000000 and TOTAL_RAM_SIZE 0x200000: 0x28100000 to
+ * 0x281FFFFF, the span target_cfg.c's mpc_init_cfg opens on the SRAM2 MPC.
+ * (The SRAM3 MPC is left Secure, so 0x28200000 up is not the NS world's.)
+ * The block and the store take its top 0x43000 bytes; profile.mk's RAM_END
+ * stops the image's RAM below them. */
+#define TFW_MPS2_TFM_NS_DATA_START 0x28100000uL
+#define TFW_MPS2_TFM_NS_DATA_SIZE  0x00100000uL
+#if defined(TFW_MPS2_TFM_NS)
+#define TFW_CM_PLATFORM_BASE  (TFW_MPS2_TFM_NS_DATA_START + TFW_MPS2_TFM_NS_DATA_SIZE - 0x1000uL)
+#else
 #define TFW_CM_PLATFORM_BASE  0x383FF000uL
+#endif
 #define TFW_CM_PLATFORM_SIZE  0x00001000uL
 
 /* Where QEMU loads the application and the platform block
@@ -228,6 +263,17 @@
  * every board with a trial: a boot, the connection, one attestation and the
  * confirm. tfw-boot's 8 s watchdog only catches a hang inside it. */
 #define TFW_OTA_TRIAL_TIMEOUT_S   60u
+#elif defined(TFW_MPS2_TFM_NS)
+/* TF-M's NS_CODE_START (region_defs.h: NS_ROM_ALIAS(NS_IMAGE_PRIMARY_
+ * PARTITION_OFFSET + BL2_HEADER_SIZE)), which depends on the TF-M build:
+ * make tfm-ns-image reads it (scripts/tfm-ns-layout.sh) and profile.mk passes
+ * it in as TFW_MPS2_TFM_NS_CODE_START. */
+#if !defined(TFW_MPS2_TFM_NS_CODE_START)
+#error "TFW_MPS2_TFM_NS needs TFW_MPS2_TFM_NS_CODE_START (profile.mk, from make tfm-ns-image)"
+#endif
+#define TFW_APP_REGION_BASE       TFW_MPS2_TFM_NS_CODE_START
+#define TFW_CM_LOAD_APP_AT        TFW_APP_REGION_BASE
+#define TFW_CM_LOAD_PLATFORM_AT   TFW_CM_PLATFORM_BASE
 #else
 #define TFW_APP_REGION_BASE       0x38000000uL
 #define TFW_CM_LOAD_APP_AT        TFW_APP_REGION_BASE
@@ -241,8 +287,16 @@
  * a single-slot NOR store is (the 328P's, boards/atmega328p/board_profile.h):
  * STAGE holds an application region, PREV the running image OTA_BEGIN backs
  * up, and the MARK sector is last. 264 KiB at 2 MiB into the bank: clear of
- * the application slot below and of the platform block above. */
+ * the application slot below and of the platform block above. Under TF-M
+ * (TFM_NS=1) it sits just below the platform block at the top of TF-M's
+ * Non-secure data: TF-M v2.3.1 platform/ext/target/arm/mps2/an521/partition/
+ * region_defs.h, NS_DATA_START and NS_DATA_SIZE (0x28100000..0x281FFFFF, the
+ * span above), so 0x281BD000..0x281FEFFF on the NS RAM alias (ruling 109). */
+#if defined(TFW_MPS2_TFM_NS)
+#define TFW_OTA_STORE_MEM_BASE    (TFW_CM_PLATFORM_BASE - TFW_OTA_STORE_MEM_SIZE)
+#else
 #define TFW_OTA_STORE_MEM_BASE    0x38200000uL
+#endif
 #define TFW_OTA_STORE_MEM_SIZE    0x00042000uL
 #define TFW_OTA_STORE_STAGE_ADDR  0x000000ul
 #define TFW_OTA_STORE_STAGE_LEN   0x020000ul  /* 128 KiB: TFW_APP_REGION_SIZE */

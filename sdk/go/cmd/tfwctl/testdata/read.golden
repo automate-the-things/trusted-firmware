@@ -1,0 +1,14 @@
+$ tfwctl read 3
+1
+$ tfwctl -json read 3
+{
+  "high": true,
+  "pin": 3
+}
+$ tfwctl read 4
+0
+$ tfwctl -json read 4
+{
+  "high": false,
+  "pin": 4
+}

@@ -51,6 +51,7 @@
 #define C_SVER_OPEN      0x80u
 #define C_SVER_CLOSE     0x81u
 #define C_VERIFY         0x82u
+#define C_RANDOM         0xCDu   /* SAB_RNG_GET_RANDOM, src/common/include/sab_msg_def.h */
 
 #define KEY_TYPE_NIST    0x7112u
 #define PUB_TYPE_NIST    0x4112u
@@ -273,6 +274,25 @@ static void export_key(struct tfw_imx95_model *m)
     ok(m, C_EXPORT, 3u, 64u, 0u);
 }
 
+/* GET_RANDOM (src/common/sab_msg/include/sab_rng.h): header, reserved and
+ * flags, the output address and the size, four words and no CRC word. The
+ * bytes go to the output address from the model's RNG; the response is the
+ * header and the status. The wire carries no session handle. */
+static void random_bytes(struct tfw_imx95_model *m)
+{
+    const uint32_t *q = m->ele.req;
+    uint8_t *out;
+
+    out = (m->ele.req_len == 4u && q[3] != 0u) ? dma(q[2], q[3]) : NULL;
+    if (out == NULL) {
+        fail(m, C_RANDOM, 0u);
+        return;
+    }
+    (void)model_rng(out, q[3]);
+    st.random_bytes += q[3];
+    ok(m, C_RANDOM, 2u, 0u, 0u);
+}
+
 /* SIGNATURE_VERIFY: w[1] the service, w[2] the key, w[3] the digest, w[4] the
  * signature, w[5] the digest's size, w[6] the signature's (15:0) and the key's
  * (31:16) sizes, w[7] the bits (15:0) and public key type (31:16), w[9] the
@@ -350,6 +370,7 @@ void tfw_imx95_ele_model_answer(struct tfw_imx95_model *m)
         case C_SIGN:          sign(m); break;
         case C_EXPORT:        export_key(m); break;
         case C_VERIFY:        verify(m); break;
+        case C_RANDOM:        random_bytes(m); break;
         default:              fail(m, cmd, 0u); break;
         }
     }

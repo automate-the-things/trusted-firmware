@@ -49,6 +49,20 @@ func tfmWireOpen(t *testing.T, port string) (*tfw.Device, string) {
 	return openSerialBoard(t, port), "serial"
 }
 
+// tfmWireTarget is the TF-M board's enrolment target. Its application
+// reference is the approved image's, supplied apart from the board
+// (envAppReference), never read off the connection being enrolled.
+func tfmWireTarget(board, transport string, device *tfw.Device) enrollTarget {
+	return enrollTarget{
+		name:         board + "-tfm",
+		transport:    transport,
+		open:         func(*testing.T) *tfw.Device { return device },
+		deviceID:     deviceIDFromAttestation,
+		appReference: operatorApplicationReference,
+		permitted:    tfmWirePermitted,
+	}
+}
+
 func TestTFMWire(t *testing.T) {
 	port, board := os.Getenv(envHWPort), os.Getenv(envHWBoard)
 	if port == "" {
@@ -63,32 +77,29 @@ func TestTFMWire(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 
-		nonce := make([]byte, tfw.AttestNonceLen)
-		copy(nonce, "tfm-wire-attest")
-		evidence, err := device.Attest(ctx, nonce)
+		// The evidence challenge is ATTEST's 16 bytes; the enrolment binding
+		// b is one 32-byte value, the same for ATTEST_CERT and ATTEST_CSR:
+		// the client signs a request only for the b of the certificate it
+		// last minted.
+		challenge := make([]byte, tfw.AttestNonceLen)
+		copy(challenge, "tfm-wire-attest")
+		evidence, err := device.Attest(ctx, challenge)
 		require.NoError(t, err, "ATTEST")
 		require.NotEmpty(t, evidence, "ATTEST answered nothing")
 
-		copy(nonce, "tfm-wire-cert")
-		cert, err := device.AttestCert(ctx, nonce)
+		var binding [tfw.AliasNonceLen]byte
+		copy(binding[:], "tfm-wire-enrolment-binding")
+		cert, err := device.AttestCert(ctx, binding[:])
 		require.NoError(t, err, "ATTEST_CERT")
 		require.NotEmpty(t, cert, "ATTEST_CERT answered nothing")
 
-		var binding [tfw.AliasNonceLen]byte
-		copy(binding[:], "tfm-wire-csr")
 		sig, err := device.AttestCSR(ctx, binding)
 		require.NoError(t, err, "ATTEST_CSR")
 		require.NotEqual(t, [tfw.CSRSigLen]byte{}, sig, "ATTEST_CSR signed nothing")
 	})
 
 	t.Run("enrol", func(t *testing.T) {
-		record := enrollOnce(t, enrollTarget{
-			name:      board + "-tfm",
-			transport: transport,
-			open:      func(*testing.T) *tfw.Device { return device },
-			deviceID:  deviceIDFromAttestation,
-			permitted: tfmWirePermitted,
-		})
+		record := enrollOnce(t, tfmWireTarget(board, transport, device))
 		require.Contains(t, record.Verdict, "accepted", "go-xkms did not accept the enrolment")
 		t.Logf("%s over %s: firmware %s, tier %s, level %s, verdict %s",
 			record.Board, record.Transport, record.Firmware, record.CryptoTier, record.AttestLevel, record.Verdict)

@@ -56,8 +56,8 @@ APP_RUNNER_SRCS  := src/core/app_runner.c $(APP_CMD_SRCS)
 APP_CONFIG_TEXT  = APP_COMMANDS=$(strip $(APP_COMMANDS)) RUNNER=$(strip $(APP_RUNNER_SRCS))
 define APP_CONFIG_STAMP
 @mkdir -p $(dir $@)
-@printf '%s\n' '$(APP_CONFIG_TEXT)' > $@.tmp
-@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+@t=$$(mktemp $@.XXXXXX) && printf '%s\n' '$(APP_CONFIG_TEXT)' > "$$t" && \
+ if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
 
 APP_DEFS         := -DTFW_FEATURE_APP=1
