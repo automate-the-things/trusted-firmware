@@ -169,7 +169,7 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 		return nil, err
 	}
 
-	level, levelErr := b.AttestLevel()
+	level := b.attestLevelLogged()
 	logger.Info("avr device attached",
 		"protocol", protocolString(*caps),
 		"firmware", firmwareString(*caps),
@@ -179,17 +179,6 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 		"algorithms", caps.Algorithms.String(),
 		"attestation_feature", caps.Has(tfw.FeatureAttest),
 	)
-	if levelErr != nil {
-		// Not fatal, and deliberately so. Tiers extend, so a host older than
-		// the firmware it meets is the ordinary state of a fleet mid-upgrade
-		// and refusing here would take that fleet down on a host upgrade
-		// alone. The level has already degraded to unattested, which is the
-		// safe direction; this says out loud that it did.
-		logger.Warn("device reports a crypto tier this host cannot classify",
-			"crypto_tier", uint8(caps.CryptoTier),
-			"error", levelErr,
-		)
-	}
 
 	return b, nil
 }
@@ -288,9 +277,8 @@ func (b *Backend) anchorRoots(store rootSource) error {
 const BackendType types.BackendType = "tfw"
 
 // LegacyBackendType is the name the backend also registers under so Key IDs
-// and configurations written as "avr:..." still resolve. go-xkms v0.67.0-alpha
-// removed its built-in AVR backend and leaves the name to this adapter; a
-// backend AutoInitialize builds from BackendConfigs["avr"] reports this type
+// and configurations written as "avr:..." still resolve. go-xkms compiles
+// in no AVR backend of its own and leaves the name to this adapter; a backend AutoInitialize builds from BackendConfigs["avr"] reports this type
 // and stamps it as the store type of its key.
 const LegacyBackendType types.BackendType = "avr"
 
@@ -362,6 +350,24 @@ func (b *Backend) AttestLevel() (types.AttestLevel, error) {
 		}
 	}
 	return trust.level, nil
+}
+
+// attestLevelLogged is AttestLevel for a caller that carries on with the level
+// it gets: a tier this host cannot classify is logged and reads as Unattested.
+//
+// Not fatal, and deliberately so. Tiers extend, so a host older than the
+// firmware it meets is the ordinary state of a fleet mid-upgrade, and refusing
+// would take that fleet down on a host upgrade alone. Unattested is the safe
+// direction; the warning says out loud that the level degraded.
+func (b *Backend) attestLevelLogged() types.AttestLevel {
+	level, err := b.AttestLevel()
+	if err != nil {
+		b.logger.Warn("device reports a crypto tier this host cannot classify",
+			"crypto_tier", uint8(b.caps.CryptoTier),
+			"error", err,
+		)
+	}
+	return level
 }
 
 // Identity reads the element's hardware identity: its serial number, its die
@@ -649,7 +655,7 @@ func (b *Backend) hasDeviceKey() bool {
 func (b *Backend) canAttest() bool {
 	return b.caps.Has(tfw.FeatureAttest) &&
 		b.caps.Has(tfw.FeatureAliasCert) &&
-		b.caps.Algorithms.Can(tfw.AlgECDSAP256SHA256) &&
+		b.Algorithms().Can(AlgorithmECDSAP256SHA256) &&
 		b.hasDeviceKey()
 }
 
