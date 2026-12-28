@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * APP_INFO's first byte is the runner state, on the wire for every state the
  * runner can be in (docs/application-sdk/engineering.md, Error semantics).

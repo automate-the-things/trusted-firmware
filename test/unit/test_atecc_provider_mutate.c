@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for src/crypto/atecc608a/provider.c (#163). test_atecc
  * proves each operation works; these pin what it lets slip: that every

@@ -864,7 +864,7 @@ static void test_activate_and_confirm_need_ota_auth(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_sys_reset_pending());
 }
 
-/* ota_activate.c:57: an authorized ACTIVATE over a corrupted platform block
+/* ota_activate.c:59: an authorized ACTIVATE over a corrupted platform block
  * answers the block's own refusal and leaves no MARK. */
 static void test_activate_refuses_a_corrupted_platform_block(void)
 {

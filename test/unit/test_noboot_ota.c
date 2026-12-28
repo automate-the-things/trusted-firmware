@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_INFO on a no-boot build (#130, owner ruling m496): the OTA link with
  * handoff_none.c and platform_id_none.c where handoff.c and platform_id.c would

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The OPTIGA Trust M transport (src/crypto/optiga/optiga_i2c.c) against a
  * fake bus that replays recorded frames: no element is attached.

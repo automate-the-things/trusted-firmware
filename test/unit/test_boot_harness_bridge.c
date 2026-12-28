@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The simavr net-bridge's loopback socket (#55): a read takes no more than the
  * caller's room (the W5100's free receive space) and leaves the rest queued in
  * TCP, and an orderly close reads differently from a reset, so the harness

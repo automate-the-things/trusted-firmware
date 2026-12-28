@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * boot/hal/host/boot_hal_host.c -- tfw-boot's HAL inside tfwsim (#52).
  *
