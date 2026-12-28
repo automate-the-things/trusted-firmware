@@ -2237,16 +2237,19 @@ $(HOST_DIR)/test_esp_adc_nounit_mutate: test/unit/test_esp_adc_nounit_mutate.c s
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/adc -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_adc_mutate $(HOST_DIR)/test_esp_adc_nounit_mutate
 
-# The PWM output over a stand-in LEDC driver (#163).
+# The PWM output over a stand-in LEDC driver (#163), with the original ESP32's
+# two speed modes.
 $(HOST_DIR)/test_esp_pwm_mutate: test/unit/test_esp_pwm_mutate.c src/hal/esp32/hal_pwm.c \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/pwm -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32 \
+	    -DSOC_LEDC_SUPPORT_HS_MODE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_pwm_mutate
 
-# The tone over a stand-in LEDC driver (#163).
+# The tone over a stand-in LEDC driver (#163), as the PWM output's.
 $(HOST_DIR)/test_esp_tone_mutate: test/unit/test_esp_tone_mutate.c src/hal/esp32/hal_tone.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/tone -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32 \
+	    -DSOC_LEDC_SUPPORT_HS_MODE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_tone_mutate
 
 # #561: TONE, MODE on the same pin, then PULSE_CAPTURE: the three ESP32 units
