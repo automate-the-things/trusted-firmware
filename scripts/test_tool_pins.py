@@ -126,13 +126,15 @@ class TestValues(unittest.TestCase):
 
     def test_sha256_pins_are_hex(self):
         names = [n for n in self.pins if n == "GO_SHA256" or "_SHA256_" in n]
-        self.assertIn("GO_SHA256", names)
+        for name in ("GO_SHA256", "CYCLONEDX_CLI_SHA256_LINUX_AMD64", "CYCLONEDX_CLI_SHA256_LINUX_ARM64"):
+            self.assertIn(name, names)
         for name in names:
             self.assertRegex(self.pins[name], HEX64, name)
 
     def test_versions_are_set(self):
         names = [n for n in self.pins if n.endswith("_VERSION")]
-        self.assertTrue(names)
+        for name in ("CYCLONEDX_GOMOD_VERSION", "CYCLONEDX_CLI_VERSION"):
+            self.assertIn(name, names)
         for name in names:
             self.assertTrue(self.pins[name].strip(), f"{name} is empty")
 
