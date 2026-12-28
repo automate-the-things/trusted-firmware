@@ -142,11 +142,7 @@ var (
 	//
 	// dice.Verify enforces device residency (ECDSA P-256 subject key,
 	// ECDSA-SHA256 signature), matches the nonce in constant time and anchors
-	// the chain. This package used to declare its own sentinel for each,
-	// because dice.Verify demanded a DiceTcbInfo extension the AVR alias
-	// profile did not then carry and could not be called at all. That was fixed in
-	// dice -- r23 section 6.1.4 permits UCCS "in place of" DiceTcbInfo -- so
-	// the checks have one implementation and one vocabulary:
+	// the chain, so the checks have one implementation and one vocabulary:
 	//
 	//	dice.ErrUnsupportedKeyType             subject key is not P-256
 	//	dice.ErrUnsupportedSignatureAlgorithm  not signed ECDSA-SHA256

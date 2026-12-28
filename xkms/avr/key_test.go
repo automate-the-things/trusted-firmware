@@ -123,8 +123,7 @@ func TestDeviceKeyEqualRefusesAnythingElse(t *testing.T) {
 // TestKeyAttributes_UnknownCryptoTierFailsSafeAndLogs proves that
 // keyAttributes does not silently discard AttestLevel's error for a crypto
 // tier this host cannot classify: the record still comes back stamped
-// Unattested (the safe direction), and the reason is logged rather than lost
-// (go-xkms#1347).
+// Unattested (the safe direction), and the reason is logged rather than lost.
 //
 // hasDeviceKey already refuses to call keyAttributes for an unclassified
 // tier through every current caller (ListKeys), so this drives the method

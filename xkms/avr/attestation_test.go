@@ -136,8 +136,7 @@ func TestAttestKeyVerifiesTheCertificateARealDeviceEmits(t *testing.T) {
 		"the measurement is the one claim 273 carries")
 
 	// The identity is that same claim, read by dice.DeviceUeid, because this
-	// certificate has no tcg-dice-Ueid extension to read it from. Before that
-	// reader existed the device-attest-01 identity gate refused this device.
+	// certificate has no tcg-dice-Ueid extension to read it from.
 	assert.Equal(t, vecAliasCertUeidHex, hex.EncodeToString(att.Ueid))
 	identity, err := deviceattest01.DeviceIdentityFromCertificate(deviceattest01.FormatDICE, att.Certificate)
 	require.NoError(t, err)
@@ -149,7 +148,7 @@ func TestAttestKeyVerifiesTheCertificateARealDeviceEmits(t *testing.T) {
 // crypto tier this host cannot classify: a cryptographically valid DICE chain
 // still comes back with AttestLevel stamped Unattested (the safe direction)
 // rather than the whole attestation being refused, and the reason is logged
-// rather than lost (go-xkms#1347).
+// rather than lost.
 //
 // hasDeviceKey already refuses AttestKey for an unclassified tier through the
 // public entry point, so this drives checkAliasCertificate directly -- the
@@ -648,8 +647,8 @@ func TestCapabilitiesNowClaimAttestation(t *testing.T) {
 // aliasDevice mints alias certificates the way the firmware does: a DeviceID
 // key that signs, and a leaf carrying tcg-dice-UCCS-evidence, critical. The
 // firmware's leaf also carries a non-critical DiceTcbInfo with flags and
-// vendorInfo (#130, #48, the 504-byte vector); this helper leaves it out, because r23 section
-// 6.1.4 lets UCCS stand in place of DiceTcbInfo and dice.Verify accepts
+// vendorInfo (the 504-byte vector); this helper leaves it out, because r23
+// section 6.1.4 lets UCCS stand in place of DiceTcbInfo and dice.Verify accepts
 // either. Neither emits tcg-dice-Ueid: the ueid and the firmware measurement
 // travel as CWT claims inside the evidence extension, since the certificate
 // is assembled on an 8-bit part from a 249-byte template and every extra
@@ -844,13 +843,9 @@ func TestInitAttestationLoadsIntermediatesWithoutATrustStore(t *testing.T) {
 	assert.False(t, result.(*Attestation).Anchored)
 }
 
-// The disagreement this used to pin is closed. dice.Verify demanded a
-// DiceTcbInfo extension that the AVR alias profile does not carry, so the
-// backend open-coded the checks instead; r23 section 6.1.4 says UCCS "MAY be
-// used in addition to or in place of DiceTcbInfoSeq or DiceTcbInfo", so the
-// verifier was wrong rather than the device. This asserts the fix, because a
-// regression there would silently send the backend back to a long way round
-// that no longer exists.
+// The backend leaves every check of the evidence to dice.Verify, so
+// dice.Verify must accept the certificate the firmware mints as it stands: the
+// UCCS evidence, and the DiceTcbInfo with flags and vendorInfo beside it.
 func TestDiceVerifyAcceptsTheProfileTheDeviceEmits(t *testing.T) {
 	der, err := hex.DecodeString(vecAliasCertHex)
 	require.NoError(t, err)
@@ -867,8 +862,8 @@ func TestDiceVerifyAcceptsTheProfileTheDeviceEmits(t *testing.T) {
 	})
 	require.NoError(t, err, "the device's leaf is conforming and must verify")
 	require.NotNil(t, evidence)
-	// The leaf carries DiceTcbInfo (#130): the element root sets no flag bit,
-	// and since #48 vendorInfo states the hardware root type.
+	// The leaf carries DiceTcbInfo: the element root sets no flag bit,
+	// and vendorInfo states the hardware root type.
 	require.NotNil(t, evidence.TcbInfo, "the AVR profile carries DiceTcbInfo")
 	assert.NotNil(t, evidence.TcbInfo.Flags, "the root is stated in flags")
 	hw, err := dice.RootTypeVendorInfo(dice.RootTypeHardware)

@@ -114,16 +114,6 @@ func TestConcurrentCallsDoNotConsumeEachOthersReplies(t *testing.T) {
 	}
 }
 
-// TestRequestTimeoutExcludesQueueing pins what Backend's per-call deadline
-// bounds: the call's OWN exchange with the device, not the time it spent
-// waiting for another caller to finish with the wire first.
-//
-// The link here holds the wire on one caller's exchange until the test lets it
-// go, and the test lets it go only once the callers queued behind it have
-// waited longer than RequestTimeout -- while each exchange itself, the only
-// thing RequestTimeout is supposed to bound, takes no time at all. A backend
-// that started the deadline before Lock would fail every queued caller; this
-// asserts every one still succeeds.
 // TestBothRegistrationNamesShareOneWire is the migration case: one device in
 // both the "tfw" and the "avr" configuration entry, so AutoInitialize calls
 // both factories on the same *tfw.Device. The two providers it gets back are
@@ -371,6 +361,16 @@ func TestRebuildingDuringACallKeepsTheSharedWire(t *testing.T) {
 	assert.Zero(t, wireRefs(shared), "the last Close must let go of the device's lock")
 }
 
+// TestRequestTimeoutExcludesQueueing pins what Backend's per-call deadline
+// bounds: the call's OWN exchange with the device, not the time it spent
+// waiting for another caller to finish with the wire first.
+//
+// The link here holds the wire on one caller's exchange until the test lets it
+// go, and the test lets it go only once the callers queued behind it have
+// waited longer than RequestTimeout -- while each exchange itself, the only
+// thing RequestTimeout is supposed to bound, takes no time at all. A backend
+// that started the deadline before Lock would fail every queued caller; this
+// asserts every one still succeeds.
 func TestRequestTimeoutExcludesQueueing(t *testing.T) {
 	const (
 		callers        = 16

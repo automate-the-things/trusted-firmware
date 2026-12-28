@@ -65,7 +65,7 @@ var tierTrusts = map[tfw.CryptoTier]tierTrust{
 	// A TrustZone secure world holding the identity: the key lives in secure
 	// memory the non-secure application cannot read. Hardware-isolated, but
 	// the isolation is the MCU's own, so it ranks with the secure element and
-	// never above it (#426 plan slice 9, coordinator decision under ruling 109).
+	// never above it.
 	tfw.CryptoTrustZone: {
 		level:    types.AttestLevelHardware,
 		security: types.SecurityLevelHigh,
