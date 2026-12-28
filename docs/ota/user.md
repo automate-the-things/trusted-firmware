@@ -232,6 +232,17 @@ An image that tfw-boot's own serial session installed on the 2560 has the same
 one trial, and `ota-info` and `ota-confirm` answer on it as they do on an image
 that stages.
 
+Nothing may reset the board between the start of the trial and the confirm.
+Each `tfwctl` command opens the serial port anew, and on a board that resets
+when DTR rises ([host-sdk/user.md](../host-sdk/user.md), "Boards that
+auto-reset on open") that open is itself the reset that ends the trial:
+`ota-confirm`, or an `ota-info` before it, then finds the previous image
+swapped back. On such a board either
+
+- keep one connection open from the install to the confirm, in an `sdk/go`
+  host that sends both on it; or
+- use a link that does not reset the board: DTR wired off, or Ethernet.
+
 ## The ESP32 floor
 
 On the ESP32 boards layer 0 keeps the anti-rollback floor in flash, in the

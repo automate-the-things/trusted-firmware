@@ -74,7 +74,9 @@ every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
 `OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`), whether
 it stages the update or tfw-boot's own serial session installs it; `OTA_AUTH`
 with either feature. An image without one answers `TFW_ERR_UNKNOWN_CMD` (4).
-An image without the stager has no store, so its slot 1 is never pending.
+An image without the stager has no store to hold a `MARK`: its slot 1 always
+returns the platform block's `ota_state`, with `image_version` and
+`measurement` zero.
 
 | Id | Command | Request | Reply |
 |---|---|---|---|
@@ -89,7 +91,16 @@ running image, 1 the staged one), and `active` the slot that runs, always 0
 rather than an unconfirmed trial (`INFO_FLAG_REFUSED`, `src/core/ota_ctl.c`,
 from the platform block's `TFW_BOOT_EE_FLAG_REFUSED`,
 `include/tfw/boot.h`, which `boot/boot_prev.c` writes; `SlotRefused` in
-`sdk/go`), so a refusal reads `0x03`; `0x04` a trial is running. `floor` is the rollback floor, the element's where there is one. For
+`sdk/go`), so a refusal reads `0x03`; `0x04` a trial is running. `floor` is
+the rollback floor tfw-boot enforces (`src/core/ota_floor.h`): the element's
+counter under an element-tier tfw-boot, and the platform block's floor under a
+software-tier one or where an element-tier one found no element. The
+application build does not know which tfw-boot is on the part, and its own
+`CRYPTO` does not say: on a board that can have either, the image reads the
+tier from tfw-boot's handoff at run time (`src/core/ota_floor_auto.c`). There,
+`OTA_INFO` answers `TFW_ERR_BAD_STATE` (19) with no handoff from tfw-boot, and
+`TFW_ERR_CRYPTO` (14) when the element's counter cannot be read, never the
+platform block's floor in its place. For
 slot 0, `state` is the platform block's boot state (0 empty, 1 staged, 2 good,
 3 trial, 4 confirmed) and `image_version` and `measurement` are zero. For slot 1 it is
 4, pending, with the staged image's version and measurement when the store
