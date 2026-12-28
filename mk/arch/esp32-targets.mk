@@ -83,11 +83,6 @@ ESP_V3_DEFS    = -DTFW_ALIAS_TMPL_HEADER=\"$(ALIAS_V3_TMPL_H)\"
 ESP_V3_DIR_ARG = -DTFW_ALIAS_V3_DIR=$(abspath $(ESP_V3_DIR)) $(esp_empty)
 ESP_V3_SET     = $(if $(APP_NAME),--app) $(if $(HSM_DEFS),--hsm)
 ESP_REF_COSWID = python -B scripts/ref_coswid.py
-esp32-build: export TFW_ALIAS_V3_VERSION = $(value VERSION)
-esp32-build: export TFW_ALIAS_V3_NAME = $(ALIAS_V3_TAG_NAME)
-esp32-build: export TFW_ALIAS_V3_IDENTITY = version=$(value VERSION) app=$(APP_NAME) \
-  appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) target=$(ESP_TARGET) idf=$(ESP_IDF_VERSION)
-esp32-build: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
 define ESP_V3_BEFORE_BUILD
 @$(if $(and $(APP_NAME),$(if $(strip $(APP_EVIDENCE_REF)),,1)),echo "esp32-build: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1,true)
 @rm -f $(ESP_OUT)/trusted-firmware.coswid && mkdir -p $(ESP_V3_DIR)
@@ -177,6 +172,15 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   start=$$(date +%s); $(MAKE) --no-print-directory app-firmware-check BOARD=$(BOARD) && \
 	   echo "esp32-build: the example application's image took $$(( $$(date +%s) - start )) s"),true)
 
+# What version 3's steps read from the environment, never through a shell's quotes.
+ifeq ($(ALIAS_UCCS_V3),1)
+esp32-build: export TFW_ALIAS_V3_VERSION = $(value VERSION)
+esp32-build: export TFW_ALIAS_V3_NAME = $(ALIAS_V3_TAG_NAME)
+esp32-build: export TFW_ALIAS_V3_IDENTITY = version=$(value VERSION) app=$(APP_NAME) \
+  appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) target=$(ESP_TARGET) idf=$(ESP_IDF_VERSION)
+esp32-build: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
+endif
+
 ## esp32-qemu-test: Espressif's QEMU: secure boot v2 and layer 0's ES256 gate, CDI and DeviceID across reboots, tampered and mis-sealed images and manifests refused, the wire over Ethernet
 # The esp32c3 machine's run, then the esp32's: one at a time, so neither QEMU
 # starves the other of CPU on a shared runner (#319), and the esp32 run still
@@ -190,7 +194,7 @@ esp32-qemu-test:
 
 # ESP_QEMU_PART: which of qemu_test.py's parts a run takes, comma-separated
 # (ota, ota-rounds, ota-confirm, gate, prov; its --part); empty, every part. A leg builds only the
-# images its parts boot: the example application's for gate, the PROVISION=1
+# images its parts boot: the example application's two for gate, the PROVISION=1
 # image and the operator session's for prov.
 ESP_QEMU_PART ?=
 # The operator key of the provisioning image's platform block, test only: the P-256
@@ -198,6 +202,9 @@ ESP_QEMU_PART ?=
 # an image of its own; the board's keeps the open gate (docs/esp32-p4/architecture.md 2.5).
 ESP_QEMU_OPERATOR := fdd6b46e30588d1f893d18bc3af8f13d05508e1fbcb59a149a98221a8426c864bb771321afddc3a9fadf7fe24cd9adb5662f224384f8c8a431529c67d9a814b1
 ESP_QEMU_OPSESS   := $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-auth_session
+# The example application's image on the version-3 claims set and its reference
+# CoSWID: qemu_test.py's step 7b reads the directory from the environment.
+ESP_QEMU_UCCS_V3  := $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-uccs-v3-app-heartbeat
 esp_comma     := ,
 esp_qemu_parts = $(subst $(esp_comma),$(esp_space),$(ESP_QEMU_PART))
 esp_qemu_part  = $(if $(strip $(ESP_QEMU_PART)),$(filter $(1),$(esp_qemu_parts)),$(1))
@@ -209,12 +216,17 @@ esp32-qemu-prep:
 	@mkdir -p $(ESP_ROOT)
 	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
 
-## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1, operator session and example application images); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate|prov for one part
+## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1, operator session, example application and ALIAS_UCCS_V3=1 example images); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate|prov for one part
 esp32-qemu-test-esp32c3: esp32-qemu-prep
 	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3$(if $(call esp_qemu_part,gate),, ESP_APP_EXAMPLE=0)
 	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0 OPERATOR_PUBKEY=$(ESP_QEMU_OPERATOR),true)
 	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 BOARD_FEATURES_ON=AUTH_SESSION ESP_APP_EXAMPLE=0 ESP_OUT=$(ESP_QEMU_OPSESS),true)
-	@$(call esp_qemu_run,$(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
+	@# A dry run says what it would do: app-firmware-check copies and removes files.
+	@$(if $(call esp_qemu_part,gate),$(if $(findstring n,$(firstword -$(MAKEFLAGS))), \
+	   echo "esp32-qemu-test: then app-firmware-check BOARD=esp32-qemu ESP_TARGET=esp32c3 ALIAS_UCCS_V3=1", \
+	   $(MAKE) --no-print-directory app-firmware-check BOARD=esp32-qemu ESP_TARGET=esp32c3 ALIAS_UCCS_V3=1),true)
+	@export ESP_QEMU_UCCS_V3='$(abspath $(ESP_QEMU_UCCS_V3))'; \
+	   $(call esp_qemu_run,$(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
 	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov \
 	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat $(ESP_QEMU_OPSESS))
 	@echo "esp32-qemu-test-esp32c3: green"

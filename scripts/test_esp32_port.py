@@ -811,6 +811,26 @@ class Version3(unittest.TestCase):
         status, _, said = self.refer(header, sealed, stubs, "--layer", "fw=" + app.hex())
         self.assertEqual(2, status)
 
+    def test_the_gate_leg_builds_and_boots_the_version_3_example(self):
+        def make(*args):
+            p = subprocess.run(["make", "-s", "--no-print-directory", *args], cwd=ROOT, env=make_env(),
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+            self.assertEqual(0, p.returncode, p.stderr)
+            return p.stdout.replace("\\\n", " ").splitlines()
+
+        image = make("app-image", "BOARD=esp32-qemu", "ESP_TARGET=esp32c3", "ALIAS_UCCS_V3=1",
+                     "APP_DIR=test/app/example")[-1]
+        out = os.path.join(ROOT, os.path.dirname(os.path.dirname(image)))
+        for part, builds in (("", True), ("gate", True), ("ota,gate", True), ("prov", False)):
+            with self.subTest(part=part):
+                lines = make("-n", "esp32-qemu-test-esp32c3", "ESP_QEMU_PART=" + part)
+                run = next(i for i, l in enumerate(lines) if "qemu_test.py" in l)
+                built = [i for i, l in enumerate(lines)
+                         if "app-firmware-check" in l and "ALIAS_UCCS_V3=1" in l]
+                self.assertEqual(builds, bool(built))
+                self.assertLess(max(built, default=-1), run, "built after the run that boots it")
+                self.assertIn("export ESP_QEMU_UCCS_V3='%s'" % out, lines[run])
+
 
 if __name__ == "__main__":
     unittest.main()
