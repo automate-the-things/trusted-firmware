@@ -847,6 +847,15 @@ class TfmBenchProcedure(unittest.TestCase):
         self.assertIn("REFUSED", out)
         self.assertIn(self.commands()["tfm-secure-dev"].replace("<dir>", str(self.work)), out)
 
+    def test_the_bench_tables_wire_run_names_its_inputs(self):
+        # HW_TFM=1 refuses to start without the two.
+        adr = (REPO / "docs" / "multi-arch" / "adr-stm32h573i-dk-onboarding.md").read_text()
+        rows = [line for line in adr.splitlines() if line.startswith("| 14 | bench |")]
+        self.assertEqual(len(rows), 1, rows)
+        runs = re.findall(r"`make hw-test ([^`]*)`", rows[0])
+        self.assertEqual([[word.split("=")[0] for word in re.findall(r"[A-Z_]+=", run)] for run in runs],
+                         [["HW_TFM", "DEVICEID", "APP_REFERENCE"]])
+
     def test_the_layout_help_names_the_procedures_build(self):
         # As make help prints it: help ends a description at its second ": ".
         rc, out = self.make("help")
