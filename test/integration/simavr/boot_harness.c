@@ -250,9 +250,7 @@ static int wait_for(int (*done)(void), long budget, const char *what)
 /* One frame in, one frame out, at 115 200 on a polled USART. */
 #define BUDGET_EXCHANGE   800000L
 
-/* The application's USART's status register, UCSRnA, by data-space address,
- * and its RXC bit: up while a received byte waits in UDRn, down once the
- * firmware has read it. n is the profile's TFW_UART_N (boot_harness_io.h). */
+/* The steps the device has to read one byte put on its UART (feed, below). */
 #define BUDGET_BYTE 20000L
 
 static int rx_held;
