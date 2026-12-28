@@ -2,8 +2,8 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The OTA session over the PSA Firmware Update API (#1692): OTA_BEGIN,
- * OTA_DATA, OTA_END and OTA_STATUS for a board whose secure side is TF-M. The
- * service owns the slots; this file carries the stream to it.
+ * OTA_DATA, OTA_END, OTA_STATUS and OTA_ACTIVATE for a board whose secure side
+ * is TF-M. The service owns the slots; this file carries the stream to it.
  *
  *   OTA_BEGIN  [total_len:4]  the component emptied of what an earlier session
  *              left, then psa_fwu_start. TFW_ERR_BAD_STATE while an update is
@@ -19,6 +19,13 @@
  *              psa_fwu_finish. TFW_ERR_PROTECTED_REGION for the floor and for
  *              the counter.
  *   OTA_STATUS [state:1][received:4] the session's own counters.
+ *   OTA_ACTIVATE [mode:1] right after an OTA_AUTH whose signature, under the
+ *              image key, names the staged image and the mode; then the install
+ *              gate (ota_gate_trailer.h) on the held trailer and envelope; then
+ *              psa_fwu_install. A refused authorization leaves the image staged
+ *              for another; a refusal by the gate ends the session. Mode 0, the
+ *              install at the next reset, is the only one: TFW_ERR_UNSUPPORTED
+ *              for mode 1.
  *
  * A session that fails drops its candidate. When the service does not, the
  * command answers TFW_ERR_INTERNAL in place of its own refusal: the staged
@@ -32,7 +39,12 @@
 
 #include "tfw/boot.h"
 #include "tfw/config.h"
+#include "tfw/crypto.h"
 #include "boot_image.h"
+#include "boot_verify.h"
+#include "../core/ota_auth.h"
+#include "../core/ota_ctl.h"
+#include "../core/ota_gate_trailer.h"
 #include "../core/ota_stage.h"
 #include "mcuboot_image.h"
 #include "ota_fwu_psa.h"
@@ -54,6 +66,13 @@ static uint8_t  held[TFW_FWU_TAIL_MAX + WRITE_ALIGN];
 /* The stream's first bytes, MCUboot's header: OTA_END reads them when they are
  * with the service. */
 static uint8_t  head[TFW_MCUBOOT_HDR_LEN];
+/* How far the staged image is towards its install: an authorization verified
+ * for it, which the install uses up, then installed until the reset. */
+static enum {
+    NOT_AUTHORIZED,
+    AUTHORIZED,
+    INSTALLED,
+} activation;
 
 static tfw_status_t from_psa(psa_status_t st)
 {
@@ -131,6 +150,7 @@ void tfw_stage_init(void)
     begins   = 0u;
     tail_at  = 0u;
     written  = 0u;
+    activation = NOT_AUTHORIZED;
     st = psa_fwu_query(COMPONENT, &info);
     if (st == PSA_SUCCESS &&
         (info.state == PSA_FWU_WRITING || info.state == PSA_FWU_CANDIDATE)) {
@@ -170,6 +190,7 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
     received = 0u;
     written  = 0u;
     tail_at  = len > TFW_FWU_TAIL_MAX ? len - TFW_FWU_TAIL_MAX : 0u;
+    activation = NOT_AUTHORIZED;
     st = empty(info.state);
     if (st == PSA_SUCCESS) {
         st = psa_fwu_start(COMPONENT, NULL, 0u);
@@ -222,6 +243,13 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
     return TFW_OK;
 }
 
+/* The trailer, once every byte has arrived: the last held bytes, which stay
+ * where they are after OTA_END. */
+static const uint8_t *held_trailer(void)
+{
+    return &held[total - (uint32_t)TFW_BOOT_TRAILER_LEN - written];
+}
+
 /* Holds the trailer against this board, the floor, and what MCUboot reads in
  * the image that ends within the first image_max bytes of the stream. */
 static tfw_status_t permit(const tfw_boot_trailer_t *tr, uint32_t image_max)
@@ -265,7 +293,7 @@ tfw_status_t tfw_stage_cmd_end(tfw_reader_t *r, tfw_writer_t *w)
         return fail(TFW_ERR_FRAMING);
     }
     image_max = total - (uint32_t)TFW_BOOT_TRAILER_LEN;
-    st = tfw_boot_trailer_parse(&held[image_max - written], &tr);
+    st = tfw_boot_trailer_parse(held_trailer(), &tr);
     if (st != TFW_OK) {
         return fail(st);
     }
@@ -300,4 +328,122 @@ tfw_status_t tfw_stage_cmd_status(tfw_reader_t *r, tfw_writer_t *w)
     tfw_write_u8(w, state);
     tfw_write_u32(w, received);
     return TFW_OK;
+}
+
+/* Verifies sig as the authorization to install the staged image in mode.
+ * TFW_ERR_BAD_STATE without one that waits for it. */
+tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_t mode)
+{
+    tfw_boot_trailer_t tr;
+    uint8_t            tbs[TFW_BOOT_COSE_ACTIVATE_MAX];
+    uint8_t            h[TFW_SHA256_LEN];
+    uint8_t            n;
+    tfw_status_t       st;
+
+    if (state != TFW_STAGE_COMPLETE || activation == INSTALLED) {
+        return TFW_ERR_BAD_STATE;
+    }
+    activation = NOT_AUTHORIZED;
+    st = tfw_boot_trailer_parse(held_trailer(), &tr);
+    if (st == TFW_OK) {
+        n  = tfw_boot_cose_activate(tbs, tr.measurement, tr.image_version, mode);
+        st = tfw_crypto_sha256(tbs, n, h);
+    }
+    if (st == TFW_OK) {
+        st = tfw_crypto_verify_image(h, sig);
+    }
+    if (st == TFW_OK) {
+        activation = AUTHORIZED;
+    }
+    return st;
+}
+
+/* The install gate on the held trailer and on the envelope between the image
+ * and the trailer: a u16 length, then the envelope. Erased padding reads as a
+ * length of 0xFFFF, so a stream with no envelope is refused. */
+static tfw_status_t gate(void)
+{
+    tfw_boot_platform_t p;
+    tfw_boot_trailer_t  tr;
+    const uint8_t      *env;
+    uint32_t            room;
+    uint16_t            len;
+    tfw_status_t        st = tfw_boot_trailer_parse(held_trailer(), &tr);
+
+    if (st != TFW_OK) {
+        return st;
+    }
+    room = total - (uint32_t)TFW_BOOT_TRAILER_LEN - tr.image_len;
+    if (room < 2u) {
+        return TFW_ERR_RANGE;
+    }
+    env = &held[tr.image_len - written];
+    len = (uint16_t)(env[0] | ((uint16_t)env[1] << 8));
+    if (len == 0u || len > TFW_SUIT_ENVELOPE_MAX || len > room - 2u) {
+        return TFW_ERR_RANGE;
+    }
+    memset(&p, 0, sizeof p);
+    st = tfw_fwu_floor(&p.rollback_floor);
+    if (st != TFW_OK) {
+        return st;
+    }
+    /* OTA_END measured the image and found it the trailer's. */
+    return tfw_ota_gate_trailer(&p, held_trailer(), tr.measurement, tr.image_len, &env[2], len);
+}
+
+/* Installs the image tfw_stage_authorize accepted, once the gate has passed
+ * it; the authorization is used up either way. */
+tfw_status_t tfw_stage_activate(void)
+{
+    psa_status_t installed;
+    tfw_status_t st;
+
+    if (state != TFW_STAGE_COMPLETE || activation != AUTHORIZED) {
+        return TFW_ERR_BAD_STATE;
+    }
+    activation = NOT_AUTHORIZED;
+    st = gate();
+    if (st == TFW_OK) {
+        installed = psa_fwu_install();
+        /* MCUboot moves the image at the next reset. */
+        st = installed == PSA_SUCCESS_REBOOT ? TFW_OK : from_psa(installed);
+    }
+    if (st != TFW_OK) {
+        return fail(st);
+    }
+    activation = INSTALLED;
+    return TFW_OK;
+}
+
+/* The operator gate is the non-secure client's: nothing here asks for it. */
+tfw_status_t tfw_otactl_cmd_activate(tfw_reader_t *r, tfw_writer_t *w)
+{
+    uint8_t        mode = tfw_read_u8(r);
+    const uint8_t *sig;
+    tfw_status_t   st;
+
+    (void)w;
+    if (mode > 1u) {
+        return TFW_ERR_RANGE;
+    }
+    sig = tfw_ota_auth_take();
+    if (mode != 0u) {
+        return TFW_ERR_UNSUPPORTED;
+    }
+    /* As src/core/ota_activate.c: the same exchange again, with no OTA_AUTH
+     * since, is a retry whose reply was lost. */
+    if (activation == INSTALLED) {
+        return (sig == NULL && tfw_ota_auth_arrived() == 0u) ? TFW_OK : TFW_ERR_BAD_STATE;
+    }
+    if (sig == NULL) {
+        return TFW_ERR_AUTH_REQUIRED;
+    }
+    st = tfw_stage_authorize(sig, mode);
+    if (st == TFW_OK) {
+        st = tfw_stage_activate();
+    }
+    if (st == TFW_OK) {
+        tfw_ota_auth_settle();
+    }
+    return st;
 }
