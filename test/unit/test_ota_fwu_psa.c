@@ -208,13 +208,24 @@ static void test_begin_refuses_a_length_out_of_range(void)
     TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
     assert_status(TFW_STAGE_IDLE, 0u);
 
-    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(TFW_BOOT_TRAILER_LEN + 1u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(PAGE));
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(PSA_FWU_FAKE_MAX_SIZE));
 
     /* A refused length leaves the upload under way. */
     send(0u, FRAME);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(0u));
     assert_status(TFW_STAGE_RECEIVING, FRAME);
+}
+
+static void test_begin_refuses_a_partial_page(void)
+{
+    /* As often as the budget allows begins: a refusal spends none. */
+    for (unsigned i = 0u; i < TFW_OTA_BEGIN_BUDGET; i++) {
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(stream_len - 1u));
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(stream_len + 1u));
+    }
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
 }
 
 static void test_begin_drops_a_left_over_candidate(void)
@@ -301,6 +312,8 @@ static void test_begin_with_a_failed_query_keeps_the_upload(void)
 static void test_data_is_written_in_order_and_the_tail_is_held(void)
 {
     const uint32_t at = window();
+    /* The longest stream of whole pages the window holds. */
+    const uint32_t whole = TFW_FWU_TAIL_MAX / PAGE * PAGE;
 
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
     /* Whole blocks go to the service as they arrive; the rest waits. */
@@ -315,13 +328,13 @@ static void test_data_is_written_in_order_and_the_tail_is_held(void)
     assert_status(TFW_STAGE_RECEIVING, stream_len);
 
     /* A stream no longer than the window is held whole. */
-    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(TFW_FWU_TAIL_MAX));
-    send(0u, TFW_FWU_TAIL_MAX);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(whole));
+    send(0u, whole);
     assert_staged(0u);
-    /* One a block longer has that block written. */
-    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(TFW_FWU_TAIL_MAX + ALIGN));
-    send(0u, TFW_FWU_TAIL_MAX + ALIGN);
-    assert_staged(ALIGN);
+    /* One a page longer has its blocks before the window written. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(whole + PAGE));
+    send(0u, whole + PAGE);
+    assert_staged((whole + PAGE - TFW_FWU_TAIL_MAX) / ALIGN * ALIGN);
 }
 
 static void test_data_out_of_order_is_refused(void)
@@ -464,6 +477,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_begin_starts_the_component);
     RUN_TEST(test_begin_refuses_a_length_out_of_range);
+    RUN_TEST(test_begin_refuses_a_partial_page);
     RUN_TEST(test_begin_drops_a_left_over_candidate);
     RUN_TEST(test_begin_budget_per_boot);
     RUN_TEST(test_begin_with_a_failed_query_keeps_the_upload);

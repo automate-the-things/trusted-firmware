@@ -8,8 +8,8 @@
  *   OTA_BEGIN  [total_len:4]  the component emptied of what an earlier session
  *              left, then psa_fwu_start. TFW_ERR_BAD_STATE while an update is
  *              staged, on trial or being rolled back, and past
- *              TFW_OTA_BEGIN_BUDGET; TFW_ERR_RANGE for a length no larger than
- *              a trailer or larger than the component.
+ *              TFW_OTA_BEGIN_BUDGET; TFW_ERR_RANGE for a length that is no
+ *              larger than a trailer, larger than the component or not whole pages.
  *   OTA_DATA   [offset:4][bytes] in order. What lies before the tail window
  *              (ota_fwu_psa.h) is image and is written; the window is held.
  *   OTA_END    every byte arrived and the trailer parsed: the rest of the
@@ -140,7 +140,8 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
         info.state == PSA_FWU_REJECTED) {
         return TFW_ERR_BAD_STATE;
     }
-    if (len <= (uint32_t)TFW_BOOT_TRAILER_LEN || len > info.max_size) {
+    if (len <= (uint32_t)TFW_BOOT_TRAILER_LEN || len > info.max_size ||
+        (len % (uint32_t)TFW_OTA_PAGE_MAX) != 0u) {
         return TFW_ERR_RANGE;
     }
     begins++;   /* spent by the erase below, whether or not it succeeds */
