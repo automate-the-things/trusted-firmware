@@ -59,15 +59,16 @@ target_include_directories(tfm_partitions
         ${TFW_DICE_GENERATED}
 )
 
-# The fixed test DICE inputs (dice_partition_tfm.c) are compiled only in a
+# The fixed test DICE inputs (dice_inputs_dev.c) are compiled only in a
 # development build: scripts/tfm-build.sh --dev-inputs, make tfm-secure-dev.
-# Without it the core stays uninitialised and answers TFW_ERR_NOT_PROVISIONED.
+# Any other build compiles dice_inputs_none.c in its place, so the core stays
+# uninitialised and answers TFW_ERR_NOT_PROVISIONED. The build chooses the
+# file, so the C carries no conditional (make lint-conditionals).
 option(TFW_DICE_DEV_INPUTS "DICE partition: fixed test inputs (development only)" OFF)
 if (TFW_DICE_DEV_INPUTS)
-    target_compile_definitions(tfm_app_rot_partition_tfw_dice
-        PRIVATE
-            TFW_DICE_DEV_INPUTS
-    )
+    target_sources(tfm_app_rot_partition_tfw_dice PRIVATE dice_inputs_dev.c)
+else()
+    target_sources(tfm_app_rot_partition_tfw_dice PRIVATE dice_inputs_none.c)
 endif()
 
 target_link_libraries(tfm_app_rot_partition_tfw_dice
