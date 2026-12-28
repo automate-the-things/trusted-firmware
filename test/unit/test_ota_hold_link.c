@@ -513,6 +513,31 @@ static void test_an_ota_auth_over_ethernet_drops_the_serial_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
+/* A valid response frame arriving at the device is no command: the OTA_AUTH
+ * reply sent back on its own connection gets no answer and leaves the hold. */
+static void test_a_valid_response_frame_leaves_the_hold(void)
+{
+    uint8_t wire[TFW_MAX_FRAME];
+    uint8_t back[TFW_MAX_FRAME];
+    uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+    size_t  n;
+
+    connect_up();
+    stage();
+    memset(sig, 0xA5, sizeof sig);
+    tfw_mock_feed_rx(wire, request(wire, 0x57u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig));
+    poll_n(8u);
+    n = tfw_mock_drain_tx(back, sizeof back);
+    TEST_ASSERT_EQUAL(TFW_OK, reply(back, n));
+    tfw_mock_feed_rx(back, n);
+    poll_n(8u);
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
+    TEST_ASSERT_EQUAL_UINT16(0u, t.framer.err_crc);
+    TEST_ASSERT_EQUAL_UINT16(0u, t.framer.err_format);
+    TEST_ASSERT_EQUAL(TFW_OK, serial(0x58u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_TRUE(marked());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -528,6 +553,7 @@ int main(void)
     RUN_TEST(test_a_bad_crc_frame_over_serial_drops_the_hold);
     RUN_TEST(test_a_bad_crc_frame_over_ethernet_drops_the_hold);
     RUN_TEST(test_a_bad_crc_frame_with_the_response_bit_drops_the_hold);
+    RUN_TEST(test_a_valid_response_frame_leaves_the_hold);
     RUN_TEST(test_a_bad_crc_ota_auth_holds_nothing);
     RUN_TEST(test_an_admitted_ethernet_request_drops_the_serial_hold);
     RUN_TEST(test_an_ota_auth_over_ethernet_drops_the_serial_hold);
