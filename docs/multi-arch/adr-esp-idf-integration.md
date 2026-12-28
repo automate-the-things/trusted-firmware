@@ -261,12 +261,13 @@ is on.
   `esp32`. It runs in the merge queue when
   the change touches an ESP32 path, nightly, and on a push to main that has no
   merge-queue run; never on a PR. Neither job has a skip guard: a missing
-  ESP-IDF or QEMU fails it. On a change that is not documentation only, the
-  `CI Gate` accepts a skipped `esp32-build` only on a PR or merge-queue run
-  with no ESP32 path change or in the two proven cases above, and a skipped
-  `esp32-qemu-test` only on a PR, on a merge-queue run with no ESP32 path
-  change, or on a push that has a merge-queue proof. Otherwise either one
-  skipped or failed fails the gate.
+  ESP-IDF or QEMU fails it. The `CI Gate` accepts a skipped `esp32-build` only
+  on a PR or merge-queue run with no ESP32 path change or in the two proven
+  cases above, and a skipped `esp32-qemu-test` only on a PR, on a merge-queue
+  run with no ESP32 path change, or on a push that has a merge-queue proof.
+  Otherwise either one skipped or failed fails the gate. A change to `.md`
+  files and files under `docs/` only touches no ESP32 path, so both jobs skip
+  on its PR and in the merge queue, and the gate accepts it.
 
 ## Open work
 
