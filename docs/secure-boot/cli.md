@@ -213,6 +213,13 @@ supported row: the verifier is P-256 on every row, so `BOOT_SIG` defaults to
 The soft rows are built at micro-ecc's `UECC_OPT` default, `0` (`mk/boot.mk`). The 2560 soft base
 row is the one configuration without the element that fits.
 
+That row boots slowly: it verifies the P-256 signature in portable C on an
+8-bit core, about 303 s from reset to the application's first byte at 16 MHz.
+The time was measured under simavr, not on a board, and
+`test_the_soft_base_row` (`test/integration/simavr/boot_harness.c`) prints it on
+every run. An element row leaves the hash and the verify to the ATECC608A and
+does not pay it.
+
 ### The chip erase, and the EEPROM
 
 Over ISP a flash page cannot be rewritten without a chip erase, so writing the
