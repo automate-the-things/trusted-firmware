@@ -18,7 +18,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The caller's build flags and make state, and the switches beside them that
 # choose a board's rows or an image's sources: a row is what the makefiles say.
-CALLER_ENV = SCRUB + ("ALIAS_UCCS_V3", "BOARD_ROWS", "BOARD_TIERS", "ETH_MAC", "HSM", "TFM_NS")
+CALLER_ENV = SCRUB + ("ALIAS_UCCS_V3", "ARCH_BUS_SRCS", "ARCH_FW_SRCS", "ARCH_OTA_SRCS",
+                      "BOARD_FEATURES_ON", "BOARD_OTA_GATE_SRCS", "BOARD_REFUSED_TIERS",
+                      "BOARD_ROWS", "BOARD_SOFT_ID", "BOARD_TIERS", "BOOT_SECTION",
+                      "ETH_MAC", "HSM", "OTA_MANIFEST", "TFM_NS")
 
 
 def make(*args):
@@ -164,6 +167,29 @@ class NetworkSourcesTest(unittest.TestCase):
     def test_the_callers_environment_changes_no_row(self):
         with mock.patch.dict(os.environ, {"ETH_CHIP": "w5500", "SOFT_ID": "hmac"}):
             self.assert_links(["atmega2560", "soft"], eth_net("w5100", False))
+
+    def test_a_variable_a_profile_leaves_unset_changes_no_row(self):
+        # Each is exported alone, on a row whose profile does not set it, so
+        # that no other variable hides it.
+        added = "src/net/w5500.c"
+        for name, value, board, tier in (
+                ("BOARD_SOFT_ID", "hmac", "atmega2560", "soft"),
+                ("BOARD_FEATURES_ON", "ALIAS_CERT", "atmega2560", "soft"),
+                ("BOARD_REFUSED_TIERS", "soft", "atmega2560", "soft"),
+                ("ARCH_BUS_SRCS", added, "atmega2560", "soft"),
+                ("ARCH_FW_SRCS", added, "atmega2560", "soft"),
+                ("ARCH_OTA_SRCS", added, "atmega2560", "soft"),
+                ("BOARD_OTA_GATE_SRCS", added, "atmega2560", "atecc608a"),
+                ("OTA_MANIFEST", "1", "atmega328p", "atecc608a"),
+                ("BOOT_SECTION", "1", "attiny85", "none")):
+            with self.subTest(name=name):
+                row = ("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier)
+                want = make(*row)
+                self.assertEqual(0, want.returncode, want.stderr)
+                with mock.patch.dict(os.environ, {name: value}):
+                    got = make(*row)
+                self.assertEqual(0, got.returncode, got.stderr)
+                self.assertEqual(want.stdout, got.stdout)
 
     def test_an_added_source_fails_the_comparison(self):
         want = eth_net("w5100", False)
