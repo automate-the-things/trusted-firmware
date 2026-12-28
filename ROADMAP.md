@@ -13,17 +13,17 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 
 ## Complete
 
-- **wire-protocol** — wire constants under the new names, CAPS pin descriptor, board-id registry — [#3](../../issues/3), [#12](../../issues/12) — done
 - **boards** — `ARCH` from the board profile; ATmega328P, ATmega2560, ATmega32U4, ATtiny85 — [#8](../../issues/8), [v0.3.0-alpha](../../releases/tag/v0.3.0-alpha) — done
 - **secure-boot** — boot geometry and timing from the board, `boot.mk` freed of AVR-only flags; P-256 verify on every row, the 2560 soft base row inside its boot section — [#11](../../issues/11), [#25](../../issues/25) — done
 - **dice-attestation** — DeviceID possession ADR, `ATTEST_CSR` (0x64) — [#6](../../issues/6), [#30](../../issues/30) — done
-- **host-sdk** — `tfw_` rename, `Device.AttestCSR`, host rebuild on header change, `sdk/go` — [#2](../../issues/2), [#31](../../issues/31), [#29](../../issues/29), [sdk/go/v0.3.0-alpha](../../releases/tag/sdk/go/v0.3.0-alpha) — done
 - **application-sdk** — the application interface for `trusted-firmware-<application>` repositories: APP_INFO, the evidence claims, the update hooks and APP_CMD — [#51](../../issues/51) closed — done
 - **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/public-surface-stability/](docs/public-surface-stability/engineering.md), [#1547](../../issues/1547) closed — done
 - **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest under `a6` in the version-2 claims set, read over serial with `HSM_RECORD_READ` (0x7C) and carried beside the evidence by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283) closed, [go-xkms #1817](../../../go-xkms/issues/1817) — done
 
 ## Now
 
+- **wire-protocol** — the frames, the command ids and the status codes are on main; left: the vector check reads each C literal byte for byte — [#1713](../../issues/1713) — open
+- **host-sdk** — the codec, the transports, `tfwctl` and `tfwprov` are on main; left: the private-key test reads cgo and `+build` files as the go command does, and the usage test compares whole entries — [#1715](../../issues/1715) — open
 - **device-capabilities** — the pin and bus commands are on main; left: I²C is off until its first accepted command, which keeps its pins until reset ([#1806](../../issues/1806)), and the review points of the SPI pins — [#1712](../../issues/1712) — open
 - **device-provisioning** — provisioning commands and `tfwprov` are on main; left: the review points of the UDS placement and of the command line — [#1714](../../issues/1714) — open
 - **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today; left: the pages the issue lists — [#1691](../../issues/1691) — open
