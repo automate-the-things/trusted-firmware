@@ -58,7 +58,9 @@ None needs a `BOARD`. The first two run mps2-an505 and then mps2-an500, and
 `integration-test-cortex-m-<board>` or `integration-test-cortex-m-wire-<board>`
 runs one board. The third runs the TrustZone-M split (`TZ=1`) on mps2-an505: the
 secure image enters the non-secure one, and a non-secure read of secure SRAM is
-a SecureFault (`test/integration/cortex-m/qemu_tz_test.sh`).
+a SecureFault (`test/integration/cortex-m/qemu_tz_test.sh`). The first ends with
+the third, after it builds the split for the NUCLEO-H563ZI
+(`make tz-firmware BOARD=nucleo-h563zi`), which no emulator runs.
 
 `integration-test-cortex-m` builds the base row, provisions tfw-boot with a
 fresh P-256 key and a fresh device secret, signs the application, and boots

@@ -134,7 +134,9 @@ configuration described below.
 The `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
 world: it is the SAU and NSC fixture QEMU mps2-an505 runs
 (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
-machine (ADR #15 open question 11). In the TF-M build, BL2 is MCUboot; the
+machine (ADR #15 open question 11). CI builds it for the NUCLEO-H563ZI and
+runs it on mps2-an505, both in `make integration-test-cortex-m`. In the TF-M
+build, BL2 is MCUboot; the
 default build uses tfw-boot (`BOOT_SUPPORTED` in `mk/boot.mk`).
 The secure world is built in CI and has not run on the board; its bench run
 is `docs/boards/stm32h573i-dk.md`, "TF-M bench run", in the onboarding ADR
@@ -551,6 +553,8 @@ runs it. Its map and SoC directory are in
 | `test/unit/test_mps2_bus.c`, `test_mps2_spi_row.c` | `make host-test` | the I2C driver over a simulated SBCon; the SPI=1 row's bus table |
 | `test/integration/cortex-m/qemu_test.sh` | `make integration-test-cortex-m` | genuine image answers `CAPS` across a soft reset; tampered and other-key images stay silent with QEMU still up; with no platform block tfw-boot refuses and sends an EVENT carrying `TFW_ERR_NOT_PROVISIONED`; the `hsm-*` cases where `HSM=1` |
 | `test/integration/cortex-m/qemu_wire_test.sh` | `make integration-test-cortex-m-wire` | the tfwctl wire suite and the QEMU rows per board ([the wire suite on QEMU](#the-wire-suite-on-qemu)) |
+| `test/integration/cortex-m/qemu_tz_test.sh` | `make integration-test-cortex-m-tz`, which `make integration-test-cortex-m` ends with | the `TZ=1` split on mps2-an505: the secure image enters the non-secure one, a call through the NSC veneer returns, a non-secure read of secure SRAM is a SecureFault |
+| `scripts/test_qemu_tz_run.py` | `make scripts-test` | what `qemu_tz_test.sh` refuses; `make integration-test-cortex-m` builds the split for the NUCLEO-H563ZI and runs it on mps2-an505 |
 | `scripts/test_qemu_wire_args.py` | `make scripts-test` | the modes `qemu_wire_test.sh` accepts |
 | `firmware-matrix` | `make build` | both boards' rows build with every other board |
 

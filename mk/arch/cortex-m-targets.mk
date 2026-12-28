@@ -77,9 +77,11 @@ cm-frame-bound-probe:
 
 .PHONY: cm-frame-bound-check cm-frame-bound-probe
 
-## integration-test-cortex-m: QEMU mps2-an505 (M33) and mps2-an500 (M7): tfw-boot verifies and boots the firmware across a reset; a tampered image and another key's stay silent; with no platform block tfw-boot refuses and names TFW_ERR_NOT_PROVISIONED; on mps2-an505 the tamper-response loop decides as its sets require
+## integration-test-cortex-m: QEMU mps2-an505 (M33) and mps2-an500 (M7): tfw-boot verifies and boots the firmware across a reset; a tampered image and another key's stay silent; with no platform block tfw-boot refuses and names TFW_ERR_NOT_PROVISIONED; on mps2-an505 the tamper-response loop decides as its sets require; then the TZ=1 split is built for nucleo-h563zi and run on mps2-an505
 integration-test-cortex-m:
 	@$(foreach b,$(CM_QEMU_BOARDS),$(MAKE) --no-print-directory integration-test-cortex-m-$(b) &&) true
+	@$(MAKE) --no-print-directory tz-firmware BOARD=nucleo-h563zi
+	@$(MAKE) --no-print-directory integration-test-cortex-m-tz
 	@echo "integration-test-cortex-m: green"
 
 $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)): integration-test-cortex-m-%:
@@ -534,7 +536,7 @@ TFM_SET      := bl2.bin s.bin ns.bin layout.env
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure first); no board, no image
+## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
@@ -552,7 +554,7 @@ tfm-image-set:
 	@if [ -z "$(TFM_NS_IMAGE)" ]; then \
 	   echo "$@: REFUSED. Name the non-secure firmware, signed for this build's non-secure slot: TFM_NS_IMAGE=<file>" >&2; exit 1; fi
 	@for f in $(TFM_BIN)/bl2.bin $(TFM_BIN)/tfm_s_signed.bin $(TFM_NS_IMAGE); do [ -f "$$f" ] || { \
-	   echo "$@: REFUSED. No $$f: run make tfm-secure BOARD=$(BOARD) and sign the firmware first" >&2; exit 1; }; done
+	   echo "$@: REFUSED. No $$f: run make tfm-secure-dev BOARD=$(BOARD) TFM_WORK=$(TFM_WORK) and sign the firmware first" >&2; exit 1; }; done
 	@if [ $(TFM_NS_IMAGE) -ot $(TFM_BIN)/tfm_s_signed.bin ]; then \
 	   echo "$@: REFUSED. $(TFM_NS_IMAGE) is older than $(TFM_BIN)/tfm_s_signed.bin: not signed against this build" >&2; exit 1; fi
 	@rm -rf $(TFM_SET_DIR) && mkdir -p $(TFM_SET_DIR)
