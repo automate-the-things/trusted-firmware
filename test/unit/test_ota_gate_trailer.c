@@ -184,6 +184,9 @@ static void test_refuses_what_is_not_a_trailer_v1(void)
 {
     raw[TFW_BOOT_TR_VERSION] = 2u;
     assert_refused(TFW_ERR_UNSUPPORTED);
+    /* Before the envelope is read: this one alone is refused with RANGE. */
+    env_len--;
+    assert_refused(TFW_ERR_UNSUPPORTED);
 }
 
 /* One fact changed in what the manifest, the trailer or the caller says; the

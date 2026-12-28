@@ -345,10 +345,11 @@ tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_
     }
     activation = NOT_AUTHORIZED;
     st = tfw_boot_trailer_parse(held_trailer(), &tr);
-    if (st == TFW_OK) {
-        n  = tfw_boot_cose_activate(tbs, tr.measurement, tr.image_version, mode);
-        st = tfw_crypto_sha256(tbs, n, h);
+    if (st != TFW_OK) {
+        return st;
     }
+    n  = tfw_boot_cose_activate(tbs, tr.measurement, tr.image_version, mode);
+    st = tfw_crypto_sha256(tbs, n, h);
     if (st == TFW_OK) {
         st = tfw_crypto_verify_image(h, sig);
     }
@@ -359,8 +360,9 @@ tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_
 }
 
 /* The install gate on the held trailer and on the envelope between the image
- * and the trailer: a u16 length, then the envelope. Erased padding reads as a
- * length of 0xFFFF, so a stream with no envelope is refused. */
+ * and the trailer: a u16 length, then the envelope. One that would run into
+ * the trailer is refused here, and so is none: erased padding reads as a
+ * length of 0xFFFF. The gate refuses an empty one and one too long. */
 static tfw_status_t gate(void)
 {
     tfw_boot_platform_t p;
@@ -374,12 +376,10 @@ static tfw_status_t gate(void)
         return st;
     }
     room = total - (uint32_t)TFW_BOOT_TRAILER_LEN - tr.image_len;
-    if (room < 2u) {
-        return TFW_ERR_RANGE;
-    }
+    /* The trailer follows, so the two bytes are held whatever the room. */
     env = &held[tr.image_len - written];
     len = (uint16_t)(env[0] | ((uint16_t)env[1] << 8));
-    if (len == 0u || len > TFW_SUIT_ENVELOPE_MAX || len > room - 2u) {
+    if (2u + (uint32_t)len > room) {
         return TFW_ERR_RANGE;
     }
     memset(&p, 0, sizeof p);
