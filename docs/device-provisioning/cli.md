@@ -102,7 +102,7 @@ of the output prints it:
 | | Secure element | eFuse UDS |
 |---|---|---|
 | `ProvInfo` answers | the element's revision, serial and lock state, which are printed | `UNSUPPORTED` |
-| First line printed | `tier      secure element` | `tier      eFuse UDS, no secure element` |
+| First line printed | `tier      secure element` | `tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED` |
 | `--config` | required | refused: the part has no config zone to check against a template |
 | `--record` | `--commit`, `--verify` | `--commit`, `--verify` |
 | `--yes-i-mean-it` | required by `--commit` | required by `--commit` |
@@ -114,6 +114,12 @@ eFuse-UDS part, each end the run right after `ProvInfo`, with an error that
 names the tier; nothing else is sent. A template that does not load is refused
 before the port opens, whichever the part. `--bake-eeprom` opens no port and
 makes no `ProvInfo` call.
+
+A secure element whose older firmware passes the element's own error through
+`PROV_INFO` answers `UNSUPPORTED` too, so the first line and the refusal of
+`--config` name both parts. `tfwprov` then runs the eFuse-UDS steps, whose burn
+is sent only to a part that answers `NOT_PROVISIONED`. If the part has a secure
+element, stop and flash a current `PROVISION=1` image.
 
 ## The irreversibility guard
 
