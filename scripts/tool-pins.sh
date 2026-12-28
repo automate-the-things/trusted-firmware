@@ -65,7 +65,9 @@ GOSEC_VERSION=v2.31.0
 XTOOLS_VERSION=v0.54.0
 # gosec v2.31.0's go.mod names x/net v0.65.0 itself. The pin keeps the build off
 # v0.63.0 and older, which the image's trivy gate flags (DS-11202;
-# CVE-2026-97044 and -97047, fixed in v0.64.0; #1634).
+# CVE-2026-97044 and -97047, fixed in v0.64.0; #1634). cyclonedx-gomod is built
+# against it too: v1.12.0's go.mod names x/net v0.56.0, and x/crypto and x/text
+# versions the gate flags as well, which x/net v0.65.0 raises with it.
 XNET_VERSION=v0.65.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"
@@ -83,7 +85,7 @@ GH_SHA256_LINUX_AMD64=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba
 GH_SHA256_LINUX_ARM64=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
 
 # cyclonedx-gomod writes the SBOM of a Go module. Go-built, so it needs no
-# digest.
+# digest; built against XNET_VERSION.
 CYCLONEDX_GOMOD_VERSION=v1.12.0
 
 # cyclonedx-cli, the command cyclonedx, validates an SBOM: a release asset that

@@ -215,7 +215,7 @@ vuln: security-tools go-govulncheck xkms-vuln
 	@echo "stage vuln: green"
 
 security-tools:
-	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy git)
+	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy cyclonedx-gomod cyclonedx git)
 
 # sdk-lint covers sdk/go; go-vet covers every other module in GO_MODULES.
 go-vet:
