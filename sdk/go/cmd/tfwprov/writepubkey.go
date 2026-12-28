@@ -67,11 +67,16 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 // src/caps/provision_atecc.c), and X is in the slot before Y is sent.
 const slotUnknown = "the write or its read-back failed and the slot's content is unknown"
 
+// halfNotWritten is what BAD_STATE and PROTECTED_REGION prove. The firmware
+// answers them before it writes a word of the half it was sent. The error does
+// not say which half that was, and an X accepted before it stays in the slot.
+const halfNotWritten = "the half it answers was not written; if that was Y, the slot holds the new X beside its old Y"
+
 // writePubKey writes key, X||Y, into slot. Device.ProvWritePubKey compares
 // the slot's read-back with the key and fails with a *tfw.ReadBackError when
 // they differ, which says what the slot holds. BAD_STATE and PROTECTED_REGION
-// come before the refused request writes a word. An UNSUPPORTED answer is
-// explained by explainUnsupported. Any other failure is a slotUnknown.
+// are a halfNotWritten. An UNSUPPORTED answer is explained by
+// explainUnsupported. Any other failure is a slotUnknown.
 func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) error {
 	fmt.Printf("  writing the public key into slot %d\n", slot)
 	if err := dev.ProvWritePubKey(ctx, slot, key); err != nil {
@@ -79,13 +84,13 @@ func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) e
 		switch {
 		case errors.Is(err, tfw.StatusErrUnsupported):
 			return explainUnsupported(ctx, dev, slot, err)
-		case errors.As(err, &readBack),
-			errors.Is(err, tfw.StatusErrBadState),
-			errors.Is(err, tfw.StatusErrProtectedRegion):
+		case errors.As(err, &readBack):
+			return fmt.Errorf("write public key into slot %d: %w", slot, err)
+		case errors.Is(err, tfw.StatusErrBadState), errors.Is(err, tfw.StatusErrProtectedRegion):
+			return fmt.Errorf("write public key into slot %d: %s: %w", slot, halfNotWritten, err)
 		default:
 			return fmt.Errorf("write public key into slot %d: %s: %w", slot, slotUnknown, err)
 		}
-		return fmt.Errorf("write public key into slot %d: %w", slot, err)
 	}
 	fmt.Printf("  slot %d reads back %s\n", slot, hex.EncodeToString(key))
 	return nil

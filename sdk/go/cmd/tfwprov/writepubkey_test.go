@@ -165,36 +165,38 @@ func TestWritePubKeyReportsTheElementsRefusal(t *testing.T) {
 	}
 }
 
-// Only BAD_STATE and PROTECTED_REGION prove that the refused request wrote
-// nothing. After any other failure the key, or its X, can be in the slot.
-func TestWritePubKeySaysWhenTheSlotsContentIsUnknown(t *testing.T) {
+// BAD_STATE and PROTECTED_REGION prove that the half they answer was not
+// written, and no more: an X accepted before a Y that was not stays in the
+// slot. After any other failure the key, or its X, can be in the slot.
+func TestWritePubKeySaysWhatAFailedWriteLeaves(t *testing.T) {
 	key := mustHex(t, p256GeneratorHex)
 	for _, tc := range []struct {
-		status  tfw.Status
-		unknown bool
+		status tfw.Status
+		want   string
 	}{
-		{tfw.StatusErrBadState, false},
-		{tfw.StatusErrProtectedRegion, false},
-		{tfw.StatusErrCrypto, true},
-		{tfw.StatusErrUnsupported, true},
+		{tfw.StatusErrBadState, halfNotWritten},
+		{tfw.StatusErrProtectedRegion, halfNotWritten},
+		{tfw.StatusErrCrypto, slotUnknown},
+		{tfw.StatusErrUnsupported, slotUnknown},
 	} {
-		t.Run(tc.status.String(), func(t *testing.T) {
-			// X is accepted and Y is not, so the slot has changed.
-			e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: 2, refuseStatus: tc.status}
-			err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
-			if !errors.Is(err, tc.status) || !strings.Contains(err.Error(), "slot 15") {
-				t.Fatalf("err = %v, want %v wrapped and slot 15 named", err, tc.status)
-			}
-			if got := strings.Contains(err.Error(), slotUnknown); got != tc.unknown {
-				t.Errorf("err = %q, says the content is unknown: %v, want %v", err, got, tc.unknown)
-			}
-			if strings.Contains(err.Error(), "refused") {
-				t.Errorf("err = %q, says the write was refused", err)
-			}
-			if !bytes.Equal(e.slot[:32], key[:32]) {
-				t.Fatalf("slot = %x, want X written", e.slot)
-			}
-		})
+		for nth, half := range map[int]string{1: "X", 2: "Y"} {
+			t.Run(tc.status.String()+" on "+half, func(t *testing.T) {
+				old := bytes.Repeat([]byte{0xA5}, 64)
+				e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: nth, refuseStatus: tc.status}
+				copy(e.slot[:], old)
+				err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+				if !errors.Is(err, tc.status) || !strings.Contains(err.Error(), "slot 15: "+tc.want) {
+					t.Fatalf("err = %v, want %v wrapped and %q of slot 15", err, tc.status, tc.want)
+				}
+				want := old
+				if nth == 2 {
+					want = append(append([]byte(nil), key[:32]...), old[32:]...)
+				}
+				if !bytes.Equal(e.slot[:], want) {
+					t.Fatalf("slot = %x, want %x", e.slot, want)
+				}
+			})
+		}
 	}
 }
 
