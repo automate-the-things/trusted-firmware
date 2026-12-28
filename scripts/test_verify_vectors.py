@@ -299,6 +299,90 @@ class TestVerifyVectors(unittest.TestCase):
                 self.edit(C, rf"^#define {name}\b", lambda l: l.replace("TFWV_", "GONE_", 1))
                 self.assertFails(self.run_script(), C)
 
+    # (16) The SHA-256 and HMAC inputs are read as C reads them, one fragment at
+    # a time. Each refused spelling is one that bash alone reads as the old bytes.
+    def test_input_spelling(self):
+        for name, old, new, ok in (
+                ("TFWV_HMAC_TC1_DATA", '"Hi There"', r'"\x4" "8i There"', False),
+                ("TFWV_HMAC_TC1_DATA", '"Hi There"', r'"\0110i There"', False),
+                ("TFWV_HMAC_TC1_DATA", '"Hi There"', r'"\x48i" " There"', True),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\x6" "1bc"', False),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\0141bc"', False),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\x61bc"', False),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\x61" "bc"', True)):
+            with self.subTest(name, new=new):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn(old, lines[i])
+                lines[i] = lines[i].replace(old, new, 1)
+                self.write(C, lines)
+                r = self.run_script()
+                if ok:
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                else:
+                    self.assertFails(r, f"{name} in {C} is not plain text and \\xHH: ")
+
+    # (17) C reads every hex digit after \x and Go two, so a frame the two sides
+    # spell alike is the same bytes only when it is \xHH throughout.
+    def test_frame_not_hex_escapes_fails(self):
+        c_line = '#define TFWV_FRAME_EXTRA "%s"'
+        for text in (r"\x0a5", r"\xa", r"\xa5A", r"\012", ""):
+            with self.subTest(text):
+                self.setUp()
+                self.edit(C, r"^#define TFWV_CRC_CHECK_RESULT ",
+                          lambda l: l + "\n" + c_line % text)
+                self.edit(G, r"^\tCRCZeroZero *= ", lambda l: l + f'\n\tFrameExtra = "{text}"')
+                self.assertFails(self.run_script(),
+                                 f"wire frame(s) in {C} that are not \\xHH throughout:\n"
+                                 + c_line % text,
+                                 f"wire frame(s) in {G} that are not \\xHH throughout:\n"
+                                 f'\tFrameExtra = "{text}"')
+
+    # (18) A string that a backslash continues on the next line is refused, also
+    # when the fragments that close on their line hold the whole vector.
+    def test_continued_string_fails(self):
+        for name, msg in (
+                ("TFWV_SHA256_ABC_INPUT", "TFWV_SHA256_ABC_INPUT in"),
+                ("TFWV_SHA256_ABC", "TFWV_SHA256_ABC in"),
+                ("TFWV_HMAC_TC1_DATA", "TFWV_HMAC_TC1_DATA in"),
+                ("TFWV_HMAC_TC1", "TFWV_HMAC_TC1 in"),
+                ("TFWV_CSR_CRI", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_CRI_DIGEST", "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE", "OTA_ACTIVATE vectors differ:")):
+            for cont in ('"\\x00\\\n\\x00"', '"\\\n00"', '"\\"\\\n00"'):
+                with self.subTest(name, cont=cont):
+                    self.setUp()
+                    lines, i = self.read(C), self.value_line(name)
+                    while lines[i].endswith("\\"):
+                        i += 1
+                    lines[i] += " " + cont
+                    self.write(C, lines)
+                    self.assertFails(self.run_script(), msg)
+
+    # (19) A C CRC result or frame that is more than its literal is reported by
+    # name, also when Go has no counterpart that would miss it.
+    def test_text_after_a_c_literal_fails(self):
+        crc = f"CRC result(s) in {C} that are not one 0x...u literal:\n"
+        frame = f"wire frame(s) in {C} that are not \\xHH throughout:\n"
+        for line, msg in (
+                ("#define TFWV_CRC_EXTRA_RESULT 0xBEEFu + 1u", crc),
+                ("#define TFWV_CRC_EXTRA_RESULT 0xBEEF", crc),
+                ("#define TFWV_CRC_EXTRA_RESULT \\\n  0xBEEFu", crc),
+                ('#define TFWV_FRAME_EXTRA "\\xa5" + 1', frame),
+                ('#define TFWV_FRAME_EXTRA "\\xa5" "\\x01"', frame),
+                ('#define TFWV_FRAME_EXTRA \\\n  "\\xa5"', frame)):
+            with self.subTest(line):
+                self.setUp()
+                self.edit(C, r"^#define TFWV_CRC_CHECK_RESULT ", lambda l: l + "\n" + line)
+                self.assertFails(self.run_script(), msg + line.split("\n")[0])
+
+    # (20) A digit in a CRC macro's name does not hide its value.
+    def test_crc_name_with_a_digit(self):
+        self.edit(C, r"^#define TFWV_CRC_CHECK_RESULT ",
+                  lambda l: l + "\n#define TFWV_CRC_EXTRA2_RESULT 0xBEEFu")
+        self.assertFails(self.run_script(),
+                         f"value(s) in {C} with no counterpart in {G}:", "  0xbeef")
+
 
 if __name__ == "__main__":
     unittest.main()
