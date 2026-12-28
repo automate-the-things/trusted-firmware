@@ -33,6 +33,15 @@ SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "secti
 
 include mk/arch/$(ARCH).mk
 
+# These choose what an image links and where, and the board's profile.mk or its architecture sets them. One that neither sets would be taken from the caller's environment with no message, so it is refused here, after both and before the first use below. A file's own value has the origin "file", and a command-line one (OTA_MANIFEST=0) keeps "command line" in a sub-make: neither is refused.
+BOARD_FACTS     := ARCH_OTA_SRCS BOARD_OTA_GATE_SRCS BOARD_REFUSED_TIERS BOOT_SECTION OTA_MANIFEST
+BOARD_FACTS_ENV := $(strip $(foreach v,$(BOARD_FACTS),$(if $(filter environment,$(origin $(v))),$(v))))
+ifneq ($(BOARD_FACTS_ENV),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. $(BOARD_FACTS_ENV) came from the environment, and boards/$(BOARD)/profile.mk or mk/arch/$(ARCH).mk sets what a board links; unset it)
+endif
+# make exports a name it found in the environment with the value a file gave it, so this board's would reach the sub-make of another (firmware-matrix-list), which would refuse it and drop that board's rows. A command-line value still goes down, in MAKEFLAGS.
+unexport $(BOARD_FACTS)
+
 # Where this architecture's register-level code lives.
 HAL_DIR := src/hal/$(ARCH)
 # What an application gets of it: the architecture's hal_types.h and no other header.
