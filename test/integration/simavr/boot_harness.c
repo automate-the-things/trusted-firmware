@@ -2750,15 +2750,15 @@ static void test_a_wrongly_authorized_store_image_is_forgotten(elf_firmware_t *b
           p.boot_state == TFW_BOOT_STATE_GOOD, "the floor unmoved, the block still GOOD");
 }
 
-/* ---- The 328P's fallback: PREV copied back (issue #52) --------------------
+/* ---- The 32U4's fallback: PREV copied back (issue #52) --------------------
  *
- * The 328P has one internal slot. The application backs the running image up
+ * The 32U4 has one internal slot. The application backs the running image up
  * to the store's PREV at OTA_BEGIN; tfw-boot copies it back when a trial ends
  * unconfirmed or a pending image is refused (boot/boot_prev.c), and evaluates
  * it as every boot. PREV is laid out as the region itself, trailer at its end.
  * The harness lays in PREV what the application's backup leaves. Run as the
- * "prev" row, a 328P BOOT_STORE=1 tfw-boot; the row is not in BOOT_SUPPORTED
- * until its size is measured.
+ * "prev" row, a 32U4 BOOT_STORE=1 tfw-boot; the row is not in BOOT_SUPPORTED,
+ * since with the restore it does not fit the boot section.
  *
  * These pin the documented round ("The same image is not activated again"):
  * each fallback clears the store's MARK (item 56), so the reset after it takes
@@ -4440,10 +4440,10 @@ int main(int argc, char **argv)
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
     }
-    /* The 328P's BOOT_STORE=1 row: one slot, PREV in the store (#52). */
+    /* The 32U4's BOOT_STORE=1 row: one slot, PREV in the store (#52). */
     if (argc > 3 && strcmp(argv[3], "prev") == 0) {
         if (boot_harness_prev_addr() < 0) {
-            printf("FAIL: the prev row needs a board with PREV in its store (the 328P)\n");
+            printf("FAIL: the prev row needs a board with PREV in its store (the 32U4)\n");
             return 1;
         }
         test_an_unconfirmed_trial_restores_prev(&boot, &app);
