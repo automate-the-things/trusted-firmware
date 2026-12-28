@@ -91,8 +91,8 @@ the HAL links at link time, and preprocessor conditionals stay in
   without the session
   ([engineering.md](engineering.md#matrix)).
 - **`OTA_BEGIN` erases.** `tfw_stage_cmd_begin`
-  (`src/core/ota_stage.c:145-192`) bounds the length, probes the store, erases
-  the MARK sector (`:183`) and calls `tfw_ota_prev_backup` (`:185`). In an
+  (`src/core/ota_stage.c:132-179`) bounds the length, probes the store, erases
+  the MARK sector (`:170`) and calls `tfw_ota_prev_backup` (`:172`). In an
   image that links `src/core/ota_prev.c`, that erases and rewrites an
   application-sized region of the store (`src/core/ota_prev.c:21-35`); the
   2560 (`BOOT_AB=1`) and the 328P (`OTA_NO_PREV=1`) link
@@ -101,21 +101,21 @@ the HAL links at link time, and preprocessor conditionals stay in
   `TFW_ERR_BAD_STATE` (19) answers
   ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). Without
   decision 1, `tfw_stage_cmd_begin` checks no state before it erases;
-  decision 1 adds the checks ahead of the erase (`:155-167`).
+  decision 1 adds the checks ahead of the erase (`:142-154`).
 - **An Ethernet image with a store stages by default** (`mk/firmware.mk:339`).
   The 2560, the 328P and the 32U4 each name `OTA_STORE := spi_nor`.
 
 ### What tfw-boot still checks on a staged image
 
 Nothing the network peer sends can run unless all of the following pass.
-`take` (`boot/boot_stage.c:196-277`) needs the MARK, which only `OTA_ACTIVATE`
+`take` (`boot/boot_stage.c:191-272`) needs the MARK, which only `OTA_ACTIVATE`
 writes. On every tier and link `OTA_ACTIVATE` needs a held `OTA_AUTH`
 signature, and on an image with the session a session as well
 (`src/core/ota_activate.c:49-57`); over Ethernet the `OTA_AUTH` must come from
 the same connection. A session opens on serial only (`0x61` and `0x62` are not
 on the Ethernet list), so on such an image `OTA_ACTIVATE` over W5x00 TCP answers
 `TFW_ERR_AUTH_REQUIRED`; on the ATmega328P the held `OTA_AUTH` is enough. Before a byte of the running image is replaced, `take`
-checks (`:239-262`):
+checks (`:234-257`):
 
 - the trailer parses;
 - the board binding;
@@ -123,7 +123,7 @@ checks (`:239-262`):
 - the image length;
 - the measurement, against both the trailer and the MARK's hash;
 - the row key's COSE activation signature over that hash and version
-  (`authorized`, `:170-194`). A refused signature answers
+  (`authorized`, `:165-189`). A refused signature answers
   `TFW_ERR_AUTH_REQUIRED`.
 
 So the network peer cannot make the device run an image. It can only affect

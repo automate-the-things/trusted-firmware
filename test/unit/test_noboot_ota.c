@@ -3,7 +3,7 @@
  * handoff_none.c and platform_id_none.c where handoff.c and platform_id.c would
  * be. With no tfw-boot there is no platform block, and OTA_INFO reads it before
  * anything else (src/core/ota_ctl.c:78, load): the magic check at
- * boot/boot_platform.c:68-69 answers NOT_PROVISIONED, not the BAD_STATE of owner
+ * boot/boot_platform.c:52-53 answers NOT_PROVISIONED, not the BAD_STATE of owner
  * ruling m496, and no reply bytes are written. Pinned as it is; not changed here.
  */
 #include <string.h>
