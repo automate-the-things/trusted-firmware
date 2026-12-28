@@ -220,9 +220,9 @@ interrupts masked for the call:
 | Program unit | 512 bytes | `fsl_flash.h` line 198 |
 | Sector, page, size | 8192, 128, 2097152 bytes | `devices/MCXN947/MCXN947_cm33_core0_features.h` lines 947, 949, 951 |
 
-`mcxn_flash.c` reads each touched 8 KiB sector into one static buffer, merges
-the new bytes, and erases and programs the whole sector, which is both
-sector- and 512-byte-aligned. A sector already holding the bytes is left
+`mcxn_flash.c`, through `boot/hal/cortex-m/flash_overlay.h`, reads each
+touched 8 KiB sector into one static buffer, merges the new bytes, and erases
+and programs the whole sector, which is both sector- and 512-byte-aligned. A sector already holding the bytes is left
 alone. A span past the flash, an unaligned sector or a driver reporting
 another sector size is refused. A nonzero ROM status comes back as
 `TFW_ERR_INTERNAL`. The buffer is zeroed after every write. The driver's
