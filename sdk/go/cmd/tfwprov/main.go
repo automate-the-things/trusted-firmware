@@ -261,7 +261,7 @@ func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recor
 	if efuse {
 		fmt.Println("tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED")
 		if tmpl != nil {
-			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it. "+
+			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it. " +
 				"If it is a secure element whose older firmware answers PROV_INFO with UNSUPPORTED, flash a current PROVISION=1 image first")
 		}
 		return provisionUDS(ctx, dev, mode, recordPath)
