@@ -103,10 +103,13 @@ func csrKey(t *testing.T, p serialPeer, dev *tfw.Device, b []byte) *ecdsa.Public
 	return subject
 }
 
-// certSubject returns the key cert names, once cert verifies under deviceID,
-// its issuer on every tier: the DeviceID key itself, or on the TrustZone tier
+// certSubject returns the key cert names, once cert declares ECDSA with SHA-256
+// and verifies so under deviceID, its issuer on every tier: the DeviceID key itself, or on the TrustZone tier
 // the alias key, which is never the DeviceID key.
 func certSubject(cert *x509.Certificate, tier tfw.CryptoTier, deviceID *ecdsa.PublicKey) (*ecdsa.PublicKey, error) {
+	if cert.SignatureAlgorithm != x509.ECDSAWithSHA256 {
+		return nil, fmt.Errorf("the certificate declares %s, not %s", cert.SignatureAlgorithm, x509.ECDSAWithSHA256)
+	}
 	if !verifiesUnder(deviceID, cert.RawTBSCertificate, cert.Signature) {
 		return nil, errors.New("the certificate does not verify under its issuer, the DeviceID key")
 	}
@@ -151,6 +154,19 @@ func TestE2ECertSubjectNeedsTheDeviceIDKeysSignature(t *testing.T) {
 			assert.True(t, got.Equal(&tc.subject.PublicKey), "the subject returned is not the certificate's")
 		})
 	}
+}
+
+// The signature is checked as ECDSA over SHA-256, so a certificate that
+// declares another algorithm is refused even when its signature is that one.
+func TestE2ECertSubjectNeedsTheAlgorithmItChecks(t *testing.T) {
+	deviceID, alias := newP256Key(), newP256Key()
+	cert := parseCert(t, aliasCertFor([]byte(vectors.AppEvWithUccs), &alias.PublicKey, deviceID))
+	cert.SignatureAlgorithm = x509.ECDSAWithSHA384
+
+	got, err := certSubject(cert, tfw.CryptoTrustZone, &deviceID.PublicKey)
+
+	require.ErrorContains(t, err, "declares ECDSA-SHA384, not ECDSA-SHA256")
+	assert.Nil(t, got, "a refused certificate gave up its subject")
 }
 
 func TestFirmwareAttestCSRPrintsTheSignatureAsHex(t *testing.T) {
