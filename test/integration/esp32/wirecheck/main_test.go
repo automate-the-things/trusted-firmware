@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -176,7 +175,7 @@ func TestLayersMatchTheReference(t *testing.T) {
 			t.Errorf("%s: error %v, want one that says %q", name, err, c.refusal)
 		}
 	}
-	if layers, err := layersMatch(twoSet, slices.Clip(ref), two); err != nil || !bytes.Equal(layers[0].Measurement[:], fwHash) {
+	if layers, err := layersMatch(twoSet, ref, two); err != nil || !bytes.Equal(layers[0].Measurement[:], fwHash) {
 		t.Errorf("fw is %v (%v), want %x", layers, err, fwHash)
 	}
 }
