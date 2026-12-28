@@ -88,7 +88,7 @@ ARCH_HAL_OPTIONAL  = $(ARCH_BUS_SRCS) $(BOARD_HAL_OPTIONAL)
 # Writing
 CM_PROBE_SERIAL ?=
 CM_PROBE_ARGS   ?=
-# Under the build directory, where mk/arch/avr.mk saves its EEPROM copy; the Makefile's `clean` keeps it.
+# Where mk/arch/avr.mk also saves its EEPROM copy and factory record; the Makefile's `clean` keeps it.
 CM_RECORD_DIR   ?= $(BUILD_DIR)/records
 
 # The tools.
