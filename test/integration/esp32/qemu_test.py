@@ -78,11 +78,19 @@ What it checks, in order:
      q316 b): the app writes the request and stays on trial; at the reset
      after it layer 0 verifies the request with the image key and writes the
      entry VALID, and OTA_INFO gives it good, unflagged, with secure version 2
-     -- and on the esp32c3 the eFuse floor raised to 2 by ESP-IDF's
-     bootloader as it loads a VALID entry, in QEMU's file-backed eFuses only.
-     A cold boot runs it from ota_1 with no trial. A confirm signed by another
-     key is taken by the app, refused by layer 0 at the reset, and ESP-IDF
-     rolls back to ota_0 with the floor where it was.
+     and floor 2, the record layer 0 wrote in tfw_floor at the verified
+     confirm (#52) -- and on the esp32c3 the eFuse floor raised to 2 by
+     ESP-IDF's bootloader as it loads a VALID entry, in QEMU's file-backed
+     eFuses only. A cold boot runs it from ota_1 with no trial. A confirm
+     signed by another key is taken by the app, refused by layer 0 at the
+     reset, and ESP-IDF rolls back to ota_0 with the floor where it was.
+11c. On the esp32 only, outside ESP_ANTI_ROLLBACK_TARGETS, where no eFuse
+     holds a floor and tfw_floor's record alone does (#52), from 11's flash:
+     release 1 staged is refused at OTA_ACTIVATE (PROTECTED_REGION) and
+     otadata is untouched; release 1 written into ota_0 by hand, with an
+     otadata entry VALID naming it, is refused by layer 0's gate and ota_1
+     runs, floor 2; release 3 activated and never confirmed rolls back at its
+     deadline and leaves the floor at 2.
  12. With <prov-build-out>: the provisioning image (esp32-p4-design.md
      section 2.4) on fresh eFuses with secure boot and no UDS. PROV_GENKEY
      returns a P-256 point and the part logs the burn; PROV_PUBKEY agrees; a
@@ -112,6 +120,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -626,6 +635,145 @@ def copy(src, dst):
     return dst
 
 
+OTA_IMG_VALID = 2                  # esp_ota_img_states_t
+OTADATA_ENTRY = struct.Struct('<I20sII')   # esp_ota_select_entry_t: seq, label, state, crc
+
+
+def otadata_crc(seq):
+    """bootloader_common_ota_select_crc: esp_rom_crc32_le(UINT32_MAX) over ota_seq."""
+    return zlib.crc32(struct.pack('<I', seq), 0xFFFFFFFF) & 0xFFFFFFFF
+
+
+def live_otadata(flash, od):
+    """(seq, sector index) of the otadata entry the bootloader follows: the
+    valid one (seq set, CRC right) with the highest seq."""
+    entries = [OTADATA_ENTRY.unpack_from(flash, od + i * 0x1000) for i in (0, 1)]
+    valid = [(e[0], i) for i, e in enumerate(entries)
+             if e[0] != 0xFFFFFFFF and e[3] == otadata_crc(e[0])]
+    if not valid:
+        raise Failure('otadata: no entry whose CRC this test computes')
+    return max(valid)
+
+
+def select_by_hand(flash, od, slot):
+    """An otadata entry, VALID, naming ota_<slot> past the highest valid one,
+    written into the sector that does not hold that one: what
+    esp_ota_set_boot_partition writes, without the app's checks."""
+    top, at = live_otadata(flash, od)
+    seq = top + 1
+    while (seq - 1) % 2 != slot:
+        seq += 1
+    sector = od + (1 - at) * 0x1000
+    flash[sector:sector + 0x1000] = b'\xff' * 0x1000
+    OTADATA_ENTRY.pack_into(flash, sector, seq, b'\xff' * 20, OTA_IMG_VALID, otadata_crc(seq))
+
+
+def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, image_pem,
+                 sign_key, suit_emit, settled, parts, m2):
+    """11c (#52): on a machine outside ESP_ANTI_ROLLBACK_TARGETS, no eFuse
+    holds a floor; the record layer 0 wrote in tfw_floor at 11's confirm
+    alone does. Each round boots its own copy of 11's flash and eFuses,
+    release 2 running from ota_1 at floor 2."""
+    flash11, efuse11 = settled
+    (o0, s0), (o1, _), (od, sd) = parts['ota_0'], parts['ota_1'], parts['otadata']
+    image = sealed.read_bytes()                       # release 1, trailer version 1
+    floor, sv = 2, 0                                  # no secure_version stamped on this machine
+    rel3 = release(unsealed, None, 3, image_key, sign_key, suit_emit, work / 'app-release-3.bin')
+    m3 = LoadFirmwareImage(machine, str(rel3)).stored_digest.hex()
+
+    def verified(path):
+        return re.findall(r'tfw-l0: app at 0x([0-9a-f]+) verified, measurement ([0-9a-f]{64})',
+                          path.read_text(errors='replace'))
+
+    def staged_below():
+        name = 'floor-stage'
+        blog, olog = work / f'boot-{name}.log', work / f'ota-{name}.log'
+        flash = copy(flash11, work / f'flash-{name}.bin')
+        q, port = boot(machine, flash, copy(efuse11, work / f'efuse-{name}.bin'), blog)
+        try:
+            q.wait_for(link)
+            expect(wirecheck(wc, port, olog, *attest, *ota(sealed), '-activate', '0',
+                             '-auth-key', image_pem, '-activate-fail', str(ERR_PROTECTED_REGION)) == 0,
+                   'floor 2: release 1 streamed and accepted at OTA_END; OTA_ACTIVATE after OTA_AUTH '
+                   f'signed by the image key refused (PROTECTED_REGION {ERR_PROTECTED_REGION})',
+                   logs=(olog, blog))
+            info = ota_info(wc, port, work / f'info-{name}.log', *attest, logs=(blog,))
+        finally:
+            q.stop()
+        # The live otadata entry (release 2's, on ota_1) must be untouched:
+        # the refused OTA_ACTIVATE never reaches esp_ota_set_boot_partition.
+        # The other sector holds the stale entry for ota_0, and OTA_BEGIN's
+        # esp_ota_begin erases it by design (ESP-IDF v5.x, with
+        # CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE: esp_ota_invalidate_inactive_ota_data_slot,
+        # components/app_update/esp_ota_ops.c), so the bootloader cannot fall
+        # back to the slot being overwritten. The boot decision is the live
+        # entry's either way, so that sector may be as it was or erased.
+        before, after = flash11.read_bytes(), flash.read_bytes()
+        _, live = live_otadata(before, od)
+        ls, ss = od + live * 0x1000, od + (1 - live) * 0x1000
+        expect(info == (STATE_GOOD, sv, floor, 0, m2)
+               and after[ls:ls + 0x1000] == before[ls:ls + 0x1000]
+               and after[ss:ss + 0x1000] in (before[ss:ss + 0x1000], b'\xff' * 0x1000)
+               and sd == 0x2000,
+               f'after the refusal: release 2 good on ota_1, floor {floor}; live otadata entry '
+               f'untouched, the stale one as it was or erased by esp_ota_begin (got {info})')
+
+    def written_below():
+        name = 'floor-by-hand'
+        blog = work / f'boot-{name}.log'
+        raw = bytearray(flash11.read_bytes())
+        raw[o0:o0 + s0] = b'\xff' * s0
+        raw[o0:o0 + len(image)] = image
+        select_by_hand(raw, od, 0)
+        flash = work / f'flash-{name}.bin'
+        flash.write_bytes(raw)
+        q, port = boot(machine, flash, copy(efuse11, work / f'efuse-{name}.bin'), blog)
+        try:
+            q.wait_for(link)
+            info = ota_info(wc, port, work / f'info-{name}.log', *attest, logs=(blog,))
+        finally:
+            q.stop()
+        text = blog.read_text(errors='replace')
+        expect(f'tfw-l0: app at 0x{o0:x} refused by the trailer gate (status {ERR_PROTECTED_REGION})' in text
+               and verified(blog) == [(f'{o1:x}', m2)],
+               f'release 1 written into ota_0 by hand and selected VALID in otadata: layer 0 refused it '
+               f'below floor {floor} (PROTECTED_REGION) and ota_1 at 0x{o1:x} ran', logs=(blog,))
+        expect(info[:3] == (STATE_GOOD, sv, floor) and info[4] == m2,
+               f'OTA_INFO: release 2 good, floor still {floor} (got {info})')
+
+    def trial_unconfirmed():
+        name = 'floor-trial'
+        blog, olog = work / f'boot-{name}.log', work / f'ota-{name}.log'
+        q, port = boot(machine, copy(flash11, work / f'flash-{name}.bin'),
+                       copy(efuse11, work / f'efuse-{name}.bin'), blog)
+        try:
+            q.wait_for(link)
+            expect(wirecheck(wc, port, olog, *attest, *ota(rel3), '-activate', '0', '-reset',
+                             '-auth-key', image_pem) == 0,
+                   'floor 2: release 3 streamed and activated, OTA_AUTH signed by the image key; soft reset',
+                   logs=(olog, blog))
+            q.wait_for(r'tfw-l0: app at 0x[0-9a-f]+ on trial, activate authorized')
+            q.wait_for(link, count=2)
+            trial = ota_info(wc, port, work / f'info-{name}-1.log', *attest, logs=(blog,))
+            q.wait_for(link, count=3, timeout=TRIAL_TIMEOUT + BOOT_TIMEOUT)
+            back = ota_info(wc, port, work / f'info-{name}-2.log', *attest, logs=(blog,))
+        finally:
+            q.stop()
+        expect(trial == (STATE_TRIAL, sv, floor, FLAG_TRIAL, m3),
+               f'release 3 on trial: OTA_INFO says TRIAL, floor {floor} (got {trial})')
+        expect(verified(blog) == [(f'{o1:x}', m2), (f'{o0:x}', m3), (f'{o1:x}', m2)],
+               f'unconfirmed, the trial reset itself within {TRIAL_TIMEOUT}s and ESP-IDF rolled back '
+               'to ota_1', logs=(blog,))
+        expect(back == (STATE_GOOD, sv, floor, FLAG_FELL_BACK, m2),
+               f'after the roll-back: release 2 good, FELL_BACK, the floor still {floor}, not 3 '
+               f'(got {back})')
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        rounds = [pool.submit(r) for r in (staged_below, written_below, trial_unconfirmed)]
+    for r in rounds:
+        r.result()
+
+
 def main():
     out, machine, wc = Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3]).resolve()
     suit_emit = Path(sys.argv[4]).resolve()
@@ -848,6 +996,10 @@ def main():
                    work / 'app-release-2.bin')
     m1, m2 = measurement.hex(), LoadFirmwareImage(machine, str(rel2)).stored_digest.hex()
     v1, v2 = (1, 2) if anti_rollback else (0, 0)
+    # The floor layer 0 records in tfw_floor at a verified confirm is the
+    # trailer's version (#52), on both machines; before any confirm it is the
+    # eFuse's on the esp32c3 and the erased record's 0 on the esp32: v1.
+    f2 = 2
     image_pem = image_key_path()
     stranger_pem = work / 'stranger.pem'
     stranger_pem.write_bytes(stranger.private_bytes(serialization.Encoding.PEM,
@@ -953,9 +1105,9 @@ def main():
                f'and release 2 stays on trial until the reset (got {asked})')
         expect('tfw-l0: trial confirmed' in blog.read_text(errors='replace'),
                'at the reset layer 0 verified the confirm request and settled the trial', logs=(blog,))
-        want = (STATE_GOOD, v2, v2, 0, m2)
+        want = (STATE_GOOD, v2, f2, 0, m2)
         expect(kept == want,
-               f'after the reset: release 2 good, unflagged, version {v2}, floor {v2} (got {kept})')
+               f'after the reset: release 2 good, unflagged, version {v2}, floor {f2} (got {kept})')
         cold_log = work / f'boot-{name}-cold.log'
         q, port = boot(machine, flash10, efuse10, cold_log)
         try:
@@ -966,6 +1118,7 @@ def main():
         expect(cold == want and verified(cold_log) == [(f'{o1:x}', m2)]
                and not re.findall(on_trial, cold_log.read_text(errors='replace')),
                f'cold boot: release 2 from ota_1 at 0x{o1:x}, no trial, the same OTA_INFO', logs=(cold_log,))
+        return flash10, efuse10
 
     # 11b: an authorized trial, confirmed by a signature the image key did not make.
     def forged():
@@ -1009,6 +1162,9 @@ def main():
         rounds = [pool.submit(r) for r in (unauthorized, rollback, confirmed, forged)]
     for r in rounds:
         r.result()
+    if not anti_rollback:
+        floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, image_pem,
+                     sign_key, suit_emit, rounds[2].result(), parts, m2)
 
     # 12: the provisioning image, on fresh eFuses and a flash of its own.
     if prov:

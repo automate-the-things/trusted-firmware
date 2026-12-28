@@ -59,3 +59,41 @@ SECTIONS
   } > iram_loader_seg
 }
 INSERT AFTER .iram_loader.text;
+
+/*
+ * Layer 0's own code (libmain.a, this component) last in iram_seg, behind
+ * IDF's .iram.text. In front of it, IDF's iram_seg code (bootloader_init,
+ * bootloader_init_spi_flash, bootloader_check_bootloader_validity, rtc_clk_init
+ * and the rest) moved down by every byte that layer 0's relaxed calls saved,
+ * so a call of theirs that ld had compressed toward the start of
+ * iram_loader_seg (bootloader_read_flash_id, bootloader_execute_flash_command,
+ * efuse_hal_chip_revision: the .iram1 code bootloader.ld puts first there) fell
+ * out of reach whenever layer 0 changed size. Behind it, IDF's code sits where
+ * only IDF's code puts it, and all of layer 0 lies between it and
+ * iram_loader_seg, far beyond 2 KiB: those calls stay 4-byte jals however
+ * layer 0 grows or shrinks. Layer 0's own calls into iram_loader_seg's start
+ * are the ones left in c.j reach, and its callees there are named above.
+ *
+ * libgcc's __riscv_save_N/__riscv_restore_N, which layer 0's prologues call
+ * and its epilogues tail-jump to (-msave-restore, CMakeLists.txt), go behind
+ * layer 0 in the same section: every caller sits below them, so shrinking only
+ * brings it closer, and they use iram_seg's room, not iram_loader_seg's. Layer
+ * 0 is then iram_seg's last code, so the 16 bytes past it that IDF keeps for
+ * the CPU's instruction prefetch (bootloader.ld's ". += 16") are kept here.
+ *
+ * bootloader.ld has two .iram.text statements, the entry's (.entry.text,
+ * .init) and IDF's code, and INSERT AFTER .iram.text would take the first:
+ * INSERT BEFORE .riscv.attributes, the statement after the second, lays the
+ * section out behind IDF's code. Its start is aligned as the section above is:
+ * it is a segment of the image.
+ */
+SECTIONS
+{
+  .iram.text.l0 : ALIGN (16)
+  {
+    *libmain.a:(.literal .text .literal.* .text.*)
+    *libgcc.a:save-restore.*(.literal .text .literal.* .text.*)
+    . += 16;
+  } > iram_seg
+}
+INSERT BEFORE .riscv.attributes;

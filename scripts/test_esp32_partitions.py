@@ -224,9 +224,9 @@ def app_limit(board):
 def hal_labels():
     labels = re.findall(r'^#define TFW_ESP_PART_\w+\s+"([^"]+)"',
                         read(os.path.join(REPO, HAL_HEADER)), re.MULTILINE)
-    if len(labels) != 4:
+    if len(labels) != 5:
         raise AssertionError(f"{HAL_HEADER}: {len(labels)} TFW_ESP_PART_* "
-                             f"labels, want 4: {labels}")
+                             f"labels, want 5: {labels}")
     return labels
 
 
@@ -257,7 +257,8 @@ def board_profile(board):
 
 
 def layer0_labels():
-    return [c_string(BOOT_HAL, name) for name in ("PLAT_LABEL", "AUTH_LABEL")]
+    return [c_string(BOOT_HAL, name) for name in ("PLAT_LABEL", "AUTH_LABEL",
+                                                "FLOOR_LABEL")]
 
 
 def check_layer0_labels(path, labels):
@@ -407,6 +408,13 @@ class BadTablesAreReported(unittest.TestCase):
         self.assertTrue(check_provisioning(
             os.path.join(REPO, PROVISIONING), path))
 
+    def test_tfw_floor_removed(self):
+        path = self.mutated("esp32p4-poe",
+                            "tfw_floor,   data, 0x44,    0x17000,  0x2000,\n",
+                            "")
+        self.assertTrue(check_labels(path, hal_labels()))
+        self.assertTrue(check_layer0_labels(path, layer0_labels()))
+
     def test_layer0_tfw_auth_retyped_as_app(self):
         path = self.mutated("esp32p4-poe", "tfw_auth,    data,",
                             "tfw_auth,    app,")
@@ -433,10 +441,10 @@ class BadTablesAreReported(unittest.TestCase):
             path, c_define(board_profile("esp32p4-poe"),
                            "TFW_APP_REGION_SIZE")))
 
-    def test_qemu_tfw_auth_off_its_sector(self):
-        # tfw_auth has free flash up to ota_0, so only the alignment breaks.
-        path = self.mutated("esp32-qemu", "0x16000,  0x1000,",
-                            "0x16800,  0x1000,")
+    def test_qemu_tfw_floor_off_its_sector(self):
+        # tfw_floor has free flash up to ota_0, so only the alignment breaks.
+        path = self.mutated("esp32-qemu", "0x17000,  0x2000,",
+                            "0x17800,  0x2000,")
         self.assertEqual(check_order(path), [])
         self.assertTrue(check_app_region(
             path, c_define(board_profile("esp32-qemu"),

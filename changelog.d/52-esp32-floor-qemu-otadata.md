@@ -1,0 +1,1 @@
+- The ESP32 QEMU test's floor round (11c, Xtensa esp32 only) checks that the refused `OTA_ACTIVATE` leaves the live otadata entry untouched, and accepts the stale entry erased by ESP-IDF's `esp_ota_begin` (`esp_ota_invalidate_inactive_ota_data_slot`, with app rollback on), which reddened `make esp32-qemu-test` (Refs #52).

@@ -574,4 +574,12 @@ _Static_assert(TFW_OTA_PAGE_MAX != 0u && (TFW_OTA_PAGE_MAX & (TFW_OTA_PAGE_MAX -
  * ends a trial, confirmed or not. */
 #define TFW_BOOT_AUTH_CONFIRM_AT 128u
 
+/*
+ * The ESP32 layer 0's anti-rollback floor lives in its own partition,
+ * tfw_floor (never tfw_auth: layer 0 erases that sector at every settle).
+ * Two sectors: floor record copy A at byte 0, copy B at byte 0 of the sector
+ * TFW_BOOT_FLOOR_COPY_SPAN after it (boot/hal/esp32/l0_floor.h).
+ */
+#define TFW_BOOT_FLOOR_COPY_SPAN 0x1000u
+
 #endif /* TFW_BOOT_H */

@@ -63,6 +63,7 @@ void mock_esp_reset(void)
 {
     memset(&mock_esp, 0, sizeof mock_esp);
     memset(mock_esp.flash, 0xFF, sizeof mock_esp.flash);
+    memset(mock_esp.floor, 0xFF, sizeof mock_esp.floor);
     mock_esp.state[0] = ESP_OTA_IMG_VALID;
     mock_esp.state[1] = ESP_OTA_IMG_UNDEFINED;
     mock_esp.len[0]   = 1024u;
@@ -319,6 +320,27 @@ esp_err_t esp_image_get_metadata(const esp_partition_pos_t *part, esp_image_meta
     return ESP_OK;
 }
 
+/* Only tfw_floor's two copies are readable here: the floor record at 0 and at
+ * TFW_BOOT_FLOOR_COPY_SPAN. No tfw_floor partition answers as hal_eeprom.c's
+ * does for a missing label, TFW_ERR_UNSUPPORTED. */
+tfw_status_t tfw_esp_part_read(const char *label, uint32_t off, uint8_t *buf, uint32_t len)
+{
+    uint32_t copy = off / TFW_BOOT_FLOOR_COPY_SPAN;
+
+    if (strcmp(label, TFW_ESP_PART_FLOOR) != 0 || mock_esp.no_floor) {
+        return TFW_ERR_UNSUPPORTED;
+    }
+    mock_esp.floor_reads++;
+    if (mock_esp.floor_read_err != TFW_OK) {
+        return mock_esp.floor_read_err;
+    }
+    if (copy > 1u || off % TFW_BOOT_FLOOR_COPY_SPAN != 0u || len > TFW_L0_FLOOR_LEN) {
+        return TFW_ERR_RANGE;
+    }
+    memcpy(buf, mock_esp.floor[copy], len);
+    return TFW_OK;
+}
+
 tfw_status_t tfw_esp_part_write(const char *label, uint32_t off, const uint8_t *buf, uint32_t len)
 {
     /* Two shapes are accepted: the OTA_ACTIVATE record at 0 and the
@@ -326,6 +348,10 @@ tfw_status_t tfw_esp_part_write(const char *label, uint32_t off, const uint8_t *
     int is_auth = strcmp(label, TFW_ESP_PART_AUTH) == 0;
     int confirm = is_auth && off == TFW_BOOT_AUTH_CONFIRM_AT && len == TFW_BOOT_CONFIRM_LEN;
 
+    if (strcmp(label, TFW_ESP_PART_FLOOR) == 0) {
+        mock_esp.floor_writes++;   /* only layer 0 writes the floor */
+        return TFW_ERR_RANGE;
+    }
     if (confirm) {
         mock_esp.confirm_writes++;
     } else {
