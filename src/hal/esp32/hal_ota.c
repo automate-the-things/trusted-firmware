@@ -233,28 +233,6 @@ tfw_status_t tfw_stage_cmd_status(tfw_reader_t *r, tfw_writer_t *w)
     return TFW_OK;
 }
 
-/* The ended image's trailer v1, as layer 0's tfw_l0_gate will read it at the
- * trial boot: just past the digest ESP-IDF appended, bound to this board, at
- * or above the floor, naming the image's span and that digest. So an
- * image layer 0 would refuse on any of these is refused here, with the same
- * status, before anything is written. The parser's length bound is the board
- * profile's geometry, which layer 0 builds with too. esp_image_get_metadata's
- * image_len ends at the appended digest (esp_image_format.c,
- * process_appended_hash_and_sig); esp_image_verify's would reach past the
- * signature. The trailer must lie inside the stream this session uploaded,
- * as ota_stage.c's is its last TFW_BOOT_TRAILER_LEN bytes: flash past it
- * holds whatever an earlier session left. That bound comes before the reads;
- * a digest inside it that cannot be read is TFW_ERR_INTERNAL. */
-#if TFW_L0_FUSE_FLOOR
-/* l0_floor.c's fuse floor, read only, where the build holds the eFuse secure
- * version beside the record (the esp32c3 QEMU target, mk/arch/esp32-targets.mk). */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
-{
-    *out = esp_efuse_read_secure_version();
-    return TFW_OK;
-}
-#endif
-
 /* The floor layer 0 gates with (#52): both tfw_floor copies, parsed by layer
  * 0's own l0_floor.c. Read only: the application never writes the record;
  * layer 0 raises it at a verified confirm. No tfw_floor partition (a new
@@ -316,6 +294,18 @@ static tfw_status_t read_trailer(const esp_partition_t *p, uint32_t len, uint32_
                ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
+/* The ended image's trailer v1, as layer 0's tfw_l0_gate will read it at the
+ * trial boot: just past the digest ESP-IDF appended, bound to this board, at
+ * or above the floor, naming the image's span and that digest. So an
+ * image layer 0 would refuse on any of these is refused here, with the same
+ * status, before anything is written. The parser's length bound is the board
+ * profile's geometry, which layer 0 builds with too. esp_image_get_metadata's
+ * image_len ends at the appended digest (esp_image_format.c,
+ * process_appended_hash_and_sig); esp_image_verify's would reach past the
+ * signature. The trailer must lie inside the stream this session uploaded,
+ * as ota_stage.c's is its last TFW_BOOT_TRAILER_LEN bytes: flash past it
+ * holds whatever an earlier session left. That bound comes before the reads;
+ * a digest inside it that cannot be read is TFW_ERR_INTERNAL. */
 static tfw_status_t check_staged(void)
 {
     esp_app_desc_t       desc;

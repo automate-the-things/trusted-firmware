@@ -682,7 +682,7 @@ $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate: test/unit/boot/test_boot_hal_esp32_
 # store read the simulated secure version; no fuse on a board is burned.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse
 $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse: test/unit/boot/test_boot_hal_esp32_mutate.c \
-        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_store.c \
+        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_fuse.c boot/hal/esp32/l0_floor_store.c \
         test/mock/esp32/efuse_sim.c | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
 	   -Itools/suit-emit -Isrc/third_party/micro-ecc -Itest/mock/esp32 -DCONFIG_IDF_TARGET_ESP32P4=1 \

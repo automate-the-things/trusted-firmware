@@ -42,9 +42,10 @@ HAL_DIR = "src/hal/esp32"
 BOOT_HAL_DIR = "boot/hal/esp32"
 L0_CMAKE = BOOT_HAL_DIR + "/bootloader_components/main/CMakeLists.txt"
 ARCH_MK = "mk/arch/esp32.mk"
-# Layer 0's floor record parser, the one boot/hal file the application links
-# (ARCH_OTA_SRCS): it reads the floor; the writer stays layer 0's.
-L0_FLOOR_PARSER = BOOT_HAL_DIR + "/l0_floor.c"
+# Layer 0's floor record parser and its read of the eFuse secure version, the
+# two boot/hal files the application links (ARCH_OTA_SRCS): they read the
+# floors; the writer stays layer 0's.
+L0_FLOOR_READERS = (BOOT_HAL_DIR + "/l0_floor.c", BOOT_HAL_DIR + "/l0_floor_fuse.c")
 
 # The layer-0 verify each board's ESP_L0_VERIFY selects, and the generated key
 # slot, which esp32-build writes from boot/verify/p256_key_slot.c's.
@@ -219,10 +220,10 @@ class ImageObjectList(unittest.TestCase):
             for f in srcs:
                 self.assertFalse(f.startswith("src/hal/") and not f.startswith(HAL_DIR + "/"),
                                  "%s links %s" % (image, f))
-                # Layer 0's floor record parser is shared with the
+                # Layer 0's two floor reads are shared with the
                 # application (#52, mk/arch/esp32.mk); its flash writer,
                 # l0_floor_store.c, and every other boot/hal file stay out.
-                if f == L0_FLOOR_PARSER:
+                if f in L0_FLOOR_READERS:
                     continue
                 self.assertFalse(f.startswith(("test/", "boot/hal/")), "%s links %s" % (image, f))
 
