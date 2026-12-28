@@ -2695,7 +2695,7 @@ coverage:
 	@# src/third_party/ is out: vendored code, measured by its own upstream.
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
-	       --filter 'boot/recovery/recovery_ota\.c' \
+	       --filter 'boot/boot_le\.h' --filter 'boot/recovery/(recovery_ota|session_none)\.c' \
 	       --filter 'src/crypto/(sha256|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
@@ -2703,7 +2703,7 @@ coverage:
 	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|tier_atecc608a|image_key)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
-	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
+	       --filter 'boot/verify/((verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c|p256_key\.h)' \
 	       --filter 'boot/boot_prev\.c' --filter 'src/crypto/sha256_small\.c' \
 	       --filter 'tools/(suit-emit/emit|platform-bake/bake)\.c' \
 	       --filter 'optee/(ta/tfw_ta|check/check|vault/tfw_vault_core|vault/tfw_vault_ta)\.c' \
@@ -3182,7 +3182,8 @@ TFWSIM_SOFT_SRCS := $(filter-out src/core/app_runner.c test/mock/app_mock.c src/
 TFWSIM_BOOT_SRCS := tools/tfwsim/boot_host.c boot/hal/host/boot_hal_host.c \
                     boot/boot_store.c boot/boot_entry.c boot/boot_policy.c boot/boot_stage.c \
                     boot/boot_cose.c boot/boot_swap_none.c boot/tier/cdi_soft.c \
-                    boot/measure/measure_soft.c boot/verify/verify_p256_soft.c
+                    boot/measure/measure_soft.c boot/verify/verify_p256_soft.c \
+                    boot/recovery/session_none.c
 TFWSIM_SOFT_SRCS += $(TFWSIM_BOOT_SRCS)
 TFWSIM_BOOT_MAIN := $(HOST_DIR)/tfwsim-boot/boot_main.o
 TFWSIM_BOOT_DEFS := -Iboot/hal/host -I$(UECC_DIR)
