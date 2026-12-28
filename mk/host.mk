@@ -588,6 +588,8 @@ $(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SR
 #                 mk/firmware.mk selects it for an image with an application
 #                 (alias_tmpl_v3_app.h, the 82-form extensions)
 # test_csr_v3_fw  the same test for an image with "fw" alone (alias_tmpl_v3.h)
+# test_csr_v3_hsm, test_csr_v3_fw_hsm  the same two in an image that keeps the
+#                 security-event record (alias_tmpl_v3_app_hsm.h, _hsm.h)
 # Both read the tag-id and software version of testdata/uccs_vectors.h's
 # TFWV_UCCS_V3_TAG_ID and TFWV_UCCS_V3_SWVER from testdata/alias-v3-id, the
 # stand-in for the alias_v3_id.h and alias_v3_layout.h mk/firmware.mk writes
@@ -602,11 +604,22 @@ TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                     boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                     $(HOST_DIR)/unity.o
-$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+# The record's digest and log. test_csr_v3 and test_csr_v3_fw link them too: the
+# test file's calls, which those two never reach, stay in an unoptimised or
+# sanitized object.
+TFW_V3_HSM_SRCS := src/core/hsm_digest.c src/core/hsm_record.c
+TFW_V3_HSM_BINS := $(HOST_DIR)/test_csr_v3_hsm $(HOST_DIR)/test_csr_v3_fw_hsm
+$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
-$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v3_hsm: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app_hsm.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v3_fw_hsm: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) $(TFW_V3_HSM_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_hsm.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 # test_alias_v3_forms     the version-3 certificate as DER with a 43-character
@@ -2123,6 +2136,7 @@ $(HOST_DIR)/test_tfwsim_boot_option: test/unit/main/test_tfwsim_boot_option.c to
 	  -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
+HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_ota_begin_budget
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mcxn_boot_flash

@@ -6,9 +6,11 @@
  * ruling 2040), encoded by src/caps/uccs_v3.c -- oemid (PEN 29377), hwmodel,
  * and measurements (273) with one evidence file per layer.
  *
- * One file for both layer sets. The makefile names the set's numbers in
+ * One file for every layer set. The makefile names the set's numbers in
  * TFW_ALIAS_TMPL_HEADER: alias_tmpl_v3.h for "fw" alone, alias_tmpl_v3_app.h
- * for "fw" and "app". Every length below is computed from the set's claims
+ * for "fw" and "app", and alias_tmpl_v3_hsm.h and alias_tmpl_v3_app_hsm.h for
+ * the same two in an image that keeps the security-event record. Every length
+ * below is computed from the set's claims
  * length, and each head around the claims set takes the form its length
  * decides -- 81 under 256 bytes, 82 from 256 -- which the build writes as
  * TFW_ALIAS_V3_F_* (alias_tmpl_v3_der.h) and the asserts below hold to the
@@ -29,6 +31,7 @@
 /* The tag-id and the version's bytes: this object alone includes it, so a new
  * tag-id recompiles nothing else (alias_tmpl_v3.h). */
 #include "alias_v3_id.h"
+#include "../core/hsm_digest.h"
 #include "../core/writer16.h"
 #include "../crypto/sha256.h"
 #include "tfw/progmem.h"
@@ -63,8 +66,8 @@
 /*
  * The TBSCertificate prefix, read against RFC 5280 section 4.1. The evidence
  * Extension's four heads and the claims set's, in the 81 form with a short
- * version under both layer sets (each takes 82 n n where its length passes
- * 255):
+ * version under the two layer sets without the record (each takes 82 n n where
+ * its length passes 255):
  *   30 81 nn                  Extension
  *   06 06 67 81 05 05 04 06   tcg-dice-UCCS-evidence, 2.23.133.5.4.6
  *   01 01 FF                  critical
@@ -145,7 +148,7 @@ _Static_assert(FORM_FITS(F_EXTS_TAG, EXTS_TAG_LEN) && FORM_FITS(F_EXTS_TAG, EXTS
 _Static_assert(TBS_BODY_LEN > 0xFFu && TBS_BODY_LEN + 1u <= 0xFFFFu,
                "the TBSCertificate left the 82 form");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN
-                   == TFW_UCCS_V3_LEN(TFW_ALIAS_V3_LAYER_APP, 0u,
+                   == TFW_UCCS_V3_LEN(TFW_ALIAS_V3_LAYER_APP, TFW_ALIAS_V3_HSM,
                                       TFW_ALIAS_V3_SW_VERSION_LEN),
                "the header's claims length is not its layer set's");
 _Static_assert(TFW_ALIAS_V3_SW_VERSION_LEN >= 1u && TFW_ALIAS_V3_SW_VERSION_LEN <= 255u,
@@ -258,11 +261,31 @@ _Static_assert(sizeof tfw_alias_tmpl_soft_steps / sizeof tfw_alias_tmpl_soft_ste
                    == TFW_ALIAS_SOFT_CERT_STEPS,
                "the software root's step count changed");
 
-/* Version 3 binds nothing beyond the parts: the layers and hwmodel are parts,
- * kept by tfw_alias_tmpl_measure below. */
+/* The security-event record's digest as the last mint took it, in an image
+ * that keeps the record (TFW_ALIAS_V3_HSM): a page request and ATTEST_CSR
+ * re-encode the claims set from it, as version 2's template does. In any other
+ * image the constant leaves out every use of it and of tfw_hsm_claims_dsd,
+ * whose file that image does not link. */
+static uint8_t dsd[TFW_HSM_DSD_LEN];
+
+/* What the mint takes beyond the parts (the layers and hwmodel are parts,
+ * kept by tfw_alias_tmpl_measure below): the record's digest, once per
+ * certificate. A record that cannot be read refuses the mint with its status
+ * and leaves dsd as the last mint took it (alias_tmpl_v2.c says why nothing
+ * moves the record under the read). */
 tfw_status_t tfw_alias_tmpl_take(void)
 {
-    return TFW_OK;
+    tfw_status_t st = TFW_OK;
+
+    if (TFW_ALIAS_V3_HSM != 0u) {
+        uint8_t taken[TFW_HSM_DSD_LEN];
+
+        st = tfw_hsm_claims_dsd(taken);
+        if (st == TFW_OK) {
+            memcpy(dsd, taken, sizeof dsd);
+        }
+    }
+    return st;
 }
 
 /* Version 3's layers and root, kept for the same reason alias.c keeps the
@@ -337,7 +360,7 @@ tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
     v3.sw_version_len = (uint8_t)TFW_ALIAS_V3_SW_VERSION_LEN;
     v3.fw_hash        = p->layer_fw;
     v3.app_hash       = TFW_ALIAS_V3_LAYER_APP ? p->layer_app : NULL;
-    v3.dsd            = NULL;
+    v3.dsd            = TFW_ALIAS_V3_HSM ? dsd : NULL;
     /* The encoder writes through the 16-bit writer: the set may pass 255
      * bytes (claims-layout ADR decision 4). */
     tfw_writer16_init(&w16, out, cap);

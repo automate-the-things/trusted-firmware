@@ -269,25 +269,26 @@ def cbor_head_len(n):
     return 1 if n < 24 else 2 if n < 256 else 3
 
 
-def der_forms(version_len, has_app):
+def der_forms(version_len, has_app, has_hsm=False):
     """The DER length form, 1 (81 n) or 2 (82 n n), of each head around the
     claims set in the alias certificate's evidence extension, innermost first
     (alias_tmpl_v3.c's order), and each head's content length.
 
     The claims set's own OCTET STRING head is one of them: its length is
     16 bits (claims-layout ADR decision 4, owner ruling 2040), and a version
-    up to 255 bytes long takes it to 467, which the alias template copies in
-    two 8-bit steps (alias_tmpl_v3_der.h); a longer set is refused.
+    up to 255 bytes long takes it to 467, or to 510 with the security-event
+    record's digest, which the alias template copies in two 8-bit steps
+    (alias_tmpl_v3_der.h); a longer set is refused.
 
-    The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN without the HSM
-    submods (version 3 refuses HSM_DEFS); each wider head lengthens what
-    contains it, so each form is chosen from the length the heads inside it
+    The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN, with the HSM
+    submods' 43 bytes where has_hsm; each wider head lengthens what contains
+    it, so each form is chosen from the length the heads inside it
     left. The software root's extensions [3] and SEQUENCE OF carry one byte
     more (its DiceTcbInfo's longer version); a version whose extra byte would
     change their form is refused, since one template serves both."""
     coswid = 24 + 11 + 3 + 43 + (45 if has_app else 0) + 2 + 1 \
         + cbor_head_len(version_len) + version_len
-    claims = 70 + 8 + cbor_head_len(coswid) + coswid
+    claims = 70 + (43 if has_hsm else 0) + 8 + cbor_head_len(coswid) + coswid
 
     def form(n):
         if not 0x80 <= n <= 0xFFFF:
@@ -311,14 +312,14 @@ def der_forms(version_len, has_app):
     return forms, lens
 
 
-def id_header(tag_name, version, has_app):
+def id_header(tag_name, version, has_app, has_hsm=False):
     """The header the firmware build writes for alias_tmpl_v3.c alone: the
     image's tag-id and software version. Nothing else includes it, so a new
     tag-id recompiles that one object (the layout numbers are in
     layout_header's file, which does not depend on the tag-id)."""
     check_version(version)
     check_tag_name(tag_name)
-    der_forms(len(version), has_app)
+    der_forms(len(version), has_app, has_hsm)
     tag_id = tag_id_for(tag_name)
     if len(tag_id) != 16:
         raise ValueError(f"a tag-id is a 16-byte UUID, not {len(tag_id)} bytes")
@@ -332,24 +333,27 @@ def id_header(tag_name, version, has_app):
     return "\n".join(lines) + "\n"
 
 
-def layout_header(version, has_app, both_sets=False):
-    """The header alias_tmpl_v3.h and alias_tmpl_v3_app.h include: the
-    software version's length and the DER forms of the layer set's heads
-    around the claims set (both sets' with both_sets, for the host tests'
-    shared stand-in). It depends on the version and the layer set only, never
-    on the tag-id, which is a fixed 16 bytes."""
+def layout_header(version, has_app, both_sets=False, has_hsm=False):
+    """The header alias_tmpl_v3.h, alias_tmpl_v3_app.h and their _hsm
+    counterparts include: the software version's length and the DER forms of
+    the layer set's heads around the claims set (both sets' with both_sets,
+    for the host tests' shared stand-in), named _HSM where has_hsm, the image
+    keeping the security-event record. It depends on the version and the
+    layer set only, never on the tag-id, which is a fixed 16 bytes."""
     check_version(version)
+    record = "_HSM" if has_hsm else ""
     lines = [
         "/* Written by scripts/ref_coswid.py --layout-header for one image: do not edit.",
         f" * layers {'fw, app' if has_app or both_sets else 'fw'} */",
         f"#define TFW_ALIAS_V3_SW_VERSION_LEN {len(version)}u",
         "/* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the",
-        " * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP). */",
+        " * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP,",
+        " * and _HSM with the security-event record). */",
     ]
     sets = (("FW", False), ("APP", True))
     for name, app in sets if both_sets else [sets[1 if has_app else 0]]:
-        forms, _ = der_forms(len(version), app)
-        lines += [f"#define TFW_ALIAS_V3_{name}_F_{k} {forms[k]}" for k in DER_HEADS]
+        forms, _ = der_forms(len(version), app, has_hsm)
+        lines += [f"#define TFW_ALIAS_V3_{name}{record}_F_{k} {forms[k]}" for k in DER_HEADS]
     return "\n".join(lines) + "\n"
 
 
@@ -502,6 +506,9 @@ def main(argv=None):
     ap.add_argument("--app", action="store_true",
                     help="with --id-header or --layout-header: the image carries the "
                          "\"app\" layer")
+    ap.add_argument("--hsm", action="store_true",
+                    help="with --id-header or --layout-header: the image keeps the "
+                         "security-event record and its claims set carries the digest")
     ap.add_argument("--identity-env", metavar="VAR",
                     help="with --id-header: the environment variable holding the "
                          "build's identity text, digested into the tag name")
@@ -548,7 +555,7 @@ def main(argv=None):
             print("ref_coswid: --layout-header needs --version", file=sys.stderr)
             return 2
         try:
-            text = layout_header(a.version, a.app)
+            text = layout_header(a.version, a.app, has_hsm=a.hsm)
         except ValueError as e:
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
@@ -597,7 +604,7 @@ def main(argv=None):
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2
         try:
-            text = id_header(name, a.version, a.app)
+            text = id_header(name, a.version, a.app, a.hsm)
         except ValueError as e:
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
