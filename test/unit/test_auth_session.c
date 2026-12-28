@@ -200,7 +200,7 @@ static void test_a_challenge_with_no_element_is_a_crypto_error(void)
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, tfw_auth_gate());
 }
 
-/* platform_id.c:46: an unreadable platform block gives an all-zero operator
+/* platform_id.c: an unreadable platform block gives an all-zero operator
  * key, never a stale one. */
 static void test_an_unreadable_platform_block_gives_a_zero_operator_key(void)
 {
