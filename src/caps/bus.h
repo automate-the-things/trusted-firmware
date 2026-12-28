@@ -7,12 +7,29 @@
 #include "../core/reader.h"
 #include "../core/writer.h"
 
-/* Applies the I2C boot default, and leaves SPI off -- called once from
+/* Leaves I2C and SPI off, each until its first use -- called once from
  * main.c. Exactly one of this and bus_none.c's stub is linked, so
  * main.c can call it unconditionally regardless of TFW_FEATURE_I2C/SPI/ONEWIRE:
  * see the BUS_SRCS selection in mk/firmware.mk, the same shape CRYPTO_SRCS uses for
  * the crypto tier. */
 void        tfw_bus_init(void);
+
+/* Takes SDA and SCL for I2C until reset, and switches I2C on at config.h's
+ * TFW_I2C_DEFAULT_HZ. I2C_XFER calls it before its transfer. TFW_ERR_BUSY, with
+ * no pin taken and I2C still off, while a timed hold, PWM or a tone is on one of
+ * the two. TFW_OK, and nothing changes, once they are taken, by I2C_CONFIG or
+ * I2C_XFER.
+ *
+ * bus_none.c's stub answers TFW_OK, as it does for SPI. */
+tfw_status_t tfw_bus_i2c_take(void);
+
+/* 1 while I2C holds the pin. A command that drives a pin is refused on it
+ * (tfw_gpio_resolve), and so is SPI_XFER with it as chip select. Any pin number
+ * may be asked about. The stub answers 0.
+ *
+ * It answers for the host's commands alone: a secure element's driver uses the
+ * bus without taking the pins here. */
+uint8_t     tfw_bus_i2c_holds(tfw_pin_t pin);
 
 /* Takes MOSI, SCK and SS for SPI until reset, and switches SPI on with
  * config.h's TFW_SPI_DEFAULT_*. A driver on the bus calls it at its start,
