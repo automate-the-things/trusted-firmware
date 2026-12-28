@@ -7,8 +7,9 @@
 # identity get different tag-ids; a failing generator or measurement fails the
 # build; make firmware writes the reference with the image, and images that
 # cannot carry version 3 (v1, TF-M, ESP-IDF) are refused. Builds the
-# ATmega2560 in a temporary build directory, so it needs make and avr-gcc:
-# without them the tests fail in CI (CI set) and skip elsewhere.
+# ATmega2560 in a temporary build directory, so it needs make and avr-gcc, and
+# links one MPS2 image with the Arm toolchain: without a tool its tests fail in
+# CI (CI set) and skip elsewhere (_need).
 
 import fcntl
 import glob
@@ -29,29 +30,35 @@ _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _MAKE = shutil.which("make")
 _AVR = shutil.which("avr-gcc")
 _TOOLS = ("make", "avr-gcc")
+_ARM_TOOLS = ("arm-none-eabi-gcc", "arm-none-eabi-gcc-nm")
 _BOARD = "BOARD=atmega2560"
 
 
 def _env():
     env = dict(os.environ)
     for name in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR", "ALIAS_UCCS_V3",
-                 "VERSION", "FWHASH", "ETH"):
+                 "VERSION", "FWHASH", "ETH", "HSM"):
         env.pop(name, None)
     return env
+
+
+def _need(tools):
+    """Stop the caller where one of tools is absent. The toolchain image CI
+    runs this in has them all, so there an absent one is a broken image and
+    fails: a skip would leave version 3's build untested on a green run. A
+    host without them skips."""
+    missing = [t for t in tools if shutil.which(t) is None]
+    if missing:
+        why = "not on PATH: " + ", ".join(missing)
+        if os.environ.get("CI"):
+            raise AssertionError(why)
+        raise unittest.SkipTest(why)
 
 
 class AliasV3BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # The toolchain image CI runs this in has both, so there an absent
-        # one is a broken image and fails: a skip would leave version 3's
-        # build untested on a green run. A host without them skips.
-        missing = [t for t in _TOOLS if shutil.which(t) is None]
-        if missing:
-            why = "not on PATH: " + ", ".join(missing)
-            if os.environ.get("CI"):
-                raise AssertionError(why)
-            raise unittest.SkipTest(why)
+        _need(_TOOLS)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -67,10 +74,10 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p
 
-    def _release(self, *args):
+    def _release(self, *args, board=_BOARD):
         """The release files' path, without an extension, that make names
         for this board and args (mk/release.mk's REL_NAME)."""
-        p = self._make(_BOARD, *args, "--eval", "tfw-rel: ; @echo '$(SUIT_OUT)'", "tfw-rel")
+        p = self._make(board, *args, "--eval", "tfw-rel: ; @echo '$(SUIT_OUT)'", "tfw-rel")
         return p.stdout.strip().splitlines()[-1]
 
     def _v3_dirs(self):
@@ -1295,6 +1302,39 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertTrue(names[0].endswith("-app-demo-uecc0"), names[0])
         self.assertTrue(names[1].endswith("-uecc0-app-demo"), names[1])
 
+    def test_the_event_record_names_the_variant(self):
+        # HSM=1 and HSM=0 are two version 3 images of one board and tier, one
+        # with the security-event record's digest and one without: they share
+        # neither a build directory nor a release name. HSM is the board's own
+        # default here (0 on the ATmega2560, 1 on the MPS2) or the command line's.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        mega = (_BOARD, "MEASURE_SOFT_CSR=1")
+        for (board, *flags), without, with_record in (
+                (mega, (), ("HSM=1",)), (mega, ("HSM=0",), ("HSM=1",)),
+                (("BOARD=mps2-an505",), ("HSM=0",), ())):
+            for extra in ((), (app,)):
+                with self.subTest(board=board, without=without, app=bool(extra)):
+                    args = ("CRYPTO=soft", *flags, *extra)
+                    dirs, names = [], []
+                    for hsm in (without, with_record):
+                        dirs.append(self._make("firmware-dir", board, *args, *hsm,
+                                               "ALIAS_UCCS_V3=1").stdout.strip())
+                        names.append(self._release(*args, *hsm, "ALIAS_UCCS_V3=1", board=board))
+                    for plain, record in (dirs, names):
+                        self.assertNotIn("-hsm", plain)
+                        self.assertIn("-hsm", record)
+                        self.assertEqual(plain, record.replace("-hsm", ""))
+
+    def test_the_event_record_is_named_only_where_it_is_linked(self):
+        def name(*args):
+            return os.path.basename(self._make("firmware-dir", *args).stdout.strip())
+        # A tier without the engine is one image under either value.
+        self.assertEqual(name(_BOARD, "CRYPTO=auto", "ALIAS_UCCS_V3=1"),
+                         name(_BOARD, "CRYPTO=auto", "ALIAS_UCCS_V3=1", "HSM=1"))
+        # An image without version 3 keeps the name it has.
+        for hsm in ("HSM=0", "HSM=1"):
+            self.assertEqual("soft", name("BOARD=mps2-an505", hsm))
+
     @unittest.skipUnless(shutil.which("go"), "no Go toolchain: platform-bake's block is tfwprov's")
     def test_the_bake_image_is_flashed_under_the_lock(self):
         # Review #1645 round 7: outside the lock platform-bake-flash runs
@@ -2269,9 +2309,8 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertNotIn(f"src/caps/alias_tmpl_{other}.c", srcs)
                 self.assertNotIn("src/caps/alias_tmpl_v1.c", srcs)
 
-    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-gcc-nm"),
-                         "no Arm cross toolchain (arm-none-eabi-gcc, arm-none-eabi-gcc-nm): CI runs it")
     def test_the_mps2_image_with_the_event_record_links_version_3(self):
+        _need(_ARM_TOOLS)
         example = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
         for app in ((), (example,)):
             with self.subTest(app=bool(app)):
@@ -2351,10 +2390,12 @@ class AliasV3BuildTest(unittest.TestCase):
 
 class AliasV3ToolsTest(unittest.TestCase):
     """AliasV3BuildTest where a tool is absent: CI fails, and a host skips
-    (#1555). The class runs in its own interpreter on a PATH holding only
-    the tools a row names; setUpClass ends it before any build."""
+    (#1555). The class, or the one test named, runs in its own interpreter on
+    a PATH holding only the tools a row names; _need ends it before any build."""
 
-    def _run(self, tools, ci):
+    _ARM_TEST = ".test_the_mps2_image_with_the_event_record_links_version_3"
+
+    def _run(self, tools, ci, test=""):
         with tempfile.TemporaryDirectory() as path:
             for name in tools:
                 os.symlink("/bin/true", os.path.join(path, name))
@@ -2364,7 +2405,7 @@ class AliasV3ToolsTest(unittest.TestCase):
                 env["CI"] = ci
             return subprocess.run(
                 [sys.executable, "-B", "-m", "unittest",
-                 "test_alias_v3_build.AliasV3BuildTest"],
+                 "test_alias_v3_build.AliasV3BuildTest" + test],
                 cwd=os.path.dirname(os.path.abspath(__file__)), env=env,
                 capture_output=True, text=True, timeout=120)
 
@@ -2383,6 +2424,17 @@ class AliasV3ToolsTest(unittest.TestCase):
                 p = self._run(("make",), ci)
                 self.assertEqual(0, p.returncode, p.stderr)
                 self.assertIn("OK (skipped=", p.stderr)
+
+    def test_a_missing_arm_tool_follows_the_same_rule(self):
+        for tools, missing in ((_TOOLS, ", ".join(_ARM_TOOLS)),
+                               (_TOOLS + _ARM_TOOLS[:1], _ARM_TOOLS[1])):
+            with self.subTest(missing=missing):
+                p = self._run(tools, "true", self._ARM_TEST)
+                self.assertNotEqual(0, p.returncode, p.stderr)
+                self.assertIn("not on PATH: " + missing + "\n", p.stderr)
+                p = self._run(tools, None, self._ARM_TEST)
+                self.assertEqual(0, p.returncode, p.stderr)
+                self.assertIn("OK (skipped=1)", p.stderr)
 
 
 if __name__ == "__main__":
