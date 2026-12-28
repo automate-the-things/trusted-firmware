@@ -82,9 +82,12 @@ make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> \
 # <dir>/tfw-ns/tfw_ns_update.stream    what ota-stage sends
 ```
 
-The second run seals the image the first one signed, and refuses if
-`IMAGE_VERSION` or `IMAGE_FLAGS` has changed since. For development, `bench-sign`
-makes both signatures, in place of go-xkms:
+The second run seals the image the first one signed, and refuses if either span
+is not that image's, or if `IMAGE_VERSION` or `IMAGE_FLAGS` has changed since.
+Two first runs at once in one `TFM_WORK` do not mix: one of them fails, and is
+run again.
+
+For development, `bench-sign` makes both signatures, in place of go-xkms:
 
 ```sh
 make bench-sign BENCH_KEY=<key.pem> SUIT_OUT=<dir>/tfw-ns/tfw_ns_update.suit
