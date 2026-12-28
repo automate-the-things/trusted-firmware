@@ -43,23 +43,40 @@ static const uint8_t P256_N[32] = {
 
 extern const tfw_dice_crypto_t tfw_dice_crypto_psa;
 
-static psa_key_id_t s_key[TFW_DICE_KEY_COUNT];
+/*
+ * One slot per DICE key, and one for the seed's HMAC key, which holds the
+ * secret: a key whose psa_destroy_key failed stays in its slot, unusable
+ * (its bit in s_stuck), so clear and the next derive retry the destroy; a
+ * derive that cannot empty the slots is refused rather than leak the key.
+ */
+#define SLOT_MAC   ((unsigned)TFW_DICE_KEY_COUNT)
+#define SLOT_COUNT (SLOT_MAC + 1u)
+
+static psa_key_id_t s_key[SLOT_COUNT];
+static uint8_t      s_stuck;
 
 static psa_key_id_t key_of(tfw_dice_key_t key)
 {
-    if ((unsigned)key >= (unsigned)TFW_DICE_KEY_COUNT) {
+    if ((unsigned)key >= (unsigned)TFW_DICE_KEY_COUNT ||
+        (s_stuck & (1u << (unsigned)key)) != 0u) {
         return PSA_KEY_ID_NULL;
     }
     return s_key[key];
 }
 
-/* Destroys the slot's key; the slot is empty whatever PSA answers. */
-static void forget(tfw_dice_key_t key)
+/* Destroys the slot's key: 1 when the slot is empty after it, 0 when PSA
+ * refused and the slot keeps the handle for a retry. */
+static int forget(unsigned slot)
 {
-    if (s_key[key] != PSA_KEY_ID_NULL) {
-        (void)psa_destroy_key(s_key[key]);
-        s_key[key] = PSA_KEY_ID_NULL;
+    if (s_key[slot] != PSA_KEY_ID_NULL) {
+        if (psa_destroy_key(s_key[slot]) != PSA_SUCCESS) {
+            s_stuck = (uint8_t)(s_stuck | (1u << slot));
+            return 0;
+        }
+        s_key[slot] = PSA_KEY_ID_NULL;
     }
+    s_stuck = (uint8_t)(s_stuck & ~(1u << slot));
+    return 1;
 }
 
 static tfw_status_t prov_sha256(const uint8_t *data, uint16_t len, uint8_t out[32])
@@ -81,7 +98,6 @@ static psa_status_t seed_of(const uint8_t secret[32], const uint8_t *label,
                             uint8_t label_len, uint8_t seed[32])
 {
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
-    psa_key_id_t mac = PSA_KEY_ID_NULL;
     size_t       n = 0u;
     psa_status_t st;
 
@@ -89,13 +105,19 @@ static psa_status_t seed_of(const uint8_t secret[32], const uint8_t *label,
     psa_set_key_bits(&attr, 256u);
     psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
     psa_set_key_algorithm(&attr, PSA_DICE_MAC);
-    st = psa_import_key(&attr, secret, 32u, &mac);
+    st = psa_import_key(&attr, secret, 32u, &s_key[SLOT_MAC]);
     if (st == PSA_SUCCESS) {
-        st = psa_mac_compute(mac, PSA_DICE_MAC, label, label_len, seed, 32u, &n);
+        st = psa_mac_compute(s_key[SLOT_MAC], PSA_DICE_MAC, label, label_len,
+                             seed, 32u, &n);
         if (st == PSA_SUCCESS && n != 32u) {
             st = PSA_ERROR_GENERIC_ERROR;
         }
-        (void)psa_destroy_key(mac);
+    } else {
+        s_key[SLOT_MAC] = PSA_KEY_ID_NULL;
+    }
+    /* The HMAC key holds the secret: a seed is no good if it outlives us. */
+    if (!forget(SLOT_MAC) && st == PSA_SUCCESS) {
+        st = PSA_ERROR_GENERIC_ERROR;
     }
     return st;
 }
@@ -154,7 +176,12 @@ static tfw_status_t prov_derive(tfw_dice_key_t key, const uint8_t secret[32],
         label == NULL) {
         return TFW_ERR_RANGE;
     }
-    forget(key);
+    /* A key PSA would not destroy is never dropped for a new one: the
+     * slot keeps it, and derive answers TFW_ERR_CRYPTO until a retry
+     * succeeds. */
+    if (!forget(SLOT_MAC) || !forget((unsigned)key)) {
+        return TFW_ERR_CRYPTO;
+    }
     psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
     psa_set_key_bits(&attr, 256u);
     psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH);
@@ -208,8 +235,11 @@ static tfw_status_t prov_sign(tfw_dice_key_t key, const uint8_t digest[32],
 
 static void prov_clear(void)
 {
-    forget(TFW_DICE_KEY_DEVICEID);
-    forget(TFW_DICE_KEY_ALIAS);
+    unsigned slot;
+
+    for (slot = 0u; slot < SLOT_COUNT; slot++) {
+        (void)forget(slot);
+    }
 }
 
 const tfw_dice_crypto_t tfw_dice_crypto_psa = {
