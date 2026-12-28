@@ -263,7 +263,15 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("does not show TZEN 0xB4", out)
-        self.assertIn("owner's (CA 583)", out)
+        self.assertIn("A lane may set it on this development board (company ruling 1881)", out)
+        self.assertNotIn("owner", out)
+        # The page and the step it names are the ones that say how.
+        page = re.search(rf"(docs/boards/{BOARD}\.md), TF-M bench run, step 2;", out)
+        self.assertIsNotNone(page, out)
+        section = (REPO / page.group(1)).read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
+        self.assertIn("\n2. **TZEN ", section)
+        # The new record is taken with the tool this flash reads it by.
+        self.assertIn(f"make board-record BOARD={BOARD} CM_FLASH_TOOL=stm32cubeprog CM_PROBE_SERIAL={PROBE}", out)
         self.assertEqual(self.calls(), [])
 
     def test_refuses_mixed_set(self):

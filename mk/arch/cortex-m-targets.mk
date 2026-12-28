@@ -568,8 +568,8 @@ tfm-image-set:
 TFM_TZEN_GUARD = \
   ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
   if ! grep -Eq 'TZEN[[:space:]]*:[[:space:]]*$(TFM_TZEN_ON)([^0-9A-Fa-f]|$$)' "$$ob" 2>/dev/null; then \
-    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). Setting it is the owner's (CA 583); then take a new record:" >&2; \
-    echo "  make board-record BOARD=$(BOARD) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
+    echo "  make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(CM_FLASH_TOOL) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
 ## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
