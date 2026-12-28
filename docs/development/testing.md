@@ -148,6 +148,12 @@ A call split across lines (`delay`, then any blank or comment-only lines, then
 `(10)`) is still a call, reported at the line of the name. Comment lines are skipped, and `_delay_us`, the bus-timing primitive behind
 `tfw_hal_delay_us`, stays allowed.
 
+`make lint-no-vtable`, also part of `make lint`, keeps the HAL substituted at
+link time. In the same directories it refuses a function pointer that carries a
+HAL function's name (`path:line: hal-pointer`) and a HAL function's address kept
+in a table or a variable (`path:line: hal-address`). A callback parameter, and a
+table of functions that are not the HAL's, stay allowed.
+
 ### Exemptions proposed, not granted
 
 In these places the elapsed time is what is under test, so the fixed interval
@@ -203,9 +209,10 @@ missing Arm toolchain fails the build of the images; nothing skips.
   different directories, and fails if the `.hex` differs. This is load-bearing: `FWHash` is signed evidence, so a
   verifier has to be able to recompute the measurement from source. Without
   that, a verdict is no better than trusting the hash the device reported.
-- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency. The projects
+- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency: any module of
+  the project's owner or organisation outside this repository. The projects
   above it in the stack import it, and a dependency pointing upward would make
-  it unimportable by them.
+  it unimportable by them. It also fails when `go list` does.
 - **`lint`** is cppcheck with the board configuration supplied rather than its
   complaints suppressed — told the configuration it can analyse the code,
   whereas a suppression would also hide the next genuinely unknown macro.

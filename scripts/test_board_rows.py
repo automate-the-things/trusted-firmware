@@ -45,6 +45,13 @@ class NanoRowsTest(unittest.TestCase):
                           ["atmega328p", "atecc608a", "ETH=1"],
                           ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"]], nano)
 
+    def test_the_matrix_builds_no_ethernet_on_the_atmega32u4(self):
+        # ETH=1 links for this board, but its profile names no such row (docs/boards/atmega32u4.md).
+        got = make("firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        rows = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega32u4 ")]
+        self.assertEqual([["atmega32u4", "soft"], ["atmega32u4", "atecc608a"]], rows)
+
     def test_crypto_soft_on_the_nano_is_refused(self):
         got = make("board-tiers", "BOARD=atmega328p", "CRYPTO=soft")
         self.assertNotEqual(0, got.returncode)
