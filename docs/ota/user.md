@@ -304,15 +304,20 @@ make esp32-build BOARD=<board> ESP_IMAGE_VERSION=<n> ESP_SECURE_VERSION=<m>
 ```
 
 - `ESP_IMAGE_VERSION` is the trailer's version. It rises with every release,
-  and the `tfw_floor` record follows it.
+  and the `tfw_floor` record follows it. A board takes a release at most 16
+  above its record; one further on is refused at `OTA_ACTIVATE`, so step
+  through a release between them.
 - `ESP_SECURE_VERSION` (default 1) is the number the eFuse follows. Give the
   last release's number again. Raise it by one only for a release marked as
   closing a security hole: once a board with the fuse floor confirms it, the
   step has burned one of 16 bits for good, and no image with a lower number
   boots there again.
 
-The build refuses an `ESP_SECURE_VERSION` above 16 or above
-`ESP_IMAGE_VERSION`.
+The build takes both as decimal digits with no leading zero, and refuses an
+`ESP_SECURE_VERSION` above 16 or above `ESP_IMAGE_VERSION`.
+
+A board with the fuse floor whose partition table has no `tfw_floor` has a
+bootloader that wants the two numbers equal: give both the same value for it.
 
 ## Not covered here
 
