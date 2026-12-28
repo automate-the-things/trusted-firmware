@@ -4366,8 +4366,6 @@ int main(int argc, char **argv)
     printf("simavr tfw-boot integration: %s + %s on %s\n",
            boot_elf, app_elf, TFW_SIMAVR_MCU);
 
-    /* The BOOT_STORE=1 row has no session in the boot, so the session tests
-     * are not its tests; the row is named by the caller, mk/boot.mk. */
     /* "image <file>": the running image the bridge boots, as a release records
      * it (make boot-release-image), its body and then its trailer. */
     if (argc > 4 && strcmp(argv[3], "image") == 0) {
@@ -4430,6 +4428,8 @@ int main(int argc, char **argv)
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
     }
+    /* The BOOT_STORE=1 row has no session in the boot, so the session tests
+     * are not its tests; the row is named by the caller, mk/boot.mk. */
     if (argc > 3 && strcmp(argv[3], "store") == 0) {
         test_a_store_image_runs_its_trial_and_settles(&boot, &app);
         test_an_unconfirmed_store_image_swaps_back(&boot, &app);
