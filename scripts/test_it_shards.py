@@ -177,7 +177,13 @@ class Workflow(unittest.TestCase):
                          "each leg runs make integration-test-shard-N, once")
         self.assertIn("${{ matrix.shard }}", re.search(r"(?m)^      IT_PROJECT: .*$", job).group(0),
                       "each leg needs its own compose project")
-        self.assertNotIn("continue-on-error", job)
+        # ci-template v1.86.3: a failed artifact download is retried once, then
+        # the job pulls the image from the registry; the pull step fails the job.
+        steps = re.split(r"(?m)^(?=      - )", job)
+        lenient = [s for s in steps if "continue-on-error" in s]
+        self.assertEqual(len(lenient), 2, "only the image download and its retry may go on after an error")
+        for s in lenient:
+            self.assertRegex(s, r"(?m)^        uses: actions/download-artifact@")
         needs = re.search(r"^  ci-gate:\n.*?^    needs: \[([^]]*)\]", text, re.MULTILINE | re.DOTALL)
         self.assertIn("integration", [n.strip() for n in needs.group(1).split(",")])
         self.assertRegex(text, r'(?m)^ +check integration +"\$\{\{ needs\.integration\.result \}\}"')

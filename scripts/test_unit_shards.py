@@ -148,6 +148,11 @@ class ShardLists(unittest.TestCase):
                                 "one run no longer reports every shard; fix: start its "
                                 "`if:` with !cancelled()" % (name, cond))
         for where, text in [("the unit job", head)] + [(s.splitlines()[0].strip(), s) for s in steps]:
+            # ci-template v1.86.3: a failed image download is retried once, then
+            # the job pulls the image from the registry, and that step fails it.
+            if (where.startswith("- name: Download the run's toolchain image (v1.85.0)")
+                    and re.search(r"(?m)^        uses: actions/download-artifact@", text)):
+                continue
             with self.subTest(continue_on_error=where):
                 self.assertNotIn("continue-on-error", text,
                                  "%s sets continue-on-error, so its failure no longer fails "
