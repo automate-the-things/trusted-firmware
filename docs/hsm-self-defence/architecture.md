@@ -295,8 +295,24 @@ on a tamper, with one meaning each:
 | The tamper-event record, to the board's key service | No: it carries a CRC and no key | Quarantine only: new key operations are refused and the sessions end, until the A55 is reset |
 | The signed request, to go-xkms (`ele-cross-domain-lock`) | Yes: signed, with a counter, bound to the device | The lock of the key store, or the deletion of its keys. No other message causes either |
 
+The record (`src/core/hsm_notice.c`) carries one of two codes:
+
+| Code | Sent |
+|---|---|
+| `TAMPER_ASSERTED` | Once for each response that holds an action other than A6, before its first action |
+| `SHUTDOWN_IMMINENT` | Before the first of A2, A3 and A5 in a response |
+
+A wipe and its lockdown are one response. The contract's two zeroisation codes
+are never sent: go-xkms learns of a wipe from the M7's signed answer at its
+start. While lockdown is latched, each HSM_HEARTBEAT makes the M7 send its
+latest code again, so a service that starts late still learns of it. Each
+record takes the next sequence number, and the first after a reset of the M7
+is 1.
+
 The M7 waits for no answer to the record, and its own actions (A1 to A5) depend
-on neither message. The slices are 1, 5 and 7 of [plan 50](../plans/50.md).
+on neither message: a record the port refuses changes no action. The host, QEMU
+and i.MX 95 ports refuse it; the i.MX 95's channel is slice 5. The slices are
+1, 5 and 7 of [plan 50](../plans/50.md).
 
 ### The report
 
