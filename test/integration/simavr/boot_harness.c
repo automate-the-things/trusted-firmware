@@ -836,24 +836,40 @@ static unsigned frame_request(uint8_t *out, uint8_t seq, uint8_t cmd,
     return i;
 }
 
+/* The next whole frame in from_device whose SOF is at or after *at, or NULL. A
+ * length out of range, a frame cut short and a wrong CRC are passed over. *at
+ * moves one byte past the SOF, not past the frame, so a false SOF never hides
+ * the frame behind it. In f: [1] the length, [2] the sequence number, [3] the
+ * opcode, [4] the status, [5] the payload, of f[1] - 3 bytes. */
+static const uint8_t *next_frame(unsigned *at)
+{
+    while (*at + 6u <= from_device_n) {
+        const uint8_t *f    = &from_device[*at];
+        unsigned       left = from_device_n - *at;
+        unsigned       len  = f[1];
+
+        (*at)++;
+        if (f[0] != TFW_SOF || len < 3u || len > 200u || len + 4u > left) { continue; }
+        if (tfw_crc16(&f[1], (uint16_t)(len + 1u)) ==
+            (uint16_t)(f[len + 2u] | (f[len + 3u] << 8))) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
 /* The bootloader announces why it is in the OTA loop with an EVENT frame whose
  * STATUS carries the reason. That is how a host learns "tampered" from
  * "downgrade" without a second round trip, and it is what this harness reads to
  * tell the two refusals apart. */
 static int find_event(uint8_t *status)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 3 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 3] != TFW_OP_EVENT) { continue; }
-        *status = from_device[i + 4];
+    const uint8_t *f;
+    unsigned       at = 0u;
+
+    while ((f = next_frame(&at)) != NULL) {
+        if (f[3] != TFW_OP_EVENT) { continue; }
+        *status = f[4];
         return 1;
     }
     return 0;
@@ -867,19 +883,13 @@ static int find_event(uint8_t *status)
  */
 static int find_event_with_payload_len(uint8_t plen, uint8_t first)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 3 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 3] != TFW_OP_EVENT || from_device[i + 4] != TFW_OK) { continue; }
-        if (len - 3u != plen) { continue; }
-        if (plen > 0u && from_device[i + 5] != first) { continue; }
+    const uint8_t *f;
+    unsigned       at = 0u;
+
+    while ((f = next_frame(&at)) != NULL) {
+        if (f[3] != TFW_OP_EVENT || f[4] != TFW_OK) { continue; }
+        if (f[1] - 3u != plen) { continue; }
+        if (plen > 0u && f[5] != first) { continue; }
         return 1;
     }
     return 0;
@@ -890,22 +900,16 @@ static int app_booted(void)        { return find_event_with_payload_len(1u, TFW_
 
 static int find_response(uint8_t seq, uint8_t *status, uint8_t *payload, uint8_t *plen)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 3 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 2] != seq) { continue; }
-        if (!(from_device[i + 3] & TFW_OP_RESPONSE_BIT)) { continue; }
-        if (from_device[i + 3] == TFW_OP_EVENT) { continue; }
-        *status = from_device[i + 4];
-        *plen   = (uint8_t)(len - 3u);
-        memcpy(payload, &from_device[i + 5], *plen);
+    const uint8_t *f;
+    unsigned       at = 0u;
+
+    while ((f = next_frame(&at)) != NULL) {
+        if (f[2] != seq) { continue; }
+        if (!(f[3] & TFW_OP_RESPONSE_BIT)) { continue; }
+        if (f[3] == TFW_OP_EVENT) { continue; }
+        *status = f[4];
+        *plen   = (uint8_t)(f[1] - 3u);
+        memcpy(payload, &f[5], *plen);
         return 1;
     }
     return 0;
