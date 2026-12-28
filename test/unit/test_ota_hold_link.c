@@ -454,6 +454,26 @@ static void test_a_bad_crc_frame_over_ethernet_drops_the_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
+/* A frame whose CRC failed ends the hold whatever its bit 7 says, since that
+ * bit is as unverified as the rest: with it set, only the reply is left out. */
+static void test_a_bad_crc_frame_with_the_response_bit_drops_the_hold(void)
+{
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len;
+
+    connect_up();
+    stage();
+    authorize(0x54u);
+    len = request(wire, 0x55u, TFW_CMD_PING, NULL, 0u);
+    wire[3] |= TFW_OP_RESPONSE_BIT;        /* the CRC no longer matches */
+    tfw_mock_feed_rx(wire, len);
+    poll_n(8u);
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
+    TEST_ASSERT_EQUAL_UINT16(1u, t.framer.err_crc);
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0x56u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_FALSE(marked());
+}
+
 /* A bad-CRC OTA_AUTH frame holds nothing either. */
 static void test_a_bad_crc_ota_auth_holds_nothing(void)
 {
@@ -507,6 +527,7 @@ int main(void)
     RUN_TEST(test_a_tcp_connection_closing_leaves_the_serial_hold);
     RUN_TEST(test_a_bad_crc_frame_over_serial_drops_the_hold);
     RUN_TEST(test_a_bad_crc_frame_over_ethernet_drops_the_hold);
+    RUN_TEST(test_a_bad_crc_frame_with_the_response_bit_drops_the_hold);
     RUN_TEST(test_a_bad_crc_ota_auth_holds_nothing);
     RUN_TEST(test_an_admitted_ethernet_request_drops_the_serial_hold);
     RUN_TEST(test_an_ota_auth_over_ethernet_drops_the_serial_hold);

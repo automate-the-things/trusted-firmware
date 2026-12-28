@@ -33,8 +33,7 @@ typedef enum {
     TFW_ERR_FRAMING          = 2,  /* OTA_END before every byte arrived, or a
                                     * malformed answer from a secure element */
     TFW_ERR_TOO_LONG         = 3,  /* a reply or an element's answer does not
-                                    * fit its buffer, or the bootloader got a
-                                    * PING longer than TFW_MAX_PAYLOAD */
+                                    * fit its buffer */
 
     /* dispatch -- the request never reached a capability module */
     TFW_ERR_UNKNOWN_CMD      = 4,  /* no table entry for this command id */
