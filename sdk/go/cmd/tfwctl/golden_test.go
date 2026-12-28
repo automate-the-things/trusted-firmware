@@ -494,7 +494,7 @@ func TestUsageNamesEveryDispatchedVerb(t *testing.T) {
 			t.Errorf("the usage text has no entry %q", entry)
 		}
 	}
-	const network = "Over Ethernet the device answers only caps, app, attest, attest-cert, attest-csr, " +
+	const network = "Over Ethernet the device answers only caps, pin, app, attest, attest-cert, attest-csr, " +
 		"ota-stage, ota-status, ota-activate and ota-confirm."
 	if !strings.Contains(strings.Join(strings.Fields(text), " "), network) {
 		t.Errorf("the usage text does not say %q", network)
