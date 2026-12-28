@@ -368,13 +368,13 @@ cortex-m-qemu-tz-run: tz-firmware
 # TF-M boards, whose profile.mk names TFM_PLATFORM (row #608): scripts/tfm-build.sh fetches TF-M at scripts/tfm-pins.sh's pins into TFM_WORK, which must be outside the tree, and builds BL2 and the secure image with the DICE partition (src/tz/tfm), then checks the secure image's symbols.
 TFM_WORK ?= /tmp/tfm-build/$(BOARD)
 
-## tfm-secure: TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition and without Initial Attestation, built in TFM_WORK (default /tmp/tfm-build/BOARD); needs the network. Never run; generated names and the dead-code link assumption unverified
+## tfm-secure: never run, generated names and the dead-code link assumption unverified; TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition and without Initial Attestation, built in TFM_WORK (default /tmp/tfm-build/BOARD); needs the network
 tfm-secure:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh "$(TFM_PLATFORM)" "$(TFM_WORK)"
 
-## tfm-secure-dev: as tfm-secure, but a development image: the DICE partition runs on fixed test inputs (scripts/tfm-build.sh --dev-inputs); never for a shipped board. Never run; generated names and the dead-code link assumption unverified
+## tfm-secure-dev: never run, generated names and the dead-code link assumption unverified; as tfm-secure, but a development image, never for a shipped board, where the DICE partition runs on fixed test inputs (scripts/tfm-build.sh --dev-inputs)
 tfm-secure-dev:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
