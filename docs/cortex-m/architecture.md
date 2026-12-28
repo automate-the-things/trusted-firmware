@@ -1,15 +1,17 @@
 # Cortex-M — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-11-21
-> The decisions and their reasons are in the two ADRs,
-> [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
-> [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
-> page describes what the row has built from them; what each slice added, and
-> the QEMU rows that test it, are in the [README](README.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+The decisions and their reasons are in the two ADRs,
+[adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
+[adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
+page describes what is built from them; the QEMU rows that test it are in
+the [README](README.md).
 
 ## The problem
 
-The core, the wire protocol and tfw-boot were written for an 8-bit AVR. A
+The core, the wire protocol and tfw-boot run on an 8-bit AVR. A
 32-bit core must run the same code with no `#if` in it, and a board must be
 data, not a fork. The row proves this on two cores as QEMU models them, with
 no vendor SoC: the Cortex-M33 in Arm's AN505 (`qemu-system-arm -M mps2-an505`)
@@ -158,9 +160,10 @@ mps2-an500:soft:soft:p256-soft:0:1:ab
 Every row is the soft tier and soft measurement with ECDSA P-256 verified in
 software; they differ in OTA in boot, the store and two slots. Every tfw-boot
 row verifies a signature, the soft one included; there is no `BOOT_SIG=none`
-row. The boards' only crypto tier is `soft` (`BOARD_TIERS := soft`): the UDS is
+row. `soft` is the only crypto tier run in QEMU (`BOARD_TIERS := soft`): the UDS is
 in tfw-boot's soft slot (`boot/tier/cdi_soft.c`), and no secure element is on
-either board.
+either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
+`optiga:I2C=1` rows (`BOARD_ROWS` in `boards/mps2-an505/profile.mk`).
 
 ## Trust boundaries
 
@@ -175,7 +178,7 @@ either board.
   M7 (#482, #497). The `TZ=1` row's secure image
   (`src/hal/cortex-m/tz/tz_s_main.c`, built by `tz-firmware` in
   `mk/arch/cortex-m-targets.mk`) programs the SAU and enters a Non-secure image
-  with BLXNS on mps2-an505 (#590). It is kept, frozen, as the SAU and NSC
+  with BLXNS on mps2-an505 (#590). It is the SAU and NSC
   fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
   question is in
   [engineering.md](engineering.md), and the isolation design is
@@ -184,7 +187,7 @@ either board.
   tfw-boot's region is writable RAM on these boards, so that range check is
   the only thing that protects it.
 
-## What the row does not do yet
+## What the port does not do
 
 - The vendor SoC ports (`SOC` imx95, mcxn94x, stm32h5, rp2350 and nrf54l, on
   frdm-imx95-m7, frdm-mcxn947, nucleo-h563zi, stm32h573i-dk, rp2350-pico2w and

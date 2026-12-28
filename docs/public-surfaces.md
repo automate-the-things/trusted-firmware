@@ -1,6 +1,7 @@
 # Public surfaces
 
-> **Status: NORMATIVE** · Scope: every public surface of trusted-firmware · Last verified: 2026-12-11
+> **Status: NORMATIVE** · Scope: every public surface of trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 > Each surface another party depends on, where it is defined, what versions it, and the guard that fails the build when it changes incompatibly (row #1547, public-surface-stability).
 
 A public surface is anything a host, a verifier, a device in the field or a
@@ -45,8 +46,8 @@ version. "none" means the surface has no version of its own today.
 | Persistent layout: EEPROM boot records (confirm, update request, auth) | `include/tfw/boot.h` | `include/tfw/boot.h:TFW_BOOT_RECORDS_VERSION = 1` (no version byte: the magic is the version slot, so a record with today's magic is version 1 and a later layout takes a new magic) | under `make boot-test`, each against records in `test/data/boot-records/` named with the release that wrote them: `test/unit/boot/test_boot_request.c` (the update-session request, honoured by the current tfw-boot), `test/unit/boot/test_boot_swap.c` (the confirm request, with the trailer it names and the Sig_structure it was signed over, settling the trial in `boot/boot_swap.c`), `test/unit/boot/test_boot_l0_esp32.c` (the ESP32 activate authorizations in both modes and the confirm request, with the image key they were signed with, taken by `boot/hal/esp32/l0_gate.c`) |
 | Persistent layout: the external store | `src/core/ota_store.h`, `src/core/ota_stage.h` | `include/tfw/boot.h:TFW_STAGE_MARK_VERSION = 1` for the MARK, authorization and mode byte (the magic is the version slot, as for the boot records); the staged image carries its own trailer version | `test/unit/boot/test_boot_stage.c` under `make boot-test` (the store's MARK, authorization and mode byte in `test/data/boot-records/`, named with the release that wrote them, taken by the current tfw-boot), `make integration-test-boot-upgrade` (the update from the previous release's image, below) |
 | Attestation evidence: ATTEST response | `include/tfw/protocol.h` | `include/tfw/protocol.h:TFW_ATTEST_VERSION = 1` | `sdk/go/attest_golden_test.go` (responses recorded from `tfwsim` in `sdk/go/testdata/attest/`, named with the release they were recorded at) |
-| Attestation evidence: alias certificate | `src/caps/alias.c`, `src/caps/alias_tmpl.h` | none (the claims-set version is chosen at link time: `src/caps/alias_tmpl_v1.c` or `src/caps/alias_tmpl_v2.c`) | `sdk/go/appevidence_test.go` |
-| Attestation evidence: UCCS claims | `src/caps/uccs_v2.h`, `sdk/go/appevidence.go` | `src/caps/uccs_v2.h:TFW_UCCS_VERSION = 2` | `sdk/go/appevidence_test.go` |
+| Attestation evidence: alias certificate | `src/caps/alias.c`, `src/caps/alias_tmpl.h` | none (the claims-set version is chosen at link time: `src/caps/alias_tmpl_v1.c`, `src/caps/alias_tmpl_v2.c`, or `src/caps/alias_tmpl_v3.c` with `ALIAS_UCCS_V3=1`) | `sdk/go/appevidence_test.go` |
+| Attestation evidence: UCCS claims | `src/caps/uccs_v2.h`, `src/caps/uccs_v3.h`, `sdk/go/appevidence.go` | `src/caps/uccs_v2.h:TFW_UCCS_VERSION = 2` (version 3, `src/caps/uccs_v3.h`, has no version constant: a verifier tells it from versions 1 and 2 by oemid and hwmodel) | `sdk/go/appevidence_test.go` |
 | Attestation evidence: DICE PSA token (TF-M) | `include/tfw/dice_psa.h` | `include/tfw/dice_psa.h:TFW_DICE_PSA_VERSION = 1` | `xkms/avr/tz_partition_golden_test.go` under `make xkms-test` (golden tokens in `xkms/avr/testdata/dice-psa/`, named with the release they stand for) |
 
 ## The update from the previous release

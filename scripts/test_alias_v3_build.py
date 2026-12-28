@@ -494,10 +494,42 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(self._hex(clean), seen[1][0],
                          "the incremental build is not the clean one after a specs edit")
         self.assertEqual(self._built_tag_id(clean), seen[1][1])
-        # Review #1659 (finding not held): a specs file only uECC.o's own
-        # flags read moves the tag-id through uECC.o's bytes, which the
-        # identity digests (--object), so it moves with the image.
         self.assertNotEqual(seen[0][1], seen[1][1], "an object-specific specs edit kept the tag-id")
+
+    def test_an_object_specific_specs_file_moves_the_tag_id_by_its_bytes(self):
+        # Review #1665: a specs file only uECC.o's own flags read is digested
+        # by its bytes, as the template's and the link's are, so an edit that
+        # leaves uECC.o's bytes as they were still moves the tag-id.
+        spec = os.path.join(self.build, "uecc.specs")
+        base = (_BOARD, "ALIAS_UCCS_V3=1", "ARCH_UECC_CFLAGS=-specs=" + spec)
+        d = self._make("firmware-dir", *base).stdout.strip()
+        obj = os.path.join(d, "src", "third_party", "micro-ecc", "uECC.o")
+        got = []
+        for value in ("1", "2", "1"):
+            with open(spec, "w") as f:
+                f.write("*cc1:\n+ -DTFW_TEST_UNUSED_SPEC=%s\n\n" % value)
+            tag_id = self._tag_id(*base[2:])
+            with open(obj, "rb") as f:
+                got.append((tag_id, f.read()))
+        self.assertEqual(got[0][1], got[1][1], "the unused -D changed uECC.o")
+        self.assertNotEqual(got[0][0], got[1][0], "an object-specific specs edit kept the tag-id")
+        self.assertEqual(got[0][0], got[2][0])
+
+    def test_a_legacy_build_writes_no_specs_list(self):
+        # Review #1685: only the v3 identity reads a flags stamp's specs list
+        # (STAMP.specs), so a version 1 or 2 build, which holds no image
+        # lock, writes none and leaves one it finds as it is.
+        v = "ALIAS_UCCS_V3=0"
+        fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+        self._make("firmware", _BOARD, v)
+        found = [os.path.join(r, n) for r, _, names in os.walk(fw) for n in names if n.endswith(".specs")]
+        self.assertEqual([], found)
+        planted = os.path.join(fw, "src", "main.cflags.specs")
+        with open(planted, "w") as f:
+            f.write("a v3 build's list\n")
+        self._make("firmware", _BOARD, v)
+        with open(planted) as f:
+            self.assertEqual("a v3 build's list\n", f.read())
 
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
@@ -943,6 +975,25 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(seen[0], seen[1], "an edited --add-section file left the old conversion")
         self.assertNotEqual(seen[1], seen[2], "an edited response file left the old conversion")
 
+    def test_the_hex_follows_a_file_behind_a_launchers_terminator(self):
+        # Review #1682: "env -- objcopy" ended the option scan at env's "--",
+        # so an edited payload left the old conversion.
+        data = os.path.join(self.build, "extra.bin")
+        args = ("ARCH_OBJCOPY=env -- " + shutil.which("avr-objcopy"),
+                "FW_HEX_FLAGS=-O ihex -R .eeprom --add-section .tfwx=%s "
+                "--set-section-flags .tfwx=alloc,load,contents "
+                "--change-section-address .tfwx=0xff00" % data)
+        hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
+                                "trusted-firmware.hex")
+        seen = []
+        for body in ("one", "two"):
+            with open(data, "w") as f:
+                f.write(body)
+            self._make("firmware", _BOARD, *args)
+            with open(hex_path) as f:
+                seen.append(f.read())
+        self.assertNotEqual(seen[0], seen[1], "an edited payload left the old conversion")
+
     def test_the_hex_follows_a_quoted_file_in_a_response_file(self):
         # Review #1659 round 13: objcopy splits an @FILE's text as binutils
         # does, quotes and backslashes included, so a payload whose name
@@ -1007,6 +1058,49 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertIn("does not fit the application slot", p.stdout + p.stderr)
                     self.assertFalse(os.path.exists(flashed))
         self._make("size-check", _BOARD)
+
+    def test_provenance_and_the_reference_hold_the_image_to_the_slot(self):
+        # Review #1682: provenance-one bounded its snapshot, and coswid-ref
+        # its measurement, by FWHASH_SIZE, the whole slot with the boot
+        # trailer, so a HEX with a byte in the trailer that size-check refuses
+        # was published (here size-check not run, -o) and described. Both now
+        # read the HEX within the Mega's slot less its 128-byte trailer: the
+        # 65408 bytes [0, 0xFF80).
+        trailer = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF81"
+        rel = self._release("ALIAS_UCCS_V3=0", trailer)
+        for ext in (".bin", ".json"):
+            if os.path.exists(rel + ext):
+                os.remove(rel + ext)
+        p = self._make("provenance-one", "-o", "size-check", _BOARD, trailer,
+                       "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("past the 65408-byte application", p.stdout + p.stderr)
+        self.assertFalse(os.path.exists(rel + ".json"), "an image past the slot was published")
+        p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", trailer, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("past the 65408-byte application", p.stdout + p.stderr)
+        self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF80")
+
+    def test_size_check_holds_the_flashed_hex_to_the_flash_budget(self):
+        # #1663: the budget holds the bytes the programmer writes, the HEX's
+        # [base, last byte] as fwhash.py measures it, not the ELF's text +
+        # data alone. Padding the HEX to 0xFF00 inside the slot leaves the
+        # ELF's reading as it was; a budget one byte short of the HEX is
+        # refused, flash programs nothing, and the HEX's length passes.
+        flashed = os.path.join(self.build, "flashed")
+        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF00"
+        for goal in ("size-check", "flash"):
+            with self.subTest(goal=goal):
+                p = self._make(goal, _BOARD, padded, "FLASH_BUDGET=65279",
+                               "ARCH_FLASH=touch " + flashed, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("FLASH BUDGET EXCEEDED for atmega2560", p.stdout + p.stderr)
+                self.assertIn(" 65280 / 65279", p.stdout)
+                self.assertFalse(os.path.exists(flashed))
+        p = self._make("size-check", _BOARD, padded, "FLASH_BUDGET=65280")
+        self.assertIn(" 65280 / 65280", p.stdout)
+        p = self._make("size-check", _BOARD, "FLASH_BUDGET=65279")
+        self.assertNotIn("FLASH BUDGET EXCEEDED", p.stdout)
 
     def test_an_incremental_build_equals_a_clean_one(self):
         # Review #1645 item 2: each object depends on a stamp of the flags it
@@ -1305,6 +1399,9 @@ class AliasV3BuildTest(unittest.TestCase):
         cases.append(("RAM", "a row short of its Total", good_flash,
                       sysv_hdr + "\n.data       20   8388864\n.bss         3   8388884"
                       "\nTotal      123\n"))
+        # Review #1667: a row after the Total, which the Total does not count.
+        cases.append(("RAM", "a row after its Total", good_flash,
+                      good_ram.rstrip("\n") + "\n.noinit      5   8388900\n\n"))
         for kind, what, flash, ram in cases:
             tool(flash, ram)
             with self.subTest(kind=kind, output=what):
@@ -1374,6 +1471,74 @@ class AliasV3BuildTest(unittest.TestCase):
         d, base = os.path.split(rel)
         return sorted(n for n in os.listdir(d)
                       if n.startswith(base + ".") and n not in (base + ".bin", base + ".json"))
+
+    # FW_HEX_FLAGS that add a payload inside the slot.
+    _PAYLOAD = ("-O ihex -R .eeprom --add-section .tfwx=%s "
+                "--set-section-flags .tfwx=alloc,load,contents "
+                "--change-section-address .tfwx=0xff00")
+
+    def test_the_hex_rules_own_flags_publish(self):
+        # Review #1705: FW_HEX_FLAGS set for the HEX alone is what converted
+        # it; provenance-one takes the pair, though the variable reads
+        # otherwise in its own recipe, and the image is the one built.
+        data = os.path.join(self.build, "extra.bin")
+        with open(data, "w") as f:
+            f.write("target-specific payload")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                v = "ALIAS_UCCS_V3=" + v3
+                rel = self._release(v)
+                self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, "--eval",
+                           "%.hex: FW_HEX_FLAGS = " + self._PAYLOAD % data)
+                with open(rel + ".bin", "rb") as f:
+                    self.assertIn(b"target-specific payload", f.read())
+
+    def test_provenance_never_writes_a_dumped_section_again(self):
+        # Review #1705: --dump-section's file is the conversion's output; one
+        # changed since the build is left as it is, and still publishes.
+        dump = os.path.join(self.build, "text.bin")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                args = (_BOARD, "ALIAS_UCCS_V3=" + v3, "SOURCE_COMMIT=" + "1" * 40,
+                        "FW_HEX_FLAGS=-O ihex -R .eeprom --dump-section .text=" + dump)
+                rel = self._release("ALIAS_UCCS_V3=" + v3)
+                self._make("firmware", *args)
+                self.assertTrue(os.path.getsize(dump), "the conversion dumped nothing")
+                with open(dump, "w") as f:
+                    f.write("signed since")
+                self._make("provenance-one", *args)
+                with open(dump) as f:
+                    self.assertEqual("signed since", f.read())
+                self.assertTrue(os.path.exists(rel + ".json"))
+
+    def test_another_builds_elf_or_hex_publishes_nothing_until_rebuilt(self):
+        # Review #1705: another build's ELF that converts to the same HEX, or
+        # its HEX, is not the recorded pair, whatever the files' times say.
+        # The refusal removes the record, so the next make converts the ELF
+        # that is there and publishes that pair.
+        args = (_BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        rel = self._release("ALIAS_UCCS_V3=0")
+        d = self._make("firmware-dir", *args).stdout.strip()
+        elf, hex_ = (os.path.join(d, "trusted-firmware" + e) for e in (".elf", ".hex"))
+        for path, extra in ((elf, b"\0"), (hex_, b"\n")):
+            with self.subTest(path=os.path.basename(path)):
+                self._make("firmware", *args)
+                st = os.stat(path)
+                with open(path, "ab") as f:
+                    f.write(extra)
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                p = self._make("provenance-one", *args, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("are not one build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".json"))
+                self._make("provenance-one", *args)
+                with open(rel + ".json") as f:
+                    got = json.load(f)
+                for name, field in ((elf, "elf_sha256"), (hex_, "hex_sha256")):
+                    with open(name, "rb") as f:
+                        self.assertEqual(hashlib.sha256(f.read()).hexdigest(), got[field])
+                os.remove(rel + ".json")
+        self.assertEqual([], [n for n in os.listdir(d) if n.startswith("trusted-firmware.hex.")])
 
     def test_a_failed_or_malformed_digest_publishes_nothing(self):
         # Review #1661 round 9: a digest reading that fails, or gives
@@ -1633,9 +1798,7 @@ class AliasV3BuildTest(unittest.TestCase):
                         self.assertNotEqual(0, p.returncode)
                         self.assertIn("is not this build's image", p.stdout + p.stderr)
                         self.assertFalse(os.path.exists(rel + ext), "signing bytes were written")
-                        self.assertEqual([], glob.glob(os.path.join(os.path.dirname(hex_path),
-                                                                    "*.sign-*")),
-                                         "the step left its kept image")
+                        self.assertEqual([], self._leftovers(os.path.dirname(hex_path), rel))
                         os.remove(hex_path)
                         self._make(*args)
                         with open(rel + ".bin", "rb") as f:
@@ -1644,9 +1807,8 @@ class AliasV3BuildTest(unittest.TestCase):
                             self.assertIn(digest, f.read())
 
     def test_both_signing_steps_sign_in_one_make(self):
-        # Review #1659 round 14: provenance-one runs once in a make, so each
-        # step asked for keeps an image of its own, and the first step to end
-        # leaves the other's. A step that fails leaves no kept image.
+        # Review #1659 round 14: provenance-one runs once in a make, and both
+        # steps sign its publication. A step that fails leaves nothing behind.
         for v3 in ("0", "1"):
             v = "ALIAS_UCCS_V3=" + v3
             with self.subTest(v3=v3):
@@ -1662,32 +1824,315 @@ class AliasV3BuildTest(unittest.TestCase):
                 for out in (".suit-manifest", ".tbs"):
                     with open(rel + out, "rb") as f:
                         self.assertIn(digest, f.read(), out)
-                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+                self.assertEqual([], self._leftovers(fw, rel))
                 p = self._make("suit-tbs", "image-tbs", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40,
                                ok=False)
                 self.assertNotEqual(0, p.returncode)
-                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+                self.assertEqual([], self._leftovers(fw, rel))
 
-    def test_the_kept_image_is_never_written_through_a_link(self):
-        # Review #1659 round 14: a symbolic link at the step's kept name is
-        # replaced by the copy, never followed to the file it names.
-        victim = os.path.join(self.build, "victim")
+    def test_provenance_one_asked_for_first_keeps_the_signing_image(self):
+        # Review #1669: provenance-one named as a goal before a signing step
+        # runs first, as a goal of its own, and `make provenance-one
+        # suit-tbs` signs the bytes it published.
         for v3 in ("0", "1"):
             v = "ALIAS_UCCS_V3=" + v3
             with self.subTest(v3=v3):
-                with open(victim, "wb") as f:
-                    f.write(b"not the image")
+                rel = self._release(v)
                 fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
-                os.makedirs(fw, exist_ok=True)
-                link = os.path.join(fw, "trusted-firmware.sign-4242-suit-tbs.bin")
-                if os.path.lexists(link):
-                    os.remove(link)
-                os.symlink(victim, link)
-                self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "SUIT_MAKE_PID=4242",
+                if os.path.exists(rel + ".suit-manifest"):
+                    os.remove(rel + ".suit-manifest")
+                self._make("provenance-one", "suit-tbs", _BOARD, v, "IMAGE_VERSION=1",
                            "SOURCE_COMMIT=" + "1" * 40)
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                with open(rel + ".suit-manifest", "rb") as f:
+                    self.assertIn(digest, f.read())
+                self.assertEqual([], self._leftovers(fw, rel))
+
+    def test_provenance_one_and_a_signing_step_publish_once(self):
+        # Review #1685: under ALIAS_UCCS_V3=1 the release goals asked for run
+        # in one make under the lock, so `make provenance-one suit-tbs`
+        # publishes once and the step signs that publication; one make each
+        # ran provenance-one a second time for the step.
+        log = os.path.join(self.build, "fwhash.log")
+        shim = os.path.join(self.build, "fwhash_count.py")
+        with open(shim, "w") as f:
+            f.write("import os, subprocess, sys\n"
+                    "if '--write-image' in sys.argv:\n"
+                    "    open(%r, 'a').write('measured\\n')\n"
+                    "sys.exit(subprocess.run([sys.executable, '-B', %r] + sys.argv[1:]).returncode)\n"
+                    % (log, os.path.join(_REPO, "scripts", "fwhash.py")))
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                if os.path.exists(log):
+                    os.remove(log)
+                self._make("provenance-one", "suit-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40, "FWHASH=python3 -B " + shim)
+                with open(log) as f:
+                    self.assertEqual(1, len(f.read().splitlines()), "the image was published twice")
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                with open(rel + ".suit-manifest", "rb") as f:
+                    self.assertIn(digest, f.read())
+                self.assertEqual([], self._leftovers(fw, rel))
+
+    def _leftovers(self, fw, rel):
+        """A step's kept image (#1659 to #1686's *.sign-*) in the image
+        directory, or a temporary file of provenance-one's beside the
+        release files: none outlives a make, whatever its result."""
+        names = glob.glob(os.path.join(fw, "*.sign-*"))
+        for kind in ("bin", "json", "pub", "src", "stage"):
+            names += glob.glob(rel + "." + kind + ".*")
+        return names
+
+    def test_a_failed_signing_step_leaves_the_other_its_image(self):
+        # Review #1686: with `make -k suit-tbs image-tbs`, a failed compile of
+        # suit-tbs's tool removed the image image-tbs signs. No step owns
+        # anything another reads now: image-tbs signs provenance-one's
+        # publication, and the failure leaves nothing behind.
+        cc = os.path.join(self.build, "fail-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "case \"$*\" in *suit-emit*) echo 'no tool' >&2; exit 1;; esac\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                if os.path.exists(rel + ".tbs"):
+                    os.remove(rel + ".tbs")
+                p = self._make("-k", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                               "SOURCE_COMMIT=" + "1" * 40, "HOST_CC=" + cc, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("no tool", p.stderr)
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                with open(rel + ".tbs", "rb") as f:
+                    self.assertIn(digest, f.read(), "image-tbs did not sign")
+                self.assertEqual([], self._leftovers(fw, rel))
+
+    def test_a_failure_after_provenance_one_leaves_nothing_behind(self):
+        # Review #1686: a signing tool's compile, the second of two kept
+        # copies, or image-seal-row's refusal failing after provenance-one
+        # published left a kept image behind. Nothing is kept for a step now.
+        cc = os.path.join(self.build, "fail-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "case \"$*\" in *suit-emit*|*image-seal*) echo 'no tool' >&2; exit 1;; esac\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            rel = self._release(v)
+            fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+            self._make("firmware", _BOARD, v)
+            for goals, extra, why in (
+                    (("suit-tbs",), ["HOST_CC=" + cc], "no tool"),
+                    (("image-tbs",), ["HOST_CC=" + cc], "no tool"),
+                    (("suit-tbs", "image-tbs"), ["HOST_CC=" + cc], "no tool"),
+                    (("suit-tbs", "image-tbs"), [], "IMAGE_VERSION"),
+                    (("image-tbs",), ["IMAGE_SEAL_ROW="], "has no tfw-boot row")):
+                with self.subTest(v3=v3, goals=goals, why=why):
+                    shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                    if os.path.exists(rel + ".bin"):
+                        os.remove(rel + ".bin")
+                    version = [] if why == "IMAGE_VERSION" else ["IMAGE_VERSION=1"]
+                    p = self._make("provenance-one", *goals, _BOARD, v, *version, *extra,
+                                   "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn(why, p.stdout + p.stderr)
+                    self.assertTrue(os.path.exists(rel + ".bin"), "provenance-one did not publish")
+                    self.assertEqual([], self._leftovers(fw, rel))
+
+    def test_a_step_signs_only_its_own_makes_publication(self):
+        # Review #1686: the step signs the published .bin only while the
+        # release name's publisher file, kept in the image's build directory
+        # (review #1688), names this make and the .bin's
+        # digest. Another make's publication of the same bytes (here the
+        # signing tool's compile, after provenance-one, writes another make's
+        # id with the .bin's digest) is refused, and a symbolic link at the
+        # publisher file is replaced, never written through.
+        victim = os.path.join(self.build, "victim")
+        cc = os.path.join(self.build, "other-make-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "sum=$(sha256sum < \"$TFW_TEST_REL.bin\")\n"
+                    "printf 'another-make %s\\n' \"${sum%% *}\" > \"$TFW_TEST_PUB\"\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                pub = os.path.join(fw, "." + os.path.basename(rel) + ".publisher")
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                if os.path.exists(rel + ".suit-tbs"):
+                    os.remove(rel + ".suit-tbs")
+                p = self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "HOST_CC=" + cc,
+                               "SOURCE_COMMIT=" + "1" * 40, ok=False,
+                               env={"TFW_TEST_REL": rel, "TFW_TEST_PUB": pub})
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("is not this build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".suit-tbs"))
+                with open(victim, "wb") as f:
+                    f.write(b"not the publisher")
+                os.remove(pub)
+                os.symlink(victim, pub)
+                self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "SOURCE_COMMIT=" + "1" * 40)
                 with open(victim, "rb") as f:
-                    self.assertEqual(b"not the image", f.read())
-                self.assertFalse(os.path.lexists(link))
+                    self.assertEqual(b"not the publisher", f.read())
+                self.assertFalse(os.path.islink(pub))
+
+    def test_a_release_directory_writer_cannot_reset_the_expected_digest(self):
+        # Review #1688: the digest a signing step expects sat in REL_DIR
+        # beside the .bin, so a writer of REL_DIR alone (here the signing
+        # tool's compile, after provenance-one) could replace the .bin and
+        # rewrite every publisher file there with its make id and the new
+        # digest. The expected digest is kept in the image's build
+        # directory: the step refuses the replaced .bin.
+        cc = os.path.join(self.build, "reldir-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "printf 'other build\\n' > \"$TFW_TEST_REL.bin\"\n"
+                    "sum=$(sha256sum < \"$TFW_TEST_REL.bin\"); sum=${sum%% *}\n"
+                    "for p in \"$(dirname \"$TFW_TEST_REL\")\"/.*.publisher; do\n"
+                    "  [ -f \"$p\" ] || continue; id=$(cut -d ' ' -f 1 \"$p\")\n"
+                    "  printf '%s %s\\n' \"$id\" \"$sum\" > \"$p\"\n"
+                    "done\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                if os.path.exists(rel + ".suit-tbs"):
+                    os.remove(rel + ".suit-tbs")
+                p = self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "HOST_CC=" + cc,
+                               "SOURCE_COMMIT=" + "1" * 40, ok=False, env={"TFW_TEST_REL": rel})
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("is not this build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".suit-tbs"), "the replaced .bin was signed")
+
+    def test_release_goals_keep_their_order_under_j(self):
+        # Review #1688: under -j the two signing steps, which depend only on
+        # provenance-one and their tools, signed in the order their tools
+        # finished building (here suit-emit's compile is the slower), and a
+        # goal asked for before the release goals could still be running
+        # when provenance-one published. Each runs in the order asked for.
+        cc = os.path.join(self.build, "slow-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in *suit-emit*) sleep 3;; esac\nexec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        mark = os.path.join(self.build, "before")
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                self._make("firmware", _BOARD, v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                for path in (rel + ".suit-tbs", rel + ".tbs", mark):
+                    if os.path.exists(path):
+                        os.remove(path)
+                self._make("-j4", "--eval", "tfw-before: ; @sleep 2; touch '%s'" % mark, "tfw-before",
+                           "provenance-one", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40, "HOST_CC=" + cc)
+                t = {p: os.stat(p).st_mtime_ns for p in (mark, rel + ".json", rel + ".suit-tbs", rel + ".tbs")}
+                self.assertLess(t[mark], t[rel + ".json"], "provenance-one published before the goal before it")
+                self.assertLess(t[rel + ".suit-tbs"], t[rel + ".tbs"], "image-tbs signed before suit-tbs")
+
+    def test_a_skipped_first_release_goal_fails_the_others(self):
+        # Review #1688: only the first v3 release goal asked for has a
+        # recipe; with `-o suit-tbs suit-tbs image-tbs` make took suit-tbs
+        # as made, and image-tbs reported success without a .tbs. A goal
+        # whose make did not run fails.
+        v = "ALIAS_UCCS_V3=1"
+        rel = self._release(v)
+        if os.path.exists(rel + ".tbs"):
+            os.remove(rel + ".tbs")
+        p = self._make("-o", "suit-tbs", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                       "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("image-tbs: not made", p.stderr)
+        self.assertFalse(os.path.exists(rel + ".tbs"))
+
+    def test_a_publisher_that_cannot_be_removed_keeps_the_old_manifest(self):
+        # Review #1688: `rm -f publisher manifest` with a directory at the
+        # publisher path failed on it, removed the manifest anyway, and the
+        # run stopped before the renames: the old .bin was left without its
+        # manifest. The publisher is removed in a command of its own first.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                name = "." + os.path.basename(rel) + ".publisher"
+                pubs = [os.path.join(fw, name), os.path.join(os.path.dirname(rel), name)]
+                for pub in pubs:
+                    if os.path.lexists(pub):
+                        os.remove(pub)
+                    os.makedirs(os.path.join(pub, "inside"))
+                self._old_pair(rel)
+                p = self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                for pub in pubs:
+                    shutil.rmtree(pub)
+                self.assertNotEqual(0, p.returncode)
+                with open(rel + ".json", "rb") as f:
+                    self.assertEqual(b'{"old": 1}\n', f.read())
+                with open(rel + ".bin", "rb") as f:
+                    self.assertEqual(b"old image\n", f.read())
+
+    def test_a_staging_allocation_that_fails_leaves_nothing(self):
+        # Review #1688: provenance-one set its cleanup after four mktemp
+        # calls, so one that failed left the earlier temporaries beside the
+        # release. Its files are staged in one directory, whose removal is
+        # set the moment it is made.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                for kinds in ("pub|src", "stage"):
+                    env = self._shim("mktemp", "for a; do case \"$a\" in %s) exit 1;; esac; done\n"
+                                     "exec \"$REAL\" \"$@\"" % "|".join("*.%s.*" % k for k in kinds.split("|")))
+                    self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, ok=False, env=env)
+                    self.assertEqual([], self._leftovers(fw, rel), kinds)
+
+    def test_v3_release_goals_are_asked_for_together(self):
+        # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
+        # locked make, so a goal asked for between two of them would run
+        # after both: such a make is refused before anything runs, and the
+        # goals keep the order they were asked for.
+        rel = self._release("ALIAS_UCCS_V3=1")
+        for ext in (".bin", ".suit-manifest"):
+            if os.path.exists(rel + ext):
+                os.remove(rel + ext)
+        p = self._make("provenance-one", "firmware-dir", "suit-tbs", _BOARD, "ALIAS_UCCS_V3=1",
+                       "IMAGE_VERSION=1", "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn('"provenance-one firmware-dir suit-tbs" has firmware-dir between them', p.stderr)
+        self.assertFalse(os.path.exists(rel + ".bin"), "a release file was written")
+        p = self._make("firmware-dir", "provenance-one", "suit-tbs", _BOARD, "ALIAS_UCCS_V3=1",
+                       "IMAGE_VERSION=1", "SOURCE_COMMIT=" + "1" * 40)
+        self.assertTrue(os.path.exists(rel + ".suit-manifest"))
+
+    def test_v3_adds_no_release_goal(self):
+        # Review #1686: the v3 release goals share one locked make without a
+        # make target of their own that a command line could ask for.
+        p = self._make("alias-v3-release-goals", _BOARD, "ALIAS_UCCS_V3=1", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("No rule to make target 'alias-v3-release-goals'", p.stderr)
 
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
@@ -1782,9 +2227,9 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertIn(version.encode(), f.read())
 
     def test_a_version_the_template_cannot_carry_is_refused(self):
-        # 256 characters pass the claims set's text string's 255; 26 put the
+        # 256 characters pass the claims set's text string's 255; 31 put the
         # software root's [3] in another form than the element's.
-        for version in ("v" * 256, "v" * 26):
+        for version in ("v" * 256, "v" * 31):
             h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, ok=False)
             self.assertNotEqual(0, p.returncode, version)
             self.assertFalse(os.path.exists(h))

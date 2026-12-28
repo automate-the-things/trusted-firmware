@@ -16,7 +16,8 @@
  *    273: [[258, CoSWID]]}
  *
  * oemid is the IANA Private Enterprise Number 29377 as a CBOR unsigned
- * integer; hwmodel is the caller's 8 bytes (one value per board and root);
+ * integer; hwmodel is the caller's 3 bytes, the go-xkms EAT profile's value
+ * (its section 3): the board number, 16-bit big-endian, then the crypto tier;
  * measurements holds ONE evidence CoSWID whose file item holds one file-entry
  * per layer: "fw" always, "app" when the image has one. One layer is the bare
  * file-entry and two an array of them, RFC 9393's one-or-more (an array of
@@ -38,7 +39,7 @@
  * eat_profile, a third layer); tfw_writer_t's 8-bit cap is not this path's.
  */
 #define TFW_UCCS_V3_OEMID_PEN   29377u
-#define TFW_UCCS_V3_HWMODEL_LEN 8u
+#define TFW_UCCS_V3_HWMODEL_LEN 3u
 /* The size of a CBOR head whose argument is n (RFC 8949 section 3). */
 #define TFW_UCCS_V3_HEAD_LEN(n) ((n) < 24u ? 1u : ((n) < 256u ? 2u : 3u))
 /* The evidence CoSWID, for a software-version of ver_len bytes: map head,
@@ -52,12 +53,12 @@
 /* submods on an HSM image: key 266 (3), a map of one (1), "a6" (3) and the
  * 36-byte Detached Submodule Digest, as version 2 writes it. */
 #define TFW_UCCS_V3_SUBMODS_LEN 43u
-/* The set: map head, eat_nonce, ueid, oemid, hwmodel (75); submods on an
+/* The set: map head, eat_nonce, ueid, oemid, hwmodel (70); submods on an
  * HSM image (43); measurements' key, both array heads and content-format 258
  * (8); the CoSWID's bstr head and the CoSWID. One constant per image: its
  * layers, its HSM and its version are its own. */
 #define TFW_UCCS_V3_LEN(has_app, has_hsm, ver_len)                        \
-    (75u + ((has_hsm) ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 8u +                \
+    (70u + ((has_hsm) ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 8u +                \
      TFW_UCCS_V3_HEAD_LEN(TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)) +        \
      TFW_UCCS_V3_COSWID_LEN(has_app, ver_len))
 /* The UEID bstr's bytes: the map head is one byte, as in versions 1 and 2. */

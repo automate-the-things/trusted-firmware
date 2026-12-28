@@ -18,6 +18,9 @@ naming the board and the fact, when
     (docs/boards/board-id-registry.md) and of its Go mirror (sdk/go/boardid.go),
     which must agree row for row, or the registry's Ranges table and
     boardid.go's Family() ranges do not agree range for range;
+  - a profile defines no TFW_HWMODEL_BOARD (the board number of the hwmodel
+    claim in go-xkms's EAT profile, section 3), it is outside 1-65535, or two
+    boards share one;
   - a profile with a budget names no part in PARTS, its totals are not that
     part's, a budget exceeds its total, or the geometry the profile and
     board_profile.h both state disagree;
@@ -421,9 +424,14 @@ def check_board(root, board, ranges, errors):
             fail("TFW_BOARD_ID 0x%02X is outside the %s range 0x%02X-0x%02X"
                  % (board_id, arch, fams[0][0], fams[0][1]))
 
+    hwmodel = value("TFW_HWMODEL_BOARD")
+    if hwmodel is not None and not 1 <= hwmodel <= 0xFFFF:
+        fail("TFW_HWMODEL_BOARD %d is not a go-xkms board number (1-65535; 0 is reserved)" % hwmodel)
+        hwmodel = None
+
     check_budgets(board, mk, defs, value, fail)
     check_pins(board, arch, bdir, defs, value, fail)
-    return (board_id, arch) if board_id is not None else None
+    return (board_id, arch, hwmodel) if board_id is not None else None
 
 
 def mk_int(mk, name, fail):
@@ -590,11 +598,18 @@ def check(root):
     boards_dir = os.path.join(root, "boards")
     boards = sorted(d for d in os.listdir(boards_dir) if os.path.isdir(os.path.join(boards_dir, d)))
     claimed = {}
+    hwmodels = {}
     for board in boards:
         got = check_board(root, board, ranges, errors)
         if got is None:
             continue
-        board_id = got[0]
+        board_id, hwmodel = got[0], got[2]
+        if hwmodel is not None:
+            if hwmodel in hwmodels:
+                errors.append("boards/%s: TFW_HWMODEL_BOARD %d is also boards/%s's: board numbers never repeat"
+                              % (board, hwmodel, hwmodels[hwmodel]))
+            else:
+                hwmodels[hwmodel] = board
         if board_id in claimed:
             errors.append("boards/%s: TFW_BOARD_ID 0x%02X is also boards/%s's: ids never repeat"
                           % (board, board_id, claimed[board_id]))

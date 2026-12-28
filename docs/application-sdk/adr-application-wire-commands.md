@@ -1,22 +1,19 @@
 # ADR: application-defined wire commands
 
-> **Status: ACCEPTED (owner ruling 1243, 2026-11-24)** · Row: `application-sdk` · Scope: trusted-firmware
-> (device and `sdk/go`) · Last verified: 2026-10-20, against
-> `include/tfw/protocol.h`, `src/core/commands.def`, `src/core/dispatch.c`,
-> `src/proto/transport.c`, `src/proto/link_eth.c` and `src/core/app_runner.c`
->
-> Owner ruling 1243 accepted decisions 1-6 as recommended, with the answers
-> recorded under the open questions at the end. The code implements them in
-> `src/core/commands.def`, `src/core/dispatch.c`, `src/core/app_runner.c` and
-> `src/core/app_cmd_none.c`.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Decision status: ACCEPTED. Decisions 1-6 are accepted as recommended, with the
+answers recorded under the open questions at the end. The code implements them
+in `src/core/commands.def`, `src/core/dispatch.c`, `src/core/app_runner.c` and
+`src/core/app_cmd_none.c`.
 
 ## The question
 
 The `application-sdk` row named application-defined wire commands as a
-follow-up ([architecture.md](architecture.md#what-it-does-not-do)), now
-decided here.
-Today an application can read its configuration region and report its 32
-bytes of evidence, but a host cannot ask it anything. The first application,
+follow-up ([architecture.md](architecture.md#what-it-does-not-do)), decided
+here. Without them an application can read its configuration region and report
+its 32 bytes of evidence, but a host cannot ask it anything. The first application,
 the secure BMC, needs that: power control and sensor reads are its own
 operations, not the firmware's.
 
@@ -33,27 +30,30 @@ preprocessor conditionals stay in the four places.
 ## Context
 
 - The OP byte of a request is 7 bits, `0x00..0x7F`. A response carries
-  `CMD | 0x80`, and `0xFF` is the event marker (`include/tfw/protocol.h:10-12`).
+  `CMD | 0x80`, and `0xFF` is the event marker (`include/tfw/protocol.h`).
   So `0x7F` can never be a command: its response would read as an event.
-  Today the device answers a `0x7F` request with `TFW_ERR_UNKNOWN_CMD` in a
-  frame whose OP is `0xFF` (`src/proto/transport.c:72`), which a host reads as
-  an event carrying the request's SEQ.
+  The device answers a `0x7F` request with `TFW_ERR_UNKNOWN_CMD` in a frame
+  whose OP is `0xFF` (`src/proto/transport.c`), which a host reads as an event
+  carrying the request's SEQ.
 - The firmware groups its ids by high nibble, and all eight groups are taken:
   system `0x0_`, GPIO `0x1_`, analog `0x2_`, pulse `0x3_`, EEPROM `0x4_`,
-  buses `0x5_`, attestation and OTA `0x6_`, provisioning `0x7_`. The free ids
-  are the gaps inside the groups, 76 in all. The largest run is
-  `0x42..0x4F`, 14 ids.
+  buses `0x5_`, attestation and OTA `0x6_`, provisioning and HSM `0x7_`. The
+  free ids are the gaps inside the groups, 68 in all below `0x7F`. The
+  largest run is `0x42..0x4F`, 14 ids.
 - `src/core/dispatch.c` checks each command's payload bounds before its
   handler runs, and after it the writer's and the reader's sticky overflow, so
   `TFW_ERR_BAD_ARGC` and `TFW_ERR_TOO_LONG` come from one place.
 - `APP_INFO` (`0x06`) is present only in an image built with an `APP_DIR`
-  (`TFW_FEATURE_APP`, `src/core/commands.def:33`). It is on the Ethernet
-  allow-list (`src/proto/link_eth.h:19`), read-only and unauthenticated.
+  (`TFW_FEATURE_APP`, `src/core/commands.def`). It is on the Ethernet
+  allow-list (`tfw_link_eth_allows()` in `src/proto/link_eth.h`), read-only
+  and unauthenticated.
 - The hooks are strong symbols the application defines. Weak defaults and a
   table of function pointers are both rejected
   ([architecture.md](architecture.md#rejected-alternatives)).
-- On the element tier `tfw_auth_gate()` guards `RESET` mode 1 and the reserved
-  EEPROM reads. Every other tier links the permissive gate. The application
+- On the element tier `tfw_auth_gate()` guards `RESET` mode 1, the reserved
+  EEPROM reads, EEPROM writes into the network block, `OTA_ACTIVATE` and
+  `OTA_CONFIRM`. Every other tier links the permissive gate
+  (`src/core/auth_session_none.c`). The application
   may include only `include/tfw/*.h` and has no interface to the auth session.
 
 ## Decisions
@@ -100,17 +100,18 @@ time, as the other hooks do.
 `#if TFW_FEATURE_APP` block. So a host that sees `APP_INFO` answer knows
 `APP_CMD` is there. The descriptor does not change and `TFW_APP_ABI` stays,
 because no field is added and an application without commands links as it
-does today.
+did before.
 
 ### 3. What the dispatcher checks, and the three refusals
 
-The dispatcher's bounds for `APP_CMD` are `1..TFW_MAX_PAYLOAD`. A request with
+The dispatcher's bounds for `APP_CMD` are `1..1 + TFW_APP_CMD_MAX_ARGS`,
+that is `1..TFW_MAX_PAYLOAD` (`src/core/commands.def`). A request with
 no `app_op` is `TFW_ERR_BAD_ARGC`, from the one place it always comes from.
 The post-checks apply unchanged, because the hook runs inside `APP_CMD`'s
 handler: a reply that overflows is `TFW_ERR_TOO_LONG`, and a read past the
 arguments is `TFW_ERR_BAD_ARGC`. Each sub-op's own arity is the application's
-to check. `docs/application-sdk/api.md` will say that a sub-op with fixed
-arguments checks that `tfw_reader_remaining()` is 0 when it has read them.
+to check. [api.md](api.md) says that a sub-op with fixed arguments checks
+that `tfw_reader_remaining()` is 0 when it has read them.
 
 A host can tell three cases apart, with no new status code:
 
@@ -124,10 +125,9 @@ The alternative, `TFW_ERR_UNKNOWN_CMD` for an unknown `app_op` too, loses the
 first distinction. A host would need `APP_INFO` to learn whether the image or
 the application lacks the command.
 
-`TFW_ERR_BAD_STATE` (19) is described today as the refusal of a command in the
-wrong OTA state (`include/tfw/status.h:53`). This widens its comment to the
-wrong state of the OTA session or of the application. Its number and its
-existing meaning stay. The alternative is a new code, 20, for the application's
+`TFW_ERR_BAD_STATE` (19) is the refusal of a command in the wrong OTA state.
+This decision widens it to the wrong state of the OTA session or of the application
+(`include/tfw/status.h`). Its number and its existing meaning stay. The alternative is a new code, 20, for the application's
 state alone (open question 5).
 
 ### 4. Asked only while the application runs, within its budget
@@ -163,19 +163,21 @@ read-only sub-ops, such as a sensor read, cost a challenge round.
 
 `APP_CMD` is not added to `tfw_link_admits()`, so over Ethernet it answers
 `TFW_ERR_UNKNOWN_CMD`, as every command off the list does. The allow-list is
-a decision about what the network may ask for (`src/proto/link_eth.h:15`).
-The OTA ADR took the same decision for `OTA_INFO`, `OTA_ACTIVATE` and
-`OTA_CONFIRM`. The BMC on the ESP32-P4 speaks only Ethernet, so for it this
-leaves the commands unreachable until the owner rules (open question 2).
+a decision about what the network may ask for (`tfw_link_eth_allows()` in
+`src/proto/link_eth.h`).
+The OTA ADR took the same decision for `OTA_INFO`, which stays off the list;
+`OTA_ACTIVATE` and `OTA_CONFIRM` are on it. The BMC on the ESP32-P4 speaks
+only Ethernet, so for it this leaves the commands unreachable; open question 2
+keeps `APP_CMD` serial only.
 
 ### 7. Host side and vectors
 
-`sdk/go` gains `CmdAppCmd = 0x07` and
+`sdk/go` has `CmdAppCmd = 0x07` and
 `(*Device).AppCommand(ctx, op uint8, args []byte) ([]byte, error)`. It returns
 the reply bytes undecoded, because their shape is the application's. It
 refuses more than 63 bytes of `args` with an `*ArgRangeError` before
-anything is sent. `tfwctl` gains `app-cmd <op> [hex-args]`. The example
-application in `test/app/example/` gains one sub-op, and the literal vectors
+anything is sent. `tfwctl` has `app-cmd <op> [hex-args]`. The example
+application in `test/app/example/` has one sub-op, and the literal vectors
 `TFWV_APPCMD_*` in `testdata/vectors.h`, mirrored in `sdk/go/internal/vectors`,
 pin its request and reply, the `BAD_STATE` and `UNSUPPORTED` refusals and the
 `UNKNOWN_CMD` of an image with no application. No existing vector changes.
@@ -197,24 +199,23 @@ pin its request and reply, the `BAD_STATE` and `UNSUPPORTED` refusals and the
 ## Open questions for the owner
 
 1. Decision 1: one id with a sub-op byte (A), a block of ids (B), or a wider
-   OP (C)? Recommended: A, at `0x07`. **Answered (owner ruling 1243):**
+   OP (C)? Recommended: A, at `0x07`. **Answered:**
    A, at `0x07`.
 2. Decision 6: is `APP_CMD` admitted over Ethernet? If it is, it is admitted
    for every application, or per application by a second `app.mk` knob that
    links one of two `.c` files. The BMC needs it on the network.
-   **Answered (owner ruling 1243):** serial only; `APP_CMD` is not on the
+   **Answered:** serial only; `APP_CMD` is not on the
    Ethernet allow-list.
 3. Decision 5: does the application decide per sub-op (b), or is every
-   `APP_CMD` gated on the element tier (c)? Recommended: b. **Answered
-   (owner ruling 1243):** b, through `tfw_app_session_ok()`.
-4. Should the device answer a `0x7F` request at all? Today it answers with OP
+   `APP_CMD` gated on the element tier (c)? Recommended: b. **Answered:** b, through `tfw_app_session_ok()`.
+4. Should the device answer a `0x7F` request at all? It answers with OP
    `0xFF`, which reads as an event. Ignoring it, as it ignores a request with
    the response bit set, would be a wire change with a vector. **Open:**
-   ruling 1243 does not decide it; the device's answer to `0x7F` is
+   not decided; the device's answer to `0x7F` is
    unchanged.
 5. Decision 3: does a stopped or failed application answer
    `TFW_ERR_BAD_STATE` (19, widened), or a new status code (20)? Recommended:
-   19. **Answered (owner ruling 1243):** `TFW_ERR_BAD_STATE` (19), its
+   19. **Answered:** `TFW_ERR_BAD_STATE` (19), its
    comment widened; no new code.
 
 The pin reservation, the row's other proposed follow-up, is a separate

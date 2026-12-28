@@ -1,6 +1,6 @@
 # AVR Device Backend — Architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## The problem
@@ -19,8 +19,7 @@ they had already committed to it.
 
 ## Shape chosen: a read-only key provider that reports from the device's CAPS reply
 
-`xkms/avr` (module `github.com/jeremyhahn/trusted-firmware/xkms`, tagged
-`xkms/v0.2.0-alpha`) implements `types.KeyProvider` and `types.AttestingKeyProvider`
+`xkms/avr` (module `github.com/jeremyhahn/trusted-firmware/xkms`) implements `types.KeyProvider` and `types.AttestingKeyProvider`
 (`AttestKey`). Every answer it gives about the device comes from the device's own `CAPS` reply, read once at
 construction and cached; every operation the part cannot perform refuses with a
 sentinel that says which permanent property of the part or the protocol refuses
@@ -50,8 +49,9 @@ go-xkms's `RegisterExternalBackend`, under the type `tfw` with `avr.NewKeyProvid
 as the factory. A program that blank-imports the package gets `tfw` as a backend
 type that go-xkms's `AutoInitialize` constructs from
 `AutoConfig.BackendConfigs["tfw"]`, whose entries are the attached `*tfw.Device`
-and an optional `*avr.Config`. The type is `tfw` because go-xkms still holds
-`avr` for its built-in backend.
+and an optional `*avr.Config`. The same `init` registers the type `avr` with
+`avr.NewLegacyKeyProvider`, so configurations and Key IDs that name `avr` still
+resolve; go-xkms has no backend of its own under that name.
 
 ## The link
 
@@ -73,8 +73,8 @@ would not be the deadline the read got.
 
 `trusted-firmware` owns the AVR wire protocol, the firmware that speaks it and
 the host SDK for it (`sdk/go`). This module sits in the same repository and still
-owns none of those: it reaches the wire only through `sdk/go`, at a tagged
-version. Every byte that reaches
+owns none of those: it reaches the wire only through `sdk/go`, at the version
+`xkms/go.mod` requires. Every byte that reaches
 the wire is put there by an SDK call — there is no frame built here, no command
 id declared here, no reply layout parsed here.
 
@@ -94,12 +94,11 @@ go-quicbaas and go-trusted-platform owe it, is
 identity is created on a provisioning jig, inside an element whose zones are
 then locked irreversibly, by firmware that is replaced before the part ships.
 
-It is also load-bearing elsewhere. go-xkms's `pkg/xkms/algorithms.go`'s
-`BuildAlgorithmsResponse` advertises ECDSA at four curve sizes, RSA at three key
-sizes and Ed25519 for **every** backend whose `Keys` is true. For this device
-that would claim eight algorithms it cannot perform, one of which — Ed25519 —
-the ATECC608A has no hardware for at all. A host that negotiated a peer down
-onto it would fail at the moment it mattered most.
+The backend declares no `Capabilities.KeyAlgorithms` either. go-xkms's
+`BuildAlgorithmsResponse` builds its algorithm list from each backend's
+`KeyAlgorithms`, so it advertises nothing on this device's behalf. A host that
+negotiated a peer onto an algorithm the element cannot perform would fail at the
+moment it mattered most.
 
 Callers that want to know what the device can perform call `Backend.Algorithms`,
 which answers from the device's own capability bitmap.
@@ -162,13 +161,9 @@ chain, so the generic device-residency rule has no certificate to check the
 signature algorithm on. Without it an alias signed with ECDSA-SHA384 would pass a
 backend documented to accept the one algorithm the element emits.
 
-This was not always one call. `dice.Verify` once demanded a `DiceTcbInfo`
-extension that the AVR alias profile then did not emit (it carried only the
-critical `tcg-dice-UCCS-evidence`). That was the verifier being wrong: §6.1.4
-permits UCCS "in place of" `DiceTcbInfo`. It was fixed in go-xkms's `dice`, and
-the open-coded sequence here was removed. Since #213 the alias certificate
-carries a non-critical `DiceTcbInfo` (`flags` only) as well; `dice.Verify` with
-`RequireDeviceSignedLeaf` is still the one check.
+The alias certificate carries the critical `tcg-dice-UCCS-evidence` extension
+and a non-critical `DiceTcbInfo` (`flags` and `vendorInfo`). `dice.Verify` with
+`RequireDeviceSignedLeaf` is the one check.
 
 ### Possession and finalize
 
@@ -180,8 +175,9 @@ it verifies, under the attested key, over the SHA-256 digest it was asked to sig
 A hash other than SHA-256, or a digest that is not 32 bytes, is refused with
 `ErrSigningUnsupported` before the device is asked. Any other digest — another
 document, another nonce, a request for another identity — fails the
-verification and is refused with `ErrPossessionMismatch`. A device without the
-`FeatureAttestCSR` bit refuses with the device's unsupported status.
+verification and is refused with `ErrPossessionMismatch`. `PossessionSigner` refuses a device
+without the `FeatureAttestCSR` bit with `ErrUnsupportedByDevice`, before the
+challenge is answered.
 
 ## Rejected alternatives
 
@@ -212,15 +208,14 @@ mismatch refuses, because past that the frames themselves may not parse.
 
 ## `AttestKey` gates on `CAPS`
 
-Decided by the coordinator under ruling 109 and reported to Software. `AttestKey`
-answers from the cached `CAPS` before it builds a frame, so it agrees with
+`AttestKey` answers from the cached `CAPS` before it builds a frame, so it agrees with
 `Capabilities().Attestation` and keeps the invariant that
 [a refusal costs no round trip](engineering.md#invariants). `CAPS` still says
 which refusal applies. With no `FeatureAttest` the firmware was built without
 the command: `ErrCommandUnavailable`, a build to change. With `FeatureAttest`
 but no `FeatureAliasCert`, P-256 bit or tier with a key: `ErrUnsupportedByDevice`,
 a part or tier to change. With a full `CAPS` the request goes to the wire and the
-device's own refusal maps as before, because `CAPS` is stale only across a
+device's own refusal maps as it does without the gate, because `CAPS` is stale only across a
 reflash and a new backend reads it again. The tier with no key is still refused
 first (`ErrNoDeviceKey`). In `xkms/avr/attestation_test.go`,
 `TestAttestKeyRefusesWhereCAPSSaysTheDeviceCannotAttest` pins both pre-frame

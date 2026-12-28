@@ -28,6 +28,7 @@
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
 #define TFW_BOARD_ID   0x41u   /* confirmed, owner ruling 1881 TF-1 */
+#define TFW_HWMODEL_BOARD 0x0007u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* No tfw-boot (AHAB alone, docs/plans/1440.md slice 8): OTA_ACTIVATE's manifest
  * check runs the M7's own install-time gate on the kept staged trailer

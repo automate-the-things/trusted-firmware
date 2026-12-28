@@ -18,6 +18,7 @@
 
 #define TFW_BOARD_NAME "atmega32u4"
 #define TFW_BOARD_ID   0x03u   /* 0x01 is the 328P, 0x02 the 2560 */
+#define TFW_HWMODEL_BOARD 0x0003u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* UUIDv5(TFW_SUIT_VENDOR_ID, "atmega32u4"): the SUIT class id a manifest for
  * this board names (issue #78). dd66c967-8557-5e77-b407-8668fd409931. */

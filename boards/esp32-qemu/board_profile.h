@@ -20,6 +20,7 @@
 
 #define TFW_BOARD_NAME "esp32-qemu"
 #define TFW_BOARD_ID   0x81u
+#define TFW_HWMODEL_BOARD 0x0005u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* UUIDv5(TFW_SUIT_VENDOR_ID, "esp32-qemu"): the SUIT class id a manifest for
  * this board names (issue #78). 1023e2f4-fdd0-5f12-9902-c62181fa5681. */

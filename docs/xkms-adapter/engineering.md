@@ -1,17 +1,17 @@
 # AVR Device Backend — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Moved from go-xkms `v0.51.0-alpha` (trusted-firmware#28) · Last verified: 2026-12-09
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 
-Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`, tagged
-`xkms/v0.2.0-alpha`. Package: `xkms/avr` · Import path
+Feature: `xkms-adapter`.
+Conflicts with this document are defects. Fix them here first.
+
+Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`. Package: `xkms/avr` · Import path
 `github.com/jeremyhahn/trusted-firmware/xkms/avr`. The root package `xkms`
 registers the backend with go-xkms and re-exports the `avr` surface (see below).
 
 The module sits above both of its dependencies. It imports go-xkms (Layer 3),
-pinned in `xkms/go.mod` to `github.com/jeremyhahn/go-xkms v0.65.0-alpha`, and
-`github.com/jeremyhahn/trusted-firmware/sdk/go` (Layer 0), required at
-`v0.4.2-alpha`. Neither is replaced; the file's one `replace` pins the
+and `github.com/jeremyhahn/trusted-firmware/sdk/go` (Layer 0), each at the
+version `xkms/go.mod` requires. Neither is replaced; the file's one `replace` pins the
 third-party `github.com/armon/go-metrics`. `sdk/go` is a separate module on purpose:
 go-xkms and go-trusted-platform import it, so it cannot depend on this one.
 `make sdk-verify` keeps it free of in-house dependencies.
@@ -23,14 +23,14 @@ Raising the go-xkms requirement is likewise an edit to `xkms/go.mod`.
 
 ## Requirements
 
-Audited 2026-11-16 (#456) against SPEC row `xkms-adapter` (S) and this
+Checked against SPEC row `xkms-adapter` (S) and this
 document (E). Code paths are under `xkms/`; a test is `file: TestName`, paths
 relative to `xkms/`. A make target stands in where the requirement is about
 what CI runs.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
-| 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw`; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType` |
+| 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw`, and as `avr` for Key IDs written `avr:...`; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`, `RegisterAVRLegacyBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType` |
 | 2 | E: a refused registration panics; a second `RegisterAVRBackend` is `types.ErrBackendTypeRegistered` | done | `register.go` | `register_internal_test.go: TestARefusedRegistrationPanics` |
 | 3 | E: the registry's factory builds the backend from `ConfigKeyDevice` / `ConfigKeyConfig`; a wrong type is `ErrInvalidFactoryConfig` | done | `avr/factory.go` (`NewKeyProvider`) | `avr/factory_test.go: TestNewKeyProviderRefusesTheWrongTypes`; `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` |
 | 4 | S: consumed by go-quicbaas's composition as one of the hardware crypto implementations it passes to go-xkms | partial | `avr/factory.go` (this side); the composition is go-quicbaas's | `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (this side only) |
@@ -45,7 +45,7 @@ what CI runs.
 | 13 | S: `xkms-coverage` is unit-only; `xkms-test` deselects `xkms/e2e` | done | `../mk/go.mk` (`xkms-test`, `xkms-coverage`) | `make xkms-coverage` (floor 90%) |
 | 14 | S: the soft root enrols through device-attest-01 on tfwsim in CI | done | `avr/attestation.go`, `avr/possession.go` | `e2e/soft_enroll_test.go: TestSoftRootEnrollsThroughDeviceAttest01` (`make xkms-e2e-soft`) |
 | 15 | S: `TestHardwareEnrollment` runs on a real board through `make hw-enroll` (#7) | partial | `e2e/hw_enroll_test.go`, `../mk/go.mk` (`hw-enroll`) | `e2e/hw_enroll_test.go: TestHardwareEnrollment` exists; no board run is recorded |
-| 16 | S: the enrollment and downstream migration work (#20, #19) | not started | not named in this repository | none; see slice 6 |
+| 16 | S: the enrollment and downstream migration work (#20, #19) | not started | not named in this repository | none; see slice 3 |
 | 17 | E: attestation level comes from the crypto tier only | done | `avr/trust.go` (`trustFor`), `avr/backend.go` (`AttestLevel`) | `avr/backend_test.go: TestAttestLevelComesFromTheDeviceTier`; `avr/backend_test.go: TestAttestLevelIgnoresTheAttestationFeatureBit` |
 | 18 | E: algorithms come from the capability bitmap, not wire identifiers | done | `avr/algorithms.go` | `avr/algorithms_test.go: TestAlgorithmsUsesCapabilityBitsAndNotWireIdentifiers` |
 | 19 | E: an unknown tier or algorithm bit never negotiates up | done | `avr/trust.go`, `avr/algorithms.go` | `avr/trust_test.go: TestTrustForRefusesToGuessAtAnUnknownTier`; `avr/algorithms_test.go: TestAlgorithmsReportsBitsItCannotName` |
@@ -64,42 +64,22 @@ what CI runs.
 
 ### Remaining slices
 
-1. **Owner decision (SPEC text).** Row `xkms-adapter` in `docs/SPEC.md` names
-   `TestDeviceAttestDICE*`, which matches no test (the tests are
-   `TestDeviceAttest*` in `xkms/avr/device_attest_test.go`), and pins go-xkms
-   `v0.55.0-alpha` where `xkms/go.mod` requires `v0.65.0-alpha`; correcting
-   both touches `docs/SPEC.md` only and is proved by `git grep` finding the
-   names it states. **Done:** the row names `TestDeviceAttest*` and go-xkms
-   `v0.65.0-alpha`; the owner approves the row text in review.
-2. **Done:** the comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go`
-   named a DICE test that does not exist; it now names
-   `TestSoftRootEnrollsThroughDeviceAttest01`, proved by `make xkms-e2e-soft`
-   staying green.
-3. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex>` on a
-   provisioned board and record the run in `docs/xkms-adapter/user.md`, proved
-   by `xkms/e2e/hw_enroll_test.go: TestHardwareEnrollment` passing on the board.
-4. Pin "reaches the wire only through `sdk/go`" with a unit test in a new
-   `xkms/avr/boundary_test.go` that parses the package's non-test files and
-   fails on an import that opens a link of its own (`net`, a serial package),
-   proved by `make xkms-test`. **Done:**
-   `TestPackageReachesTheWireOnlyThroughSDK` (with
-   `TestOpensALinkOfItsOwnNamesTheNetworkAndSerialPorts`) fails naming the file
-   and import of any `net`, `net/*` or `*serial*` import.
-5. **Another project.** go-quicbaas's composition passes this backend to
+1. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex X||Y>
+   APP_REFERENCE=<hex 32 bytes>` on a provisioned board; the target writes the
+   run record. Proved by `xkms/e2e/hw_enroll_test.go: TestHardwareEnrollment`
+   passing on the board.
+2. **Another project.** go-quicbaas's composition passes this backend to
    go-xkms, and go-trusted-platform and xkey never import `xkms/`: each is a
    test or import check in that project (requirements 4 and 5), with nothing to
    change here.
-6. **Owner decision.** The SPEC row's "enrollment and downstream migration
+3. **Owner decision.** The SPEC row's "enrollment and downstream migration
    work (#20, #19)" names no file in this repository, and #19 elsewhere in
    these docs is the `SPI_XFER` hang (`docs/wire-protocol/engineering.md`); the
    owner says whether that work is open and where it lives before a lane can
    be seated on it.
 
-Slices 2 and 4 are done. Slices 1 and 6 wait on the owner, slice 3 on a
-provisioned board (#7), and slice 5 on the other projects; none is a lane's
-work in this repository until its owner, board or project acts. With slices
-1 to 6 closed the row has nothing left in this repository; the SPEC status
-change is the owner's.
+Slice 1 waits on a provisioned board, slice 2 on the other projects and
+slice 3 on the owner.
 
 ## Exported surface
 
@@ -107,7 +87,7 @@ change is the owner's.
 |---|---|
 | `NewBackend(ctx, *Config, *tfw.Device) (*Backend, error)` | Reads `CAPS` and caches it. Fails when the device is absent, silent, or speaks a protocol major this host does not. |
 | `Backend.Type() types.BackendType` | `"tfw"` (`avr.BackendType`), the type `xkms/register.go` registers through go-xkms's `RegisterExternalBackend`. Its keys' store type is `tfw` too, so their Key IDs read `tfw:...`. |
-| `NewKeyProvider(map[string]interface{}) (types.KeyProvider, error)` | The factory the registry calls. Reads `ConfigKeyDevice` (required `*tfw.Device`) and `ConfigKeyConfig` (optional `*Config`) from the map; a wrong type is `ErrInvalidFactoryConfig`. |
+| `NewKeyProvider(map[string]interface{}) (types.KeyProvider, error)` | The factory the registry calls. Reads `ConfigKeyDevice` (required `*tfw.Device`) and `ConfigKeyConfig` (optional `*Config`) from the map; a missing device is `ErrNilDevice` and a wrong type `ErrInvalidFactoryConfig`. |
 | `Backend.PossessionSigner(*Attestation) (crypto.Signer, error)` | The signer that proves possession of the attested key during finalize. It asks the device for `Device.AttestCSR` and returns only a signature that verifies over the digest it was asked to sign, under the attested key; anything else is `ErrPossessionMismatch`. |
 | `Backend.Capabilities() types.Capabilities` | Answers from the cached `CAPS`. No I/O, no allocation. `Attestation` is true only when `CAPS` sets `FeatureAttest`, `FeatureAliasCert` and the ECDSA P-256 bit on a tier with a key. |
 | `Backend.Caps() tfw.Caps` | The device's `CAPS` reply verbatim. |
@@ -120,8 +100,8 @@ change is the owner's.
 | `Backend.ListKeys(ctx)` | The one key the device holds, or none. No I/O. |
 | `DeviceKey` | `Public()`, `Slot()`, `CN()`, `Equal()`. Deliberately not a `crypto.Signer`. |
 | `Algorithms` | `Can`, `Named`, `Unnamed`, `Empty`, `Set`, `String`. |
-| `Attestation` | Format, parsed leaf, DER, `dice.ClaimsSet`, UEID, nonce, attest level, crypto tier, `Anchored`. |
-| `AttestationConfig` | `TrustStore *truststore.Config`, `Intermediates [][]byte`. |
+| `Attestation` | `Format`, `Certificate` (parsed leaf), `CertificateDER`, `Chain`, `Claims` (`*dice.ClaimsSet`), `ApplicationEvidence`, `Ueid`, `Nonce`, `AttestLevel`, `CryptoTier`, `Anchored`, `SecurityEvents`. |
+| `AttestationConfig` | `TrustStore *truststore.Config`, `Intermediates [][]byte`, `DeviceIDKey` (DER SPKI of the provisioned DeviceID key), `PermittedFlags`, `NetworkLink`, `CertificateOnly`. |
 | `Identity` | `Serial`, `SerialBytes`, `Revision`, `ConfigLocked`, `DataLocked`, `Provisioned()`. |
 | `FormatDICE` | `"dice"`, the same string `device-attest-01` uses for this evidence. |
 | `Config`, `DefaultConfig()`, `Config.Validate()` | `KeyCN`, `Slot`, `RequestTimeout`, `Attestation`, `Logger`. |
@@ -130,8 +110,10 @@ change is the owner's.
 The root package re-exports these from `xkms/backends_avr.go` under an `AVR`
 prefix — `AVRBackend`, `AVRConfig`, `NewAVRBackend`, `DefaultAVRConfig`,
 `AVRSecurityEventRecord`, `ErrAVR<Name>` (among them
-`ErrAVRSecurityEventMismatch`) — and `xkms/register.go` adds `AVRBackendType`,
-`AVRConfigKeyDevice`, `AVRConfigKeyConfig` and `RegisterAVRBackend`. They are
+`ErrAVRSecurityEventMismatch`; `ErrDeviceIDKeyMismatch` and
+`ErrSecurityEventsUnavailable` have no `ErrAVR` alias) — and `xkms/register.go`
+adds `AVRBackendType`, `AVRLegacyBackendType`, `AVRConfigKeyDevice`,
+`AVRConfigKeyConfig`, `RegisterAVRBackend` and `RegisterAVRLegacyBackend`. They are
 not in `sdk/go`: that module carries no AVR backend symbols, because it must not
 depend on go-xkms. The device itself comes from `trusted-firmware/sdk/go`, which
 a consumer imports directly.
@@ -146,8 +128,8 @@ started without the backend would fail later, on a device, far from the cause. A
 second call to `RegisterAVRBackend` returns an error satisfying
 `errors.Is(err, types.ErrBackendTypeRegistered)`.
 
-The registry type is `tfw`. go-xkms v0.67.0-alpha removed its own built-in `avr`
-backend, so `init` also registers `avr` (`RegisterAVRLegacyBackend`, factory
+The registry type is `tfw`. go-xkms has no built-in `avr` backend of its own,
+so `init` also registers `avr` (`RegisterAVRLegacyBackend`, factory
 `avr.NewLegacyKeyProvider`) and a Key ID or configuration written `avr:...`
 resolves to this backend, which then reports `avr` as its type.
 
@@ -221,7 +203,9 @@ All sentinels, all prefixed `avr backend:`. Grouped by what a caller should do:
   own errors returned unwrapped so there is one vocabulary and one place each
   check lives: `ErrUnsupportedKeyType`, `ErrUnsupportedSignatureAlgorithm`,
   `ErrNonceMismatch`, `ErrChainVerificationFailed`, `ErrUccsEvidenceNotFound`,
-  `ErrNonceClaimMissing`, `ErrCriticalEvidenceUnreadable`.
+  `ErrNonceClaimMissing`, `ErrCriticalEvidenceUnreadable`. The backend's own
+  `ErrDeviceIDKeyMismatch` (the alias certificate does not carry the
+  provisioned DeviceID key) and `ErrSecurityEventMismatch` belong here too.
 - **Stop asking** — `ErrSigningUnsupported`, `ErrDecryptionUnsupported`,
   `ErrGenerationUnsupported`, `ErrDeletionUnsupported`,
   `ErrRotationUnsupported`.
@@ -231,11 +215,13 @@ All sentinels, all prefixed `avr backend:`. Grouped by what a caller should do:
   `ErrDeviceProtocol`, `ErrDeviceRefused`, `ErrCommandUnavailable`,
   `ErrNotProvisioned`, `ErrDeviceCrypto`, `ErrAuthRequired`, `ErrDeviceBusy`,
   `ErrProtectedRegion`, `ErrDeviceInternal`, `ErrUnsupportedByDevice`,
-  `ErrElementUnreachable`, `ErrInvalidArgument`.
+  `ErrElementUnreachable`, `ErrInvalidArgument`, `ErrSecurityEventsUnavailable`
+  (the record the claims set describes cannot be read over this link).
 
 `ErrUnsupportedByDevice` and `ErrCommandUnavailable` are deliberately separate.
-A software-tier device built with the HMAC signer (the ATmega32U4; the
-ATmega328P has no software tier since owner ruling 2026-10-17) asked to mint an alias certificate answers the first: it knows what
+A software-tier device built with the HMAC identity (`BOARD_SOFT_ID := hmac`:
+the ATmega32U4; the ATmega328P names the same identity but has no software
+tier: `boards/atmega328p/profile.mk` refuses `CRYPTO=soft`) asked to mint an alias certificate answers the first: it knows what
 a certificate is and has no public half to certify. The ATmega2560's soft root
 has one, a P-256 DeviceID (#48, #130), and mints the certificate. The second says
 the feature was compiled out. One is a part to change and the other is a build
@@ -262,19 +248,22 @@ context.Canceled)` still works across this layer.
 | `KeyCN` | `"avr-device-id"` | Refused when empty rather than defaulted: an empty name would match every `KeyAttributes` that forgot to set one. |
 | `Slot` | `tfw.SlotDeviceID` (0) | Any other value is refused. Slot 1 is the UDS; reading it as a public key would hand out a derivation secret's slot as an identity. |
 | `RequestTimeout` | 30s | Generous on purpose — a device deriving a key in software spends seconds inside one command on a 16 MHz part. Applied to the attached device as well as to each call's context, so it is the deadline the read actually gets. |
-| `Attestation` | nil | `TrustStore` and `Intermediates`. Nil is the unanchored profile: every check but anchoring still runs. |
+| `Attestation` | nil | `TrustStore`, `Intermediates`, `DeviceIDKey`, `PermittedFlags`, `NetworkLink`, `CertificateOnly`. Nil is the unanchored profile: every check but anchoring still runs. |
 | `Logger` | stderr text handler | |
 
 ## Tests
 
-`make xkms-test` and `make xkms-coverage` (floor `XKMS_COVERAGE_FLOOR`, 90%).
-Both depend on `tfwsim` and `tfwsim-atecc608a` and run with `-tags codec_json`
-from `xkms/`. They are not part of `make ci`: the module depends on the private
-go-xkms module, so they run in the `xkms` CI job, which is part of the CI Gate.
-Run `make ci xkms-test xkms-coverage` where go-xkms is reachable.
+`make xkms-test` runs every package but `xkms/e2e` and depends on `tfwsim`,
+`tfwsim-atecc608a` and `dice-psa-evidence`. `make xkms-test-v1` runs the
+field-link and enrolment tests on simulators built with `TFWSIM_ALIAS_TMPL=v1`.
+`make xkms-coverage` is unit-only, with floor `XKMS_COVERAGE_FLOOR` (90%). They
+run from `xkms/` with the `codec_json` tag (`XKMS_TAGS`). `xkms-coverage` is
+part of `make test`; `xkms-test`, `xkms-test-v1` and `xkms-e2e-soft` are part of
+`make integration-test-host`, and both of those are stages of `make ci`.
 
 `xkms/e2e` drives a `device-attest-01` DICE enrolment against the real firmware
-compiled for the host (`tfwsim`, `tfwsim-atecc608a`). `xkms/registration` tests
+compiled for the host (`tfwsim`, `tfwsim-auto`, `tfwsim-atecc608a`;
+`make xkms-e2e-soft`). `xkms/registration` tests
 the registry hook.
 
 `avr/fieldlink_test.go` builds the backend through the registry's factory over
@@ -301,20 +290,21 @@ does: the absence of a reply models the absence of a handler.
 The link's read returns `io.EOF` when its buffer is exhausted, so a negative
 test fails in microseconds instead of spinning to the SDK's read deadline.
 
-`concurrency_test.go` holds the two tests about the link rather than the
+`concurrency_test.go` holds the tests about the link rather than the
 protocol. One drives `Health`, `Identity`, `GetKey` and `AttestKey` from many
-goroutines at once and requires every caller to get its own reply — without the
+goroutines at once and requires every caller to get its own reply: without the
 `wire` mutex the SDK's shared receive buffer panics, and `-race` reports the
-unsynchronised sequence counter directly. The other attaches a link that blocks
-until the read deadline, as a serial port does, and measures the wait: a
-100ms `RequestTimeout` that never reached the device waits 10 seconds.
+unsynchronised sequence counter directly. Others check that the `tfw` and `avr`
+registrations of one device share one wire and that closing one backend keeps
+it, and attach a link that blocks until the read deadline, as a serial port
+does, to check that `RequestTimeout` bounds the read instead of the SDK's
+10-second default.
 
 ## Test vectors
 
 `vectors_test.go` mirrors `trusted-firmware`'s `testdata/uccs_vectors.h`: the
-504-byte alias certificate a real device emits (489 before #48 added the
-root-type `vendorInfo` to its DiceTcbInfo; `xkms/avr/internal/vecgen` derives
-it), frozen as a literal, with a real
+504-byte alias certificate a real device emits (`xkms/avr/internal/vecgen`
+derives it), frozen as a literal, with a real
 ECDSA signature over its own TBS and a real point on P-256.
 `TestAttestKeyVerifiesTheCertificateARealDeviceEmits` drives it through the
 whole path.
@@ -327,26 +317,11 @@ acceptable only because neither copy is generated: both are frozen literals of
 one fact, so drift is a failure rather than two implementations agreeing with
 each other about something wrong.
 
-## Resolved upstream gaps
-
-Both blockers reported against `v0.2.0-alpha` are fixed in `v0.3.0-alpha`:
-`ProvInfo` now receives the two lock bytes explicitly (a 38-byte reply; a
-36-byte one from older firmware is refused as short rather than read past), and
-`Attest`/`AttestCert` exist with internal paging and exported nonce widths.
-
-The disagreement over `dice.Verify` requiring a `DiceTcbInfo` the alias profile
-then did not emit was resolved in go-xkms's `dice` rather than worked around
-here: §6.1.4 permits UCCS "in place of" `DiceTcbInfo`. Since #213 the alias
-certificate carries a non-critical `DiceTcbInfo` (`flags` only) before the
-critical `tcg-dice-UCCS-evidence`. `checkAliasCertificate` now
-makes the one `dice.Verify` call, with `RequireDeviceSignedLeaf`. See
-`architecture.md`.
-
 ## Requirements: device-security-event-evidence
 
-Audited 2026-11-16 (#505) against SPEC row `device-security-event-evidence`
-(`docs/SPEC.md` line 55, status planned; ROADMAP: #283, go-xkms #1765). The
-row is owner ruling 2026-10-31, item 181 (#283), option (b), which carries
+Checked against SPEC row `device-security-event-evidence`
+(`docs/SPEC.md`, status in progress; ROADMAP: #283, go-xkms #1765). The
+row is owner item 181 (#283), option (b), which carries
 forward item 173: "option (b) xkms evidence
 through the tf xkms adapter, the new command id is allowed"
 (`docs/hsm-self-defence/m7-design.md`, O9). Paths are from the repository
@@ -357,53 +332,18 @@ root; a test is `file: name`.
 | 1 | The device keeps a security-event record (#50, A6): what the engine saw, decided and did | partial: the record runs over a RAM store that survives no reset; the durable store is row `hsm-self-defence`'s slice 11b-3 (`docs/hsm-self-defence/adr-a6-durable-store.md`) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c: test_each_kind_reads_back_in_order`; `test/unit/test_hsm_record.c: test_a_full_record_keeps_the_first_and_counts_the_rest` |
 | 2 | The new command id of item 173 reads the record over the wire | done: `HSM_RECORD_READ` (`0x7C`), `TFW_FEATURE_HSM` images only | `include/tfw/protocol.h` (`TFW_CMD_HSM_RECORD_READ`), `src/core/hsm_cmd.c` (`tfw_hsm_cmd_record_read`), `sdk/go/hsm.go` (`HSMRecordRead`, `HSMRecordReadAll`) | `test/unit/test_hsm_cmd.c: test_one_entry_reads_back_with_every_field`; `test/unit/test_hsm_cmd.c: test_an_empty_record_reads_range`; `sdk/go/hsm_test.go: TestHSMRecordReadAllStopsAtTheEndOfTheRecord`; `sdk/go/hsm_record_tfwsim_test.go: TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe` |
 | 3 | Device-signed EAT evidence over the Verifier nonce | done (what the digest would ride in): the UCCS claims set with `eat_nonce` in the DeviceID-signed alias certificate and `ATTEST_CSR` | `src/caps/uccs.c` (`tfw_uccs_encode`), `src/caps/alias.c`, `src/caps/csr.c`; host check `xkms/avr/attestation.go` (`checkAliasCertificate`) | `test/unit/test_uccs.c: test_the_claims_set_is_the_bytes_the_vector_pins`; `test/unit/test_uccs.c: test_the_claim_keys_are_the_registered_ones`; `xkms/avr/attestation_test.go: TestAttestKeyRefusesAReplayedCertificate` |
-| 4 | The record is bound as a Detached Submodule Digest inside that evidence | partial: the version-2 alias template takes the digest at each `ATTEST_CERT` and the `ATTEST_CSR` carries the claims set that certificate carried (plan slices 2 to 4); the element simulator mints version 2 by default (`TFWSIM_ALIAS_TMPL`, plan slice 5, with go-xkms v0.67.0-alpha accepting its possession request, go-xkms#2569; `make xkms-test-v1` keeps the version-1 leg). Left: no firmware image links both the record and the alias builder | `src/core/hsm_digest.c`, `src/caps/uccs_v2.c` (`tfw_uccs_encode_v2`), `src/caps/alias_tmpl_v2.c`, `src/caps/alias.c` (`mint`), `src/caps/csr.c`, `sdk/go/appevidence.go` (`SecurityEventDigest`) | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim`; `test/unit/test_alias_v2.c: test_each_mint_takes_the_digest_afresh`; `test/unit/test_alias_v2.c: test_a_page_read_does_not_retake_the_digest`; `test/unit/test_csr_v2.c: test_the_csr_carries_the_claims_the_certificate_carried`; `sdk/go/appevidence_test.go: TestSecurityEventDigestReturnsTheA6Entry`; `sdk/go/hsm_record_tfwsim_test.go: TestSimAliasCarriesTheRecordDigest` |
-| 5 | The xkms adapter's route for the new command id carries the digest | done (#1446): `AttestKey` takes the digest from the verified claims set (`tfw.SecurityEventDigest`), reads the record with `HSM_RECORD_READ` under the same wire lock, rebuilds the Claims-Set and its digest with go-xkms's `securityevent` and compares them in constant time; a mismatch is retaken once, then refused with `ErrSecurityEventMismatch`; a version-1 claims set sends no `0x7C` frame. Proved on recorded version-2 frames; the live simulator run is plan slice 5's | `xkms/avr/record.go` (`Backend.readSecurityEventRecord`, `checkSecurityEventRecord`), `xkms/avr/attestation.go` (`Backend.AttestKey`), `xkms/avr/errors.go` (`ErrSecurityEventMismatch`) | `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseEntryChanged`; `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseDroppedCountChanged`; `xkms/avr/record_test.go: TestAttestKeyRetakesOnceWhenTheRecordMovedUnderTheRead`; `xkms/avr/record_test.go: TestAttestKeyReadsNoRecordFromAVersion1Device`; `xkms/avr/record_test.go: TestTheRecordReadHoldsTheWireWithTheCertificate` |
+| 4 | The record is bound as a Detached Submodule Digest inside that evidence | partial: the version-2 alias template takes the digest at each `ATTEST_CERT` and the `ATTEST_CSR` carries the claims set that certificate carried (plan slices 2 to 4); the element simulator mints version 2 by default (`TFWSIM_ALIAS_TMPL ?= v2` in `mk/host.mk`; `make xkms-test-v1` keeps the version-1 leg). Left: no board image links both the record and the alias builder | `src/core/hsm_digest.c`, `src/caps/uccs_v2.c` (`tfw_uccs_encode_v2`), `src/caps/alias_tmpl_v2.c`, `src/caps/alias.c` (`mint`), `src/caps/csr.c`, `sdk/go/appevidence.go` (`SecurityEventDigest`) | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim`; `test/unit/test_alias_v2.c: test_each_mint_takes_the_digest_afresh`; `test/unit/test_alias_v2.c: test_a_page_read_does_not_retake_the_digest`; `test/unit/test_csr_v2.c: test_the_csr_carries_the_claims_the_certificate_carried`; `sdk/go/appevidence_test.go: TestSecurityEventDigestReturnsTheA6Entry`; `sdk/go/hsm_record_tfwsim_test.go: TestSimAliasCarriesTheRecordDigest` |
+| 5 | The xkms adapter's route for the new command id carries the digest | done (#1446): `AttestKey` takes the digest from the verified claims set (`tfw.SecurityEventDigest`), reads the record with `HSM_RECORD_READ` under the same wire lock, rebuilds the Claims-Set and its digest with go-xkms's `securityevent` and compares them in constant time; a mismatch is retaken once, then refused with `ErrSecurityEventMismatch`; a version-1 claims set sends no `0x7C` frame. Proved on recorded version-2 frames | `xkms/avr/record.go` (`Backend.readSecurityEventRecord`, `checkSecurityEventRecord`), `xkms/avr/attestation.go` (`Backend.AttestKey`), `xkms/avr/errors.go` (`ErrSecurityEventMismatch`) | `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseEntryChanged`; `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseDroppedCountChanged`; `xkms/avr/record_test.go: TestAttestKeyRetakesOnceWhenTheRecordMovedUnderTheRead`; `xkms/avr/record_test.go: TestAttestKeyReadsNoRecordFromAVersion1Device`; `xkms/avr/record_test.go: TestTheRecordReadHoldsTheWireWithTheCertificate` |
 | 6 | The record itself travels beside the envelope | done (#1446): `Attestation.SecurityEvents` returns the entries, `Count`, `Dropped`, the Claims-Set bytes and the digest beside the alias chain; nil for a version-1 device | `xkms/avr/record.go` (`SecurityEventRecord`), `xkms/avr/attestation.go` (`Attestation.SecurityEvents`) | `xkms/avr/record_test.go: TestAttestKeyReturnsTheRecordBesideTheChain`; `xkms/avr/record_test.go: TestAttestKeyAcceptsAnEmptyRecord`; `xkms/avr/record_test.go: TestAttestKeyReadsNoRecordFromAVersion1Device` |
 | 7 | The evidence format and its verification are go-xkms's (`device-security-event-evidence`, go-xkms #1765); this project neither restates nor designs them | holds: no format is defined here | none: a property of what this repository leaves out | none in this repository |
 
 ### Remaining slices
 
-1. **Ruled.** go-xkms #1765 has fixed the format (go-xkms #2204,
-   v0.65.0-alpha, `pkg/attestation/securityevent`): the record's Claims-Set
-   under claim key -71765 and its SHA-256 Detached Submodule Digest. The owner
-   answered the two choices (Tenant Agent 20:40Z, item 388 c): "issue 283:
-   take the digest at each attestation certificate request, and the template
-   may grow as long as it carries a version." The attestation certificate
-   request is `ATTEST_CERT`: each one mints and signs its UCCS claims set
-   over that request's Verifier nonce (`mint()`, `src/caps/alias.c`), so the
-   digest binds the record as it stood at that request. `ATTEST_CSR` signs
-   with the measurement that mint kept (`tfw_alias_measurement_for`, read by
-   `src/caps/csr.c`); whether it takes its own digest is slice 2b's call.
-   The grown template carries its version in `eat_profile` (RFC 9711 section
-   4.3.2, key 265), a URI ending in the version number; version 1 is the
-   unchanged 151-byte form without it.
-2. **Firmware: the digest claim.** Done: plan `docs/plans/283.md` slices 1
-   to 4 (#1396 and the PRs after it). The version-2 alias template
-   (`src/caps/alias_tmpl_v2.c`) takes the digest at each `ATTEST_CERT`;
-   `ATTEST_CSR` takes none of its own and carries the claims set that
-   certificate carried. `sdk/go` reads version 2 (`SecurityEventDigest`,
-   tagged `sdk/go/v0.5.0-alpha`), and the element simulator mints version 2
-   by default (`TFWSIM_ALIAS_TMPL`, item 4). No firmware image links both the record and
-   the alias builder: `HSM` needs `CRYPTO=soft`, and the soft tier drops the
+1. **Firmware: one image.** No board image links both the record and the
+   alias builder: `HSM` needs `CRYPTO=soft`, and the soft tier drops the
    alias sources unless `MEASURE_SOFT_CSR=1`.
-3. **Adapter: the route.** Done: plan slice 6 (#1446). `xkms/avr/record.go`
-   reads the record under the wire lock that served the certificate, checks it
-   against the claim with go-xkms's `securityevent`, and returns it as
-   `Attestation.SecurityEvents`; `xkms/avr/record_test.go` proves it on
-   recorded version-2 frames under `make xkms-test`. The docs (plan slice 7)
-   are this table.
-4. **Done: go-xkms and the simulator default.** Plan slice 5: go-xkms
-   v0.67.0-alpha accepts the version-2 claims set in the device-attest-01
-   possession request (go-xkms#2569), `xkms/go.mod` pins it, and `v2` is the
-   default of `TFWSIM_ALIAS_TMPL` in `mk/host.mk`, so the field-link tests of
-   `make xkms-test` and the enrolment tests run version 2;
-   `xkms/avr/record_test.go` carries the network link through the version-2
-   possession request, and `make xkms-test-v1` keeps a version-1 leg.
-5. **Hardware.** The record and its digest from a real board: needs the M7
+2. **Hardware.** The record and its digest from a real board: needs the M7
    of row `imx95` running the engine (row `hsm-self-defence`, slice 3 on
    QEMU first) and the A6 durable store (slice 11b-3); recorded in
    `docs/development/bench/frdm-imx95.md`, proved by the adapter's route
    against the board. It stays with rows `imx95` and `hsm-self-defence`.
-
-The SPEC status change is the owner's.

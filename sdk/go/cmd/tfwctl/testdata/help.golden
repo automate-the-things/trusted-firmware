@@ -26,7 +26,7 @@ commands
   timer <pin> <0|1> <duration>   drive a pin, the DEVICE reverts it
   timer-cancel <pin> [apply]
   timer-query <pin>
-  ota-stage [--activate[=now]] <image>
+  ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>
                      stage an image file; the DEVICE gates it. --activate
                      sends ota-activate [now] on the same connection: the
                      one way on a board that resets on open (the Mega 2560)
