@@ -168,6 +168,7 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
     uint32_t       off = tfw_read_u32(r);
     uint8_t        n   = tfw_reader_remaining(r);
     const uint8_t *p   = tfw_read_blob(r, n);
+    uint32_t       end;
     uint32_t       ready;
     psa_status_t   st;
 
@@ -179,19 +180,20 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
         return TFW_ERR_RANGE;
     }
     memcpy(&held[received - written], p, n);
-    received += n;
+    end = received + n;
     /* The whole blocks before the window. */
-    ready = (received < tail_at ? received : tail_at) - written;
+    ready = (end < tail_at ? end : tail_at) - written;
     ready &= ~(uint32_t)(WRITE_ALIGN - 1u);
-    if (ready == 0u) {
-        return TFW_OK;
+    if (ready != 0u) {
+        st = write_held(ready);
+        if (st != PSA_SUCCESS) {
+            return fail(from_psa(st));
+        }
+        written += ready;
+        memmove(held, &held[ready], end - written);
     }
-    st = write_held(ready);
-    if (st != PSA_SUCCESS) {
-        return fail(from_psa(st));
-    }
-    written += ready;
-    memmove(held, &held[ready], received - written);
+    /* Counted once taken: the bytes of a frame that failed are not. */
+    received = end;
     return TFW_OK;
 }
 

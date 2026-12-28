@@ -374,6 +374,14 @@ static void test_data_out_of_order_is_refused(void)
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(stream_len, 0u, 1u));
 }
 
+static void test_data_that_fails_is_not_counted(void)
+{
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_WRITE, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, data(0u, 0u, FRAME));
+    assert_status(TFW_STAGE_FAILED, 0u);
+}
+
 static void test_end_writes_the_image_part_of_the_tail_and_finishes(void)
 {
     unsigned before;
@@ -502,6 +510,7 @@ int main(void)
     RUN_TEST(test_begin_with_a_failed_query_keeps_the_upload);
     RUN_TEST(test_data_is_written_in_order_and_the_tail_is_held);
     RUN_TEST(test_data_out_of_order_is_refused);
+    RUN_TEST(test_data_that_fails_is_not_counted);
     RUN_TEST(test_end_writes_the_image_part_of_the_tail_and_finishes);
     RUN_TEST(test_status_reports_state_and_received);
     RUN_TEST(test_a_service_error_fails_the_stage_and_drops_the_candidate);
