@@ -31,7 +31,10 @@ import (
 // tests read every source file under sdk/go, whatever its build tag, and fail
 // on the names of the standard library that parse, make or hold one.
 
-const ecdhPath = "crypto/ecdh"
+const (
+	ecdhPath = "crypto/ecdh"
+	hpkePath = "crypto/hpke"
+)
 
 // privateKeyNames is, per package, the names that parse, make or hold a
 // private key. A dot import of any of these packages is reported too.
@@ -43,15 +46,17 @@ var privateKeyNames = map[string][]string{
 	"crypto/dsa":     {"GenerateKey", "PrivateKey"},
 	"crypto/mlkem": strings.Fields("GenerateKey768 NewDecapsulationKey768 DecapsulationKey768 " +
 		"GenerateKey1024 NewDecapsulationKey1024 DecapsulationKey1024"),
+	"crypto/mldsa":    strings.Fields("GenerateKey NewPrivateKey PrivateKey"),
+	hpkePath:          strings.Fields("NewDHKEMPrivateKey NewHybridPrivateKey NewMLKEMPrivateKey PrivateKey"),
 	"crypto/elliptic": {"GenerateKey"},
 	ecdhPath:          {"PrivateKey"},
 	"crypto/tls":      {"LoadX509KeyPair", "X509KeyPair"},
 }
 
-// ecdhMethods make a private key from a crypto/ecdh curve. What a selector of
-// these names is called on may be declared in another file, so go/types
-// resolves it; one it cannot resolve is reported.
-var ecdhMethods = map[string]bool{"GenerateKey": true, "NewPrivateKey": true}
+// keyMethods make a private key from a crypto/ecdh curve or a crypto/hpke KEM.
+// What a selector of these names is called on may be declared in another file,
+// so go/types resolves it; one it cannot resolve is reported.
+var keyMethods = strings.Fields("GenerateKey NewPrivateKey DeriveKeyPair")
 
 // platforms is each GOOS/GOARCH pair the toolchain builds for.
 var platforms = sync.OnceValues(func() ([]string, error) {
@@ -217,14 +222,14 @@ func fileKeyUses(fset *token.FileSet, file *ast.File, info *types.Info) ([]strin
 				return true
 			}
 		}
-		if !ecdhMethods[sel.Sel.Name] {
+		if !slices.Contains(keyMethods, sel.Sel.Name) {
 			return true
 		}
 		switch obj := info.Uses[sel.Sel]; {
 		case obj == nil:
 			report(sel, "unresolved ."+sel.Sel.Name)
-		case obj.Pkg() != nil && obj.Pkg().Path() == ecdhPath:
-			report(sel, ecdhPath+" ."+sel.Sel.Name)
+		case obj.Pkg() != nil && slices.Contains([]string{ecdhPath, hpkePath}, obj.Pkg().Path()):
+			report(sel, obj.Pkg().Path()+" ."+sel.Sel.Name)
 		}
 		return true
 	})
@@ -287,6 +292,16 @@ func TestPrivateKeyUses(t *testing.T) {
 		{"mlkem 1024 generate", `"crypto/mlkem"`, `var _, _ = mlkem.GenerateKey1024()`, []string{"crypto/mlkem.GenerateKey1024"}},
 		{"mlkem 1024 seed", `"crypto/mlkem"`, `var _, _ = mlkem.NewDecapsulationKey1024(nil)`, []string{"crypto/mlkem.NewDecapsulationKey1024"}},
 		{"mlkem 1024 type", `"crypto/mlkem"`, `func f(*mlkem.DecapsulationKey1024) {}`, []string{"crypto/mlkem.DecapsulationKey1024"}},
+		{"mldsa generate", `"crypto/mldsa"`, `var _, _ = mldsa.GenerateKey(mldsa.MLDSA65())`, []string{"crypto/mldsa.GenerateKey"}},
+		{"mldsa seed", `"crypto/mldsa"`, `var _, _ = mldsa.NewPrivateKey(mldsa.MLDSA65(), nil)`, []string{"crypto/mldsa.NewPrivateKey"}},
+		{"mldsa type", `"crypto/mldsa"`, `func f(*mldsa.PrivateKey) {}`, []string{"crypto/mldsa.PrivateKey"}},
+		{"hpke type", `"crypto/hpke"`, `func f(hpke.PrivateKey) {}`, []string{"crypto/hpke.PrivateKey"}},
+		{"hpke from ecdh", `"crypto/hpke"`, `var _, _ = hpke.NewDHKEMPrivateKey(nil)`, []string{"crypto/hpke.NewDHKEMPrivateKey"}},
+		{"hpke from mlkem", `"crypto/hpke"`, `var _, _ = hpke.NewMLKEMPrivateKey(nil)`, []string{"crypto/hpke.NewMLKEMPrivateKey"}},
+		{"hpke hybrid", `"crypto/hpke"`, `var _, _ = hpke.NewHybridPrivateKey(nil, nil)`, []string{"crypto/hpke.NewHybridPrivateKey"}},
+		{"hpke generate", `"crypto/hpke"`, `var _, _ = hpke.MLKEM768().GenerateKey()`, []string{"crypto/hpke .GenerateKey"}},
+		{"hpke from bytes", `"crypto/hpke"`, `func f(k hpke.KEM) { k.NewPrivateKey(nil) }`, []string{"crypto/hpke .NewPrivateKey"}},
+		{"hpke derive", `"crypto/hpke"`, `func f(k hpke.KEM) { k.DeriveKeyPair(nil) }`, []string{"crypto/hpke .DeriveKeyPair"}},
 		{"elliptic generate", `"crypto/elliptic"`, `var _, _, _, _ = elliptic.GenerateKey(nil, nil)`, []string{"crypto/elliptic.GenerateKey"}},
 		{"ecdh type", `"crypto/ecdh"`, `var _ *ecdh.PrivateKey`, []string{"crypto/ecdh.PrivateKey"}},
 		{"ecdh generate", `"crypto/ecdh"`, `var _, _ = ecdh.P256().GenerateKey(nil)`, []string{"crypto/ecdh .GenerateKey"}},
@@ -310,6 +325,8 @@ func TestPrivateKeyUses(t *testing.T) {
 		{"dot import of rsa", `. "crypto/rsa"`, ``, []string{`dot import of crypto/rsa`}},
 		{"dot import of dsa", `. "crypto/dsa"`, ``, []string{`dot import of crypto/dsa`}},
 		{"dot import of mlkem", `. "crypto/mlkem"`, ``, []string{`dot import of crypto/mlkem`}},
+		{"dot import of mldsa", `. "crypto/mldsa"`, ``, []string{`dot import of crypto/mldsa`}},
+		{"dot import of hpke", `. "crypto/hpke"`, ``, []string{`dot import of crypto/hpke`}},
 		{"dot import of elliptic", `. "crypto/elliptic"`, ``, []string{`dot import of crypto/elliptic`}},
 		{"dot import of ecdh", `. "crypto/ecdh"`, ``, []string{`dot import of crypto/ecdh`}},
 		{"dot import of tls", `. "crypto/tls"`, ``, []string{`dot import of crypto/tls`}},
@@ -318,6 +335,8 @@ func TestPrivateKeyUses(t *testing.T) {
 		{"signer", `"crypto"`, `func f(crypto.Signer) {}`, nil},
 		{"public key", `"crypto/ecdsa"`, `func f(*ecdsa.PublicKey) {}`, nil},
 		{"random numbers", `"crypto/rand"`, `var _, _ = rand.Read(nil)`, nil},
+		{"mldsa public half", `"crypto/mldsa"`, `var _, _ = mldsa.NewPublicKey(mldsa.MLDSA65(), nil)`, nil},
+		{"hpke public half", `"crypto/hpke"`, `var _, _ = hpke.NewDHKEMPublicKey(nil)`, nil},
 		{"mlkem public key", `"crypto/mlkem"`, `var _, _ = mlkem.NewEncapsulationKey768(nil)`, nil},
 		{"another type's GenerateKey beside ecdh", `"crypto/ecdh"`,
 			"type gen struct{ peer *ecdh.PublicKey }\nfunc (gen) GenerateKey() {}\nfunc f(g gen) { g.GenerateKey() }", nil},
