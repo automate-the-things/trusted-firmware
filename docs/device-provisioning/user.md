@@ -283,8 +283,10 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```
 
    `<image>.region` is the application-region file `image-seal` prints.
-   `<port>` is the `ISP_PORT` that wrote `tfw-boot`, here and in step 9: with two
-   programmers attached, avrdude picks one itself when no port is named.
+   `<port>` is the `ISP_PORT` that wrote `tfw-boot`, here and in step 9. `usb`
+   does not say which programmer: with two of the same kind attached, avrdude
+   picks one itself, and it can be the one on another board. Attach one matching
+   programmer, or name the port with the programmer's serial number.
    `<part>` in step 9 is the same `-p` name.
 
    The provisioning image must never ship. It is what makes re-provisioning
