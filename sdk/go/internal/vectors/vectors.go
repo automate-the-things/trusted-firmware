@@ -178,7 +178,7 @@ const (
 	// and the network block's address, since #125; both were 0x0C0 before.
 	EEPROMReservedEnd = 0x0140
 	// AppConfigBase is where application config starts on every image,
-	// above the 32-byte network block (#640, owner ruling 1234).
+	// above the 32-byte network block.
 	AppConfigBase = 0x0160
 	// FrameEEPROMWriteOldNetcfgReq is TFW_CMD_EEPROM_WRITE (0x41), seq 7:
 	// "TFNC" at 0x0C0, where an older host put the network block.

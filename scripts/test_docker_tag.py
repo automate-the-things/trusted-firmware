@@ -171,7 +171,7 @@ class DockerTagRace(unittest.TestCase):
                 self.assertEqual(tags[0], tags[1], r.calls)
 
     def test_lowercase_unreadable_target_published_mid_recovery_is_never_removed(self):
-        # Codex round 1 on #1310: another leg publishes the name between this
+        # Another leg publishes the name between this
         # leg's failed inspect and its next step; recovery must not remove it.
         for rule, var in RULES:
             with self.subTest(rule=rule):
