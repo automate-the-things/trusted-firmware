@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A mutation test for the EEPROM floor, src/core/ota_floor_eeprom.c (#163).
  *

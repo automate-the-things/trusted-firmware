@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* PWM_WRITE on the FRDM-MCXN947 through its command handler (src/caps/pwm.c)
  * and the SoC's own HAL files, hal_gpio.c and hal_pwm.c, unchanged. The SoC's
  * register addresses are backed by host memory mapped at those addresses, so

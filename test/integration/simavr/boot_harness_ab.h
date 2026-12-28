@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * What the boot harness does differently on a board with two slots (BOOT_AB),
  * selected by the object list in mk/boot.mk: boot_harness_ab.c on the 2560,

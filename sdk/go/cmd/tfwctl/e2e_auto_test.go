@@ -54,7 +54,7 @@ func TestE2EAutoWithNoElementRunsTheSoftTier(t *testing.T) {
 }
 
 // caps reports the commands compiled into the image, not the ones the running
-// tier can serve (CA m507, option B). The auto image compiles the element's
+// tier can serve. The auto image compiles the element's
 // auth session, so the soft tier lists it, and the dispatcher refuses it there.
 func TestE2EAutoWithNoElementReportsTheCompiledBitmapAndRefusesAuth(t *testing.T) {
 	d := startAuto(t, "--no-element")
@@ -93,7 +93,7 @@ func TestE2EAutoWithNoElementReportsNoFloorForAnElementBoot(t *testing.T) {
 var softBoot = []string{"--no-element", "--boot-tier", "soft"}
 
 // With no element and a soft tfw-boot, the default image attests on the soft
-// root (owner ruling 2026-10-17, #130): ES256 under the P-256 DeviceID, never
+// root: ES256 under the P-256 DeviceID, never
 // the element's key nor an HMAC under the CDI.
 func TestE2EAutoWithNoElementAttestsOnTheSoftRoot(t *testing.T) {
 	// The soft root's P-256 DeviceID comes from the seed tfw-boot derives from

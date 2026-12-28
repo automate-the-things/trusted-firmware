@@ -121,6 +121,34 @@ clean:
 	@rm -rf coverage
 	@echo "cleaned"
 
+# The scaffold's names for targets this repository names otherwise.
+## all: build every image and binary (make build); nothing is flashed
+all: build
+
+## fmt: rewrite the Go sources of every module with gofmt and list what changed; the C sources are left alone
+fmt:
+	$(call require-tools,gofmt)
+	@gofmt -l -w $(GO_MODULES) $(XKMS_DIR)
+
+## vet: gofmt check and go vet on the Go modules go-vet covers; sdk-lint vets sdk/go
+vet: go-vet
+
+## gosec: gosec on the Go modules go-gosec covers; xkms-security scans xkms/
+gosec: go-gosec
+
+## bench: measure one board's image under simavr and enforce its budget (bench-run); BOARD= picks it
+bench: bench-run
+
+# One after another, in a sub-make each: coverage starts with clean-host. All three run whatever
+# fails, so every figure is printed; each target's own floor decides the exit status.
+## coverage-report: print the coverage figures of the C sources, sdk/go and xkms/
+coverage-report:
+	@fail=0; for t in coverage sdk-coverage xkms-coverage; do \
+	  echo "--- $$t"; $(MAKE) --no-print-directory $$t || fail=1; \
+	done; exit $$fail
+
+.PHONY: all fmt vet gosec bench coverage-report
+
 ## verify-vendor: check every vendored dependency against its recorded hash
 verify-vendor:
 	@fail=0; \

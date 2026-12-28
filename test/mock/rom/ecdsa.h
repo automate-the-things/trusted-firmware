@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 #ifndef TFW_MOCK_ROM_ECDSA_H
 #define TFW_MOCK_ROM_ECDSA_H
 

@@ -20,6 +20,7 @@
 #include "ota_ctl.h"
 #include "ota_auth.h"
 #include "ota_trial.h"
+#include "boot_image.h"
 #include "dispatch.h"
 #include "sys.h"
 #include "hal_mock.h"
@@ -1023,6 +1024,91 @@ static void test_activate_holds_each_floor_against_its_own_number(void)
     }
 }
 
+/* A table with no tfw_floor means the old bootloader, which boots an image only
+ * where its two versions are one number. */
+static void test_no_floor_partition_wants_one_number_for_both_versions(void)
+{
+    mock_esp.no_floor       = 1u;
+    mock_esp.secure_version = 1u;
+    signed_image(APP_LEN, 2u, 3u);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+
+    setUp();
+    mock_esp.no_floor       = 1u;
+    mock_esp.secure_version = 1u;
+    stage_signed(3u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+
+    /* That bootloader keeps no record, so no step bounds the version. */
+    setUp();
+    mock_esp.no_floor       = 1u;
+    mock_esp.secure_version = 1u;
+    stage_signed(1u + TFW_BOOT_FLOOR_MAX_STEP + 1u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+/* Layer 0 raises the floor by TFW_BOOT_FLOOR_MAX_STEP at most, so a version
+ * further on could be tried and never confirmed: refused before any write. */
+static void test_activate_refuses_a_version_the_floor_cannot_reach(void)
+{
+    signed_image(APP_LEN, 1u, 5u + TFW_BOOT_FLOOR_MAX_STEP + 1u);
+    put_floor(0u, 5u);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+
+    setUp();
+    put_floor(0u, 5u);
+    signed_image(APP_LEN, 1u, 5u + TFW_BOOT_FLOOR_MAX_STEP);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+/* A trailer an earlier upload left past this one's end is not this image's. */
+static void test_info_reports_no_trailer_past_the_uploaded_length(void)
+{
+    static const uint32_t kept[] = { 0u, 1u, TFW_BOOT_TRAILER_LEN - 1u };
+    uint8_t  out[INFO_LEN];
+    unsigned i;
+
+    for (i = 0u; i < sizeof kept / sizeof kept[0]; i++) {
+        setUp();
+        stage_signed(9u);
+        TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+        TEST_ASSERT_EQUAL_UINT32(9u, get32(&out[8]));
+
+        TEST_ASSERT_EQUAL(TFW_OK, begin(APP_LEN + kept[i]));
+        stream(0u, APP_LEN + kept[i]);
+        TEST_ASSERT_EQUAL(TFW_OK, end());
+        TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+        TEST_ASSERT_EQUAL_UINT8(TFW_STAGE_COMPLETE, out[7]);
+        TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[8]));
+        TEST_ASSERT_EQUAL_MEMORY(&img[APP_LEN - 32u], &out[12], 32u);
+    }
+}
+
+/* Version 0 says no trailer was found, never that the look for one failed. */
+static void test_info_on_an_image_esp_idf_cannot_walk_is_internal(void)
+{
+    static const esp_err_t errs[] = { ESP_ERR_IMAGE_INVALID, ESP_ERR_IMAGE_FLASH_FAIL };
+    uint8_t  out[INFO_LEN];
+    unsigned i;
+
+    stage_signed(2u);
+    for (i = 0u; i < sizeof errs / sizeof errs[0]; i++) {
+        mock_esp.metadata_err = errs[i];
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(0u, out));
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
+    }
+    mock_esp.metadata_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL_UINT32(2u, get32(&out[8]));
+}
+
 static void test_activate_refuses_an_image_esp_idf_cannot_walk(void)
 {
     stage_signed(2u);
@@ -1243,6 +1329,15 @@ static void test_a_failing_confirm_leaves_the_trial_on(void)
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
 }
 
+static void test_a_confirm_of_an_image_esp_idf_cannot_walk_writes_no_request(void)
+{
+    mock_esp.state[0]     = ESP_OTA_IMG_PENDING_VERIFY;
+    mock_esp.metadata_err = ESP_ERR_IMAGE_FLASH_FAIL;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_confirm());
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+}
+
 static void test_a_confirm_after_a_failed_auth_write_writes_no_mark(void)
 {
     uint8_t blank[TFW_BOOT_CONFIRM_LEN];
@@ -1413,6 +1508,11 @@ int main(void)
     RUN_TEST(test_info_reports_the_stored_floor);
     RUN_TEST(test_a_damaged_floor_fails_activate_and_info_closed);
     RUN_TEST(test_no_floor_partition_falls_back_to_the_efuse_version);
+    RUN_TEST(test_no_floor_partition_wants_one_number_for_both_versions);
+    RUN_TEST(test_activate_refuses_a_version_the_floor_cannot_reach);
+    RUN_TEST(test_info_reports_no_trailer_past_the_uploaded_length);
+    RUN_TEST(test_info_on_an_image_esp_idf_cannot_walk_is_internal);
+    RUN_TEST(test_a_confirm_of_an_image_esp_idf_cannot_walk_writes_no_request);
     RUN_TEST(test_the_application_never_writes_the_floor);
     RUN_TEST(test_activate_refuses_an_image_esp_idf_cannot_walk);
     RUN_TEST(test_a_failed_record_write_sets_no_boot_slot);

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* Direct unit test of src/core/board_lookup.c against the host board's tables.
  *
  * Each refusal path is reached through a pin the table itself marks for it, so

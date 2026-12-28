@@ -203,7 +203,7 @@ func TestRunHookRunsTheCommand(t *testing.T) {
 // TestRunHookBoundsAHookWhoseChildHoldsItsOutput runs a hook that starts a
 // child holding the hook's output open and then either blocks or exits at
 // once: runHook returns within its bound plus hookWaitDelay, and the child is
-// gone after it returns (Codex on #568).
+// gone after it returns.
 func TestRunHookBoundsAHookWhoseChildHoldsItsOutput(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("reads the child's state from /proc")
@@ -544,7 +544,7 @@ func TestOpenResetWaitsPastTheTCPReadFloor(t *testing.T) {
 
 // TestOpenResetWireKeepsReadDeadlines: a board that sends its BOOT and then
 // goes silent fails a read by the deadline the Device sets on the wire, not at
-// the test's timeout (Codex P1 on #568).
+// the test's timeout.
 func TestOpenResetWireKeepsReadDeadlines(t *testing.T) {
 	saved, savedHook := dialTCP, runHook
 	t.Cleanup(func() { dialTCP, runHook = saved, savedHook })

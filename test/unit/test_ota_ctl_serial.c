@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_INFO, OTA_AUTH and OTA_CONFIRM on an image without the stager (#618):
  * an application of a two-slot board built OTA_STAGE=0, which tfw-boot's own

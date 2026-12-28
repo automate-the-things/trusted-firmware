@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_INFO's floor on the ATECC608A tier: the element's monotonic counter, read
  * as tfw_boot_floor_read (boot/tier/cdi_atecc.c) reads it. The platform block's

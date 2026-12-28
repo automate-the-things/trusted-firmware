@@ -373,8 +373,8 @@ func TestEthernetDeviceAdmitsTheOTAIdsOverTCP(t *testing.T) {
 	assert.Equal(t, otaStatus{tfw.OTAComplete.String(), 512}, s, "BEGIN, DATA and END over TCP")
 }
 
-// The OTA ADR (docs/ota/adr-ota-image-format-and-trust.md, decision 8) and
-// owner ruling 1881 TF-1: over TCP, OTA_AUTH, OTA_ACTIVATE and OTA_CONFIRM
+// The OTA ADR (docs/ota/adr-ota-image-format-and-trust.md, decision 8):
+// over TCP, OTA_AUTH, OTA_ACTIVATE and OTA_CONFIRM
 // are admitted, and an activate or a confirm with no operator session is
 // AUTH_REQUIRED; AUTH_CHALLENGE and OTA_INFO stay off the allow-list.
 func TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP(t *testing.T) {

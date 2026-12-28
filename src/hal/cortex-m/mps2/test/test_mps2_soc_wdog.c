@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The mps2 SoC's watchdog (hal_soc.c) over a register model, once under each
- * MPS2 profile (mk/boot.mk): boot/hal/cortex-m/rp2350/test/cm_regs.h comes
+ * MPS2 profile (mk/boot.mk): boot/hal/cortex-m/test/cm_regs.h comes
  * ahead of src/hal/cortex-m, so every TFW_CM_REG lands in tfw_cm_model_reg
  * below. The model logs each access in order, the value the register holds
  * after it, so a test reads both what was written and when: a write outside

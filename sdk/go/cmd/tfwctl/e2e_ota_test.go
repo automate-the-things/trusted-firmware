@@ -361,7 +361,7 @@ func TestE2EOTAReportsAFallBack(t *testing.T) {
 	assert.Equal(t, tfw.StatusErrBadState, cliStatus(t, d, "auth", serial, keyPath, "--", "ota-confirm", heldSig), "confirm after the fall-back")
 }
 
-// OTA control over TCP on the element tier (owner ruling 1881 TF-1): OTA_AUTH,
+// OTA control over TCP on the element tier: OTA_AUTH,
 // OTA_ACTIVATE and OTA_CONFIRM are on the Ethernet allow-list
 // (src/proto/link_eth.h), and an activate or a confirm still needs the
 // operator session, which TCP cannot open (AUTH_CHALLENGE and OTA_INFO stay
@@ -391,11 +391,11 @@ func TestE2EOTAControlOverTCPNeedsASessionOfItsOwn(t *testing.T) {
 	require.NoError(t, run(ctx, serialDev, "auth", []string{serial, keyPath, "--", "ota-confirm", heldSig}, false, io.Discard))
 }
 
-// The ADR's open question 8, decided (ruling 109, Software 2026-10-26, #257):
-// an authorization ends when its connection closes, as well as at reset. On
+// An authorization ends when its connection closes, as well as at reset, so a
+// reconnecting peer starts unauthenticated (the OTA ADR, decision 8). On
 // the soft root (an auto simulator with no element, so no operator session),
-// OTA_AUTH then OTA_CONFIRM over one TCP connection confirms the trial
-// (owner ruling 1881 TF-1); an OTA_AUTH sent on a closed connection, or over
+// OTA_AUTH then OTA_CONFIRM over one TCP connection confirms the trial;
+// an OTA_AUTH sent on a closed connection, or over
 // TCP for serial, authorizes nothing.
 func TestE2EOTAAuthSessionEndsWithItsConnection(t *testing.T) {
 	block, _ := operatorBlock(t, bootTrial, otaIdle)

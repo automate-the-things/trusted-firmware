@@ -56,7 +56,8 @@ void tfw_boot_hand_over(const tfw_boot_verdict_t *v);
 // Same loop, entered by the application's request, bounded: returns when any of
 // idle_polls / idle_bytes (restarted by accepted OTA frames) or max_polls /
 // max_bytes (never restarted) is spent, or on the first OTA_END that does not
-// verify. 0 disables a bound. recovery_halt.c (BOOT_OTA=0) returns at once.
+// verify. 0 disables a bound. boot/recovery/session_none.c (BOOT_OTA=0) returns
+// at once.
 typedef struct { uint32_t idle_polls, idle_bytes, max_polls, max_bytes; }
     tfw_boot_session_limits_t;
 void tfw_boot_session_open(tfw_boot_platform_t *plat,
@@ -293,7 +294,7 @@ Selected in `mk/boot.mk`, each resolving to exactly one linked file set:
 | `BOOT_TIER` | `soft`, `atecc608a`, `enclave` | `atecc608a` on a 4096-byte section, else `soft` | `boot/tier/cdi_{soft,atecc}.c`; `enclave` links `boot/hal/cortex-m/mcxn94x/boot_els.c` |
 | `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER` (`soft` for `enclave`) | `boot/measure/measure_{soft,atecc608a}.c` |
 | `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | `ed25519-donna` for the `bootloader-budget` and `boot-core-size` goals, else `atecc608a` when `BOOT_TIER=atecc608a`, else `p256-soft` | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
-| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` (+ `frame.c` on Cortex-M) |
+| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` + `boot/recovery/session_none.c` (+ `frame.c` on Cortex-M) |
 | `BOOT_STORE` | `0`, `1` | `0` | `boot_stage.c`, `boot_cose.c`, `boot_ota_store_$(ARCH).c`, or `boot_stage_none.c` |
 | `BOOT_AB` | `0`, `1` | the board profile: `1` on the 2560, `0` on the MPS2 boards (`BOOT_AB_OPTIONAL=1`) | with `BOOT_OTA=1` or `BOOT_STORE=1`, `boot_swap.c` + `boot_cose.c` |
 | `BOOT_PREV` | `0`, `1` | `1` (`0` in the 328P profile) | `boot_prev.c` when `BOOT_STORE=1` and `BOOT_AB` is not `1` |

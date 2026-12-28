@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_AUTH (#137): holds the row key's authorization for the next command.
  * There is no session and no nonce: the signature names its action, the image

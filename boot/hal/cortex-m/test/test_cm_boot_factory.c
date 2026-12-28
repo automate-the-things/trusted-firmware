@@ -9,7 +9,7 @@
  * fixed addresses, so the test backs them with host memory mapped at exactly
  * those addresses (MAP_FIXED_NOREPLACE). A mapping the host refuses fails the
  * test: a skip would pass with nothing checked. tfw_cm_dsb comes through the
- * rp2350 test cm_regs.h and is counted here.
+ * stand-in cm_regs.h beside this file and is counted here.
  */
 #define _GNU_SOURCE
 

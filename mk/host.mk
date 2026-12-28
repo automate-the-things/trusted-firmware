@@ -773,13 +773,13 @@ $(HOST_DIR)/test_mps2_uart: test/unit/test_mps2_uart.c src/hal/cortex-m/mps2/hal
 
 # The MPS2 digital pins (#161): src/hal/cortex-m/mps2/hal_gpio.c on mps2-an505's
 # profile, its FPGAIO LED register in test/model/cortex-m/mps2_fpgaio_model.c.
-# The rp2350 boot test directory's cm_regs.h, ahead of src/hal/cortex-m, sends
+# The stand-in cm_regs.h in boot/hal/cortex-m/test, ahead of src/hal/cortex-m, sends
 # TFW_CM_REG to that model; src/hal/cortex-m ahead of test/mock gives the port's
 # hal_types.h.
 $(HOST_DIR)/test_mps2_gpio: test/unit/test_mps2_gpio.c src/hal/cortex-m/mps2/hal_gpio.c \
                             test/model/cortex-m/mps2_fpgaio_model.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/rp2350/test \
+	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/test \
 	   -Isrc/hal/cortex-m -Itest/model/cortex-m $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 TONE=1 row: hal_tone.c, included by the suite, its registers
@@ -2563,13 +2563,13 @@ $(HOST_DIR)/boot/test_boot_rows_2560: test/unit/boot/test_boot_rows_2560.c \
 HOST_EXTRA_BINS += $(HOST_DIR)/boot/test_boot_rows_2560
 
 # The response engine's port on mps2-an505 (row cortex-m, #628): hsm_port.c,
-# unchanged, on mps2-an505's profile. The mps2 boot test directory's cm_regs.h,
+# unchanged, on mps2-an505's profile. The stand-in cm_regs.h in boot/hal/cortex-m/test,
 # ahead of src/hal/cortex-m, sends TFW_CM_REG to tfw_cm_model_reg(), which the
 # suite defines as the FPGA I/O LED and button words.
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mps2_hsm_port
 $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c \
                                 src/hal/cortex-m/mps2/hsm_port.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/mps2/test \
+	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/test \
 	   -Isrc/hal/cortex-m $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 ## host-test: build and run the host unit tests
@@ -2712,7 +2712,7 @@ coverage:
 	@# src/third_party/ is out: vendored code, measured by its own upstream.
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
-	       --filter 'boot/recovery/recovery_ota\.c' \
+	       --filter 'boot/boot_le\.h' --filter 'boot/recovery/(recovery_ota|session_none)\.c' \
 	       --filter 'src/crypto/(sha256|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
@@ -2720,7 +2720,7 @@ coverage:
 	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|tier_atecc608a|image_key)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
-	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
+	       --filter 'boot/verify/((verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c|p256_key\.h)' \
 	       --filter 'boot/boot_prev\.c' --filter 'src/crypto/sha256_small\.c' \
 	       --filter 'tools/(suit-emit/emit|platform-bake/bake)\.c' \
 	       --filter 'optee/(ta/tfw_ta|check/check|vault/tfw_vault_core|vault/tfw_vault_ta)\.c' \
@@ -3280,7 +3280,8 @@ TFWSIM_SOFT_SRCS := $(filter-out src/core/app_runner.c test/mock/app_mock.c src/
 TFWSIM_BOOT_SRCS := tools/tfwsim/boot_host.c boot/hal/host/boot_hal_host.c \
                     boot/boot_store.c boot/boot_entry.c boot/boot_policy.c boot/boot_stage.c \
                     boot/boot_cose.c boot/boot_swap_none.c boot/tier/cdi_soft.c \
-                    boot/measure/measure_soft.c boot/verify/verify_p256_soft.c
+                    boot/measure/measure_soft.c boot/verify/verify_p256_soft.c \
+                    boot/recovery/session_none.c
 TFWSIM_SOFT_SRCS += $(TFWSIM_BOOT_SRCS)
 TFWSIM_BOOT_MAIN := $(HOST_DIR)/tfwsim-boot/boot_main.o
 TFWSIM_BOOT_DEFS := -Iboot/hal/host -I$(UECC_DIR)
@@ -4057,7 +4058,7 @@ $(HOST_DIR)/test_rp2350_reset: test/unit/test_rp2350_reset.c src/hal/cortex-m/rp
 $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350/hal_bus.c \
                              test/model/cortex-m/rp2350/i2c_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
-	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/rp2350/test \
+	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/test \
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the

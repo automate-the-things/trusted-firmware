@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * boot/boot_handoff.c under mutation (#163): the block tfw-boot hands the
  * application -- its fields, its bounds, and the zeroing of whatever the

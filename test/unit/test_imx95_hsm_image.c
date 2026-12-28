@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The board's HSM image on the register model (#50 slice 9): the real engine
  * (hsm_engine.c, hsm_payload.c, hsm_cmd.c, hsm_loop.c, hsm_record.c,
