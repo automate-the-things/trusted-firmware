@@ -1,26 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 
-#include <avr/io.h>
 #include <util/atomic.h>
 
 #include "tfw/hal.h"
-
-/*
- * On every classic AVR the three port registers are consecutive: PINx, then
- * DDRx, then PORTx. One address locates all three, which is what lets the board
- * descriptor store a single number per port and this file work unchanged from
- * an ATtiny to an ATmega2560.
- *
- * _SFR_MEM8 rather than _SFR_IO8 because the address is a runtime value from a
- * table, not a compile-time constant. The low I/O registers are also
- * memory-mapped at io+0x20, so a uniform 16-bit address reaches PORTB on an
- * ATtiny85 and PORTL on a 2560 alike -- which removes what would otherwise be a
- * conditional between narrow-I/O and extended-I/O parts.
- */
-#define PIN_REG(p)  _SFR_MEM8((p)->port)
-#define DDR_REG(p)  _SFR_MEM8((p)->port + 1u)
-#define PORT_REG(p) _SFR_MEM8((p)->port + 2u)
+#include "hal_pin.h"
 
 /*
  * Every write below is read-modify-write on a shared register, so it must be
@@ -34,26 +18,26 @@
  */
 tfw_status_t tfw_hal_gpio_mode(const tfw_pinref_t *p, tfw_pin_mode_t mode)
 {
-    uint8_t mask = (uint8_t)(1u << p->bit);
+    uint8_t mask = PIN_MASK(p);
 
     switch (mode) {
     case TFW_PIN_OUTPUT:
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-            DDR_REG(p) |= mask;
+            DDR_REG(p->port) |= mask;
         }
         return TFW_OK;
 
     case TFW_PIN_INPUT:
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-            DDR_REG(p)  = (uint8_t)(DDR_REG(p)  & (uint8_t)~mask);
-            PORT_REG(p) = (uint8_t)(PORT_REG(p) & (uint8_t)~mask);  /* pull-up off */
+            DDR_REG(p->port)  = (uint8_t)(DDR_REG(p->port)  & (uint8_t)~mask);
+            PORT_REG(p->port) = (uint8_t)(PORT_REG(p->port) & (uint8_t)~mask);  /* pull-up off */
         }
         return TFW_OK;
 
     case TFW_PIN_INPUT_PULLUP:
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-            DDR_REG(p)   = (uint8_t)(DDR_REG(p) & (uint8_t)~mask);
-            PORT_REG(p) |= mask;
+            DDR_REG(p->port)   = (uint8_t)(DDR_REG(p->port) & (uint8_t)~mask);
+            PORT_REG(p->port) |= mask;
         }
         return TFW_OK;
 
@@ -64,23 +48,20 @@ tfw_status_t tfw_hal_gpio_mode(const tfw_pinref_t *p, tfw_pin_mode_t mode)
 
 tfw_status_t tfw_hal_gpio_write(const tfw_pinref_t *p, uint8_t level)
 {
-    uint8_t mask = (uint8_t)(1u << p->bit);
+    uint8_t mask = PIN_MASK(p);
 
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
         if (level) {
-            PORT_REG(p) |= mask;
+            PORT_REG(p->port) |= mask;
         } else {
-            PORT_REG(p) = (uint8_t)(PORT_REG(p) & (uint8_t)~mask);
+            PORT_REG(p->port) = (uint8_t)(PORT_REG(p->port) & (uint8_t)~mask);
         }
     }
     return TFW_OK;
 }
 
-/* Reads PINx, not PORTx. PORTx is the output latch -- reading it on an input
- * pin returns the pull-up setting rather than the voltage on the wire, which
- * is a classic way to get a reading that is stable, plausible and wrong. */
 tfw_status_t tfw_hal_gpio_read(const tfw_pinref_t *p, uint8_t *out)
 {
-    *out = (uint8_t)((PIN_REG(p) & (uint8_t)(1u << p->bit)) != 0u);
+    *out = pin_level(p);
     return TFW_OK;
 }
