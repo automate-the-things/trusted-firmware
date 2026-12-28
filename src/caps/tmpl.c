@@ -18,8 +18,8 @@
 
 void tfw_emit_put(tfw_emit_t *e, uint8_t b)
 {
-    if (e->hash) {
-        tfw_sha256_update(e->hash, &b, 1u);
+    if (e->hash_put) {
+        e->hash_put(e->hash, b);
     }
     if (e->out && e->pos >= e->from && e->got < e->cap) {
         e->out[e->got++] = b;
@@ -55,17 +55,4 @@ void tfw_tmpl_emit(tfw_emit_t *e, const tfw_tmpl_step_t *steps, uint8_t count,
             tfw_emit_put(e, b);
         }
     }
-}
-
-void tfw_tmpl_digest(const tfw_tmpl_step_t *steps, uint8_t count,
-                     const uint8_t *const *src, uint8_t out[TFW_SHA256_LEN])
-{
-    tfw_sha256_t c;
-    tfw_emit_t   e;
-
-    memset(&e, 0, sizeof e);
-    tfw_sha256_init(&c);
-    e.hash = &c;
-    tfw_tmpl_emit(&e, steps, count, src);
-    tfw_sha256_final(&c, out);
 }

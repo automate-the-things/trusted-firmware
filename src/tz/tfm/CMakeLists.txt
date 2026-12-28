@@ -5,7 +5,12 @@
 # The DICE partition's build inside TF-M (#608), added by TF-M through
 # TFM_EXTRA_PARTITION_PATHS (scripts/tfm-build.sh). The partition is the
 # dispatch, its TF-M glue, the DICE core over the PSA Crypto provider and the
-# certificate and CSR builders the core reaches; no src/crypto/ code.
+# certificate and CSR builders the core reaches; no src/crypto/ code. The
+# template walker (src/caps/tmpl.c) names no hash: its SHA-256 signing pass is
+# src/caps/tmpl_digest.c, left out here; the core hashes through the provider.
+# From the core's tfw_alias_cert and tfw_csr_cri no call reaches
+# tfw_tmpl_digest or tfw_sha256_* (alias.c's and csr.c's digest entries are
+# unreferenced, so section garbage collection drops them).
 #-------------------------------------------------------------------------------
 cmake_policy(SET CMP0079 NEW)
 
