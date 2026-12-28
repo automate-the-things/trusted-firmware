@@ -252,12 +252,11 @@ func main() {
 // It is the whole of tfwprov's traffic to a device, so a test that drives it
 // sees every frame the tool can send.
 //
-// The part chooses the tier: only the backend with no element answers ProvInfo
-// with UNSUPPORTED. tmpl is nil when no --config was given; a template that is
+// The part chooses the tier (readTier). tmpl is nil when no --config was given; a template that is
 // missing on one tier, or given on the other, stops the run at that read.
 func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recordPath string) error {
-	info, err := dev.ProvInfo(ctx)
-	if errors.Is(err, tfw.StatusErrUnsupported) {
+	info, efuse, err := readTier(ctx, dev)
+	if efuse {
 		fmt.Println("tier      eFuse UDS, no secure element")
 		if tmpl != nil {
 			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it")
@@ -291,6 +290,17 @@ func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recor
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 	return nil
+}
+
+// readTier asks the part its tier with ProvInfo, a read. Only the backend with
+// no element answers it with UNSUPPORTED: that is efuse, with no info and no
+// error. An element's info comes back otherwise.
+func readTier(ctx context.Context, dev *tfw.Device) (info *tfw.ElementInfo, efuse bool, err error) {
+	info, err = dev.ProvInfo(ctx)
+	if errors.Is(err, tfw.StatusErrUnsupported) {
+		return nil, true, nil
+	}
+	return info, false, err
 }
 
 // provisionUDS runs mode's steps on a part of the eFuse-UDS tier.

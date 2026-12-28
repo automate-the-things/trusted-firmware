@@ -545,7 +545,7 @@ func TestWritePubKeyOnAUDSPartNamesTheTier(t *testing.T) {
 	if !strings.Contains(err.Error(), "UDS is an eFuse key") {
 		t.Fatalf("err = %q, want it to name the tier", err)
 	}
-	p.wantSent(tfw.CmdProvWritePubKey)
+	p.wantSent(tfw.CmdProvWritePubKey, tfw.CmdProvInfo)
 
 	// Every other answer keeps its text.
 	e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: 1, refuseStatus: tfw.StatusErrBadState}
