@@ -209,9 +209,10 @@ The Ethernet link accepts exactly these commands:
   by default until the bench measures a lease on the board.
   - **Flash cost:** about 3 KB was the estimate, from the size of the Arduino
     Ethernet library's DHCP client. Measured on the Mega, the
-    client in this tree costs 4030 bytes of flash and 44 of RAM (below).
-  - **Fit:** on the Mega it fits, with about 28 KB of flash free in the Ethernet
-    image (37 292 of 65 536, below). On the 328P it does not fit under any of the budget options below
+    client in this tree costs 4 058 bytes of flash and 44 of RAM on the default
+    image ([engineering.md](engineering.md#flash-and-ram)).
+  - **Fit:** on the Mega it fits, with about 25 KB of flash free in the Ethernet
+    image (39 716 of 65 536, same table). On the 328P it does not fit under any of the budget options below
     except (a).
   - **A static address stays valid** beside DHCP. It also lets an operator pin
     the device's address in the control plane's allow-list.
@@ -441,7 +442,7 @@ is the only one that also fits that.
 **Decided: option (a)**: an element-tier budget of 28 672 bytes, with network
 OTA over the W5x00 required on every board, the 328P included. The 328P's flash budget is its
 28 672-byte application region, and 112 bytes of RAM are trimmed. The element tier with `ETH=1` (W5100), `ATTEST_CSR` included,
-measures 22 820 / 28 672 bytes of flash and 1 016 / 1 024 of RAM
+measures 22 942 / 28 672 bytes of flash and 1 022 / 1 024 of RAM
 ([engineering.md](engineering.md#flash-and-ram)).
 
 ## Rejected alternatives
