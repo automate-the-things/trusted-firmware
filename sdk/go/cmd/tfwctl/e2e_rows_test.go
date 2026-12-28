@@ -55,7 +55,7 @@ type rowTier uint8
 
 // noneTier is an image's only: CRYPTO=none, no provider at all. cryptoTier
 // is a row's only: either tier the row holds facts for, software or element,
-// so an image on none does not run it (Codex P1 on #558).
+// so an image on none does not run it.
 const (
 	anyTier rowTier = iota
 	softTier
@@ -128,9 +128,9 @@ func tonePinHeld(hardware bool, board string) bool {
 
 // attestRefusal is what ATTEST answers on a device with no identity: a
 // CRYPTO=none image has no provider to attest with, so UNSUPPORTED; a tier
-// that could hold one and does not, NOT_PROVISIONED (Codex P1 on #567). It
+// that could hold one and does not, NOT_PROVISIONED. It
 // lives in this untagged file so the row-selection tests compile without
-// tfwsim (Codex P1 on #567 at c75c203c).
+// tfwsim.
 func attestRefusal(tier tfw.CryptoTier) tfw.Status {
 	if tier == tfw.CryptoNone {
 		return tfw.StatusErrUnsupported
@@ -562,7 +562,7 @@ func TestEachHeldRowIsOneItsImageServes(t *testing.T) {
 	}
 }
 
-// The ESP32-P4's bench image is CRYPTO=none (Codex P1 on #558, #559): the
+// The ESP32-P4's bench image is CRYPTO=none: the
 // rows with no tier in them are in its run, Caps, I2CConfig and EEPROM among
 // them now that they hold none-tier facts (#576), and the AVR boards, on a
 // tier, still run all three.
@@ -600,7 +600,7 @@ func sysCountersStartAtZero(board string) bool {
 	return !ok || img.parts&partTCP == 0
 }
 
-// The P4's connect resets nothing (Codex P1 on #565): Sys there would compare
+// The P4's connect resets nothing: Sys there would compare
 // its counters before and after clean traffic, not against zero, while a board
 // whose connect resets it, and the simulator, still assert zero. The P4 run
 // selects Sys and the malformed-burst row
@@ -661,7 +661,7 @@ func TestBoardRunRunsTheMeddlerRowOnATCPBoard(t *testing.T) {
 // #583: the BOOT-event row decides for itself whether the board can be made
 // to send BOOT (a serial board by DTR, a TCP board through its reset hook or
 // reset port (#550), skipped with none), and the Sys row checks the framer
-// counters' delta, not zero (#550, Codex P1 on #558), so every board's run
+// counters' delta where the connect resets nothing, so every board's run
 // lists both.
 func TestEveryBoardRunsTheBootEventRow(t *testing.T) {
 	for _, row := range []string{"TestFirmwarePingDeliversTheBootEventWithNoBootWait", "TestFirmwarePingAfterAMalformedBurst", "TestFirmwareSys"} {
