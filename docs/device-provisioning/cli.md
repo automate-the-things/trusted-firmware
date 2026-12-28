@@ -89,9 +89,11 @@ A bake opens no port and reads no template, so a record it starts never looks te
 `--write-pubkey` needs a part whose config zone is locked: the element takes no
 data-zone write before it (`BAD_STATE`), and none into a slot whose SlotLocked
 bit is clear (`PROTECTED_REGION`). The slot stays writable until it is
-slot-locked, so a second `--write-pubkey` replaces the first. It sends no
-`PROV_INFO` and reads no template. An eFuse-UDS part has no public-key slots
-and answers `UNSUPPORTED`; the error says so.
+slot-locked, so a second `--write-pubkey` replaces the first. It reads no
+template. It sends `PROV_INFO` only after the part has answered the write with
+`UNSUPPORTED`, which an element whose operation failed answers too: the reply
+tells the two parts apart, and the error names the cause. An eFuse-UDS part has
+no public-key slots and answers `UNSUPPORTED`; the error says so.
 
 ## The two tiers
 

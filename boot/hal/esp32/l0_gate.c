@@ -4,20 +4,15 @@
 #include <string.h>
 
 #include "l0_gate.h"
-#include "tfw/progmem.h"
 #include "boot_hal.h"
 #include "boot_image.h"
 #include "boot_measure.h"
 #include "boot_platform.h"
 #include "boot_policy.h"
 #include "boot_verify.h"
+#include "../../verify/p256_key.h"
 #include "crc16.h"
 #include "suit.h"
-
-/* The image key, X || Y: p256_key_slot.c's slot, which the ESP32 build
- * generates with the key in it (mk/arch/esp32-targets.mk) because the
- * bootloader is RSA-signed and cannot be patched after the build. */
-extern const uint8_t tfw_boot_p256_key[64] TFW_PROGMEM;
 
 /* The SUIT envelope that follows the trailer (design section 2.2): its length,
  * little-endian, then the envelope, in the `room` bytes left in the slot.

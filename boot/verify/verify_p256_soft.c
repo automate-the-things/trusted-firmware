@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * BOOT_SIG=p256-soft: P-256 ECDSA verified in software (#130, CA m453).
+ * BOOT_SIG=p256-soft: P-256 ECDSA verified in software (#130).
  *
  * Every tfw-boot row verifies the image signature, the soft rows included: an
  * OTA image that is not verified is remote code execution. The element rows
@@ -15,11 +15,8 @@
 
 #include "../boot_verify.h"
 #include "boot_measure.h"
-#include "tfw/progmem.h"
+#include "p256_key.h"
 #include "uECC.h"
-
-/* p256_key_slot.c, or the host test's own key. */
-extern const uint8_t tfw_boot_p256_key[64] TFW_PROGMEM;
 
 /* The key lives in the boot section, as the element's lives in its slot, and
  * it is 64 bytes against the 32-byte pin. So this is the element's answer:
@@ -40,8 +37,6 @@ tfw_status_t tfw_boot_verify(const uint8_t *msg, uint16_t msglen,
 {
     uint8_t key[64];
     uint8_t digest[32];
-    uint8_t erased = 0xFFu;
-    uint8_t i;
     int     ok;
 
     /* A caller that supplied a key expects it used, and this backend uses its
@@ -52,12 +47,7 @@ tfw_status_t tfw_boot_verify(const uint8_t *msg, uint16_t msglen,
     if (msg == 0 || sig == 0) {
         return TFW_ERR_CRYPTO;
     }
-    for (i = 0u; i < 64u; i++) {
-        key[i]  = (uint8_t)tfw_pgm_far_u8(tfw_boot_p256_key, &tfw_boot_p256_key[i]);
-        erased &= key[i];
-    }
-    /* No key provisioned is a refusal, never a pass. */
-    if (erased == 0xFFu) {
+    if (tfw_boot_p256_key_load(key) != TFW_OK) {
         return TFW_ERR_CRYPTO;
     }
 

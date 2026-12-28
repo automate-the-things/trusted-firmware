@@ -156,8 +156,16 @@ sdk-lint: api-doc-check
 ## sdk-verify: check the module graph carries no in-house dependency
 # sdk/go's `go mod verify` is go-mod-verify's (mk/stages.mk): it reads the
 # network, so it runs nightly (scans.yml), not on every pull request.
+# In-house is every module of the project's owner or organisation outside this
+# repository, whatever its name, on either side of a replacement. A `go list`
+# that fails leaves the graph unknown, so it fails the gate
+# (scripts/test_sdk_verify.py).
+SDK_INHOUSE := ^github\.com/(jeremyhahn|automate-the-things)/
+SDK_OWN     := ^github\.com/jeremyhahn/trusted-firmware(/|$$)
 sdk-verify:
-	@if cd $(SDK_DIR) && $(GO) list -m all | grep -E 'jeremyhahn/(go-|xkey)' | grep -v 'trusted-firmware'; then \
+	@mods=$$(cd $(SDK_DIR) && $(GO) list -m all) || \
+	  { echo "sdk-verify: go list failed, so the module graph is not known"; exit 1; }; \
+	if printf '%s\n' "$$mods" | tr ' ' '\n' | grep -iE '$(SDK_INHOUSE)' | grep -vE '$(SDK_OWN)'; then \
 	  echo "LAYER 0 VIOLATION: sdk/go depends on an in-house module (see above)"; exit 1; \
 	fi
 	@echo "sdk/go: zero in-house dependencies -- Layer 0 invariant holds"

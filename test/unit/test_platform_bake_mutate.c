@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for the bench bake image's decision, tools/platform-bake/bake.c
  * (issue #163).

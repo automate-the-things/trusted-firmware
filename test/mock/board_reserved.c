@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* A host-only pin table for test_caps_reserved (#163): the 328P's, cut to the
  * rows that suite drives, with D3 -- a pin that has a compare unit -- and D11,
  * the tone pin, marked RESERVED. No shipped board has a reserved PWM-capable pin, so on the real

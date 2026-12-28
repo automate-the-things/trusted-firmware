@@ -245,7 +245,7 @@ OPTEE_TACHK_LINES := 'tfw-ta-check: ok get-info' 'tfw-ta-check: ok get-random' \
                      'tfw-ta-check: ok vault-public-refused' \
                      'tfw-ta-check: vault PASS, 11 of 11 passed'
 
-# The xtest legs, which CI runs side by side, each on its own guest (Tenant 04:53Z 12-10, owner ruling 1906: no job over 20 minutes).
+# The xtest legs, which CI runs side by side, each on its own guest, so that no job takes over 20 minutes.
 # A group is an xtest test-ID filter: xtest runs every case whose ID holds it (regression_4 is regression_4001 to regression_4117).
 # The leg `rest` runs every case no group names (xtest -x per group), so the legs together run exactly the cases `xtest -l 0` runs, each once.
 OPTEE_XTEST_GROUPS := regression_1 regression_4 regression_6 pkcs11

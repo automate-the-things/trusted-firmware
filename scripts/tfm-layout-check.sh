@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: commercial
 #
 # Check scripts/tfm-flash-layout.sh's output on stdin and pass it through
-# (row #608 slice 9; make tfm-layout, tfm-image-set and CI's tfm-secure job).
+# (make tfm-layout, tfm-image-set, tfm-flash and CI's tfm-secure job).
 #
 # scripts/tfm-layout-check.sh S_BASE NS_BASE FLASH_TOTAL < layout.env
 #
-# BL2_AT, S_AT and NS_AT must each be there once, as hex, distinct, and inside
-# the part's flash: BL2 and the secure image in the secure alias
+# BL2_AT, S_AT and NS_AT must each be there once, as hex, at three distinct
+# flash offsets (the two aliases name the same flash), and inside the part's
+# flash: BL2 and the secure image in the secure alias
 # [S_BASE, S_BASE + FLASH_TOTAL), the non-secure image in the non-secure one
 # [NS_BASE, NS_BASE + FLASH_TOTAL). BL2_SETS_OB must be there once, 0 or 1
 # (whether the build's BL2 programs option bytes on its first boot; make
@@ -51,6 +52,8 @@ done
 [ "${at[BL2_AT]}" -ne "${at[S_AT]}" ] || die "BL2_AT and S_AT are the same address"
 [ $((at[S_AT] - S_BASE)) -ne $((at[NS_AT] - NS_BASE)) ] ||
 	die "S_AT and NS_AT are the same flash offset"
+[ $((at[BL2_AT] - S_BASE)) -ne $((at[NS_AT] - NS_BASE)) ] ||
+	die "BL2_AT and NS_AT are the same flash offset"
 
 inside() { # NAME BASE
 	local a=${at[$1]}

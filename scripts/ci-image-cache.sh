@@ -10,6 +10,12 @@
 # them, so every job that runs `make docker-image-esp32` or `make
 # docker-image-optee` with GHCR_TOKEN set takes main's build of the same
 # inputs and builds only on a miss.
+# ci-template v1.90.0's own v9: both publish paths scan through scan_image. It
+# takes one exception, for a toolchain image alone: npm's bundled tar in a
+# repository that carries scripts/npm-tar-exception.json, which
+# scripts/trivy-npm-tar-exception.py holds to that finding and to its end
+# date. This repository carries neither file, so every fixed CRITICAL or HIGH
+# finding refuses the push, as before.
 # ci-image-cache.sh v8 (ci-template v1.85.3): `save` runs
 # scripts/ci-image-history.sh (v2) on the image before it writes the hand-off
 # file, as publish does before every push: a workflow artifact of a public
@@ -111,6 +117,26 @@
 set -euo pipefail
 
 die() { echo "ci-image-cache: $*" >&2; exit 1; }
+
+# v9: scan_image <image to run trivy in> <saved image tar> <family>. Exits
+# non-zero on a fixed CRITICAL or HIGH finding; for a toolchain image with
+# scripts/npm-tar-exception.json, on any finding outside npm's bundled tar
+# or on an expired exception.
+scan_image() {
+  local in=$1 tar=$2 fam=$3 exc=scripts/npm-tar-exception.json json rc=0
+  if [ "$fam" != toolchain ] || [ ! -f "$exc" ]; then
+    scripts/in-toolchain-image.sh "$in" \
+      trivy image --input "$tar" --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1
+    return
+  fi
+  json=$(mktemp)
+  scripts/in-toolchain-image.sh "$in" \
+    trivy image --input "$tar" --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 0 --format json >"$json" \
+    || { rm -f "${json:?}"; return 1; }
+  python3 scripts/trivy-npm-tar-exception.py "$json" "$exc" || rc=$?
+  rm -f "${json:?}"
+  return "$rc"
+}
 
 # v6: the github.com path, ghcr.io under the repository, for both image
 # families. It exits; the forge path below never runs on github.com.
@@ -308,8 +334,7 @@ ghcr() {
       fi
       local tar=$fam-image.tar
       docker save -o "$tar" "$local_tag"
-      if ! scripts/in-toolchain-image.sh "$(make -s toolchain-image)" \
-          trivy image --input "$tar" --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1; then
+      if ! scan_image "$(make -s toolchain-image)" "$tar" "$fam"; then
         rm -f "$tar"
         die "trivy image found a fixed CRITICAL or HIGH vulnerability in $local_tag; refusing the push"
       fi
@@ -391,8 +416,7 @@ case ${1:-} in
     tar=toolchain-image.tar
     trap 'cleanup; rm -f "$tar"' EXIT
     docker save -o "$tar" "$local_tag"
-    scripts/in-toolchain-image.sh "$local_tag" \
-      trivy image --input "$tar" --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1 \
+    scan_image "$local_tag" "$tar" toolchain \
       || die "trivy image found a fixed CRITICAL or HIGH vulnerability in $local_tag; refusing the push"
     rm -f "$tar"
     scripts/ci-image-history.sh "$local_tag" \

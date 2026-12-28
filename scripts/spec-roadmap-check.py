@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """spec-roadmap-check.py v1 [DIR]: the agreement check between a project's
-docs/SPEC.md and ROADMAP.md, in CI (ci-template v1.56, the Tenant Agent's
-12:47Z order, 2026-11-22).
+docs/SPEC.md and ROADMAP.md, and between its docs/ folders and the two pages
+that list them, in CI.
 
-Copied into a repository as scripts/spec-roadmap-check.py; the lint job of
-ci.yml runs it on every pull request and push. It reads the two files from the
-checkout at DIR (default: the current directory), needs no token and no
-network, and is the token-free port of the Software Department's hand-run
-check. The rule is handbook roadmap.md §2a and project-spec.md §5: the
+The lint job of ci.yml runs it on every pull request and push. It reads the
+checkout at DIR (default: the current directory), and needs no token and no
+network. The rule is handbook roadmap.md §2a and project-spec.md §5: the
 features named across ROADMAP.md's Complete, Now, Next, Later and Future
 sections are exactly the features in SPEC.md's `## Features` table, each in
 the section its status names:
@@ -18,9 +16,14 @@ the section its status names:
 A feature named in more than one SPEC row fails, whatever the statuses, so a
 merge that leaves two rows cannot hide one behind the other.
 
+Every folder under docs/ is linked from docs/README.md, and every feature
+folder, which is each one CROSS_CUTTING does not name, is in a row of SPEC.md's
+`## Features` table as `docs/<feature>/` (row docs-match-main).
+
 Prints PASS, or FAIL with one ::error line per mismatch, and exits 1 on any
 mismatch or a missing file. testdata/spec-roadmap-check-tests.py holds the
-cases.
+cases of the SPEC and ROADMAP agreement, test_spec_roadmap_check.py those of
+the folders.
 """
 import os
 import re
@@ -28,6 +31,8 @@ import sys
 
 SECTIONS = {"shipped": {"Complete"}, "in progress": {"Now", "Next"}, "planned": {"Later"}, "future": {"Future"}}
 ROADMAP_SECTIONS = {"Complete", "Now", "Next", "Later", "Future"}
+# The docs/ folders that belong to no one feature, so to no SPEC row.
+CROSS_CUTTING = {"attestation", "development", "plans", "reference", "security", "stack"}
 
 
 def spec_features(text, dups=None):
@@ -85,6 +90,30 @@ def check(spec, roadmap):
     return errs
 
 
+def feature_rows(spec):
+    """The lines of the `## Features` table, whose cells name the folders."""
+    section = re.search(r"^## Features[ \t]*$(.*?)(?=^## |\Z)", spec, re.M | re.S)
+    return [l for l in section.group(1).splitlines() if l.lstrip().startswith("|")] if section else []
+
+
+def check_folders(folders, readme, spec):
+    if folders and readme is None:
+        return ["missing docs/README.md"]
+    rows = "\n".join(feature_rows(spec or ""))
+    errs = []
+    for f in folders:
+        if f"]({f}/" not in readme:
+            errs.append(f"docs/{f}/ is not linked from docs/README.md")
+        if f not in CROSS_CUTTING and f"docs/{f}/" not in rows:
+            errs.append(f"docs/{f}/ is in no row of docs/SPEC.md")
+    return errs
+
+
+def doc_folders(root):
+    docs = os.path.join(root, "docs")
+    return sorted(e.name for e in os.scandir(docs) if e.is_dir()) if os.path.isdir(docs) else []
+
+
 def read(root, path):
     p = os.path.join(root, path)
     if not os.path.isfile(p):
@@ -95,13 +124,16 @@ def read(root, path):
 
 def main(argv):
     root = argv[0] if argv else "."
-    errs = check(read(root, "docs/SPEC.md"), read(root, "ROADMAP.md"))
+    spec = read(root, "docs/SPEC.md")
+    errs = [f"SPEC/ROADMAP agreement (handbook roadmap.md §2a): {e}" for e in check(spec, read(root, "ROADMAP.md"))]
+    errs += [f"docs folders (docs-match-main): {e}"
+             for e in check_folders(doc_folders(root), read(root, "docs/README.md"), spec)]
     if not errs:
-        print("spec-roadmap-check: PASS (docs/SPEC.md and ROADMAP.md agree)")
+        print("spec-roadmap-check: PASS (docs/SPEC.md and ROADMAP.md agree, and both docs/ lists are complete)")
         return 0
     print(f"spec-roadmap-check: FAIL, {len(errs)} mismatch(es)")
     for e in errs:
-        print(f"::error::SPEC/ROADMAP agreement (handbook roadmap.md §2a): {e}")
+        print(f"::error::{e}")
     return 1
 
 

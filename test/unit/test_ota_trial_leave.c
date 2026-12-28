@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A trial whose platform block stops reading TRIAL before its deadline
  * (src/core/ota_trial.c, #163): every boot_state byte, and the block corrupted

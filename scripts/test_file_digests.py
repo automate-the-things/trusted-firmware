@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 """scripts/file_digests.py: the files a tool's words name, response files
-split as binutils splits them (review #1659 round 13)."""
+split as binutils splits them."""
 
 import hashlib
 import os
@@ -64,7 +64,7 @@ class DigestsTest(unittest.TestCase):
         self.assertEqual(1, file_digests.main(["@" + loop]))
 
     def test_a_payload_name_holding_an_equals_sign(self):
-        # Review #1659 round 14: objcopy splits NAME=FILE at the first "=",
+        # objcopy splits NAME=FILE at the first "=",
         # so FILE may hold one; the file it reads is digested in each form.
         data = self._file("a=b.bin", "three")
         want = (hashlib.sha256(b"three").hexdigest(), data)
@@ -74,7 +74,7 @@ class DigestsTest(unittest.TestCase):
                 self.assertEqual([want], file_digests.digests(words))
 
     def test_only_a_file_an_option_reads_is_an_input(self):
-        # Review #1659 round 14: the program, a launcher, an operand, an
+        # The program, a launcher, an operand, an
         # option's non-file value and a file objcopy writes (--dump-section)
         # are no input, even where the word names an existing file.
         prog = self._file("objcopy", "#!/bin/sh\n")
@@ -89,7 +89,7 @@ class DigestsTest(unittest.TestCase):
                          file_digests.digests(["--strip-symbols", sym]))
 
     def test_a_launchers_option_terminator_ends_no_objcopy_option(self):
-        # Review #1682: "env -- objcopy --add-section ..." runs objcopy with
+        # "env -- objcopy --add-section ..." runs objcopy with
         # every word after its name, so the launcher's "--" and the
         # launcher's own options are none of objcopy's.
         prog = self._file("avr-objcopy", "#!/bin/sh\n")
@@ -107,7 +107,7 @@ class DigestsTest(unittest.TestCase):
         self.assertEqual([], file_digests.digests(["env", "--", prog, "--"] + flags))
 
     def test_no_word_behind_a_wrapper_is_passed_over(self):
-        # Review #1705: a wrapper of another name passes its words on, so a
+        # A wrapper of another name passes its words on, so a
         # word named objcopy there may be an option's argument and the option
         # before it a real one; a "--" there may be the wrapper's own.
         prog = self._file("objcopy", "names\n")
@@ -129,7 +129,7 @@ class DigestsTest(unittest.TestCase):
             ["env", prog, "-j", "--add-section=.x=" + data]))
 
     def test_an_options_argument_is_never_an_option(self):
-        # Review #1682: objcopy takes the word after an option that wants an
+        # objcopy takes the word after an option that wants an
         # argument as that argument, whatever it looks like; the option after
         # it is still read.
         data = self._file("p.bin", "five")

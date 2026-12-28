@@ -64,8 +64,8 @@ GOSEC_VERSION=v2.31.0
 # gosec v2.31.0's go.mod names v0.54.0 itself; the pin keeps the floor explicit.
 XTOOLS_VERSION=v0.54.0
 # gosec v2.31.0's go.mod names x/net v0.65.0 itself. The pin keeps the build off
-# v0.63.0 and older, which the image's trivy gate flags (DS-11202;
-# CVE-2026-97044 and -97047, fixed in v0.64.0; #1634).
+# v0.63.0 and older, which the image's trivy gate flags
+# (CVE-2026-97044 and -97047, fixed in v0.64.0).
 XNET_VERSION=v0.65.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"

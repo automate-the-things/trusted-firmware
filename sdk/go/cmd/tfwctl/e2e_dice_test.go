@@ -310,7 +310,7 @@ func TestFirmwareBlankElementRefusesToAttest(t *testing.T) {
 }
 
 func TestE2EElementImageWithNoElementRunsAndIsNotProvisioned(t *testing.T) {
-	// The ATmega328P is element-only (owner ruling 2026-10-17, m522): its
+	// The ATmega328P is element-only: its
 	// image with no element answering at init has no root, no soft fallback.
 	// It still answers, and ATTEST says not provisioned.
 	d := tfw.New(simproc.Start(t, simproc.Element, "--no-element"), tfw.WithTimeout(5*time.Second))

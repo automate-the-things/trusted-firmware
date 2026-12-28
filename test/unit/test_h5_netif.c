@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The STM32H5 netif (hal_eth_netif.c) on the vendored lwIP, built for the
  * host: the PHY, MAC and wire it drives are fakes here, lwIP's netif, DHCP and

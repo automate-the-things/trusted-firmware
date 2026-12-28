@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 #ifndef TFW_ESP_SHA_MOCK_H
 #define TFW_ESP_SHA_MOCK_H
 
