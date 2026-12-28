@@ -1,6 +1,6 @@
 # Device provisioning — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 See [`architecture.md`](architecture.md) for component boundaries and trust
@@ -26,9 +26,12 @@ merges.
 
 ## Exported surface
 
-Firmware (`src/caps/provision.c`, `src/caps/provision.h`, with the backend
-`src/caps/provision_atecc.c` on an element part, compiled only when
-`TFW_FEATURE_PROVISION=1`):
+Firmware (`src/caps/provision.c`, `src/caps/provision.h`, with one backend:
+`src/caps/provision_atecc.c` on an element part, or `src/caps/provision_uds.c`
+with `src/hal/esp32/prov_uds.c` and `src/hal/esp32/prov_bind.c` on an ESP32's
+`hmac-p256` tier; compiled only when `TFW_FEATURE_PROVISION=1`). A tier whose
+`PROV_BACKEND` is `none` (`mk/firmware.mk`; `CRYPTO=optiga`) has no
+provisioning image, and make refuses `PROVISION=1` there:
 
 ```
 tfw_status_t tfw_prov_cmd_info(tfw_reader_t *r, tfw_writer_t *w);
@@ -93,7 +96,9 @@ func BuildPlatformBlock(serial [SerialLen]byte, pubkeyHash [PubkeyHashLen]byte,
 `include/tfw/boot.h`'s `TFW_BOOT_SERIAL_LEN`/`TFW_BOOT_MEASURE_LEN`/
 `TFW_BOOT_OPERATOR_PUBKEY_LEN`/`TFW_BOOT_EE_BLOCK_LEN`. `operatorPubkey` is the
 `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor — a P-256 point, X‖Y
-— and is meaningful only on the element tier; a soft-tier or `CRYPTO=none`
+— and is meaningful only on the element tier and on an ESP32 `hmac-p256` image
+that links the session, which takes the key only once it is
+[bound to the part's UDS](#on-an-efuse-uds-part); a soft-tier or `CRYPTO=none`
 image never reads it, so the zero value is correct there. CLI:
 `sdk/go/cmd/tfwprov --bake-eeprom` — writes a partial Intel HEX file
 (`sdk/go/cmd/tfwprov/eeprom.go`) covering only the platform block's 192
@@ -174,7 +179,8 @@ block, `boot/boot_platform.c`, the firmware's CRC pair, and the HAL's sys,
 early, EEPROM and UART files — compiled with the firmware's `FW_CFLAGS` and
 linked with its `FW_LDFLAGS`, by reference. `make platform-bake-no-link-check`,
 part of `make ci`, asks `mk/firmware.mk` for the object list of every board and
-tier, with and without `PROVISION=1` and `ETH=1`, and fails if any bake object
+tier, with and without `PROVISION=1` (where the tier has a provisioning image)
+and `ETH=1`, and fails if any bake object
 is in one, or if `src/`, `boot/` or `include/` name the bake image. The
 application's `EEPROM_WRITE` refusal of the region does not change.
 
@@ -192,8 +198,9 @@ It asks for every board under `boards/` and every tier the board builds,
 first as the board defaults it. A board that names an Ethernet controller is
 also asked with `ETH=0` and with `ETH=1`. Then come every extra row of
 `firmware-matrix-list` and the example application (`test/app/example`) on
-each board's first tier. Each of these is asked with `PROVISION=0` and with
-`PROVISION=1`.
+each board's first tier. Each of these is asked with `PROVISION=0`, and with
+`PROVISION=1` too unless make's `provision-backend` answers `none`: such a tier
+has no provisioning backend, and make refuses its `PROVISION=1`.
 
 - A production image (`PROVISION=0`) links no provisioning unit:
   `src/caps/provision.c`, any `src/caps/provision_*.c` and any
@@ -259,7 +266,10 @@ the probe read nothing.
 `provision` in `sdk/go/cmd/tfwprov/main.go` sends `PROV_INFO` first and lets
 the answer choose the tier: an element's state selects the steps below,
 `TFW_ERR_UNSUPPORTED` the [eFuse-UDS steps](#on-an-efuse-uds-part), and any
-other error ends the run. `--config` is checked there, before any further
+other error ends the run. Only the UDS backend answers `PROV_INFO` with
+`TFW_ERR_UNSUPPORTED`: an element's execution error there is `TFW_ERR_CRYPTO`
+(`tfw_prov_info`, `src/caps/provision_atecc.c`), so a failing element is never
+taken for an eFuse-UDS part. `--config` is checked there, before any further
 frame: its absence is refused on the element tier, its presence on the other.
 
 On a secure element, `runCommit` in `sdk/go/cmd/tfwprov/steps.go` performs, in
@@ -292,7 +302,11 @@ reconfigured.
    continues; a point refuses the part as already provisioned; anything else
    ends the run with nothing burned
 3. burn the UDS (`ProvGenKey`, `SlotDeviceID`) — **irreversible**. The part
-   draws the UDS, burns it and answers the DeviceID point
+   draws the UDS, burns it, binds the operator key in its platform block to
+   the UDS and answers the DeviceID point. A bind that fails is the command's
+   answer, though the burn stands: step 4 then reads the point, and the
+   provisioning image binds again at its next start
+   (`tfw_prov_uds_bind_operator`, `src/caps/provision_uds.c`)
 4. if step 3 answered no P-256 point, read the state once more. A point is the
    commit's result; `NOT_PROVISIONED` fails with the burn's error; anything
    else fails with the state unknown, and names `--dry-run`
@@ -303,6 +317,11 @@ take and its reply still be lost. `--verify --record` joins the point of a part
 whose commit ended in the unknown state. `--dry-run` (`udsPlan`) and `--verify`
 (`runUDSVerify`) send `PROV_INFO` and `PROV_PUBKEY` only. Both tiers are sent
 the same slot argument, `SlotDeviceID`.
+
+An eFuse UDS block that is not both read-protected and write-protected gives no
+DeviceID point: `PROV_PUBKEY` answers `TFW_ERR_CRYPTO` (`tfw_prov_uds_hmac`,
+`src/hal/esp32/prov_uds.c`), so every mode ends with an error, and a second
+burn is still refused.
 
 #### The serial and the operator key
 
@@ -332,7 +351,10 @@ step doing both keeps `tfwprov`'s pre-flash sequence a single operation.
 | `TFW_ERR_BAD_ARGC` (5) | wrong payload length, or a zero summary CRC | `tfw_prov_cmd_write_config` (no data), `tfw_prov_lock` (CRC == 0, ATECC backend), `tfw_prov_cmd_write_pubkey` (not 34 bytes) |
 | `TFW_ERR_BAD_STATE` (19) | a data-zone write before the config zone is locked | `tfw_prov_write_pubkey` (ATECC backend) |
 | `TFW_ERR_PROTECTED_REGION` (16) | write targets config block 0 or 1, or a slot whose SlotLocked bit is clear; on the UDS backend, a second burn | the ATECC backend: `tfw_prov_write_config`, `tfw_prov_write_pubkey`. The UDS backend: `tfw_prov_genkey` on a part that holds a UDS |
-| `TFW_ERR_UNSUPPORTED` (7) | an element command on the UDS backend, which has no element. In answer to `PROV_INFO` it is how `tfwprov` knows the tier, not a failure | `src/caps/provision_uds.c`: `tfw_prov_info`, `tfw_prov_write_config`, `tfw_prov_lock`, `tfw_prov_seed_uds`, `tfw_prov_write_pubkey` |
+| `TFW_ERR_UNSUPPORTED` (7) | an element command on the UDS backend, which has no element; in answer to `PROV_INFO` it means that tier only, and is how `tfwprov` knows it, not a failure. In answer to any other command on an element, the element's execution error: a precondition is not met, such as a locked zone | `src/caps/provision_uds.c`: `tfw_prov_info`, `tfw_prov_write_config`, `tfw_prov_lock`, `tfw_prov_seed_uds`, `tfw_prov_write_pubkey`. The element's status `0x0F` in `src/crypto/atecc608a/atecc.c`, through every ATECC backend `tfw_prov_*` but `tfw_prov_info` |
+| `TFW_ERR_CRYPTO` (14) | the element or the eFuse key failed the operation | the ATECC backend: `tfw_prov_info` on the element's execution error, and any command on an ECC fault or a failed self-test. The UDS backend: a burn that failed or did not leave a protected key, and `tfw_prov_genkey`/`tfw_prov_pubkey` when the key block is not read- and write-protected |
+| `TFW_ERR_BUSY` (8) | the noise source's ADC is held by another driver; nothing was burned | the UDS backend: `tfw_prov_genkey` (`tfw_prov_uds_random`, `src/hal/esp32/prov_uds.c`) |
+| `TFW_ERR_NO_SLOT` (12) | the part has no unused eFuse key block; nothing was burned | the UDS backend: `tfw_prov_genkey` (`tfw_prov_uds_burn`, `src/hal/esp32/prov_uds.c`) |
 | `TFW_ERR_UNKNOWN_CMD` (4) | production image — no provisioning handler compiled in | any `0x70`–`0x75` or `0x7B` command against a device built with `TFW_FEATURE_PROVISION=0` |
 | `TFW_ERR_NOT_PROVISIONED` (15) | the part holds no UDS | the UDS backend: `tfw_prov_pubkey` on an empty part, the one answer after which `tfwprov --commit` burns. On an element, not raised by this package but by the attestation path, when steps 4–5 of `--commit` never completed — see `docs/security/threat-model.md` |
 
@@ -408,6 +430,8 @@ proposed answer are in [the slot-map ADR](adr-trustflex-608c-slot-map.md).
 | Tier | Location | Covers |
 |---|---|---|
 | Firmware unit | `test/unit/test_provision.c`, linked against `test/model/atecc608a.c` | every handler against a software model of the element — block refusal, CRC-required lock, slot range checks, out-of-order lock, seeding never exposing key material |
+| Firmware unit | `test/unit/test_provision_uds.c`, over a mock part | the eFuse-UDS backend: the DeviceID point, its read-back with no burn, no reply that carries the UDS, a failed burn, no free key block, the slot range, the operator key's bind |
+| Firmware unit | `test/unit/test_efuse_sim_uds.c`, over a simulated eFuse | `src/hal/esp32/prov_uds.c`: one burn that leaves the key read- and write-protected, a second burn refused, no free key block, and a UDS that software can read or rewrite giving no point |
 | Go unit | `sdk/go/provision_test.go` | `ProvInfo` payload decoding (both lock-byte polarities, truncated/missing-lock-byte replies, a production image's `StatusErrUnknownCmd`), `ProvLock`'s zero-CRC refusal, `ProvWriteConfig`'s size check |
 | Go unit | `sdk/go/cmd/tfwprov/writepubkey_test.go` | `--write-pubkey`'s key file: raw X‖Y and PEM `PUBLIC KEY` taken, and each other content refused by name (short, off-curve, private key, other PEM type, two keys, bad DER, Ed25519, P-384); every other mode's flag refused before the port opens; X then Y sent, a read-back that differs and an element refusal reported |
 | Simulator / tfwsim | `sdk/go/cmd/tfwprov/e2e_writepubkey_test.go` | `--write-pubkey`'s path against `tfwsim-prov`: `BAD_STATE` with the config open; after the config lock a PEM then a raw key read back as written into slot 2; a slot-locked slot 15 `PROTECTED_REGION`; the DeviceID slot `RANGE` |
