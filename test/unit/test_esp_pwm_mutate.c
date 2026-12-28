@@ -3,7 +3,7 @@
 /*
  * Seeded mutation test for the ESP32 PWM output, src/hal/esp32/hal_pwm.c.
  *
- * The unit had no host build. This builds it over a stand-in for ESP-IDF's
+ * This builds the unit over a stand-in for ESP-IDF's
  * LEDC driver (test/mock/esp32/driver/ledc.h), each call logged here and able to
  * fail, and holds:
  *

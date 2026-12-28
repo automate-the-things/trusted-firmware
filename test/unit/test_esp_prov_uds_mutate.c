@@ -4,7 +4,7 @@
  * Seeded mutation test for the ESP32 UDS provisioning unit,
  * src/hal/esp32/prov_uds.c.
  *
- * The unit had no host build. It is built here over stand-ins for ESP-IDF's
+ * The unit is built here over stand-ins for ESP-IDF's
  * eFuse key API, HMAC peripheral, RNG, entropy source, ADC lock and log
  * (test/mock/esp32/), which this file implements, each call recorded in
  * one trace so the order is pinned as well as the arguments. It holds:

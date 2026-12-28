@@ -2467,12 +2467,12 @@ $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/h
 	    -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
-# The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
-# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
-# operator key's tag from the burned block to tfw_crypto_verify_operator, with the
-# ADC lock stand-in of test/mock/esp32/prov/ and the HMAC, RNG and log ones of
-# test/mock/esp32/. The fuse
-# floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
+# The host eFuse simulation tier: its own rules, then
+# src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the operator
+# key's tag from the burned block to tfw_crypto_verify_operator, with the ADC
+# lock stand-in of test/mock/esp32/prov/ and the HMAC, RNG and log ones of
+# test/mock/esp32/. The fuse floor over it is mk/boot.mk's
+# test_boot_hal_esp32_fuse.
 $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -3984,13 +3984,14 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the
-# host's.
+# host's. The model's cells are regfile_model.c's.
 HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
                      -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
                              src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
-                             test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+                             test/model/cortex-m/rp2350/rp2350_model.c test/model/cortex-m/regfile_model.c \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -DTFW_CM_MODEL_REGFILE $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes

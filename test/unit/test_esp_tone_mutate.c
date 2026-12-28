@@ -3,7 +3,7 @@
 /*
  * Seeded mutation test for the ESP32 tone, src/hal/esp32/hal_tone.c.
  *
- * The unit had no host build, and no test_tone_mutate exists. This builds it
+ * This builds the unit
  * over a stand-in for ESP-IDF's LEDC driver (test/mock/esp32/driver/ledc.h), each
  * call logged here and able to fail, and holds:
  *
