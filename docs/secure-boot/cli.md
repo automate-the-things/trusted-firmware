@@ -5,7 +5,7 @@
 
 `tfw-boot` is a bare-metal image with no shell of its own; its CLI is the
 `make` targets in `mk/boot.mk` that build, size-check, test and flash it, plus
-the one `tfwctl` verb that talks to a bootloader already on a device. See
+the `tfwctl` verbs that enter a bootloader and update a device. See
 [api.md](api.md) for the wire commands `tfw-boot` itself answers, and
 [../development/building.md](../development/building.md) for the surrounding
 build gate.
@@ -22,7 +22,7 @@ make bootloader BOARD=atmega328p BOOT_TIER=atecc608a \
 | `BOARD` | a name under `boards/` (`atmega328p`, `atmega32u4`, `atmega2560`, …) | `atmega328p` (`mk/firmware.mk`), so leaving it out builds for the 328P | no |
 | `BOOT_TIER` | `soft`, `atecc608a`, `enclave` | `atecc608a` on a 4 KB section, else `soft` | no |
 | `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER`; `soft` on the `enclave` tier | no |
-| `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier: `atecc608a` on the element tier, `p256-soft` on the soft tier; `ed25519-donna` for `bootloader-budget` and `boot-core-size` | no |
+| `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier: `atecc608a` on the element tier, `p256-soft` on the soft and `enclave` tiers; `ed25519-donna` for `bootloader-budget` and `boot-core-size` | no |
 | `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4 KB, else `0` | no |
 | `BOOT_STORE` | `0`, `1` | `0` | no |
 | `BOOT_AB` | `0`, `1`: two application slots, on `mps2-an505` and `mps2-an500` with `BOOT_STORE=1` | `0` on those boards; the `atmega2560` always has two slots | no |
@@ -34,9 +34,10 @@ Produces `build/<board>/boot/<config>/tfw-boot.hex`, where `<config>`
 (`BOOT_CFG`) encodes the tier, measure, signature, OTA and store choices and
 the row's suffixes, so two configurations never share objects. Runs
 `boot-size-check` as a prerequisite and fails the build — not just the size
-report — when the linked image exceeds `BOOT_BUDGET`. A failed link runs
-`make boot-core-size`, below, which prints the core's size and what it leaves
-a signature backend.
+report — when the linked image exceeds `BOOT_BUDGET`. When the linker says the
+image does not fit, the build also runs `make boot-core-size`, below, which
+prints the core's size and what it leaves a signature backend. Any other link
+error prints the linker's lines and stops.
 
 ## `make bootloader-check` — build every supported configuration
 
@@ -88,6 +89,7 @@ make boot-core-size BOARD=atmega328p
 | Flag | Values | Required |
 |---|---|---|
 | `BOARD` | a board name; `atmega328p` when left out | no |
+| `BOOT_TIER`, `BOOT_MEASURE`, `BOOT_SIG`, `BOOT_OTA`, `BOOT_STORE` | as for `bootloader` | no (defaults as for `bootloader`) |
 
 Links the core (measure, OTA/recovery, EEPROM, CDI, boot decision) with
 `tfw_boot_verify`, `tfw_boot_pubkey` and `tfw_boot_cose_alg` resolved to zero by
@@ -207,7 +209,7 @@ how far past the boot section the link runs:
 
 `bootloader` refuses every other combination. The defaults name the board's
 supported row: the verifier is P-256 on every row, so `BOOT_SIG` defaults to
-`atecc608a` on the element tier and `p256-soft` on the soft tier.
+`atecc608a` on the element tier and `p256-soft` on the soft and `enclave` tiers.
 The soft rows are built at micro-ecc's `UECC_OPT` default, `0` (`mk/boot.mk`). The 2560 soft base
 row is the one configuration without the element that fits.
 
@@ -258,13 +260,18 @@ is in [user.md](user.md).
 
 On the `atmega2560` soft row the UDS and the image public key sit in the boot
 section, and `boot-flash` writes the image without them. `boot-provision-uds`
-takes its place: it needs `BOOT_PUBKEY`, a PEM `PUBLIC KEY`, puts that key and
-a fresh UDS in a temporary copy of `tfw-boot`, and flashes it with
-`boot-flash`'s checks. It refuses a board with no soft row, a board whose
-profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, and a part whose
-`LB1` or `LB2` is programmed.
+takes its place: it needs `BOOT_PUBKEY`, a PEM `PUBLIC KEY`, and
+`BENCH_PUBKEY`, the bench key's public half in PEM, which `BOOT_PUBKEY` must
+not be. It puts the `BOOT_PUBKEY` key and a fresh UDS in a temporary copy of
+`tfw-boot`, and flashes it with `boot-flash`'s checks. It refuses a board with
+no soft row, a board whose profile names no `LB1` and `LB2` in
+`BOOT_LOCK_PROGRAMMED`, a part whose `LB1` or `LB2` is programmed, and a
+network programmer (`net:`) in `ISP_PORT`.
 
-No target writes a lock bit. `lock-check` reads the lock byte over ISP and
+Neither target writes a lock bit: the operator programs them by hand. The one
+target that writes the lock byte is `make board-restore`, which puts back the
+factory value the board's profile records (`FACTORY_LOCK`).
+`lock-check` reads the lock byte over ISP and
 refuses the part unless every bit `BOOT_LOCK_PROGRAMMED` names is programmed;
 until then a programmer can read the UDS. The procedure is in
 [../device-provisioning/user.md](../device-provisioning/user.md).
@@ -275,8 +282,11 @@ until then a programmer can read the UDS. The procedure is in
 make boot-test
 ```
 
-No flags. Builds and runs every `test/unit/boot/test_*.c` binary against
-`test/mock/boot_hal_mock.c` and reports pass/fail per binary.
+No flags. Builds and runs the `test/unit/boot/test_*.c` binaries, most of them
+against `test/mock/boot_hal_mock.c`, and reports pass/fail per binary. The
+ESP32 layer 0 tests are among them. It also runs the Cortex-M driver tests kept
+beside their HAL (`boot/hal/cortex-m/`, `src/hal/cortex-m/`) and
+`test_sha256_small`, the SHA-256 tests on tfw-boot's small SHA-256.
 
 ## `make integration-test-boot` — the simavr cross-implementation suite
 
@@ -300,7 +310,7 @@ Part of `make ci`; requires the simavr toolchain the CI image provides.
 ## `tfwctl reset boot` — enter the bootloader from a running application
 
 ```sh
-tfwctl [--baud 9600] [--timeout 10s] <port> reset boot
+tfwctl [--baud 115200] [--timeout 10s] <port> reset boot
 ```
 
 | Flag | Type | Default | Required |
@@ -311,10 +321,21 @@ tfwctl [--baud 9600] [--timeout 10s] <port> reset boot
 | `--boot-wait` | duration | `tfw.DefaultBootWait` (2 s) | no |
 
 Sends `TFW_CMD_RESET` with the bootloader-mode argument; the application
-acknowledges, then resets. An image with no boot section, an ESP32 image, or a
-2560 image built for the external store, refuses it with `TFW_ERR_UNSUPPORTED`. On AVR, with `BOOTRST` programmed, the next reset always
-runs `tfw-boot` first — this verb does not select the bootloader over the
-application, it only causes the reset that `tfw-boot` then evaluates.
+acknowledges, then resets. It refuses with:
+
+- `TFW_ERR_AUTH_REQUIRED`, on an image that links the operator auth session,
+  until `auth` has opened one. On a board that resets on open, run both in one
+  connection: give `reset boot` after the `--` of
+  [`auth`](../host-sdk/cli.md#commands);
+- `TFW_ERR_UNSUPPORTED`, from an image with no boot section, an ESP32 image,
+  and an A/B image that stages into the external store (`OTA_STAGE=1`), which
+  is updated with the OTA verbs below.
+
+On AVR, with `BOOTRST` programmed, every reset runs `tfw-boot` first. The verb
+adds a one-shot request: on a `BOOT_OTA=1` row `tfw-boot` then opens an update
+session before it starts the application. The session is time-limited, and when
+it ends `tfw-boot` measures and verifies the application as at any reset. The
+request is cleared when it is read, so the next reset is an ordinary one.
 
 ## The OTA verbs
 
