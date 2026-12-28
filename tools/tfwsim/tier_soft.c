@@ -3,11 +3,10 @@
 /*
  * The software tier's side of tfwsim. --uds plays a soft tfw-boot holding that
  * UDS (test/mock/boot_soft_mock.c): the application gets the CDI and the
- * DeviceID seed in the handoff and never the UDS (#173), so the soft root
- * derives its P-256 DeviceID from the seed and signs ES256 under it (#48,
- * #130): the end-to-end tests in sdk/go need a device that has an identity
- * without an element. Unset, nothing is handed off and the device is
- * unprovisioned and says so.
+ * DeviceID seed in the handoff and never the UDS, so the soft root derives its
+ * P-256 DeviceID from the seed and signs ES256 under it: the end-to-end tests
+ * in sdk/go need a device that has an identity without an element. Unset,
+ * nothing is handed off and the device is unprovisioned and says so.
  *
  * An option it does not offer is an error in main.c rather than silently
  * ignored -- `tfwsim --eeprom x` must not quietly start a device that never
@@ -44,11 +43,10 @@ const char *tfwsim_tier_usage(void)
     return " [--uds HEX64]";
 }
 
-/* What a soft tfw-boot leaves for the application (#173): a version-4 handoff
- * with the CDI and the DeviceID seed, both derived from the UDS, which stays
- * here. The measurement is zero, as the FWHash of a build with no handoff
- * always was. With no --uds nothing is handed off and the device is
- * unprovisioned. */
+/* What a soft tfw-boot leaves for the application: a version-4 handoff with
+ * the CDI and the DeviceID seed, both derived from the UDS, which stays here.
+ * The measurement is zero, as the FWHash of a build with no handoff is. With
+ * no --uds nothing is handed off and the device is unprovisioned. */
 void tfwsim_tier_seed(void)
 {
     static const uint8_t measurement[32];

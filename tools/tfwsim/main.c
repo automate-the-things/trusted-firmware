@@ -15,7 +15,7 @@
  *   tfwsim --eth      also an Ethernet device: it dials the endpoint in its
  *                     EEPROM network block over a host TCP socket and serves
  *                     the Ethernet allow-list there, as an ETH=1 image does
- *                     (tools/tfwsim/eth_socket.c, issue #55)
+ *                     (tools/tfwsim/eth_socket.c)
  *   tfwsim --netcfg-addr  print TFW_NETCFG_ADDR, where this build reads its
  *                     network settings, and exit
  *
@@ -70,19 +70,15 @@ _Noreturn void tfwsim_reboot(void) { longjmp(reboot, 1); }
 
 /* One pass: hand the bytes to the device, let it run, take back what it said.
  * Polled several times because a single poll handles at most one EVENT --
- * a complete frame, a bad CRC, or (since tfw_transport_poll() was fixed to
- * yield there too) one malformed byte sequence -- and emits what the ring
- * will take, the same reason the firmware's main loop polls rather than
- * processing to completion.
+ * a complete frame, a bad CRC or one malformed byte sequence -- and emits what
+ * the ring will take, the same reason the firmware's main loop polls rather
+ * than processing to completion.
  *
  * The iteration count is sized to the input rather than a flat constant: a
  * poll() call consumes at least one byte whenever it produces an event, so
  * draining every event a chunk of n bytes could possibly contain never takes
  * more than n polls, plus a fixed margin for encoding and draining the reply
- * after the last one. A flat 16 was enough only because tfw_transport_poll()
- * used to loop past a malformed byte sequence internally rather than
- * returning after each one -- n bytes of nothing but noise could produce far
- * more than sixteen separate BAD_FORMAT events now that it does. */
+ * after the last one. */
 static void pump(const uint8_t *in, size_t n, int out_fd)
 {
     uint8_t out[1024];
@@ -111,8 +107,7 @@ static void pump(const uint8_t *in, size_t n, int out_fd)
 /* Presets for the peripherals the mock HAL answers, so a host test can see a
  * success the mock would otherwise never give: a pulse, a capture, a bus that
  * answers, a 1-Wire device present. Each is an environment variable and each
- * unset leaves the mock as tfw_mock_reset() left it, which is what every
- * existing caller gets.
+ * unset leaves the mock as tfw_mock_reset() left it.
  *
  *   TFWSIM_PULSE_IN_US    the width every pulse-in measures, in us
  *   TFWSIM_CAPTURE_US     comma-separated edge intervals, in us (at most 32)
@@ -236,10 +231,9 @@ static int run(int in_fd, int out_fd, int eth)
         nfds_t        np = 1u;
         ssize_t       n  = 0;
 
-        /* Without --eth this waits on stdin alone, forever: the same blocking
-         * read it always was. With it, the socket is waited on too, and the
-         * wait is a 1 ms tick so the link's reconnect deadline arrives with
-         * no traffic to carry it. */
+        /* Without --eth this waits on stdin alone, forever. With it, the
+         * socket is waited on too, and the wait is a 1 ms tick so the link's
+         * reconnect deadline arrives with no traffic to carry it. */
         p[0].fd = in_fd; p[0].events = POLLIN; p[0].revents = 0;
         if (eth && tfwsim_eth_fd() >= 0) {
             p[1].fd = tfwsim_eth_fd(); p[1].events = POLLIN; p[1].revents = 0;

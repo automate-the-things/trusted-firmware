@@ -3,9 +3,9 @@
  * (tools/tfwsim/boot_host.c).
  *
  * --boot-key wants exactly 64 bytes, --app-image and --boot-floor need the key,
- * and an option without its argument is refused. boot_host.c is linked alone: every symbol
- * it calls but this test does not exercise is a stand-in below, and
- * tfwsim_reboot counts and jumps back to the test (it does not return).
+ * and an option without its argument is refused. boot_host.c is linked alone:
+ * every symbol it calls but this test does not exercise is a stand-in below,
+ * and tfwsim_reboot counts and jumps back to the test (it does not return).
  *
  * boot_host.c's state is file-static and one process runs every case, so the
  * cases run in the order main() lists them: nothing turns the key on until

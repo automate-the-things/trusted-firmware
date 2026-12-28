@@ -34,7 +34,7 @@
  *                                              (boot/tier/cdi_soft.c)
  *   no element fitted        --no-element       the model NACKs every transfer,
  *                                              as an empty bus does
- *                                              (tfwsim-auto, #130)
+ *                                              (tfwsim-auto)
  *
  * Element provisioning is seeded directly rather than driven over the wire:
  * the provisioning commands exist only in a jig image (TFW_FEATURE_PROVISION),
@@ -165,14 +165,14 @@ int tfwsim_tier_option(int argc, char **argv)
         provision_element = 1u;
         return 1;
     }
-    /* tfwsim-auto (issue #130): a board with no element fitted. The model
+    /* tfwsim-auto: a board with no element fitted. The model
      * NACKs every transfer, as an empty bus does, so CRYPTO=auto's probe
      * finds nothing and the image runs the soft root. */
     if (strcmp(argv[0], "--no-element") == 0) {
         no_element = 1u;
         return 1;
     }
-    /* tfwsim-auto (issue #130): the CDI a soft tfw-boot hands off, derived
+    /* tfwsim-auto: the CDI a soft tfw-boot hands off, derived
      * from its UDS in boot-section flash, so a board with no element carries
      * the soft root's identity. */
     if (strcmp(argv[0], "--boot-tier") == 0) {
@@ -188,7 +188,7 @@ int tfwsim_tier_option(int argc, char **argv)
     }
     /* tfwsim-auto: what tfw-boot hands a board with no element. On a device
      * the soft root's DeviceID seed comes only from tfw-boot's handoff, and
-     * the application never sees the UDS (#173), so a host build of that
+     * the application never sees the UDS, so a host build of that
      * board needs a stand-in for tfw-boot that holds one. */
     if (strcmp(argv[0], "--uds") == 0) {
         if (argc < 2) { return fail(argv[0], "needs a value"); }
