@@ -1,6 +1,6 @@
 ### Removed
 
-- **The unused linker script `mk/arch/cortex-m/stm32h5.ld`** (#1754): no build named it. The STM32H5 boards link with `mk/arch/cortex-m/image.ld`, as before, and the comments in the other scripts name that file. No image changes.
+- **The STM32H5's own linker script, which no build used** (#1754). The STM32H5 boards link with `mk/arch/cortex-m/image.ld`, as before, and the comments in the other scripts name that file. No image changes.
 
 ### Changed
 
