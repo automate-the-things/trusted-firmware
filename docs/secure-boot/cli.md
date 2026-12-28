@@ -294,7 +294,7 @@ beside their HAL (`boot/hal/cortex-m/`, `src/hal/cortex-m/`) and
 make integration-test-boot
 ```
 
-No flags. Runs `integration-test-boot-1`, `-2` and `-3` in order, all on
+No flags. Runs `integration-test-boot-1`, `-2`, `-3` and `-4` in order, all on
 `atmega2560` under simavr:
 
 - part 1: `uecc-avr-vectors-run`; `boot-harness-run` on the element row with
@@ -303,7 +303,11 @@ No flags. Runs `integration-test-boot-1`, `-2` and `-3` in order, all on
   modes;
   `boot-bridge-run`; `integration-test-boot-upgrade`;
 - part 2: the soft row in `soft` mode;
-- part 3: the soft row in `net-identity` mode.
+- part 3: the soft row in `net-identity` mode;
+- part 4: the soft row with an `ALIAS_UCCS_V3=1` image, in `net-bridge` mode. The
+  Go SDK reads `ATTEST_CERT` over the bridge and checks the `fw` and `app`
+  layers, once with the example application and once with one that reports no
+  evidence.
 
 Part of `make ci`; requires the simavr toolchain the CI image provides.
 

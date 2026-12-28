@@ -13,8 +13,9 @@ set -u
 # through MAKEFLAGS, a GO_BUILD_TAGS among them: each case sets its own.
 unset MAKEFLAGS MFLAGS MAKELEVEL GO_BUILD_TAGS
 
-# stage: target, one make target per entry; boot-bridge-run's arguments come
-# from GO_TAGS_BRIDGE and GO_TAGS_BRIDGE_PREREQS.
+# stage: target, one make target per entry; boot-bridge-run's and
+# boot-layers-run's arguments come from GO_TAGS_BRIDGE and
+# GO_TAGS_BRIDGE_PREREQS: the dry run reads their command, not their images.
 targets=(
   "build:sdk-build"
   "build:$TFWPROV_BIN"
@@ -23,6 +24,7 @@ targets=(
   "integration-test:sdk-test"
   "integration-test:xkms-test"
   "integration-test:boot-bridge-run"
+  "integration-test:boot-layers-run"
   "security:sdk-lint"
   "security:go-vet"
   "security:go-gosec"
@@ -40,7 +42,7 @@ go_line='(^|[ ;&(])go (build|test|vet)( |$)|gosec -quiet|govulncheck( -tags| \./
 dryrun() {
   local t=$1; shift
   local extra=()
-  if [ "$t" = boot-bridge-run ]; then
+  if [ "$t" = boot-bridge-run ] || [ "$t" = boot-layers-run ]; then
     read -r -a extra <<< "$GO_TAGS_BRIDGE"
     local p; for p in $GO_TAGS_BRIDGE_PREREQS; do extra+=(-o "$p"); done
   fi
@@ -93,6 +95,7 @@ xkms-coverage	{ go test -count=1 -tags codec_json -coverprofile=../coverage/xkms
 sdk-test	cd sdk/go && TFWSIM_ALIAS_TMPL=v2 go test -count=1 -tags tfwsim ./...
 xkms-test	cd xkms && TFWSIM_DIR=build/host go test -count=1 -tags codec_json,tfwsim \
 boot-bridge-run	go test -count=1 -tags simavr -run '^TestOTAStageThroughTfwBoot$' ./cmd/tfwctl/
+boot-layers-run	go test -count=1 -timeout=30m -parallel=3 -tags simavr -run '^TestSimavrVersion3' ./cmd/tfwctl/
 sdk-lint	cd sdk/go && out=$(go test -count=1 -run '^TestAPISurface' . 2>&1) || \
 sdk-lint	cd sdk/go && go vet ./...
 sdk-lint	cd sdk/go && go vet -tags tfwsim ./...
