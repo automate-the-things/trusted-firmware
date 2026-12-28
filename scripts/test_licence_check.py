@@ -141,10 +141,12 @@ class Check(unittest.TestCase):
         self.assertEqual(self.check([
             component("other", "GPL-3.0-only"),
             component("dep", "GPL-2.0-only"),
+            component("dep", "GPL-3.0-only", version="2.0", scope="excluded"),
         ], line), (1, [
             "licence-check: FAIL other@1.0 GPL-3.0-only shipped fw",
             "licence-check: FAIL dep@1.0 GPL-2.0-only shipped fw",
-            "licence-check: 2 dependencies, 2 off the list",
+            "licence-check: FAIL dep@2.0 GPL-3.0-only build-test fw",
+            "licence-check: 3 dependencies, 3 off the list",
         ]))
 
     def test_a_malformed_allowlist_exits_2(self):
