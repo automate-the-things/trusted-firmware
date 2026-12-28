@@ -1251,9 +1251,11 @@ $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_mo
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The crypto provider over the enclave (#1440 slice 3), against the model
-# enclave: in no image and no tier until slice 6.
+# enclave. The image key slot and tfw_hal_nvm_read are the test's own; the
+# platform block's parser is the firmware's.
 $(HOST_DIR)/test_ele_crypto_provider: test/unit/test_ele_crypto_provider.c \
                         src/crypto/ele/provider.c src/crypto/sha256.c \
+                        boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/model/imx95_model.c test/model/imx95_ele_model.c \
                         src/hal/cortex-m/imx95/ele_mu.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
