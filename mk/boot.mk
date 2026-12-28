@@ -1268,6 +1268,19 @@ $(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE
 endif
 endif
 endif
+# The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. The rule pins them against an app.mk that sets either for one target.
+BOOT_EESAVE_GOALS := boot-flash boot-flash-uds boot-provision-uds board-restore
+BOOT_EESAVE_GOAL  := $(firstword $(filter $(BOOT_EESAVE_GOALS),$(MAKECMDGOALS)))
+ifneq ($(BOOT_EESAVE_GOAL),)
+ifneq ($(filter-out file undefined,$(origin BOOT_EESAVE_FUSE) $(origin BOOT_EESAVE_BIT)),)
+$(error $(BOOT_EESAVE_GOAL): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
+endif
+endif
+# By another name first: in the rule, the variable's own name is already the value app.mk gave the target.
+BOOT_EESAVE_PROFILE_FUSE := $(BOOT_EESAVE_FUSE)
+BOOT_EESAVE_PROFILE_BIT  := $(BOOT_EESAVE_BIT)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_FUSE := $(BOOT_EESAVE_PROFILE_FUSE)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 
 # On AVR the recipe reads EESAVE before the chip erase and refuses an erase that would take the EEPROM; see ARCH_BOOT_FLASH in mk/arch/$(ARCH).mk.
 boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
