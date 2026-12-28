@@ -72,7 +72,8 @@ type Backend struct {
 	// thread-safe. This is where those two meet.
 	//
 	// The mutex belongs to the DEVICE, not to this backend: every Backend
-	// built on the same *tfw.Device holds the same one (see acquireWire). A
+	// built on the same *tfw.Device holds the same one (see acquireWire), and a
+	// call takes it through lockWire, which keeps it shared past a Close. A
 	// migration that registers one device under both "tfw" and "avr" gets two
 	// providers, and two private locks over one conversation would let them
 	// consume each other's replies.
@@ -383,10 +384,6 @@ func (b *Backend) AttestLevel() (types.AttestLevel, error) {
 // and not a fault, which is why the device record is keyed on the identity
 // public key and this is a bench-time cross-check rather than the key.
 func (b *Backend) Identity(ctx context.Context) (*Identity, error) {
-	if b.closed.Load() {
-		return nil, ErrBackendClosed
-	}
-
 	// The deadline is set AFTER the wire is acquired, not before: RequestTimeout
 	// bounds this call's own exchange with the device, and a queue of other
 	// legitimate callers serialised ahead of it on the same wire is not part of
@@ -394,11 +391,13 @@ func (b *Backend) Identity(ctx context.Context) (*Identity, error) {
 	// waiting behind them against the caller that did the waiting, so enough
 	// concurrent callers would make every one but the first fail on a device
 	// that answered every request it received.
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx, b.config.RequestTimeout)
 	info, err := b.device.ProvInfo(ctx)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}
@@ -411,18 +410,16 @@ func (b *Backend) Identity(ctx context.Context) (*Identity, error) {
 // cause say how long it has been running and why it last restarted, which is
 // how a device that keeps resetting is told from one that is simply up.
 func (b *Backend) Health(ctx context.Context) (*Health, error) {
-	if b.closed.Load() {
-		return nil, ErrBackendClosed
-	}
-
 	// See the comment in Identity: the deadline starts once the wire is ours,
 	// not before, so queueing behind other concurrent callers is not charged
 	// against this call's own timeout.
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx, b.config.RequestTimeout)
 	info, err := b.device.SysInfo(ctx)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}
@@ -479,11 +476,13 @@ func (b *Backend) GetKey(ctx context.Context, attrs *types.KeyAttributes) (crypt
 	// See the comment in Identity: the deadline starts once the wire is ours,
 	// not before, so queueing behind other concurrent callers is not charged
 	// against this call's own timeout.
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx, b.config.RequestTimeout)
 	point, err := b.device.ProvPubKey(ctx, b.config.Slot)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}
@@ -552,7 +551,8 @@ func (b *Backend) RotateKey(ctx context.Context, attrs *types.KeyAttributes) err
 }
 
 // Close marks the backend closed and lets go of its share of the device's
-// lock. The link underneath belongs to the caller who opened it and is not
+// lock. It does not wait for a call already on the wire: that call holds a
+// share of its own (see lockWire) and runs to its end. The link underneath belongs to the caller who opened it and is not
 // closed here.
 func (b *Backend) Close() error {
 	if !b.closed.Swap(true) {
@@ -562,15 +562,17 @@ func (b *Backend) Close() error {
 }
 
 // deviceWire is the one lock over a device's conversation, shared by every
-// Backend built on that device, and the count of those backends.
+// Backend built on that device, and the count of those backends and of the
+// calls they are running.
 type deviceWire struct {
 	mu   sync.Mutex
 	refs int
 }
 
 // wires maps each device a live Backend is built on to its shared lock. An
-// entry lives while any Backend on that device is open, so a device the host
-// has finished with is not kept reachable from here.
+// entry lives while any Backend on that device is open or any call on it is
+// running, so a device the host has finished with is not kept reachable from
+// here.
 var (
 	wiresMu sync.Mutex
 	wires   = map[*tfw.Device]*deviceWire{}
@@ -603,6 +605,31 @@ func releaseWire(device *tfw.Device) {
 	if w.refs <= 0 {
 		delete(wires, device)
 	}
+}
+
+// lockWire takes the wire for one call, or refuses with ErrBackendClosed.
+//
+// The call holds a reference of its own until unlockWire. Without it a Close
+// during the call would drop the device's entry, and a backend built on the
+// device before the call ended would get a second lock over the same
+// conversation. The backend's own reference goes only after closed is set, and
+// under wiresMu, so an open backend seen here still has its entry.
+func (b *Backend) lockWire() error {
+	wiresMu.Lock()
+	if b.closed.Load() {
+		wiresMu.Unlock()
+		return ErrBackendClosed
+	}
+	wires[b.device].refs++
+	wiresMu.Unlock()
+	b.wire.Lock()
+	return nil
+}
+
+// unlockWire gives back the wire and the reference lockWire took.
+func (b *Backend) unlockWire() {
+	b.wire.Unlock()
+	releaseWire(b.device)
 }
 
 // hasDeviceKey reports whether the device has a crypto provider to hold an

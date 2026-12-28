@@ -113,11 +113,13 @@ func (s *possessionSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOp
 		}
 	}
 
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), b.config.RequestTimeout)
 	raw, err := b.device.AttestCSR(ctx, s.nonce)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}

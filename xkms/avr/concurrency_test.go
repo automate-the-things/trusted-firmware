@@ -323,6 +323,64 @@ func TestBuildingABackendKeepsTheRunningCallsTimeout(t *testing.T) {
 	}
 }
 
+// A backend closed in the middle of a call and rebuilt on the same device
+// before that call ends shares one lock with it, so the two never talk over
+// each other, and Close does not wait for the call.
+func TestRebuildingDuringACallKeepsTheSharedWire(t *testing.T) {
+	link := newGatedLink(secureElementLink().
+		answer(tfw.CmdSysInfo, sysInfoPayload(90*time.Second, 512, tfw.ResetPowerOn)))
+	shared := newTestDevice(link)
+	a, err := NewBackend(context.Background(), testConfig(), shared)
+	require.NoError(t, err)
+
+	called := make(chan error, 1)
+	link.armed.Store(true)
+	go func() {
+		_, err := a.Health(context.Background())
+		called <- err
+	}()
+	select {
+	case <-link.held:
+	case err := <-called:
+		t.Fatalf("the call never reached the wire: %v", err)
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- a.Close() }()
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(linkTimeout):
+		close(link.release)
+		t.Fatal("Close waited for the call on the wire")
+	}
+	_, err = a.Health(context.Background())
+	require.ErrorIs(t, err, ErrBackendClosed)
+
+	type build struct {
+		b   *Backend
+		err error
+	}
+	built := make(chan build, 1)
+	go func() {
+		b, err := NewBackend(context.Background(), testConfig(), shared)
+		built <- build{b, err}
+	}()
+	// The rebuilt backend is at the wire lock beside the running call. With a
+	// lock of its own it would answer here, while the call holds the wire.
+	waiting := assert.Eventually(t, func() bool { return wireRefs(shared) == 2 },
+		linkTimeout, time.Millisecond, "the running call and the rebuilt backend must share one lock")
+	close(link.release)
+	require.NoError(t, <-called)
+	rebuilt := <-built
+	require.NoError(t, rebuilt.err)
+	require.True(t, waiting)
+	assert.Same(t, a.wire, rebuilt.b.wire)
+
+	require.NoError(t, rebuilt.b.Close())
+	assert.Zero(t, wireRefs(shared), "the last Close must let go of the device's lock")
+}
+
 func TestRequestTimeoutExcludesQueueing(t *testing.T) {
 	const (
 		callers        = 16

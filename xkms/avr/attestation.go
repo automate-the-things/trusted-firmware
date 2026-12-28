@@ -266,8 +266,10 @@ func (b *Backend) AttestKey(ctx context.Context, attrs *types.KeyAttributes, non
 	// the device between the two. The record can still move under the read
 	// (the engine appends in the device's own loop), so a mismatch retakes the
 	// pair, certificate then record, once, and a second refuses.
-	b.wire.Lock()
-	defer b.wire.Unlock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
+	defer b.unlockWire()
 	att, err := b.attestPair(ctx, nonce)
 	if errors.Is(err, errRecordMoved) {
 		att, err = b.attestPair(ctx, nonce)
