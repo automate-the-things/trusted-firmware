@@ -36,7 +36,8 @@ import (
 // harness in device_attest_dice_e2e_test.go, of a device and against an ACME
 // server that are both parameters. soft_enroll_test.go proves the same flow on
 // the software root. `make hw-enroll` sets these; run by hand with none of them
-// set, it is the simulator's. CI does not run it: `make xkms-test` leaves out this package.
+// set, it is the simulator's. CI does not run it: `make xkms-test` leaves out
+// this package, and `make xkms-e2e-soft` names the tests it runs.
 // Procedure: docs/development/hardware-enrollment.md.
 const (
 	// envDevice is the board: a serial port path, or the "host:port" this

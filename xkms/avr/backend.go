@@ -277,9 +277,10 @@ func (b *Backend) anchorRoots(store rootSource) error {
 const BackendType types.BackendType = "tfw"
 
 // LegacyBackendType is the name the backend also registers under so Key IDs
-// and configurations written as "avr:..." still resolve. go-xkms compiles
-// in no AVR backend of its own and leaves the name to this adapter; a backend AutoInitialize builds from BackendConfigs["avr"] reports this type
-// and stamps it as the store type of its key.
+// and configurations written as "avr:..." still resolve. go-xkms compiles in no
+// AVR backend of its own and leaves the name to this adapter; a backend
+// AutoInitialize builds from BackendConfigs["avr"] reports this type and stamps
+// it as the store type of its key.
 const LegacyBackendType types.BackendType = "avr"
 
 // Type returns the backend type identifier: the name it was constructed under.
