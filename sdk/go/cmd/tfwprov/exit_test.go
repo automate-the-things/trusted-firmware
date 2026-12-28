@@ -25,6 +25,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 		flag.CommandLine = flag.NewFlagSet("tfwprov", flag.ExitOnError)
+		// As the flag package's own CommandLine does: main sets flag.Usage.
+		flag.CommandLine.Usage = func() { flag.Usage() }
 		main()
 		os.Exit(0)
 	}
@@ -32,6 +34,14 @@ func TestMain(m *testing.M) {
 }
 
 func runMain(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	code, stderr := runMainStderr(t, args...)
+	first, _, _ := strings.Cut(stderr, "\n")
+	return code, first
+}
+
+// runMainStderr is runMain with all of the standard error output.
+func runMainStderr(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^$", "--"}, args...)...) // #nosec G204 -- the test binary itself
 	cmd.Env = append(os.Environ(), mainEnv+"=1")
@@ -45,8 +55,7 @@ func runMain(t *testing.T, args ...string) (int, string) {
 	} else if err != nil {
 		t.Fatalf("running main: %v", err)
 	}
-	first, _, _ := strings.Cut(stderr.String(), "\n")
-	return code, first
+	return code, stderr.String()
 }
 
 func TestMainExitCodes(t *testing.T) {

@@ -87,6 +87,7 @@ the provisioning record, a JSON claims set (RFC 9711 ueid, RFC 7800 cnf.jwk):
 
 flags
 `)
+	unwatchFlags(flag.CommandLine)
 	flag.PrintDefaults()
 	fmt.Fprint(os.Stderr, `
 Neither a locked element nor a burned UDS can be undone. Run --commit on a spare part first.
@@ -127,9 +128,10 @@ func main() {
 	flag.StringVar(&nf.endpoint, "endpoint", "", "--bake-netblock: the host the device connects to, a.b.c.d:port")
 	flag.BoolVar(&nf.dhcp, "dhcp", false, "--bake-netblock: lease the address, mask and gateway by DHCP, in place of --ip/--mask/--gateway")
 	flag.Usage = usage
+	emptyFlag := watchEmptyFlags(flag.CommandLine)
 	flag.Parse()
 
-	if err := rejectEmptyFlags(flag.CommandLine); err != nil {
+	if err := emptyFlag(); err != nil {
 		fail(err)
 	}
 	if *confirm2 {
@@ -341,17 +343,52 @@ func (e *bakeFlagError) Error() string {
 	return fmt.Sprintf("--%s belongs to --bake-eeprom; --dry-run/--verify/--commit do not use it", e.flag)
 }
 
-// rejectEmptyFlags refuses a flag given with an empty value. The checks on the
-// parsed values read "" as a flag not given, so a --config "$TEMPLATE" with
-// the variable unset would let a commit go on without a template.
-func rejectEmptyFlags(fs *flag.FlagSet) error {
+// setValue is a string flag's value that notes, as each value is set, whether
+// it is empty: once the flags are parsed only a flag's last value is left.
+type setValue struct {
+	flag.Value
+	onEmpty func()
+}
+
+func (v setValue) Set(s string) error {
+	if s == "" {
+		v.onEmpty()
+	}
+	return v.Value.Set(s)
+}
+
+// watchEmptyFlags has every string flag of fs watched while fs is parsed. The
+// function it returns refuses the first one given an empty value, also when a
+// later value replaced it. The checks on the parsed values read "" as a flag
+// not given, so a --config "$TEMPLATE" with the variable unset would let a
+// commit go on without a template. A flag of another type refuses "" itself.
+func watchEmptyFlags(fs *flag.FlagSet) func() error {
 	var err error
-	fs.Visit(func(f *flag.Flag) {
-		if err == nil && f.Value.String() == "" {
-			err = fmt.Errorf("--%s was given an empty value: give it one, or leave the flag out", f.Name)
+	fs.VisitAll(func(f *flag.Flag) {
+		get, ok := f.Value.(flag.Getter)
+		if !ok {
+			return
+		}
+		if _, ok := get.Get().(string); !ok {
+			return
+		}
+		f.Value = setValue{Value: f.Value, onEmpty: func() {
+			if err == nil {
+				err = fmt.Errorf("--%s was given an empty value: give it one, or leave the flag out", f.Name)
+			}
+		}}
+	})
+	return func() error { return err }
+}
+
+// unwatchFlags undoes watchEmptyFlags: PrintDefaults names a flag's type, and
+// leaves out an empty default, only for the flag package's own values.
+func unwatchFlags(fs *flag.FlagSet) {
+	fs.VisitAll(func(f *flag.Flag) {
+		if v, ok := f.Value.(setValue); ok {
+			f.Value = v.Value
 		}
 	})
-	return err
 }
 
 // rejectBakeFlags refuses any --bake-eeprom option set outside that mode.
