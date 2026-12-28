@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * Pulse timing on the RMT receiver (#48, ADR follow-up 8).
+ * Pulse timing on the RMT receiver.
  *
  * The RMT times every edge in hardware, so an interval no longer reads long
  * by the length of a preemption, as hal_pulse.c's poll can. The contract is
@@ -129,13 +129,11 @@ static tfw_status_t status_of(esp_err_t err)
     return TFW_ERR_INTERNAL;
 }
 
-/* 1 when this firmware drives the pin as an output: the LEDC tone's pin, or a
- * pin LEDC PWM drives (#48). */
 /* A pin whose pad output LEDC holds, a tone or a PWM channel, running or
  * stopped: the capture after NOTONE or a PWM stop then reads what the channel
- * really drives, not a pad its own input configuration silenced (#561, Codex
- * P1). A pin MODE made an output is looped back too, so its level and every
- * later write still reach the pad through and after the capture (#48). */
+ * really drives, not a pad its own input configuration silenced. A pin MODE
+ * made an output is looped back too, so its level and every later write still
+ * reach the pad through and after the capture. */
 static bool driven_here(int gpio)
 {
     bool driven = false;
@@ -162,7 +160,7 @@ tfw_status_t tfw_hal_pulse_capture(const tfw_pinref_t *p, uint8_t start_level,
         .clk_src           = RMT_CLK_SRC_DEFAULT,
         .resolution_hz     = 1000000u / tick_us,
         .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
-        /* #573: ESP-IDF's rmt_new_rx_channel configures the pad as an input
+        /* ESP-IDF's rmt_new_rx_channel configures the pad as an input
          * only, which disables its output and drops a LEDC tone driven on
          * the same pin, so the capture read a quiet line. The IDF documents
          * io_loop_back as feeding the GPIO's output signal to the input path
