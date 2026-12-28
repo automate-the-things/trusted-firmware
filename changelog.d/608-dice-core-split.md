@@ -28,8 +28,13 @@
   No wire change.
 - **The DICE core gets a PSA Crypto provider** (#608, slice 3).
   `src/tz/tfm/dice_crypto_psa.c` makes the DeviceID and alias keys as volatile
-  P-256 key pairs by PSA key derivation (HKDF-Extract over SHA-256 of the
-  secret and the label, the soft provider's seed), with usage
+  P-256 key pairs, each the soft provider's key for the same secret and
+  label: the secret is imported as a one-use HMAC key, `psa_mac_compute`
+  gives the seed HMAC-SHA256(secret, label), the seed is mapped to a scalar
+  as `deviceid_p256.c` maps it and `psa_import_key` makes the key, the seed
+  zeroed on every path (PSA draws no key from a secret given as bytes, plan
+  Q10 (b)). A key whose destroy fails keeps its handle for clear and the
+  next derive to retry; derive never drops it for a new one. Keys have usage
   `PSA_KEY_USAGE_SIGN_HASH` alone and one algorithm, deterministic ECDSA over
   SHA-256, so neither key is ever exportable; it signs with `psa_sign_hash`,
   hashes with `psa_hash_compute`, destroys both keys on clear, and answers
@@ -76,5 +81,8 @@
   image whose core runs on fixed test inputs, and the symbol check refuses
   that image's marker in any other build and requires it in that one. A
   failed init answers `TFW_ERR_CRYPTO`. `scripts/test_tfm_build.py` runs the
-  script with stub tools. The build needs the network and an Arm toolchain and is not
+  script with stub tools. The template walker (`src/caps/tmpl.c`) no longer
+  names SHA-256: its signing pass moved to `src/caps/tmpl_digest.c`, which
+  the partition leaves out, so the secure image links no `tfw_sha256_*`.
+  The build needs the network and an Arm toolchain and is not
   in CI yet. No wire change.
