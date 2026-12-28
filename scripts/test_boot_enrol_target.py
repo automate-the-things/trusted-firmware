@@ -100,7 +100,7 @@ def recipe(tmp, publish, build=None, gate=None):
         os.mkfifo(gate)
         os.mkfifo(gate + ".reached")
         env["STUB_GATE"] = gate
-    # BOOT_ENROL_PORT is no setting (Codex round 2): a caller's value must
+    # BOOT_ENROL_PORT is no setting: a caller's value must
     # not reach either side.
     args = ["make", "--no-print-directory", "integration-test-boot-enrol",
             "MAKE=" + stub, "BUILD_DIR=" + (build or os.path.join(tmp, "build")),
@@ -131,7 +131,7 @@ class TestBootEnrolTarget(unittest.TestCase):
             args = enrol["args"]
             for empty in ("ACME_DIRECTORY=", "ACME_ROOTS=", "DEVICEID="):
                 self.assertIn(empty, args)
-            # The listener binds port 0 itself (Codex round 3): no port is
+            # The listener binds port 0 itself: no port is
             # picked, released and handed over before it listens.
             self.assertEqual(["DEVICE=127.0.0.1:0"], [a for a in args if a.startswith("DEVICE=")])
             # The port comes back through hw-enroll's own output (#1607): it
@@ -264,7 +264,7 @@ class TestBootHarnessLauncher(unittest.TestCase):
     def test_absolute_build_dir_runs_the_built_harness(self):
         """boot-harness-run and boot-release-image-run call the harness at
         $(BOOT_INT_DIR) as made: with an absolute BUILD_DIR a "./" prefix
-        names a path under the repository that was never built (Codex round 3)."""
+        names a path under the repository that was never built."""
         env = {k: v for k, v in os.environ.items() if k not in SCRUB}
         with tempfile.TemporaryDirectory() as tmp:
             build = os.path.join(tmp, "build")
