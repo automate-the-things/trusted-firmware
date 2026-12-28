@@ -2467,7 +2467,8 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 # The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
 # rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
 # operator key's tag from the burned block to tfw_crypto_verify_operator, with the
-# HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
+# ADC lock stand-in of test/mock/esp32/prov/ and the HMAC, RNG and log ones of
+# test/mock/esp32/. The fuse
 # floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
 $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)

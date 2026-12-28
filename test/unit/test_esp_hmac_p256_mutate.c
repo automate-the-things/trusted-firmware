@@ -6,7 +6,7 @@
  *
  * The unit had no host build. It is built here on the real SHA-256, the real
  * P-256 DeviceID derivation and micro-ecc, over stand-ins for ESP-IDF's eFuse
- * key search, HMAC peripheral, RNG and log (test/mock/esp32/hmac/), with the
+ * key search, HMAC peripheral, RNG and log (test/mock/esp32/), with the
  * layer-0 handoff and tfw_secure_zero implemented below. It holds:
  *
  *   - a CDI only from a valid handoff for this tier, taken only then; the
