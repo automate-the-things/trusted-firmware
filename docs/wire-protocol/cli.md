@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 No CLI surface of its own: the protocol is exercised through `tfwctl` (and,
-for provisioning, `tfwprov`), documented in `../host-sdk/architecture.md`. This file
+for provisioning, `tfwprov`), documented in [`../host-sdk/cli.md`](../host-sdk/cli.md). This file
 maps the wire-protocol commands this folder documents to the `tfwctl` verbs
 that exercise them, so a reader does not have to cross-reference by hand.
 
@@ -65,8 +65,9 @@ in [`../device-capabilities/cli.md`](../device-capabilities/cli.md); the
 attestation verbs (`attest`, `attest-cert`, `attest-csr`) are in
 [`../dice-attestation/cli.md`](../dice-attestation/cli.md) and `tfwctl -h`.
 Every command on the wire is reachable from `tfwctl`, or from `tfwprov` for
-the provisioning ones. One that is not is a gap in the tool, not in the
-protocol.
+the provisioning ones
+([the rule](../device-capabilities/cli.md#the-rule-this-cli-is-measured-against)).
+One that is not is a gap in the tool, not in the protocol.
 
 ## Examples
 

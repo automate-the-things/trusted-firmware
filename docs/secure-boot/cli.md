@@ -34,8 +34,9 @@ Produces `build/<board>/boot/<config>/tfw-boot.hex`, where `<config>`
 (`BOOT_CFG`) encodes the tier, measure, signature, OTA and store choices and
 the row's suffixes, so two configurations never share objects. Runs
 `boot-size-check` as a prerequisite and fails the build — not just the size
-report — when the linked image exceeds `BOOT_BUDGET`. A failed link prints the
-core/backend breakdown automatically; see `make bootloader-budget` below.
+report — when the linked image exceeds `BOOT_BUDGET`. A failed link runs
+`make boot-core-size`, below, which prints the core's size and what it leaves
+a signature backend.
 
 ## `make bootloader-check` — build every supported configuration
 
@@ -184,23 +185,24 @@ ATECC608 on the board's I²C bus: the ATECC608C on the MIKROE-6774 on the bench,
 build name `atecc608a`. The soft row needs no element; it verifies the same
 P-256 signature in software (`BOOT_SIG=p256-soft`).
 
-Measured with `make bootloader-check` (avr-gcc 14.2.0, tfw-boot built with
-`-mcall-prologues`); the unsupported row is the `.elf` alone, since
-`make bootloader` refuses it:
+Measured with avr-gcc 14.2.0, tfw-boot built with `-mcall-prologues`: the
+supported rows with `make bootloader`, the others with
+`make bootloader-candidate`, since `make bootloader` refuses them. "Over" is
+how far past the boot section the link runs:
 
 | Board | Boot section | `BOOT_TIER` `BOOT_MEASURE` `BOOT_SIG` | `BOOT_OTA` | Flash | SRAM | `boot-flash` |
 |---|---|---|---|---|---|---|
-| `atmega328p` | 4 096 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 758 | 351 / 2 048 | yes |
-| `atmega32u4` | 4 096 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 828 | 351 / 2 560 | yes |
-| `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `1` | 7 832 | 1 037 / 8 192 | yes: the AVR row with the serial OTA session (swap-move, trial) |
-| `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 918 | 351 / 8 192 | yes |
-| `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `0`, `BOOT_STORE=1` | 6 302 | 869 / 8 192 | yes: the external store's copy, swap-move, trial |
-| `atmega2560` | 8 192 B | `atecc608a` `soft` `atecc608a` | `0` | 7 070 | 351 / 8 192 | no: it fits, but it is not a supported row |
-| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0` | 8 190 | — | yes: 2 bytes spare |
-| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0`, `BOOT_STORE=1` | 2 680 over | — | no: not a row; it sheds OTA, never verification |
-| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `1` | 3 836 over | — | no: not a row; it sheds OTA, never verification |
-| `atmega328p` | 4 096 B | `soft` `soft` `p256-soft` | `0` | 4 030 over | — | no: not a row; the 328P is element-only |
-| `atmega32u4` | 4 096 B | `soft` `soft` `p256-soft` | `0` | — | — | no: not a row |
+| `atmega328p` | 4 096 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 698 | 383 / 2 048 | yes |
+| `atmega32u4` | 4 096 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 700 | 383 / 2 560 | yes |
+| `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `1` | 8 138 | 1 065 / 8 192 | yes: the AVR row with the serial OTA session (swap-move, trial) |
+| `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 756 | 383 / 8 192 | yes |
+| `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `0`, `BOOT_STORE=1` | 7 056 | 901 / 8 192 | yes: the external store's copy, swap-move, trial |
+| `atmega2560` | 8 192 B | `atecc608a` `soft` `atecc608a` | `0` | 5 714 | 383 / 8 192 | no: it fits, but it is not a supported row |
+| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0` | 8 164 | 306 / 8 192 | yes: 28 bytes spare |
+| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0`, `BOOT_STORE=1` | 3 254 over | — | no: not a row; it sheds OTA, never verification |
+| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `1` | 3 984 over | — | no: not a row; it sheds OTA, never verification |
+| `atmega328p` | 4 096 B | `soft` `soft` `p256-soft` | `0` | 3 992 over | — | no: not a row; the 328P is element-only |
+| `atmega32u4` | 4 096 B | `soft` `soft` `p256-soft` | `0` | 3 996 over | — | no: not a row |
 | `attiny85` | none | — | — | — | — | no: the part has no boot section |
 
 `bootloader` refuses every other combination. The defaults name the board's
@@ -252,6 +254,21 @@ A board with no `BOOT_EESAVE_*` in its
 profile is refused at parse time. How the application then gets onto the board
 is in [user.md](user.md).
 
+## `make boot-provision-uds` and `make lock-check` — the soft root's UDS
+
+On the `atmega2560` soft row the UDS and the image public key sit in the boot
+section, and `boot-flash` writes the image without them. `boot-provision-uds`
+takes its place: it needs `BOOT_PUBKEY`, a PEM `PUBLIC KEY`, puts that key and
+a fresh UDS in a temporary copy of `tfw-boot`, and flashes it with
+`boot-flash`'s checks. It refuses a board with no soft row, a board whose
+profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, and a part whose
+`LB1` or `LB2` is programmed.
+
+No target writes a lock bit. `lock-check` reads the lock byte over ISP and
+refuses the part unless every bit `BOOT_LOCK_PROGRAMMED` names is programmed;
+until then a programmer can read the UDS. The procedure is in
+[../device-provisioning/user.md](../device-provisioning/user.md).
+
 ## `make boot-test` — the host unit suite
 
 ```sh
@@ -294,8 +311,8 @@ tfwctl [--baud 9600] [--timeout 10s] <port> reset boot
 | `--boot-wait` | duration | `tfw.DefaultBootWait` (2 s) | no |
 
 Sends `TFW_CMD_RESET` with the bootloader-mode argument; the application
-acknowledges, then resets. An image with no boot section, or a 2560 image
-built for the external store, refuses it with `TFW_ERR_UNSUPPORTED`. On AVR, with `BOOTRST` programmed, the next reset always
+acknowledges, then resets. An image with no boot section, an ESP32 image, or a
+2560 image built for the external store, refuses it with `TFW_ERR_UNSUPPORTED`. On AVR, with `BOOTRST` programmed, the next reset always
 runs `tfw-boot` first — this verb does not select the bootloader over the
 application, it only causes the reset that `tfw-boot` then evaluates.
 
