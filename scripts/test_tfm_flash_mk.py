@@ -816,10 +816,16 @@ class TfmBenchProcedure(unittest.TestCase):
         self.work = Path(tempfile.mkdtemp(prefix="tfm-bench-test-"))
         self.addCleanup(shutil.rmtree, self.work)
 
-    def commands(self):
+    def commands(self, targets="tfm-[a-z-]+"):
         section = self.PAGE.read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
-        found = re.findall(rf"`(make (tfm-[a-z-]+) BOARD={BOARD}[^`]*)`", " ".join(section.split()))
+        found = re.findall(rf"`(make ({targets}) BOARD={BOARD}[^`]*)`", " ".join(section.split()))
         return {target: command for command, target in found}
+
+    def test_the_record_and_the_write_name_one_tool(self):
+        # make tfm-flash reads TZEN from the file its own CM_FLASH_TOOL's record has: another tool's is not found.
+        tools = {target: re.findall(r"CM_FLASH_TOOL=(\S+)", command)
+                 for target, command in self.commands("board-record|tfm-flash").items()}
+        self.assertEqual(tools, {"board-record": ["pyocd"], "tfm-flash": ["pyocd"]})
 
     def make(self, *args):
         r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", *args], cwd=REPO,

@@ -295,7 +295,8 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    when the build's `BL2_SETS_OB` is not the `TFM_BL2_SETS_OB` this board's
    `profile.mk` expects at the pin.
 5. **The write.** `make tfm-flash BOARD=stm32h573i-dk TFM_WORK=<dir>
-   CM_PROBE_SERIAL=<serial>`, with the same `<dir>`,
+   CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>`, with the same `<dir>` and
+   step 1's tool, whose record it reads,
    copies the set into a directory of its own, checks the copy, writes the
    three from it and reads each back. It refuses without a whole record,
    when the record does not show TZEN on, when the copy does not match its
