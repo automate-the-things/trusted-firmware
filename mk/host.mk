@@ -773,13 +773,13 @@ $(HOST_DIR)/test_mps2_uart: test/unit/test_mps2_uart.c src/hal/cortex-m/mps2/hal
 
 # The MPS2 digital pins (#161): src/hal/cortex-m/mps2/hal_gpio.c on mps2-an505's
 # profile, its FPGAIO LED register in test/model/cortex-m/mps2_fpgaio_model.c.
-# The rp2350 boot test directory's cm_regs.h, ahead of src/hal/cortex-m, sends
+# The stand-in cm_regs.h in boot/hal/cortex-m/test, ahead of src/hal/cortex-m, sends
 # TFW_CM_REG to that model; src/hal/cortex-m ahead of test/mock gives the port's
 # hal_types.h.
 $(HOST_DIR)/test_mps2_gpio: test/unit/test_mps2_gpio.c src/hal/cortex-m/mps2/hal_gpio.c \
                             test/model/cortex-m/mps2_fpgaio_model.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/rp2350/test \
+	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/test \
 	   -Isrc/hal/cortex-m -Itest/model/cortex-m $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 TONE=1 row: hal_tone.c, included by the suite, its registers
@@ -2546,13 +2546,13 @@ $(HOST_DIR)/boot/test_boot_rows_2560: test/unit/boot/test_boot_rows_2560.c \
 HOST_EXTRA_BINS += $(HOST_DIR)/boot/test_boot_rows_2560
 
 # The response engine's port on mps2-an505 (row cortex-m, #628): hsm_port.c,
-# unchanged, on mps2-an505's profile. The mps2 boot test directory's cm_regs.h,
+# unchanged, on mps2-an505's profile. The stand-in cm_regs.h in boot/hal/cortex-m/test,
 # ahead of src/hal/cortex-m, sends TFW_CM_REG to tfw_cm_model_reg(), which the
 # suite defines as the FPGA I/O LED and button words.
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mps2_hsm_port
 $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c \
                                 src/hal/cortex-m/mps2/hsm_port.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/mps2/test \
+	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/test \
 	   -Isrc/hal/cortex-m $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 ## host-test: build and run the host unit tests
@@ -3959,7 +3959,7 @@ $(HOST_DIR)/test_rp2350_reset: test/unit/test_rp2350_reset.c src/hal/cortex-m/rp
 $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350/hal_bus.c \
                              test/model/cortex-m/rp2350/i2c_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
-	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/rp2350/test \
+	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/test \
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
