@@ -34,7 +34,7 @@
 
 #include "tfw/status.h"
 #include "tfw/protocol.h"
-#include "crc16.h"
+#include "sim_frame.h"
 
 /* ------------------------------------------------------------- plumbing */
 
@@ -192,43 +192,17 @@ static void on_portb_direction(struct avr_irq_t *irq, uint32_t value, void *para
 
 /* ------------------------------------------------------------- framing */
 
-static unsigned frame_request(uint8_t *out, uint8_t seq, uint8_t cmd,
-                              const uint8_t *payload, uint8_t plen)
-{
-    unsigned i = 0;
-    uint16_t crc;
-    out[i++] = TFW_SOF;
-    out[i++] = (uint8_t)(2u + plen);
-    out[i++] = seq;
-    out[i++] = cmd;
-    for (uint8_t k = 0; k < plen; k++) { out[i++] = payload[k]; }
-    crc = tfw_crc16(&out[1], (uint16_t)(i - 1u));
-    out[i++] = (uint8_t)(crc & 0xFFu);
-    out[i++] = (uint8_t)(crc >> 8);
-    return i;
-}
-
 /* Finds a complete, CRC-valid frame in what the device has said. */
 static int find_response(uint8_t seq, uint8_t *status, uint8_t *payload, uint8_t *plen)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 2 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 2] != seq) { continue; }
-        if (!(from_device[i + 3] & TFW_OP_RESPONSE_BIT)) { continue; }
-        *status = from_device[i + 4];
-        *plen   = (uint8_t)(len - 3u);
-        memcpy(payload, &from_device[i + 5], *plen);
-        return 1;
-    }
-    return 0;
+    unsigned len;
+    int      i = frame_find(from_device, from_device_n, 0u, seq, 2u, 200u, &len);
+
+    if (i < 0) { return 0; }
+    *status = from_device[i + 4];
+    *plen   = (uint8_t)(len - 3u);
+    memcpy(payload, &from_device[i + 5], *plen);
+    return 1;
 }
 
 /* ---------------------------------------------------------------- tests */
