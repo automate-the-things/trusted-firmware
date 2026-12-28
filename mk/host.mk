@@ -2239,16 +2239,19 @@ $(HOST_DIR)/test_esp_adc_nounit_mutate: test/unit/test_esp_adc_nounit_mutate.c s
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/adc -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_adc_mutate $(HOST_DIR)/test_esp_adc_nounit_mutate
 
-# The PWM output over a stand-in LEDC driver (#163).
+# The PWM output over a stand-in LEDC driver (#163), with the original ESP32's
+# two speed modes.
 $(HOST_DIR)/test_esp_pwm_mutate: test/unit/test_esp_pwm_mutate.c src/hal/esp32/hal_pwm.c \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/pwm -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32 \
+	    -DSOC_LEDC_SUPPORT_HS_MODE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_pwm_mutate
 
-# The tone over a stand-in LEDC driver (#163).
+# The tone over a stand-in LEDC driver (#163), as the PWM output's.
 $(HOST_DIR)/test_esp_tone_mutate: test/unit/test_esp_tone_mutate.c src/hal/esp32/hal_tone.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/tone -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32 \
+	    -DSOC_LEDC_SUPPORT_HS_MODE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_tone_mutate
 
 # #561: TONE, MODE on the same pin, then PULSE_CAPTURE: the three ESP32 units
@@ -2261,7 +2264,6 @@ $(HOST_DIR)/test_esp_tone_mode_pulse: test/unit/test_esp_tone_mode_pulse.c src/h
 	@$(HOST_CC) -Isrc/hal/esp32 -Itest/mock/esp32 -Itest/mock/esp32/bus -DTFW_MOCK_ADC_CHANNEL_TO_IO \
 	    -DTFW_ESP_I2C_SDA_GPIO=30 -DTFW_ESP_I2C_SCL_GPIO=31 -DTFW_ESP_SPI_MOSI_GPIO=32 \
 	    -DTFW_ESP_SPI_MISO_GPIO=33 -DTFW_ESP_SPI_SCK_GPIO=34 \
-	    -DESP_ERR_TIMEOUT=0x107 -DESP_ERR_INVALID_RESPONSE=0x108 \
 	    $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_tone_mode_pulse
 
@@ -2460,18 +2462,19 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_dhcp_robust_w5100 $(HOST_DIR)/test_dhcp_robu
 
 # The ESP32 UDS provisioning unit (src/hal/esp32/prov_uds.c) over stand-in
 # eFuse, HMAC, RNG, entropy, ADC lock and log headers, which the suite
-# implements (test/mock/esp32/prov/).
+# implements (test/mock/esp32/prov/, then test/mock/esp32/).
 $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/hal/esp32/prov_uds.c \
                                       $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/prov \
-	    -o $@ $^ $(EXTRA_LDFLAGS)
+	    -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
-# The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
-# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
-# operator key's tag from the burned block to tfw_crypto_verify_operator, with the
-# HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
-# floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
+# The host eFuse simulation tier: its own rules, then
+# src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the operator
+# key's tag from the burned block to tfw_crypto_verify_operator, with the ADC
+# lock stand-in of test/mock/esp32/prov/ and the HMAC, RNG and log ones of
+# test/mock/esp32/. The fuse floor over it is mk/boot.mk's
+# test_boot_hal_esp32_fuse.
 $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -4065,13 +4068,14 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the
-# host's.
+# host's. The model's cells are regfile_model.c's.
 HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
                      -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
                              src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
-                             test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+                             test/model/cortex-m/rp2350/rp2350_model.c test/model/cortex-m/regfile_model.c \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -DTFW_CM_MODEL_REGFILE $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes

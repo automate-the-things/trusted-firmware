@@ -4,7 +4,8 @@
  *
  * The bench self-check (src/hal/esp32/hal_selfcheck.c, #48) built with
  * CONFIG_TFW_PERIPH_SELFCHECK on the PoE board's profile, over stand-in gpio
- * and LEDC drivers (test/mock/esp32/selfcheck), the real EEPROM HAL
+ * and LEDC drivers (test/mock/esp32/selfcheck/ and test/mock/esp32/), the real
+ * EEPROM HAL
  * (src/hal/esp32/hal_eeprom.c) on a modelled NOR partition, and the suite's
  * own other HAL and board calls. Each console line the check
  * logs is kept, so a test asserts the verdict it printed. The board lookups
