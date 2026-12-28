@@ -93,9 +93,9 @@
  * out and so leaves this out with it. The macro expands where it is used, after
  * include/tfw/config.h has given TFW_FEATURE_ALIAS_CERT its default.
  *
- * mk/firmware.mk's MEASURE_SOFT_CSR=1 measurement (#53 T3) once built a soft
- * image of this part with it on; it measures the ATmega2560's soft row now and
- * is refused here, as CRYPTO=soft is (owner ruling 2026-10-17, m522). */
+ * mk/firmware.mk's MEASURE_SOFT_CSR=1 measurement (#53 T3) measures the
+ * ATmega2560's soft row only and is refused here, as CRYPTO=soft is: this
+ * board is supported only with a secure element. */
 #ifndef TFW_FEATURE_ATTEST_CSR
 #define TFW_FEATURE_ATTEST_CSR TFW_FEATURE_ALIAS_CERT
 #endif
@@ -135,7 +135,7 @@
  * #75, docs/ota/adr-ota-image-format-and-trust.md decision 6.3). A 512 Kbit
  * part on the shield bus, on its own chip select: D8, clear of the WIZnet's D10
  * and the SD socket's D4. The pin is OPEN QUESTION 2 in the ADR -- this is the
- * proposal the stager was built against, not a ruling. The layout is the ADR's
+ * proposal the stager is built against, not a decision. The layout is the ADR's
  * table: STAGE holds the whole application region, the manifest sector follows,
  * PREV is the backup of the running image, and the MARK sector is the staged
  * record tfw-boot reads. Every area starts on a 4 KB sector. */
