@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_INFO on the element tier (#77): the floor it reports is the element's
  * monotonic counter, the one tfw-boot enforces, not the platform block's copy,

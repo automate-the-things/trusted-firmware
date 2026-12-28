@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The ESP32-P4's alias certificate (#48, SPEC row esp32-p4, device-attest-01).
  *

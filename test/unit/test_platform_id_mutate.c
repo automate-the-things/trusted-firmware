@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The platform id under mutation (issue #163): src/core/platform_id.c read
  * over flipped, torn, truncated and random platform records.
  *

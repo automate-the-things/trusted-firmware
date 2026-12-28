@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The no-boot stand-ins (#130): what a build without tfw-boot links in place
  * of the handoff, the platform block, the stager and PREV. What they answer is

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for boot/recovery/recovery_ota.c (#163): each test pins a
  * fault the session suite (test_boot_recovery_session.c) let through when it

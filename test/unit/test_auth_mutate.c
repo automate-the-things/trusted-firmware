@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* test_auth_mutate.c -- the AUTH handlers and the commands they gate, fed
  * mutated requests and requests out of order, against the ATECC608A model,
  * with test_auth_session's link.

@@ -64,8 +64,8 @@ GOSEC_VERSION=v2.31.0
 # gosec v2.31.0's go.mod names v0.54.0 itself; the pin keeps the floor explicit.
 XTOOLS_VERSION=v0.54.0
 # gosec v2.31.0's go.mod names x/net v0.65.0 itself. The pin keeps the build off
-# v0.63.0 and older, which the image's trivy gate flags (DS-11202;
-# CVE-2026-97044 and -97047, fixed in v0.64.0; #1634). cyclonedx-gomod is built
+# v0.63.0 and older, which the image's trivy gate flags
+# (CVE-2026-97044 and -97047, fixed in v0.64.0). cyclonedx-gomod is built
 # against it too: v1.12.0's go.mod names x/net v0.56.0, and x/crypto and x/text
 # versions the gate flags as well, which x/net v0.65.0 raises with it.
 XNET_VERSION=v0.65.0

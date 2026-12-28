@@ -25,7 +25,7 @@ BOOT_BASE      := 0x7000
 BOOT_BUDGET    := 4096
 RAM_END        := 0x0AFF
 
-# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): [0, BOOT_BASE), TFW_APP_REGION_SIZE in board_profile.h, never the part's tfw-boot section (review #1659 round 13).
+# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): [0, BOOT_BASE), TFW_APP_REGION_SIZE in board_profile.h, never the part's tfw-boot section.
 FWHASH_BASE    := 0
 FWHASH_SIZE    := 28672
 

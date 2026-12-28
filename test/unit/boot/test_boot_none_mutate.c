@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The rows with no staging and no swap (boot_stage_none.c, boot_swap_none.c),
  * driven by a seeded mutation loop: whatever the platform block holds and

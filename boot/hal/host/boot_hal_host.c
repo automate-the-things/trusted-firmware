@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * boot/hal/host/boot_hal_host.c -- tfw-boot's HAL inside tfwsim (#52).
  *
@@ -14,7 +16,7 @@
  *
  * OTA over the boot UART is off, as on an image built with BOOT_OTA=0: the UART
  * never has a byte, recovery reports and stops, and a session is never opened
- * (tfw_boot_session_open below is recovery_halt.c's no-op). Every exit from a
+ * (the link takes boot/recovery/session_none.c). Every exit from a
  * pass -- the jump, tfw_boot_reset, recovery -- returns to tfw_boot_host_pass.
  */
 #include <setjmp.h>
@@ -159,10 +161,4 @@ _Noreturn void tfw_boot_recovery(tfw_boot_platform_t *plat, tfw_status_t reason)
     (void)plat;
     recovery_reason = reason;
     longjmp(pass_exit, TFW_BOOT_HOST_RECOVERY);
-}
-
-void tfw_boot_session_open(tfw_boot_platform_t *plat, const tfw_boot_session_limits_t *lim)
-{
-    (void)plat;
-    (void)lim;
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package main
 
 // -hsm: the tamper-response cases on QEMU's mps2-an505 (docs/hsm-self-defence/

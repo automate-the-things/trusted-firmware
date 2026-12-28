@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The net-bridge mode's loopback socket (#55 slice 3): the harness's half of a
  * TCP connection that the simulated W5100's socket 0 opens, carried to a real
  * listener on 127.0.0.1. Its own file because boot_harness.c names a static

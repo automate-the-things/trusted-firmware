@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A no-boot build on the wire (#130): the host library with handoff_none.c and
  * platform_id_none.c where handoff.c and platform_id.c would be, which is what a

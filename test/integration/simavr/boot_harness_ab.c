@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The 2560 (BOOT_AB): the application confirms with OTA_CONFIRM's request
  * record (OTA ADR decision 8), outside the platform block, which tfw-boot

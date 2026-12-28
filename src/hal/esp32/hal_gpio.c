@@ -8,7 +8,7 @@
  * on the pin, which is what a read of an AVR output returns too.
  *
  * MODE OUTPUT records the pin, so the RMT capture loops it back rather than
- * silencing its output (#48).
+ * silencing its output.
  */
 
 #include "driver/gpio.h"
@@ -46,12 +46,7 @@ tfw_status_t tfw_hal_gpio_mode(const tfw_pinref_t *p, tfw_pin_mode_t mode)
     default:
         return TFW_ERR_RANGE;
     }
-#if TFW_FEATURE_TONE
-    tfw_esp_tone_release((int)n);   /* the reset below takes the pin off LEDC */
-#endif
-#if TFW_FEATURE_PWM
-    tfw_esp_pwm_release((int)n);    /* and off a LEDC PWM channel too (#48) */
-#endif
+    tfw_esp_pad_release((int)n);    /* the reset below takes the pin off LEDC */
     err = gpio_reset_pin(n);
     if (mode == TFW_PIN_OUTPUT) {
         err |= gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT);
@@ -78,7 +73,7 @@ int tfw_esp_gpio_drives(int gpio)
 }
 
 /* A HAL that resets the pin (hal_tone.c's moved tone) forgets it as a MODE
- * output, so the capture no longer loops it back (#48, Codex P1). */
+ * output, so the capture no longer loops it back. */
 void tfw_esp_gpio_release(int gpio)
 {
     if (gpio < 0 || gpio > 63) {

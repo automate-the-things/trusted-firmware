@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_INFO's rollback floor (#163) under seeded mutation: each tier's reader
  * by its renamed name, against the software element -- the same floor objects

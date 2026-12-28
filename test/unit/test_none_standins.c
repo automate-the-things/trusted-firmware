@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The none stand-ins' no-op entry points: each is called and the stand-in's
  * observable answer is asserted unchanged after it. */
 

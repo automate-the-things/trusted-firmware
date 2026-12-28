@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for src/caps/provision_atecc.c, each tfw_prov_* called
  * directly against the software element (test/model/atecc608a.c), with no

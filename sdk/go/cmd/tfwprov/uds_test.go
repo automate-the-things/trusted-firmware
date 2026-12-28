@@ -547,10 +547,10 @@ func TestWritePubKeyOnAUDSPartNamesTheTier(t *testing.T) {
 	}
 	p.wantSent(tfw.CmdProvWritePubKey, tfw.CmdProvInfo)
 
-	// Every other answer keeps its text.
+	// No other answer names the tier.
 	e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: 1, refuseStatus: tfw.StatusErrBadState}
 	err = writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
-	if want := "write public key into slot 15: " + tfw.StatusErrBadState.String(); err == nil || err.Error() != want {
+	if want := "write public key into slot 15: " + halfNotWritten + ": " + tfw.StatusErrBadState.String(); err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
 }

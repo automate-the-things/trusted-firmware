@@ -77,12 +77,4 @@ typedef enum {
  */
 #define TFW_STATUS_MAX 0xFEu
 
-/* Returns a short stable name, or "?" for a value this build does not know.
- * Declared only for a build that defines TFW_STATUS_NAMES and supplies the
- * string table; no build on main does, so no image carries it and the table
- * costs a release image nothing. */
-#if defined(TFW_STATUS_NAMES) && TFW_STATUS_NAMES
-const char *tfw_status_name(tfw_status_t s);
-#endif
-
 #endif /* TFW_STATUS_H */

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The operator session on the ESP32 wire (#607, Codex round 2): the P4 links
+ * The operator session on the ESP32 wire (#607): the P4 links
  * src/core/auth_session.c behind src/hal/esp32/hal_uart.c's TCP byte link, so
  * a grant must belong to the connection that earned it. A host that replaces
  * a quiet one, or dials in after one hung up, starts with the gate closed and

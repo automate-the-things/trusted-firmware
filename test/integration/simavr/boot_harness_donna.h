@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The soft-ed25519 leg's signer (#137, CA m522): the one vendored
+ * The soft-ed25519 leg's signer (#137): the one vendored
  * ed25519-donna, built for the host inside the harness's own translation unit.
  *
  * Included ONCE, at the end of boot_harness.c, so that none of donna's macros

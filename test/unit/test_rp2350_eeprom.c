@@ -303,7 +303,7 @@ static void test_a_run_of_writes_does_not_drift(void)
     TEST_ASSERT_UINT32_WITHIN(1u, 454u, tfw_hal_millis() - before);
 }
 
-/* Codex P1 on #446: a 45.4 ms write entered 0.8 ms into a tick crosses 46
+/* A 45.4 ms write entered 0.8 ms into a tick crosses 46
  * SysTick boundaries, and 0.6 ms of unmasked work after it brings the next
  * write back to that phase, so each round is 46 ms on the clock. */
 static void test_writes_with_work_between_count_every_boundary(void)

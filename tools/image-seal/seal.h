@@ -65,7 +65,7 @@ uint32_t tfw_seal_stream_len(uint32_t len, uint16_t env_len);
 /* The stream, tfw_seal_stream_len(len, env_len) bytes into `out`. With an
  * envelope, the bytes after the image are its length as a little-endian u16
  * and then the envelope, in the padding before the trailer: what OTA_ACTIVATE's
- * manifest check reads (src/core/ota_stage.h, tfw_ota_manifest; ruling 121).
+ * manifest check reads (src/core/ota_stage.h, tfw_ota_manifest).
  * The trailer's image_len still ends at the image, so tfw-boot measures the
  * same bytes either way. */
 void tfw_seal_stream(const uint8_t *image, uint32_t len,

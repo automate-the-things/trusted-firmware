@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* Board lookup under mutation (issue #163): src/core/board_lookup.c asked
  * about every pin id a wire byte can carry, 0..255, in order and in a seeded
  * random order, against the host board's table.
