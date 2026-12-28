@@ -666,6 +666,43 @@ static void test_a_service_error_fails_the_stage_and_drops_the_candidate(void)
     assert_staged(IMAGE_LEN);
 }
 
+static void test_a_refusal_whose_cleanup_fails_reports_the_cleanup(void)
+{
+    static const struct {
+        psa_fwu_fake_call_t call;
+        uint8_t             left;
+    } step[] = { { PSA_FWU_FAKE_QUERY,  PSA_FWU_WRITING },
+                 { PSA_FWU_FAKE_CANCEL, PSA_FWU_WRITING },
+                 { PSA_FWU_FAKE_CLEAN,  PSA_FWU_FAILED } };
+
+    for (size_t i = 0u; i < sizeof step / sizeof step[0]; i++) {
+        fresh();
+        trailer.board_id = (uint8_t)(TFW_BOARD_ID + 1u);
+        seal();
+        upload();
+        /* Not the trailer's TFW_ERR_UNSUPPORTED: the staged bytes are there. */
+        psa_fwu_fake_fail(step[i].call, PSA_ERROR_STORAGE_FAILURE);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, end());
+        TEST_ASSERT_EQUAL_UINT8(step[i].left, psa_fwu_fake_state());
+        assert_status(TFW_STAGE_FAILED, stream_len);
+
+        /* Failed while they are: a BEGIN the service does not answer. */
+        psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, begin(stream_len));
+        TEST_ASSERT_EQUAL_UINT8(step[i].left, psa_fwu_fake_state());
+        assert_status(TFW_STAGE_FAILED, stream_len);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, 1u));
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, end());
+        TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+
+        /* The BEGIN that drops them starts a whole session. */
+        compose(IMAGE_LEN, IMAGE_LEN);
+        upload();
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+        assert_staged(IMAGE_LEN);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -688,5 +725,6 @@ int main(void)
     RUN_TEST(test_end_refuses_a_version_that_is_not_mcuboots_counter);
     RUN_TEST(test_status_reports_state_and_received);
     RUN_TEST(test_a_service_error_fails_the_stage_and_drops_the_candidate);
+    RUN_TEST(test_a_refusal_whose_cleanup_fails_reports_the_cleanup);
     return UNITY_END();
 }

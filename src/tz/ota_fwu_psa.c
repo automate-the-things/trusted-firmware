@@ -20,9 +20,11 @@
  *              the counter.
  *   OTA_STATUS [state:1][received:4] the session's own counters.
  *
- * A session that fails drops its candidate. The service has no read call, so
- * the held trailer and envelope are the only copy: a candidate found at boot
- * has lost them, and is dropped too.
+ * A session that fails drops its candidate. When the service does not, the
+ * command answers TFW_ERR_INTERNAL in place of its own refusal: the staged
+ * bytes are still there, until an OTA_BEGIN drops them. The service has no
+ * read call, so the held trailer and envelope are the only copy: a candidate
+ * found at boot has lost them, and is dropped too.
  */
 #include <string.h>
 
@@ -79,17 +81,20 @@ static psa_status_t empty(uint8_t from)
     return st;
 }
 
-/* Ends the session and drops its candidate. The service is asked for the
- * state: a refused write or finish may have left the component FAILED. */
+/* Ends the session for st and drops its candidate. The service is asked for
+ * the state: a refused write or finish may have left the component FAILED.
+ * Returns st, or TFW_ERR_INTERNAL when the candidate could not be dropped. */
 static tfw_status_t fail(tfw_status_t st)
 {
     psa_fwu_component_info_t info;
+    psa_status_t             dropped;
 
-    if (psa_fwu_query(COMPONENT, &info) == PSA_SUCCESS) {
-        (void)empty(info.state);
+    dropped = psa_fwu_query(COMPONENT, &info);
+    if (dropped == PSA_SUCCESS) {
+        dropped = empty(info.state);
     }
     state = TFW_STAGE_FAILED;
-    return st;
+    return dropped == PSA_SUCCESS ? st : TFW_ERR_INTERNAL;
 }
 
 /* The first n held bytes to the service, in pieces it allows, and into the
