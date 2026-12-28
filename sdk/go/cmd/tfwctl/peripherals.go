@@ -552,9 +552,9 @@ func externalECKeySigner(path string) (crypto.Signer, error) {
 }
 
 func parseNonce(s string, want int) ([]byte, error) {
-	b, err := hex.DecodeString(strings.TrimPrefix(s, "0x"))
+	b, err := parseHex(s)
 	if err != nil {
-		return nil, fmt.Errorf("nonce %q: %w", s, err)
+		return nil, fmt.Errorf("nonce: %w", err)
 	}
 	if len(b) != want {
 		return nil, fmt.Errorf("nonce is %d bytes, want exactly %d", len(b), want)
