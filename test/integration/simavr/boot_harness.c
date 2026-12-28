@@ -18,17 +18,6 @@
  * USART at the actual baud divisor, and the jump landing where the application
  * is.
  *
- * ------------------------------------------------------------------------
- * WHAT CHANGED SINCE THIS FILE WAS WRITTEN AND COULD NOT RUN.
- *
- * It used to say there was nothing to run, because the only signature backend
- * was ed25519-donna and its verify path is 72 930 bytes against a 4 096-byte
- * boot section. That was true and is no longer: BOOT_SIG=atecc608a verifies
- * P-256 in the element, holds no curve arithmetic at all, and every row of
- * BOOT_SUPPORTED in mk/boot.mk links. There is an image; this runs it; it is in
- * `make ci`.
- * ------------------------------------------------------------------------
- *
  * WHICH CONFIGURATION, AND WHY NOT THE 328P.
  *
  * atmega2560 with OTA in the boot section -- a row of BOOT_SUPPORTED, and the
@@ -239,12 +228,10 @@ static int wait_for(int (*done)(void), long budget, const char *what)
 #define STORE_STEPS_MEASURE_BYTE  588L
 #define STORE_MEASURES              2L   /* the secondary before the swap, the primary after */
 /* What does not grow with the image (the swap, its journal, the start to the
- * BOOT event): the store row's taken boot, 62.08 M steps on the verify node
- * (verify.4, 2026-10-16), less 13 328 x 3 640 = 48.51 M of the per-byte terms,
- * rounded up. */
+ * BOOT event): the store row's taken boot, 62.08 M steps, less
+ * 13 328 x 3 640 = 48.51 M of the per-byte terms, rounded up. */
 #define STORE_STEPS_FIXED    13600000L
-/* The store row's 75 M over its 62.08 M: the margin it ran under before the
- * budget was derived, kept. */
+/* The margin over the steps computed: 75 M over the store row's 62.08 M. */
 #define STORE_MARGIN_NUM            6L
 #define STORE_MARGIN_DEN            5L
 /* One frame in, one frame out, at 115 200 on a polled USART. */
@@ -457,7 +444,7 @@ static int     soft_row;
  * image runs on its soft root. */
 static int     el_absent;
 static uint8_t soft_priv[32], soft_pub[64];
-/* The soft-ed25519 leg (#137, CA m522): BOOT_SIG=ed25519-donna, signed with
+/* The soft-ed25519 leg (#137): BOOT_SIG=ed25519-donna, signed with
  * the host build of the same donna (boot_harness_donna.h). */
 static int     ed_row;
 static uint8_t ed_priv[32], ed_pub[32];
@@ -1772,7 +1759,7 @@ static int response_status_is(uint8_t seq, uint8_t want)
 }
 
 /*
- * Codex P1 on #82: a reset finds CONFIRMED and the element refuses the counter
+ * A reset finds CONFIRMED and the element refuses the counter
  * read (0x0F), so recovery is entered before the settle. A transfer begun there
  * would replace CONFIRMED with STAGED at its first page and lose the floor
  * advance; OTA_BEGIN is refused and the block left alone. The next reset reads
@@ -3581,12 +3568,12 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
 }
 
 /*
- * The soft base row with BOOT_SIG=ed25519-donna in place of p256-soft (#137,
- * CA m511, m522): the same genuine image, the same first-byte line, so the two
+ * The soft base row with BOOT_SIG=ed25519-donna in place of p256-soft (#137):
+ * the same genuine image, the same first-byte line, so the two
  * verifiers are measured on one footing. The row fits no boot section, so
  * mk/boot.mk builds it at the address the caller names (ARCH_BOOT_TEXT_START,
  * 0x2c000) and install() keeps it there. A measurement, not a supported row:
- * ES256 stays the only activate algorithm in code until the owner rules.
+ * ES256 is the only activate algorithm in code.
  */
 static void test_the_soft_base_row_ed25519(elf_firmware_t *boot, elf_firmware_t *app)
 {
