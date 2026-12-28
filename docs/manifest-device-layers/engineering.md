@@ -186,6 +186,35 @@ firmware measurement of `src/tz/tfm/dice_inputs_dev.c`. The call needs:
 - the run on QEMU `mps2-an521` that shows the evidence carries the signed
   non-secure image's measurement (`make integration-test-tfm-wire`).
 
+### Version 3 on ESP-IDF
+
+`make esp32-build` takes `ALIAS_UCCS_V3=1` on the `hmac-p256` tier, the one
+ESP32 tier that links the alias certificate builder. The layers are `"fw"` and,
+with an application, `"app"`.
+
+- **The reference** is `trusted-firmware.coswid` in the image's build directory.
+  Its `"fw"` is the SHA-256 at the end of the sealed image, the one layer 0
+  measures and hands over (`boot/hal/esp32/l0_seal.py`), and not a HEX's
+  measurement: sealing grows a segment, so the image ESP-IDF writes has another
+  digest. `scripts/ref_coswid.py --sealed-image` refuses an image that is not
+  sealed, one whose digest does not match its bytes, and one of another build.
+  `make coswid-ref` measures a HEX and refuses these boards.
+- **The tag-id** is drawn over ESP-IDF's own inputs, because the make build's
+  flags do not describe them. After `idf.py reconfigure` and before anything
+  compiles, `scripts/ref_coswid.py --esp-idf-build` digests the sdkconfig, the
+  compile commands, the link's flags, the sources and headers they name,
+  ESP-IDF's components and the toolchain. Each path is named by the root it is
+  under, never by where that root lies, so two checkouts of one tree draw one
+  tag-id. An input under no known root stops the build.
+- **The check on a device** is `wirecheck -reference`: it asks `ATTEST_CERT`
+  for a certificate over a fresh nonce and requires the claims set to name the
+  image's layers with the reference's tag-id, version and digests.
+  `make esp32-qemu-test` runs it on the esp32c3 against the example application.
+
+`scripts/test_esp32_port.py` (class `Version3`) holds the build's steps, the
+tag-id and the reference without ESP-IDF. The build's variables are in
+[the ESP32-P4 design](../esp32-p4/architecture.md#26-version-3-of-the-claims-set).
+
 ### The type of the hardware root
 
 The device knows its root: the crypto tier (`TFW_CRYPTO_NONE`,
@@ -273,7 +302,7 @@ silicon can measure.
   layer set in `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
   `test/unit/test_uccs_v3.c` and the test on QEMU that the measurement is the
   secure image's.
-- **Builds version 3 refuses**: ESP-IDF (slice 7) and `TFM_NS=1` (slice 6).
+- **Builds version 3 refuses**: `TFM_NS=1` (slice 6).
   `TZ=1` stays refused: that image links no alias certificate builder, so it has
   no claims set.
 - **A real image's round** (test strategy, requirements 1 to 3 and 8): slice 2.

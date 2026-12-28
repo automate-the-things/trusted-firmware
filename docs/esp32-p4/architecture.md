@@ -337,3 +337,31 @@ flash, which a flash rewrite could replace, so the eFuse binds the key:
   it would bind any key someone wrote into flash. The decision is
   `tfw_prov_uds_bind_operator` (`src/caps/provision_uds.c`); the write and the
   call at start are `src/hal/esp32/prov_bind.c`.
+
+### 2.6 Version 3 of the claims set
+
+`make esp32-build ALIAS_UCCS_V3=1` builds an image whose alias certificate names
+its layers ([the layers' design](../manifest-device-layers/engineering.md)). Only
+the `hmac-p256` tier takes it: the `none` tier links no alias certificate
+builder, and the build refuses it.
+
+- **`"fw"`** is the measurement layer 0 hands over (2.2): the SHA-256 the sealed
+  image carries, which is also the trailer's `measurement`. The build reads it
+  back from the sealed image into the reference CoSWID, `trusted-firmware.coswid`
+  beside `trusted-firmware.bin`.
+- **A build directory of its own**, `-uccs-v3` after the tier in its name, so the
+  image and its reference never replace a version-1 build's.
+- **Two generated headers** in that directory's `alias-v3/`, which the component
+  gets through `TFW_ALIAS_V3_DIR`: `alias_v3_layout.h`, from the version and the
+  layer set, and `alias_v3_id.h`, with the tag-id, read by
+  `src/caps/alias_tmpl_v3.c` alone. The template header reaches the component
+  through `TFW_DEFS`. A build without the switch is given none of these.
+- **The order**: the layout header, `idf.py reconfigure`, the tag-id over what
+  that configured, `idf.py build`, the seal, the reference. An application that
+  names no `APP_EVIDENCE_REF` is refused before `idf.py` runs, and a build that
+  fails leaves no reference.
+
+`make esp32-qemu-test` boots the example application built this way on the
+esp32c3 and holds `ATTEST_CERT` to the reference (`qemu_test.py`, step 7b). On
+the P4 the same steps run with its own toolchain and ROM verify; its
+certificate has not been read from a board **(to confirm on the bench)**.
