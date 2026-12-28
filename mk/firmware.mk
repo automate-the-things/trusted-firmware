@@ -501,6 +501,7 @@ endif
 ifeq ($(HSM)$(CRYPTO),1soft)
 HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
             src/core/hsm_engine.c src/core/hsm_cmd.c src/core/hsm_loop.c \
+            src/core/hsm_notice.c src/core/crc32.c \
             src/core/hsm_record.c src/core/hsm_store_ram.c \
             src/crypto/soft/verify_p256.c src/third_party/micro-ecc/uECC.c \
             $(wildcard $(HAL_SOC_DIR)/hsm_port.c) $(wildcard $(HAL_SOC_DIR)/hsm_intake.c)
@@ -748,7 +749,8 @@ else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
 
-# Sorted, not wildcard-ordered.
+# Sorted, not wildcard-ordered. An SoC whose SCMI channel checks a CRC-32
+# (scmi_mu.c) links crc32.c, with the tamper-response engine or without it.
 FW_SRCS := $(sort \
   src/main.c \
   src/proto/crc16.c src/proto/frame.c src/proto/transport.c $(LINK_SRCS) \
@@ -760,6 +762,7 @@ FW_SRCS := $(sort \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
   $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
   $(BOARD_DIR)/board.c $(UART_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(if $(HAL_SOC_DIR),$(if $(wildcard $(HAL_SOC_DIR)/scmi_mu.c),src/core/crc32.c)) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))
