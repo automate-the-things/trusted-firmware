@@ -75,7 +75,9 @@ that carry it.
 
   `make tz-firmware BOARD=nucleo-h563zi` (`mk/arch/cortex-m-targets.mk`)
   builds the secure image, its veneer import library and the non-secure
-  image, and size-checks them; the host test
+  image, and size-checks them. CI runs it in
+  `make integration-test-cortex-m`, which then runs the same split on QEMU's
+  `mps2-an505`. The host test
   `test_tz_regions_nucleo_h563zi` (`test/unit/test_tz_regions.c`) checks the
   board's SAU table. Running the images needs TZEN=1 and the bank 1 secure
   watermark over the secure image's 128 KiB: option bytes the owner sets.

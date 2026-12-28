@@ -31,8 +31,8 @@ what CI runs.
 | 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw`, and as `avr` for Key IDs written `avr:...`; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`, `RegisterAVRLegacyBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType` |
 | 2 | E: a refused registration panics; a second `RegisterAVRBackend` is `types.ErrBackendTypeRegistered` | done | `register.go` | `register_internal_test.go: TestARefusedRegistrationPanics` |
 | 3 | E: the registry's factory builds the backend from `ConfigKeyDevice` / `ConfigKeyConfig`; a wrong type is `ErrInvalidFactoryConfig` | done | `avr/factory.go` (`NewKeyProvider`) | `avr/factory_test.go: TestNewKeyProviderRefusesTheWrongTypes`; `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` |
-| 4 | S: consumed by go-quicbaas's composition as one of the hardware crypto implementations it passes to go-xkms | partial | `avr/factory.go` (this side); the composition is go-quicbaas's | `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (this side only) |
-| 5 | S: go-trusted-platform and xkey never import this module | not started | none here: a property of those modules | none in this repository |
+| 4 | S: `quicbaasd` registers the adapter in its composition (go-quicbaas row `hardware-backend-composition`) | partial | `avr/factory.go` (this side); the composition is go-quicbaas's | `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (this side only) |
+| 5 | S: nothing but `quicbaasd` imports this module, go-trusted-platform and xkey included | not started | none here: a property of those modules | none in this repository |
 | 6 | S: a read-only key provider that answers from `CAPS`, read once | done | `avr/backend.go` (`NewBackend`, `Capabilities`) | `avr/backend_test.go: TestNewBackendReadsCapsOnce`; `avr/backend_test.go: TestCapabilitiesDoNotAllocate` |
 | 7 | S: refuses what the part cannot do, before any frame | done | `avr/backend.go` (`GenerateKey`, `Signer`, `Decrypter`, `DeleteKey`, `RotateKey`) | `avr/backend_test.go: TestUnsupportedOperationsRefuseWithoutTouchingTheWire`; `avr/avr_mutate_test.go: TestEveryMutatedConfigFieldIsRefusedBeforeTheWire` |
 | 8 | E: `AttestKey` gates on the cached `CAPS`, agreeing with `Capabilities().Attestation` | done | `avr/attestation.go` (`AttestKey`), `avr/backend.go` (`canAttest`) | `avr/attestation_test.go: TestAttestKeyRefusesWhereCAPSSaysTheDeviceCannotAttest`; `avr/backend_test.go: TestCapabilitiesClaimAttestationOnlyWhereCAPSSaysTheDeviceCan` |
@@ -43,7 +43,6 @@ what CI runs.
 | 13 | S: `xkms-coverage` is unit-only; `xkms-test` deselects `xkms/e2e` | done | `../mk/go.mk` (`xkms-test`, `xkms-coverage`) | `make xkms-coverage` (floor 90%) |
 | 14 | S: the soft root enrols through device-attest-01 on tfwsim in CI | done | `avr/attestation.go`, `avr/possession.go` | `e2e/soft_enroll_test.go: TestSoftRootEnrollsThroughDeviceAttest01` (`make xkms-e2e-soft`) |
 | 15 | S: `TestHardwareEnrollment` runs on a real board through `make hw-enroll` (#7) | partial | `e2e/hw_enroll_test.go`, `../mk/go.mk` (`hw-enroll`) | `e2e/hw_enroll_test.go: TestHardwareEnrollment` exists; no board run is recorded |
-| 16 | S: the enrollment and downstream migration work (#20, #19) | not started | not named in this repository | none; see slice 3 |
 | 17 | E: attestation level comes from the crypto tier only | done | `avr/trust.go` (`trustFor`), `avr/backend.go` (`AttestLevel`) | `avr/backend_test.go: TestAttestLevelComesFromTheDeviceTier`; `avr/backend_test.go: TestAttestLevelIgnoresTheAttestationFeatureBit` |
 | 18 | E: algorithms come from the capability bitmap, not wire identifiers | done | `avr/algorithms.go` | `avr/algorithms_test.go: TestAlgorithmsUsesCapabilityBitsAndNotWireIdentifiers` |
 | 19 | E: an unknown tier or algorithm bit never negotiates up | done | `avr/trust.go`, `avr/algorithms.go` | `avr/trust_test.go: TestTrustForRefusesToGuessAtAnUnknownTier`; `avr/algorithms_test.go: TestAlgorithmsReportsBitsItCannotName` |
@@ -66,18 +65,11 @@ what CI runs.
    APP_REFERENCE=<hex 32 bytes>` on a provisioned board; the target writes the
    run record. Proved by `xkms/e2e/hw_enroll_test.go: TestHardwareEnrollment`
    passing on the board.
-2. **Another project.** go-quicbaas's composition passes this backend to
-   go-xkms, and go-trusted-platform and xkey never import `xkms/`: each is a
+2. **Another project.** `quicbaasd` registers this backend in its
+   composition, and go-trusted-platform and xkey never import `xkms/`: each is a
    test or import check in that project (requirements 4 and 5), with nothing to
    change here.
-3. **Owner decision.** The SPEC row's "enrollment and downstream migration
-   work (#20, #19)" names no file in this repository, and in `src/main.c`
-   #19 is the ADC that never ran; the
-   owner says whether that work is open and where it lives before a lane can
-   be seated on it.
-
-Slice 1 waits on a provisioned board, slice 2 on the other projects and
-slice 3 on the owner.
+Slice 1 waits on a provisioned board and slice 2 on the other projects.
 
 ## Exported surface
 

@@ -116,10 +116,10 @@ class BootFlashEesave(unittest.TestCase):
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
 
-    def boot_flash(self, board, *extra):
+    def boot_flash(self, board, *extra, goal="boot-flash"):
         hexfile = make_var(board, self.build, "$(BOOT_TARGET).hex")
         return subprocess.run(
-            ["make", "--no-print-directory", "-o", hexfile, "boot-flash",
+            ["make", "--no-print-directory", "-o", hexfile, goal,
              f"BOARD={board}", f"BUILD_DIR={self.build}", *extra],
             cwd=ROOT, env=self.env, capture_output=True, text=True)
 
@@ -144,6 +144,97 @@ class BootFlashEesave(unittest.TestCase):
                 self.assertEqual(self.writes(self.calls()), [])
                 self.assertEqual(self.fuses()[fuse], "0xff")
                 self.assertFalse(list(self.build.glob("factory-*")))
+
+    def programmed_elsewhere(self, board):
+        """A part whose EESAVE is not programmed, and another bit of its fuse is."""
+        fuse, bit, _ = self.profile(board)
+        other = 0 if bit else 1
+        self.part(**{fuse: f"0x{0xff & ~(1 << other):02x}"})
+        return other
+
+    def test_the_eesave_fuse_and_bit_come_from_the_profile_alone(self):
+        for board in eesave_boards():
+            other = self.programmed_elsewhere(board)
+            for var in (f"BOOT_EESAVE_BIT={other}", "BOOT_EESAVE_FUSE=lock"):
+                with self.subTest(board=board, var=var):
+                    r = self.boot_flash(board, var)
+                    self.assertNotEqual(r.returncode, 0, r.stdout)
+                    self.assertIn(f"only boards/{board}/profile.mk sets them", r.stderr)
+                    self.assertEqual(self.calls(), [])
+
+    def test_every_goal_that_erases_refuses_another_eesave_bit(self):
+        # The ATmega2560 has a row for each of them.
+        other = self.programmed_elsewhere("atmega2560")
+        for goal in ("boot-flash-uds", "boot-provision-uds", "board-restore"):
+            with self.subTest(goal=goal):
+                r = subprocess.run(
+                    ["make", "--no-print-directory", goal, "BOARD=atmega2560",
+                     f"BUILD_DIR={self.build}", "BOOT_TIER=soft", "BOOT_MEASURE=soft",
+                     "BOOT_SIG=p256-soft", "BOOT_OTA=0", "BOOT_STORE=0",
+                     f"BOOT_EESAVE_BIT={other}"],
+                    cwd=ROOT, env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn(f"{goal}: REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT", r.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_an_environment_that_outranks_the_profile_is_refused(self):
+        board = eesave_boards()[0]
+        self.env["BOOT_EESAVE_BIT"] = str(self.programmed_elsewhere(board))
+        r = self.boot_flash(board, "-e")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn(f"only boards/{board}/profile.mk sets them", r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def app(self, *lines):
+        """An application whose app.mk ends in `lines`, as a make argument."""
+        app = pathlib.Path(tempfile.mkdtemp(dir=self.dir, prefix="app-"))
+        (app / "main.c").write_text("")
+        (app / "app.mk").write_text("\n".join(
+            ["APP_NAME := bit", "APP_SRCS := main.c", *lines, ""]))
+        return f"APP_DIR={app}"
+
+    def test_no_name_for_the_eesave_bit_reaches_the_recipe(self):
+        board = eesave_boards()[0]
+        other = self.programmed_elsewhere(board)
+        for args in ([f"BOOT_EESAVE_PROFILE_BIT={other}"],
+                     [f"BOOT_EESAVE_PROFILE_BIT={other}", "-e"],
+                     [self.app(f"boot-flash: BOOT_EESAVE_BIT = {other}")],
+                     [self.app(f"boot-flash: override BOOT_EESAVE_BIT = {other}")],
+                     [self.app(f"override BOOT_EESAVE_PROFILE_BIT := {other}")]):
+            with self.subTest(args=args):
+                self.log.write_text("")
+                r = self.boot_flash(board, *args)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("REFUSED. EESAVE is not programmed", r.stderr)
+                self.assertEqual(self.writes(self.calls()), [])
+
+    def test_no_name_for_the_eesave_fuse_reaches_the_recipe(self):
+        board = eesave_boards()[0]
+        fuse, bit, _ = self.profile(board)
+        elsewhere = next(f for f in ("efuse", "lfuse") if f != fuse)
+        self.part(**{elsewhere: f"0x{0xff & ~(1 << bit):02x}"})
+        r = self.boot_flash(board, f"BOOT_EESAVE_PROFILE_FUSE={elsewhere}")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("REFUSED. EESAVE is not programmed", r.stderr)
+        self.assertEqual(self.writes(self.calls()), [])
+
+    def test_the_eesave_bit_is_the_boards_where_boot_flash_is_a_prerequisite(self):
+        # MAKECMDGOALS names the application's own target alone.
+        board = eesave_boards()[0]
+        other = self.programmed_elsewhere(board)
+        ours = "REFUSED. EESAVE is not programmed"
+        for line, var, why in (
+                ("", f"BOOT_EESAVE_BIT={other}", "profile.mk sets them"),
+                ("", "BOOT_EESAVE_FUSE=lock", "profile.mk sets them"),
+                ("", f"BOOT_EESAVE_PROFILE_BIT={other}", ours),
+                (f"app-install: override BOOT_EESAVE_BIT = {other}", "BOOT_OTA=0", ours)):
+            with self.subTest(line=line, var=var):
+                self.log.write_text("")
+                r = self.boot_flash(board, self.app("app-install: boot-flash", line), var,
+                                    goal="app-install")
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn(why, r.stderr)
+                self.assertEqual(self.writes(self.calls()), [])
 
     def test_first_flash_writes_the_record_then_eesave_then_flashes(self):
         for board in eesave_boards():

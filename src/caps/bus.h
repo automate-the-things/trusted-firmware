@@ -15,11 +15,12 @@
 void        tfw_bus_init(void);
 
 /* Takes MOSI, SCK and SS for SPI until reset, and switches SPI on with
- * config.h's TFW_SPI_DEFAULT_*. SPI_CONFIG and SPI_XFER call it once their
- * arguments are accepted, and a driver on the bus calls it at its start.
+ * config.h's TFW_SPI_DEFAULT_*. A driver on the bus calls it at its start,
+ * before it drives any pin, and sets its own mode and clock before each of its
+ * transactions; SPI_XFER sets the host's again before its own.
  * TFW_ERR_BUSY, with no pin taken and SPI still off, while a timed hold, PWM
  * or a tone is on one of the three. TFW_OK, and nothing changes, once they are
- * taken.
+ * taken, by a driver, SPI_CONFIG or SPI_XFER.
  *
  * bus_none.c's stub answers TFW_OK: with no SPI command in the image, a driver
  * has the bus to itself. */

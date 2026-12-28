@@ -40,6 +40,9 @@
 /* The layer set: 0, "fw" only. alias_tmpl_v3.c passes the application's
  * layer to the encoder only where this is 1. */
 #define TFW_ALIAS_V3_LAYER_APP     0u
+/* The security-event record: 0, the image keeps none. An image that keeps it
+ * names alias_tmpl_v3_hsm.h instead. */
+#define TFW_ALIAS_V3_HSM           0u
 
 /* The DER heads' forms, this layer set's from alias_v3_layout.h, and the
  * lengths they move. */

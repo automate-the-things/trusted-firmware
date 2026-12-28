@@ -1,6 +1,6 @@
 # ESP32-P4 port: design
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: [#48](../../../../issues/48). ADR:
@@ -43,8 +43,9 @@ lives.
 QEMU can test. It costs no new eFuse and keeps the DeviceID stable across
 updates. The derivation is one portable file, `src/crypto/deviceid_p256.c`
 (label `TFW_DEVICEID_LABEL`), shared with the soft provider's `SOFT_ID=p256`
-identity (`src/crypto/soft/id_p256.c`). ECDSA nonces come from RFC 6979
-(`uECC_sign_deterministic`), so signing needs no entropy. Option (b) is a
+identity (`src/crypto/soft/id_p256.c`). ECDSA nonces are RFC 6979's, computed
+in that file and handed to micro-ecc's `uECC_sign_with_k`, so signing needs no
+entropy. Option (b) is a
 later silicon-only hardening and an owner decision, because it burns a key
 block and changes every enrolled DeviceID.
 
@@ -111,8 +112,9 @@ key, as it signs the trailer.
 2. `tfw_boot_trailer_parse` right after the appended digest.
 3. `tfw_boot_binding_permit` with `TFW_BOARD_ID` (`0x80` or `0x81`).
 4. `tfw_boot_rollback_permit` against the floor in force (2.3).
-5. The trailer's `measurement` against `image_digest`, constant-time
-   (`tfw_boot_equal`).
+5. The trailer's `image_len` against the image's length without its digest,
+   and its `measurement` against `image_digest`, constant-time
+   (`tfw_boot_equal`). Either mismatch is `TFW_ERR_CRYPTO`.
 6. The key pin: SHA-256 of the 64-byte image key slot against the hash in
    `tfw_plat`'s platform block, parsed with its CRC
    (`tfw_boot_platform_parse`). The gate hashes the slot itself because
@@ -131,6 +133,10 @@ key, as it signs the trailer.
 11. Only then `derive_cdi`. A refusal at any step hands off no tier, and the
     slot is never loaded; the next slot in ESP-IDF's fallback order is gated
     instead.
+
+Between steps 1 and 2, `check_slot` refuses an image with no appended digest,
+and refuses the slot when the floor cannot be read (2.3), so neither reaches
+the trailer.
 
 Steps 2 to 8 are `tfw_l0_gate`, with host tests in
 `test/unit/boot/test_boot_l0_esp32.c`.
@@ -162,8 +168,8 @@ the gate and the floor in `iram_loader_seg`.
 
 **Cost.** The partition table is at `0x10000` for the larger bootloader (ADR
 decision 6); the P4's bootloader starts at `0x2000`, so 56 KiB is the ceiling
-before the table moves again. The bench page records the measured sizes
-(`docs/development/bench/esp32-p4.md`, "Runs"). A move of the table shifts
+before the table moves again. The bench page records the HIL-0 bootloader's
+size (`docs/development/bench/esp32-p4.md`, "Rules for a run"). A move of the table shifts
 `tfw_plat`, which is a reflash, not a migration. eFuse cost: none; the image
 key's hash is pinned in `tfw_plat`, which flash encryption protects on the
 board.
@@ -178,13 +184,13 @@ OTA composes ESP-IDF's (`docs/SPEC.md` row `ota`;
 
 | Wire (`docs/ota/adr-ota-image-format-and-trust.md` §8) | On the P4 |
 |---|---|
-| `OTA_BEGIN` (`0x68`) | `esp_ota_begin` with `OTA_WITH_SEQUENTIAL_WRITES` on the next update partition, so the slot is erased sector by sector as data arrives. `TFW_ERR_BAD_STATE` while an image is pending, as on AVR. |
+| `OTA_BEGIN` (`0x68`) | `esp_ota_begin` with `OTA_WITH_SEQUENTIAL_WRITES` on the next update partition, so the slot is erased sector by sector as data arrives. `TFW_ERR_BAD_STATE` while the running image is on trial, while an activation waits for its reset (`tfw_stage_install_pending`), and once `TFW_OTA_BEGIN_BUDGET` BEGINs are spent; a reset or a successful activate refills the budget. |
 | `OTA_DATA` (`0x69`) | `esp_ota_write` in order; an out-of-order offset is refused. |
 | `OTA_END` (`0x6A`) | `esp_ota_end`, which also runs ESP-IDF's image check, so a bad image can already fail here with the verify-failure status. |
 | `OTA_STATUS` (`0x6B`) | The session's own counters. |
 | `OTA_INFO` (`0x6C`) | Each slot's state and description; `image_version` is the slot's trailer's. `floor` is the floor in force (`floor_now`); a floor that cannot be read answers an error, never 0. `ESP_OTA_IMG_PENDING_VERIFY` maps to `TRIAL`. `flags`: bit 0 fell back, bit 1 a trial layer 0 refused is still pending, bit 2 on trial. |
 | `OTA_AUTH` (`0x6F`) | Holds the 64-byte ES256 signature (r‖s over the COSE_Sign1 Sig_structure, `boot/boot_cose.c`) for the next command only. |
-| `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial (`tfw_stage_authorize`): the application checks the trailer as layer 0 will (binding, the floor from `floor_now`, `image_len` and the measurement, and under anti-rollback the `secure_version` as in 2.2, step 9), writes the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`) to `tfw_auth` at offset 0, then `esp_ota_set_boot_partition`; mode 1 resets. At that reset layer 0 checks the record with the image key (2.2, step 10). Refused: the fallback boots the previous slot, and ESP-IDF marks the entry `ABORTED` at the next reset. |
+| `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial (`tfw_stage_authorize`): the application checks the trailer as layer 0 will (binding, the floor from `floor_now`, `image_len` and the measurement, and under anti-rollback the `secure_version` as in 2.2, step 9), blanks any earlier confirm request, writes the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`) to `tfw_auth` at offset 0, then `esp_ota_set_boot_partition`; mode 1 resets. While that activation is pending, the same command with no new `OTA_AUTH` is a retry that answers success and changes nothing; any other is `TFW_ERR_BAD_STATE`. At that reset layer 0 checks the record with the image key (2.2, step 10). Refused: the fallback boots the previous slot, and ESP-IDF marks the entry `ABORTED` at the next reset. |
 | `OTA_CONFIRM` (`0x6E`) | After `OTA_AUTH`, on trial only: writes the confirm request (`TFW_BOOT_CONFIRM_*`: magic, the running image's measurement prefix, the signature, CRC16) to `tfw_auth` at offset 128 (`TFW_BOOT_AUTH_CONFIRM_AT`). It does not verify the signature, and the entry stays `PENDING_VERIFY`. |
 
 **Why `tfw_auth` and not `tfw_plat`.** `tfw_plat` is read-only to the
@@ -202,19 +208,27 @@ with the image key (`tfw_l0_confirmed`). If both pass it raises the software
 floor (`tfw_l0_floor_commit`), writes the otadata entry `VALID`, then erases
 `tfw_auth`. A cut after the floor write finishes at the next reset, so no
 image is marked valid above a floor that did not rise. Otherwise layer 0
-erases `tfw_auth` and writes neither the floor nor otadata, and ESP-IDF marks the entry aborted and boots the previous
-slot. Layer 0 keeps `bootloader_utility_get_selected_boot_partition` as the
+erases `tfw_auth` and writes neither the floor nor otadata, and ESP-IDF marks
+the entry aborted and boots the previous slot. One case keeps the trial open: a floor that was written but could not be
+read back twice (`TFW_L0_FLOOR_UNVERIFIED`) may have risen, and the previous
+slot may then be below it. Layer 0 leaves `tfw_auth` and the entry as they
+are and resets, and the next boot settles the trial against the floor
+actually stored. Layer 0 keeps `bootloader_utility_get_selected_boot_partition` as the
 slot chooser, so the rollback state machine stays ESP-IDF's. No application
 code raises a floor, and `esp_ota_mark_app_valid_cancel_rollback` is not
 called.
 
 **Anti-rollback.** The ESP32 floor is layer 0's software floor: a two-copy,
-CRC-checked record in `tfw_floor` (`l0_floor.c`). Layer 0 reads it in
+CRC-checked record in `tfw_floor` (`l0_floor.c`); the higher valid copy is the
+floor. Layer 0 reads it in
 `check_slot`; the application reads it at `OTA_ACTIVATE` and `OTA_INFO`
 (`floor_now`). Only layer 0 writes it, after it verifies a confirm. An
 application on a partition table with no `tfw_floor` takes the eFuse secure
-version instead. Both copies erased is a fresh device at floor 0; a record
-that is otherwise lost boots nothing. It holds against a remote downgrade,
+version instead. Both copies erased is a fresh device at floor 0, and so is
+one erased beside one damaged, which only a power cut in the first raise
+leaves. With both copies damaged layer 0 refuses every slot; the recovery is a
+serial erase of the partition ([ota/user.md](../ota/user.md#the-esp32-floor)).
+The floor holds against a remote downgrade,
 not against someone who can write the flash (`docs/ota/architecture.md`, "Where the
 anti-rollback floor lives").
 
@@ -269,7 +283,10 @@ never reads a boot request; on AVR, `RESET(1)` arms the one tfw-boot reads
    block is `NO_SLOT`; a failed or unconfirmed burn is `CRYPTO`; a second
    `PROV_GENKEY` is `PROTECTED_REGION`.
 3. **What the wire returns.** `PROV_GENKEY` returns the 64-byte DeviceID
-   public key.
+   public key, and `PROV_PUBKEY` returns it again at any later time. When the
+   burn succeeds but the operator key cannot be bound (2.5), `PROV_GENKEY`
+   answers that failure and no point; the burn stands, and `PROV_PUBKEY`
+   reads the point.
 4. **Which key blocks.** One for the UDS; secure boot v2's digest block(s);
    flash encryption's key. No DS block. Option (b) would add one.
 5. **The QEMU path keeps host-generated keys**, because the harness must
@@ -320,3 +337,31 @@ flash, which a flash rewrite could replace, so the eFuse binds the key:
   it would bind any key someone wrote into flash. The decision is
   `tfw_prov_uds_bind_operator` (`src/caps/provision_uds.c`); the write and the
   call at start are `src/hal/esp32/prov_bind.c`.
+
+### 2.6 Version 3 of the claims set
+
+`make esp32-build ALIAS_UCCS_V3=1` builds an image whose alias certificate names
+its layers ([the layers' design](../manifest-device-layers/engineering.md)). Only
+the `hmac-p256` tier takes it: the `none` tier links no alias certificate
+builder, and the build refuses it.
+
+- **`"fw"`** is the measurement layer 0 hands over (2.2): the SHA-256 the sealed
+  image carries, which is also the trailer's `measurement`. The build reads it
+  back from the sealed image into the reference CoSWID, `trusted-firmware.coswid`
+  beside `trusted-firmware.bin`.
+- **A build directory of its own**, `-uccs-v3` after the tier in its name, so the
+  image and its reference never replace a version-1 build's.
+- **Two generated headers** in that directory's `alias-v3/`, which the component
+  gets through `TFW_ALIAS_V3_DIR`: `alias_v3_layout.h`, from the version and the
+  layer set, and `alias_v3_id.h`, with the tag-id, read by
+  `src/caps/alias_tmpl_v3.c` alone. The template header reaches the component
+  through `TFW_DEFS`. A build without the switch is given none of these.
+- **The order**: the layout header, `idf.py reconfigure`, the tag-id over what
+  that configured, `idf.py build`, the seal, the reference. An application that
+  names no `APP_EVIDENCE_REF` is refused before `idf.py` runs, and a build that
+  fails leaves no reference.
+
+`make esp32-qemu-test` boots the example application built this way on the
+esp32c3 and holds `ATTEST_CERT` to the reference (`qemu_test.py`, step 7b). On
+the P4 the same steps run with its own toolchain and ROM verify; its
+certificate has not been read from a board **(to confirm on the bench)**.

@@ -382,7 +382,8 @@ class TestBootLayer(FixtureTree):
 
     def test_the_makefile_profile_is_held_to_it_too(self):
         for line in ("UCCS_V3_LAYERS := fw boot\n", "UCCS_V3_LAYERS := fw \\\n  boot\n",
-                     "CPPFLAGS += -DTFW_UCCS_V3_LAYER_BOOT=1\n"):
+                     "CPPFLAGS += -DTFW_UCCS_V3_LAYER_BOOT=1\n", "CPPFLAGS += -DLAYER_BOOT=1\n",
+                     "LAYERS := fw boot\n", "# ends in a backslash \\\\\nLAYERS := fw boot\n"):
             with self.subTest(line=line):
                 self.write("boards/alpha/profile.mk", ALPHA_MK + "\n" + line)
                 self.assertFails(self.REFUSED % "profile.mk")
@@ -395,6 +396,15 @@ class TestBootLayer(FixtureTree):
     def test_a_comment_or_another_layer_is_not_a_boot_layer(self):
         self.add(self.HEADER, "/* TFW_UCCS_V3_LAYER_BOOT */\n#define TFW_UCCS_V3_LAYER_APP 1\n")
         self.add("boards/alpha/profile.mk", "# UCCS_V3_LAYERS := fw boot\nUCCS_V3_LAYERS := fw app\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_declaration_in_a_continued_comment_is_not_a_boot_layer(self):
+        self.add("boards/alpha/profile.mk", "# not yet: \\\nUCCS_V3_LAYERS := fw boot\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_name_that_only_ends_in_layer_boot_is_not_a_boot_layer(self):
+        self.add(self.HEADER, "#define TFW_PLAYER_BOOT 1\n")
+        self.add("boards/alpha/profile.mk", "CPPFLAGS += -DPLAYER_BOOT=1\nPLAYERS := boot\n")
         self.assertEqual([], bc.check(self.root))
 
 

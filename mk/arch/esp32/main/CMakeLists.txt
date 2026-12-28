@@ -13,6 +13,8 @@
 #   TFW_SRCS       the image's sources, absolute
 #   TFW_BOARD_DIR  boards/<board>, for board_profile.h
 #   TFW_DEFS       the feature -D flags FW_CFLAGS carries (mk/firmware.mk)
+#   TFW_ALIAS_V3_DIR  the directory of a version-3 image's two generated headers
+#                  (ALIAS_UCCS_V3=1), absolute; not given for any other image
 #   TFW_APP_SRCS   an application's sources (APP_DIR, mk/app.mk), absolute; may be empty
 #   TFW_APP_CFLAGS mk/firmware.mk's APP_FW_CFLAGS less its relative -I and board header
 
@@ -67,6 +69,9 @@ idf_component_register(
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     TFW_BOARD_HEADER="board_profile.h" ${TFW_DEFS})
+if(TFW_ALIAS_V3_DIR)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${TFW_ALIAS_V3_DIR}")
+endif()
 
 # The project's warning set, as -Werror. -Wconversion only on the portable
 # sources: ESP-IDF's own inline headers do not compile clean under it, and the

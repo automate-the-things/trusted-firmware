@@ -58,14 +58,21 @@ func startSim(t *testing.T) *tfw.Device {
 // a peripheral it otherwise never does.
 func startSimWith(t *testing.T, env ...string) *tfw.Device {
 	t.Helper()
-	bin, err := filepath.Abs("../../../../build/host/tfwsim")
+	return startSimImage(t, "tfwsim", env...)
+}
+
+// startSimImage is startSimWith for the simulator called name, which is also
+// its make target.
+func startSimImage(t *testing.T, name string, env ...string) *tfw.Device {
+	t.Helper()
+	bin, err := filepath.Abs("../../../../build/host/" + name)
 	if err != nil {
-		t.Fatalf("resolving tfwsim path: %v", err)
+		t.Fatalf("resolving %s path: %v", name, err)
 	}
 	// A failure, never a skip: a skipped cross-implementation test reports
 	// success while checking nothing.
 	if _, err := os.Stat(bin); err != nil {
-		t.Fatalf("tfwsim not built at %s -- run `make tfwsim` first: %v", bin, err)
+		t.Fatalf("%s not built at %s -- run `make %s` first: %v", name, bin, name, err)
 	}
 	cmd := exec.Command(bin)
 	cmd.Env = append(os.Environ(), env...)
@@ -215,6 +222,9 @@ func TestPeripheralVerbsReportWhatTheDeviceSaid(t *testing.T) {
 
 	t.Run("tone reaches the one pin the board wires to a timer", func(t *testing.T) {
 		ctx := context.Background()
+		// The tone pin is MOSI, which tfwsim's store holds; the image without
+		// the stager leaves it free.
+		dev := startSimImage(t, "tfwsim-otaboot")
 		if err := runPeripheral(ctx, dev, "tone", []string{"11", "1000"}, false, io.Discard); err != nil {
 			t.Fatalf("the board's tone pin was refused: %v", err)
 		}
@@ -286,15 +296,15 @@ func TestRunCoreVerbsAgainstTfwsim(t *testing.T) {
 		{"caps", nil, "protocol    "},
 		{"pin", []string{"13"}, "pin         13"},
 		{"sys", nil, "uptime "},
-		{"mode", []string{"13", "out"}, "pin 13 -> out"},
+		{"mode", []string{"7", "out"}, "pin 7 -> out"},
 		{"mode", []string{"12", "in"}, "pin 12 -> in"},
 		{"mode", []string{"12", "pullup"}, "pin 12 -> pullup"},
-		{"write", []string{"13", "1"}, "pin 13 <- 1"},
+		{"write", []string{"7", "1"}, "pin 7 <- 1"},
 		{"read", []string{"12"}, ""},
-		{"timer", []string{"13", "1", "5s"}, "pin 13 held for 5s in slot "},
-		{"timer-query", []string{"13"}, "held 1, "},
-		{"timer-cancel", []string{"13"}, "timer on pin 13 cancelled"},
-		{"timer-query", []string{"13"}, "no timer on that pin"},
+		{"timer", []string{"7", "1", "5s"}, "pin 7 held for 5s in slot "},
+		{"timer-query", []string{"7"}, "held 1, "},
+		{"timer-cancel", []string{"7"}, "timer on pin 7 cancelled"},
+		{"timer-query", []string{"7"}, "no timer on that pin"},
 	} {
 		var text, js bytes.Buffer
 		if err := run(ctx, dev, tc.verb, tc.args, false, &text); err != nil {
@@ -317,8 +327,8 @@ func TestRunCoreVerbsAgainstTfwsim(t *testing.T) {
 		verb string
 		args []string
 	}{
-		{"timer", []string{"13", "1", "5s"}},
-		{"timer-cancel", []string{"13"}},
+		{"timer", []string{"7", "1", "5s"}},
+		{"timer-cancel", []string{"7"}},
 	} {
 		var js bytes.Buffer
 		if err := run(ctx, dev, tc.verb, tc.args, true, &js); err != nil {

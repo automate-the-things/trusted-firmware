@@ -172,6 +172,10 @@ func TestWireLiteralsSeeADrift(t *testing.T) {
 			"TFW_ERR_BUSY: 30 in the header, pinned as 8"},
 		{"a removed status", true, `(?m)^\s*TFW_ERR_NACK\s*=.*\n`, "",
 			"TFW_ERR_NACK: pinned but not a number in the header"},
+		{"an added status without a value", true, `(?m)^(\s*TFW_ERR_NO_STORE\s*=\s*20)(.*)$`, "${1},${2}\n    TFW_ERR_NEW_THING",
+			"TFW_ERR_NEW_THING: in the header but not pinned"},
+		{"an added status on another's line", true, `(?m)^(\s*TFW_ERR_NO_STORE\s*=\s*20)`, "${1}, TFW_ERR_NEW_THING",
+			"TFW_ERR_NEW_THING: in the header but not pinned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, st := protocolH, statusH

@@ -34,6 +34,9 @@
 
 /* The layer set: 1, "fw" and "app". */
 #define TFW_ALIAS_V3_LAYER_APP     1u
+/* The security-event record: 0, the image keeps none. An image that keeps it
+ * names alias_tmpl_v3_app_hsm.h instead. */
+#define TFW_ALIAS_V3_HSM           0u
 
 /* The DER heads' forms, this layer set's from alias_v3_layout.h, and the
  * lengths they move. */

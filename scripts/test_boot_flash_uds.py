@@ -22,18 +22,27 @@ import subprocess
 import tempfile
 import unittest
 
-from test_bench_key import (BOARD, ROW, SPKI_P256, ihex, make, make_var, public_der,
+from test_bench_key import (BOARD, ROOT, ROW, SPKI_P256, ihex, make, make_var, public_der,
                             require_avr_gcc, sha256, symbol, throwaway_key)
 
 # The stand-in. $FAKE_AVRDUDE_STATE holds the fuses and the lock byte, "error"
 # for one that cannot be read; a flash write copies its file to
 # $FAKE_AVRDUDE_FLASHED/<n>.hex, unless $FAKE_AVRDUDE_FAIL is set, and logs the
-# programmer and whether the file was there to $FAKE_AVRDUDE_LOG.
+# programmer and whether the file was there to $FAKE_AVRDUDE_LOG. Then
+# $FAKE_AVRDUDE_AFTER, JSON, changes the state, and $FAKE_AVRDUDE_MISMATCH, an
+# address, fails the verification there in the words of avrdude 6 and of 8.
+# Every call is a line of $FAKE_AVRDUDE_LOG.calls.
 FAKE_AVRDUDE = r'''#!/usr/bin/env python3
 import json, os, shutil, sys
 args = sys.argv[1:]
+with open(os.environ["FAKE_AVRDUDE_LOG"] + ".calls", "a") as f:
+    f.write(json.dumps(args) + "\n")
 with open(os.environ["FAKE_AVRDUDE_STATE"]) as f:
     state = json.load(f)
+def keep(new):
+    state.update(new)
+    with open(os.environ["FAKE_AVRDUDE_STATE"], "w") as f:
+        json.dump(state, f)
 ops = [args[i + 1] if a == "-U" else a[2:] for i, a in enumerate(args)
        if a == "-U" or a.startswith("-U")]
 for op in ops:
@@ -45,12 +54,32 @@ for op in ops:
     elif rw == "w" and mem == "flash":
         with open(os.environ["FAKE_AVRDUDE_LOG"], "a") as f:
             f.write(json.dumps({"path": path, "there": os.path.isfile(path),
+                                "real": os.path.realpath(path),
                                 "isp": [a for a in args if a[:2] in ("-c", "-P")]}) + "\n")
         if os.environ.get("FAKE_AVRDUDE_FAIL"):
             print("avrdude: stand-in: flash write failed", file=sys.stderr)
             sys.exit(1)
         out = os.environ["FAKE_AVRDUDE_FLASHED"]
         shutil.copy(path, os.path.join(out, f"{len(os.listdir(out))}.hex"))
+        keep(json.loads(os.environ.get("FAKE_AVRDUDE_AFTER", "{}")))
+        if os.environ.get("FAKE_AVRDUDE_MISMATCH"):
+            sys.path.insert(0, os.environ["FAKE_AVRDUDE_SCRIPTS"])
+            from test_bench_key import ihex
+            at = int(os.environ["FAKE_AVRDUDE_MISMATCH"])
+            byte = ihex(__import__("pathlib").Path(path))[at]
+            print(f"avrdude: verification error, first mismatch at byte 0x{at:04x}\n"
+                  f"         0xff != 0x{byte:02x}\n"
+                  f"avrdude error: verification mismatch\n"
+                  f"        device 0xff != input 0x{byte:02x} at addr 0x{at:04x} (error)",
+                  file=sys.stderr)
+            sys.exit(1)
+    elif rw == "r" and mem in ("eeprom", "flash"):
+        with open(path, "w") as f:
+            f.write(f"the {mem} of the part\n")
+    elif rw == "w" and mem == "eeprom":
+        pass
+    elif rw == "w" and mem == "hfuse":
+        keep({mem: path})
     else:
         sys.exit(f"stand-in avrdude: no {op}")
 '''
@@ -80,7 +109,7 @@ class BootFlashUds(unittest.TestCase):
         cls.key = throwaway_key(cls.dir / "keys" / "k.pem")
         cls.image_key = throwaway_key(cls.dir / "keys" / "image.pem")
         cls.vars = [f"BOARD={BOARD}", f"BUILD_DIR={cls.dir / 'build'}", *ROW,
-                    f"BENCH_KEY={cls.key}"]
+                    f"BENCH_KEY={cls.key}", f"BENCH_PUBKEY={public_pem(cls.key)}"]
         r = make([*cls.vars, "bootloader", "boot-bench"], dict(os.environ, HOME=str(cls.dir)))
         if r.returncode != 0:
             cls.tmp.cleanup()
@@ -113,7 +142,8 @@ class BootFlashUds(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.run_dir), TMPDIR=str(self.tmpdir),
                         PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}",
                         FAKE_AVRDUDE_STATE=str(self.state), FAKE_AVRDUDE_LOG=str(self.log),
-                        FAKE_AVRDUDE_FLASHED=str(self.flashed))
+                        FAKE_AVRDUDE_FLASHED=str(self.flashed),
+                        FAKE_AVRDUDE_SCRIPTS=str(ROOT / "scripts"))
         self.record.unlink(missing_ok=True)
 
     def stand_in(self, name, text):
@@ -123,7 +153,8 @@ class BootFlashUds(unittest.TestCase):
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
 
     def part(self, hfuse=HFUSE_EESAVE, lock=LOCK_FACTORY):
-        self.state.write_text(json.dumps({"hfuse": hfuse, "lock": lock}))
+        self.state.write_text(json.dumps({"lfuse": "0xff", "hfuse": hfuse, "efuse": "0xfd",
+                                          "lock": lock}))
 
     def flash(self, *extra, env=None):
         return make([*self.vars, *extra, "boot-flash-uds"], env or self.env)
@@ -137,6 +168,10 @@ class BootFlashUds(unittest.TestCase):
         self.assertIn(why, r.stderr)
         self.assertEqual(self.writes(), [])
         self.assertEqual(list(self.tmpdir.iterdir()), [])
+
+    def assert_part_untouched(self):
+        """No avrdude ran: nothing was read from a part, or sent to one."""
+        self.assertFalse(self.log.with_name(self.log.name + ".calls").exists())
 
     def writes(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
@@ -371,6 +406,24 @@ class BootFlashUds(unittest.TestCase):
         self.assert_refused(r, f'BOOT_PUBKEY="{name}" is not one path')
         self.assertFalse(ran.exists())
 
+    def test_make_does_not_expand_the_bench_key_names_or_tmpdir(self):
+        ran = self.run_dir / "ran"
+        name = f"$(shell touch {ran})"
+        for var, why in (("BENCH_KEY", f'BENCH_KEY="{name}" is not one path'),
+                         ("BENCH_PUBKEY", f'BENCH_PUBKEY names no file ("{name}")'),
+                         ("TMPDIR", "mktemp: ")):
+            given = [a for a in self.vars if not a.startswith(f"{var}=")]
+            pub = f"BOOT_PUBKEY={public_pem(self.image_key)}"
+            for where in ("command line", "environment"):
+                with self.subTest(var=var, where=where):
+                    ran.unlink(missing_ok=True)
+                    if where == "environment":
+                        r = make([*given, pub, "boot-provision-uds"], dict(self.env, **{var: name}))
+                    else:
+                        r = make([*given, pub, f"{var}={name}", "boot-provision-uds"], self.env)
+                    self.assert_refused(r, why)
+                    self.assertFalse(ran.exists())
+
     def test_provision_uds_takes_a_key_with_crlf_line_ends(self):
         crlf = self.run_dir / "crlf.pub"
         pem = public_pem(self.image_key).read_bytes().replace(b"\n", b"\r\n")
@@ -458,13 +511,218 @@ class BootFlashUds(unittest.TestCase):
     def test_the_printed_lock_check_reads_the_part_that_was_written(self):
         # The recipes put both variables in a command line, so a port with a
         # blank in it carries its own quotes; what is printed must carry them too.
-        isp = ["ISP_PROG=stk500v2", "ISP_PORT='net:bench host:5555'"]
+        isp = ["ISP_PROG=stk500v2", "ISP_PORT='usb:bench part'"]
         r = self.provision(*isp)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         (write,) = self.writes()
-        self.assertEqual(write["isp"], ["-cstk500v2", "-Pnet:bench host:5555"])
+        self.assertEqual(write["isp"], ["-cstk500v2", "-Pusb:bench part"])
         printed = shlex.split(r.stdout.splitlines()[-1].split("then ")[-1])
         self.assertEqual(printed, ["make", "lock-check", f"BOARD={BOARD}", *isp])
+
+    def test_provision_uds_refuses_a_network_programmer(self):
+        for port in ("net:192.0.2.1:5555", "'net:bench host:5555'", "NET:[2001:db8::1]:5555",
+                     "n\"e\"t:192.0.2.1:5555", "usb -P net:192.0.2.1:5555"):
+            with self.subTest(port=port):
+                r = self.provision("ISP_PROG=stk500v2", f"ISP_PORT={port}")
+                self.assert_refused(r, "names a network programmer")
+                self.assertNotIn("a fresh UDS", r.stdout)
+                self.assert_part_untouched()
+
+    def app(self, *lines):
+        """An application whose app.mk ends in `lines`, as a make argument."""
+        app = pathlib.Path(tempfile.mkdtemp(dir=self.run_dir, prefix="app-"))
+        (app / "main.c").write_text("")
+        (app / "app.mk").write_text("\n".join(
+            ["APP_NAME := port", "APP_SRCS := main.c", *lines, ""]))
+        return f"APP_DIR={app}"
+
+    def test_provision_uds_writes_the_part_whose_lock_byte_it_read(self):
+        # Two programmers on this host, each on a board of its own. The lock
+        # check passes on the first; an app.mk names the second for boot-flash.
+        first = "ISP_PORT='usb:first $$1'"
+        checked = ["-cusbasp", "-Pusb:first $1"]
+        for line in ("boot-flash: ISP_PORT = usb:second",
+                     "boot-flash: override ISP_PORT = usb:second",
+                     "boot-flash: ISP_PROG = stk500v2",
+                     "boot-flash: ISP_PORT = net:192.0.2.1:5555",
+                     "boot-flash: override ARCH_ISP = avrdude -pm2560 -cusbasp -Pusb:second"):
+            # The first port from the command line, or from app.mk too.
+            for args in ((self.app(line), first),
+                         (self.app(f"boot-provision-uds: {first}", line),)):
+                with self.subTest(line=line, args=len(args)):
+                    calls = self.log.with_name(self.log.name + ".calls")
+                    calls.unlink(missing_ok=True)
+                    self.log.write_text("")
+                    r = self.provision(*args)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    made = [json.loads(l) for l in calls.read_text().splitlines()]
+                    self.assertTrue([c for c in made if "lock:r:-:h" in c])
+                    self.assertEqual(len(self.writes()), 1)
+                    for call in made:
+                        self.assertEqual([a for a in call if a[:2] in ("-c", "-P")], checked)
+
+    def test_a_tmpdir_from_the_command_line_alone_is_used(self):
+        env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
+        for run in (self.flash, self.provision):
+            with self.subTest(target=run.__name__):
+                self.log.write_text("")
+                r = run(f"TMPDIR={self.tmpdir}", env=env)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                (write,) = self.writes()
+                self.assertTrue(write["path"].startswith(f"{self.tmpdir}/tfw-uds."), write)
+                self.assertEqual(list(self.tmpdir.iterdir()), [])
+
+    def test_provision_uds_compares_with_the_bench_public_key_alone(self):
+        # A release station: the bench key's public half, and no BENCH_KEY file.
+        station = f"BENCH_KEY={self.run_dir / 'none.pem'}"
+        self.assert_refused(self.provision(station, pubkey=public_pem(self.key)),
+                            "is the bench key's public half")
+        r = self.provision(station)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_provision_uds_refuses_without_the_bench_public_key(self):
+        # Whether or not the private half is here to compare with.
+        for key in (self.key, self.run_dir / "none.pem"):
+            for pub in ("", self.run_dir / "none.pub"):
+                with self.subTest(key=key.name, pub=str(pub)):
+                    r = self.provision(f"BENCH_KEY={key}", f"BENCH_PUBKEY={pub}")
+                    self.assert_refused(r, "BENCH_PUBKEY names no file")
+                    self.assert_part_untouched()
+        junk = self.run_dir / "junk.pub"
+        junk.write_text("")
+        self.assert_refused(self.provision(f"BENCH_PUBKEY={junk}"),
+                            f"BENCH_PUBKEY={junk} is not a P-256 public key in PEM")
+
+    def test_provision_uds_refuses_the_bench_key_here_when_the_public_one_is_another(self):
+        other = public_pem(throwaway_key(self.run_dir / "other.pem"))
+        self.assert_refused(self.provision(f"BENCH_PUBKEY={other}", pubkey=public_pem(self.key)),
+                            "is the bench key's public half")
+
+    def test_provision_uds_takes_the_lock_bits_from_no_variable(self):
+        # LB1 and LB2 programmed, and a command line that looks for them elsewhere.
+        self.part(lock="0xfc")
+        for bits in ("6:LB1 7:LB2", "0:LB1 7:LB2", "6:LB1 1:LB2"):
+            with self.subTest(bits=bits):
+                self.assert_refused(self.provision(f"BOOT_LOCK_PROGRAMMED={bits}"),
+                                    "names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED")
+                self.assert_part_untouched()
+        self.assert_refused(self.provision("BOOT_LOCK_PROGRAMMED=0:LB1 1:LB2 6:LB1 7:LB2"),
+                            "this part is locked")
+
+    def test_provision_uds_ends_with_eesave_programmed(self):
+        self.part(hfuse=HFUSE_NO_EESAVE)
+        r = self.provision("BOOT_FIRST_FLASH=1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(self.state.read_text())["hfuse"], HFUSE_EESAVE)
+
+    def test_provision_uds_refuses_a_part_left_without_eesave(self):
+        self.part(hfuse=HFUSE_NO_EESAVE)
+        runs = [(self.provision("BOOT_EEPROM_RESTORE=1"), "EESAVE is not programmed")]
+        for after, why in ((HFUSE_NO_EESAVE, "EESAVE is not programmed"),
+                           ("error", "could not read hfuse back"), ("0xzz", "could not read hfuse back")):
+            self.part()
+            runs.append((self.provision(env=dict(
+                self.env, FAKE_AVRDUDE_AFTER=json.dumps({"hfuse": after}))), why))
+        for r, why in runs:
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn(why, r.stderr)
+            self.assertIn("NOT PROVISIONED", r.stderr)
+            self.assertNotIn("lock-check", r.stdout)
+        self.assertEqual(len(self.writes()), len(runs))
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
+
+    def test_a_verification_mismatch_prints_no_byte(self):
+        at = self.slot[0]
+        env = dict(self.env, FAKE_AVRDUDE_MISMATCH=str(at))
+        for run in (self.flash, self.provision):
+            with self.subTest(target=run.__name__):
+                r = run(env=env)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("FAILED", r.stderr)
+                said = [l for l in r.stderr.splitlines() if "!=" in l]
+                self.assertEqual(said, ["         0x?? != 0x??",
+                                        f"        device 0x?? != input 0x?? at addr 0x{at:04x} (error)"])
+                self.assertNotIn("!=", r.stdout)
+                # What boot-flash says of the fuse is not a flash byte.
+                self.assertIn(f"hfuse={HFUSE_EESAVE}", r.stdout)
+
+    def test_the_bench_key_file_name_is_data(self):
+        ran = self.run_dir / "ran"
+        self.stand_in("tfw-ran", f"#!/bin/sh\ntouch '{ran}'\n")
+        name = "k'\"`tfw-ran`$(tfw-ran);tfw-ran;'.pem"
+        key = self.run_dir / name
+        bench = f"BENCH_KEY={self.run_dir / name}"
+        out = pathlib.Path(make_var("$(SUIT_OUT)", self.vars))
+        tbs = out.with_name(out.name + ".tbs")
+        tbs.parent.mkdir(parents=True, exist_ok=True)
+        tbs.write_bytes(bytes(48))
+        self.addCleanup(tbs.unlink)
+        # Here the quotes pair up, so inside a recipe's own quotes the name is a whole command.
+        r = make([*self.vars, f"BENCH_KEY={self.run_dir}/k'$(tfw-ran)'.pem", "bench-sign"], self.env)
+        self.assertIn(f"there is no bench key at {self.run_dir}/k'$(tfw-ran)'.pem", r.stderr)
+        self.assertFalse(ran.exists())
+        for goal in ("boot-flash-uds", "bench-sign"):
+            r = make([*self.vars, bench, goal], self.env)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn(f"there is no bench key at {key}", r.stderr)
+        for goal in ("bench-key", "bench-key", "bench-sign", "boot-flash-uds"):
+            r = make([*self.vars, bench, goal], self.env)
+            self.assertEqual(r.returncode, 0, goal + r.stdout + r.stderr)
+        self.assertEqual(out.with_name(out.name + ".sig").stat().st_size, 64)
+        at, size = self.key_slot
+        (image,) = self.flashed_images()
+        mem = ihex(image)
+        self.assertEqual(SPKI_P256 + bytes(mem[a] for a in range(at, at + size)), public_der(key))
+        self.log.write_text("")
+        pub = self.run_dir / "odd.pub"
+        subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(pub)],
+                       check=True, capture_output=True)
+        self.assert_refused(self.provision(bench, pubkey=pub), "is the bench key's public half")
+        self.assertFalse(ran.exists())
+
+    def test_a_tmpdir_make_cannot_name_is_used_all_the_same(self):
+        ran = self.run_dir / "ran"
+        self.stand_in("tfw-ran", f"#!/bin/sh\ntouch '{ran}'\n")
+        before = sorted(self.target.parent.iterdir())
+        for name in ("a b", "c:d;tfw-ran $(tfw-ran)'%#"):
+            tmpdir = self.run_dir / name
+            tmpdir.mkdir()
+            # What an unquoted path would name instead.
+            beside = self.run_dir / name.split()[0]
+            beside.write_text("kept")
+            for run in (self.flash, self.provision):
+                for fail in ("", "1"):
+                    with self.subTest(name=name, target=run.__name__, fail=fail):
+                        self.log.write_text("")
+                        r = run(env=dict(self.env, TMPDIR=str(tmpdir), FAKE_AVRDUDE_FAIL=fail))
+                        self.assertEqual(r.returncode != 0, bool(fail), r.stdout + r.stderr)
+                        (write,) = self.writes()
+                        self.assertTrue(write["there"])
+                        self.assertTrue(write["real"].startswith(f"{tmpdir}/tfw-uds."), write)
+                        self.assertEqual(list(tmpdir.iterdir()), [])
+                        self.record.unlink(missing_ok=True)
+                        self.assertEqual(sorted(self.target.parent.iterdir()), before)
+                        self.assertEqual(beside.read_text(), "kept")
+        self.assertFalse(ran.exists())
+
+    def test_the_guide_names_one_programmer_before_the_first_isp_command(self):
+        guide = (ROOT / "docs" / "device-provisioning" / "user.md").read_text()
+        # The commands, each with its continuation lines.
+        lines = [l.strip() for l in guide.replace("\\\n", " ").splitlines()]
+        isp = [l for l in lines if l.startswith("avrdude ")]
+        for op, count in ((" lfuse:r:", 1), (" eeprom:w:", 2), (" lfuse:w:", 1),
+                          (" flash:w:", 2), (" lock:w:", 1)):
+            self.assertEqual(len([l for l in isp if op in l]), count, op)
+        for line in isp:
+            self.assertRegex(line, r"^avrdude -c <isp-prog> -P <isp-port> -p ")
+        makes = [l for l in lines
+                 if l.startswith(("make boot-flash ", "make boot-provision-uds ", "make lock-check "))]
+        self.assertEqual(len(makes), 3)
+        for line in makes:
+            self.assertTrue(line.endswith("ISP_PROG=<isp-prog> ISP_PORT=<isp-port>"), line)
+        # What the two names stand for, and how to choose, comes before the factory read.
+        self.assertLess(guide.index("**Choose the programmer"), guide.index("avrdude -c <isp-prog>"))
 
 
 if __name__ == "__main__":

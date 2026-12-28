@@ -2,11 +2,13 @@
 /*
  * The version-3 alias certificate and ATTEST_CSR (#1555, docs/plans/1555.md
  * slice 3): the mint fills the layers ("fw", and "app" when the image has
- * one), oemid and hwmodel through alias_tmpl_v3.c. Built twice by
+ * one), oemid and hwmodel through alias_tmpl_v3.c. Built four times by
  * mk/host.mk, once per layer set: test_csr_v3 against alias_tmpl_v3_app.h
  * ("fw" and "app", the 82-form extensions) and test_csr_v3_fw against
- * alias_tmpl_v3.h ("fw" alone). The certificate is pinned to the layer set's
- * TFWV_ALIAS_V3_*_CERT, its claims set to slice 2's TFWV_UCCS_V3_* vector.
+ * alias_tmpl_v3.h ("fw" alone), and test_csr_v3_hsm and test_csr_v3_fw_hsm
+ * against their _hsm counterparts, the image keeping the security-event
+ * record. The certificate is pinned to the layer set's TFWV_ALIAS_V3_*_CERT,
+ * its claims set to its TFWV_UCCS_V3_* vector.
  */
 #include <string.h>
 #include "unity.h"
@@ -26,6 +28,9 @@
 #include "tfw/hal.h"
 #include "tfw/boot.h"
 #include "handoff.h"
+#include "hsm_digest.h"
+#include "hsm_record.h"
+#include "hsm_store.h"
 #include "platform_id.h"
 #include "sha256.h"
 
@@ -65,6 +70,54 @@ uint8_t *tfw_hal_handoff_block(void)
     return test_handoff;
 }
 
+/* The security-event record's store, in RAM, with a head that can be made
+ * unreadable and a count of its reads. */
+static tfw_hsm_store_head_t g_head;
+static tfw_hsm_entry_t      g_slot[TFW_HSM_RECORD_MAX];
+static tfw_status_t         g_head_get_st;
+static uint16_t             g_head_reads;
+
+tfw_status_t tfw_hsm_store_head_get(tfw_hsm_store_head_t *out)
+{
+    g_head_reads++;
+    if (g_head_get_st != TFW_OK) {
+        return g_head_get_st;
+    }
+    *out = g_head;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_head_put(const tfw_hsm_store_head_t *head)
+{
+    g_head = *head;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_get(uint8_t slot, tfw_hsm_entry_t *out)
+{
+    if (slot >= TFW_HSM_RECORD_MAX) {
+        return TFW_ERR_RANGE;
+    }
+    *out = g_slot[slot];
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_put(uint8_t slot, const tfw_hsm_entry_t *e)
+{
+    if (slot >= TFW_HSM_RECORD_MAX) {
+        return TFW_ERR_RANGE;
+    }
+    g_slot[slot] = *e;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_erase(void)
+{
+    memset(&g_head, 0, sizeof g_head);
+    memset(g_slot, 0, sizeof g_slot);
+    return TFW_OK;
+}
+
 static const uint8_t NONCE[]   = TFWV_UCCS_NONCE;
 static const uint8_t UEID[]    = TFWV_UCCS_UEID;
 static const uint8_t FWHASH[]  = TFWV_UCCS_FWHASH;
@@ -77,14 +130,27 @@ static const uint8_t CERT_FW[]    = TFWV_ALIAS_V3_FW_CERT;
 static const uint8_t CERT_APP[]   = TFWV_ALIAS_V3_FW_APP_CERT;
 static const uint8_t TBSDIG_FW[]  = TFWV_ALIAS_V3_FW_TBS_DIGEST;
 static const uint8_t TBSDIG_APP[] = TFWV_ALIAS_V3_FW_APP_TBS_DIGEST;
+static const uint8_t UCCS_FW_HSM[]    = TFWV_UCCS_V3_FW_HSM;
+static const uint8_t UCCS_APP_HSM[]   = TFWV_UCCS_V3_FW_APP_HSM;
+static const uint8_t CERT_FW_HSM[]    = TFWV_ALIAS_V3_FW_HSM_CERT;
+static const uint8_t CERT_APP_HSM[]   = TFWV_ALIAS_V3_FW_APP_HSM_CERT;
+static const uint8_t TBSDIG_FW_HSM[]  = TFWV_ALIAS_V3_FW_HSM_TBS_DIGEST;
+static const uint8_t TBSDIG_APP_HSM[] = TFWV_ALIAS_V3_FW_APP_HSM_TBS_DIGEST;
 
 /* This build's layer set and its vectors. */
 #define HAS_APP   (TFW_ALIAS_V3_LAYER_APP != 0u)
-#define UCCS      (HAS_APP ? UCCS_APP : UCCS_FW)
-#define UCCS_LEN  ((uint16_t)(HAS_APP ? TFWV_UCCS_V3_FW_APP_LEN : TFWV_UCCS_V3_FW_LEN))
-#define CERT      (HAS_APP ? CERT_APP : CERT_FW)
-#define CERT_LEN  ((uint16_t)(HAS_APP ? TFWV_ALIAS_V3_FW_APP_CERT_LEN : TFWV_ALIAS_V3_FW_CERT_LEN))
-#define TBSDIG    (HAS_APP ? TBSDIG_APP : TBSDIG_FW)
+#define HAS_HSM   (TFW_ALIAS_V3_HSM != 0u)
+#define PICK(fw, app, fw_hsm, app_hsm) \
+    (HAS_HSM ? (HAS_APP ? (app_hsm) : (fw_hsm)) : (HAS_APP ? (app) : (fw)))
+#define UCCS      PICK(UCCS_FW, UCCS_APP, UCCS_FW_HSM, UCCS_APP_HSM)
+#define UCCS_LEN  ((uint16_t)PICK(TFWV_UCCS_V3_FW_LEN, TFWV_UCCS_V3_FW_APP_LEN, \
+                                  TFWV_UCCS_V3_FW_HSM_LEN, TFWV_UCCS_V3_FW_APP_HSM_LEN))
+#define CERT      PICK(CERT_FW, CERT_APP, CERT_FW_HSM, CERT_APP_HSM)
+#define CERT_LEN  ((uint16_t)PICK(TFWV_ALIAS_V3_FW_CERT_LEN, TFWV_ALIAS_V3_FW_APP_CERT_LEN, \
+                                  TFWV_ALIAS_V3_FW_HSM_CERT_LEN, TFWV_ALIAS_V3_FW_APP_HSM_CERT_LEN))
+#define TBSDIG    PICK(TBSDIG_FW, TBSDIG_APP, TBSDIG_FW_HSM, TBSDIG_APP_HSM)
+/* Whether the extensions [3] and the SEQUENCE OF pass 255 bytes. */
+#define EXTS_82   (HAS_APP || HAS_HSM)
 
 /* The extensions [3] in the certificate: its 4-byte head, then the TBS's
  * prefix up to the end of the public key. */
@@ -100,9 +166,14 @@ void setUp(void)
     tfw_alias_reset_state();
     memset(test_eeprom, 0, sizeof test_eeprom);
     memset(test_handoff, 0, sizeof test_handoff);
+    g_head_get_st = TFW_OK;
+    (void)tfw_hsm_store_erase();
     tfw_platform_id_init();
     tfw_boot_handoff_init();
     tfw_crypto_init();
+    /* The erased record's digest, as the vectors are built over; nothing in
+     * an image that keeps no record. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
 }
 
 void tearDown(void) {}
@@ -170,30 +241,51 @@ static int find(const uint8_t *doc, uint16_t n, const uint8_t *x, uint16_t xn)
     return -1;
 }
 
-/* ATTEST_CERT for the nonce, every page. The certificate's length. */
-static uint16_t mint(const uint8_t *nonce, uint8_t *cert)
+/* One ATTEST_CERT, its page appended at *got. The certificate's length. */
+static uint16_t cert_page(tfw_reader_t *r, uint8_t *cert, uint16_t *got)
+{
+    uint8_t      out[TFW_MAX_PAYLOAD];
+    uint8_t      len;
+    tfw_writer_t w;
+
+    tfw_writer_init(&w, out, TFW_MAX_PAYLOAD);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_cmd(r, &w));
+    len = (uint8_t)(tfw_writer_len(&w) - 3u);
+    memcpy(&cert[*got], &out[3], len);
+    *got = (uint16_t)(*got + len);
+    return (uint16_t)((uint32_t)out[1] | ((uint32_t)out[2] << 8));
+}
+
+/* ATTEST_CERT for the nonce: the mint, and page 0. */
+static uint16_t mint_first(const uint8_t *nonce, uint8_t *cert, uint16_t *got)
 {
     static uint8_t in[TFW_ALIAS_NONCE_LEN];
-    uint8_t        out[TFW_MAX_PAYLOAD];
-    uint16_t       total = 0u, got = 0u;
-    uint8_t        page  = 0u;
     tfw_reader_t   r;
-    tfw_writer_t   w;
 
     memcpy(in, nonce, sizeof in);
     tfw_reader_init(&r, in, sizeof in);
-    do {
-        uint8_t len;
+    *got = 0u;
+    return cert_page(&r, cert, got);
+}
 
-        tfw_writer_init(&w, out, TFW_MAX_PAYLOAD);
-        TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_cmd(&r, &w));
-        len   = (uint8_t)(tfw_writer_len(&w) - 3u);
-        total = (uint16_t)((uint32_t)out[1] | ((uint32_t)out[2] << 8));
-        memcpy(&cert[got], &out[3], len);
-        got = (uint16_t)(got + len);
-        page++;
+/* The pages after page 0. */
+static void page_rest(uint8_t *cert, uint16_t total, uint16_t got)
+{
+    for (uint8_t page = 1u; got < total; page++) {
+        tfw_reader_t r;
+
         tfw_reader_init(&r, &page, 1u);
-    } while (got < total);
+        TEST_ASSERT_EQUAL_UINT16(total, cert_page(&r, cert, &got));
+    }
+}
+
+/* ATTEST_CERT for the nonce, every page. The certificate's length. */
+static uint16_t mint(const uint8_t *nonce, uint8_t *cert)
+{
+    uint16_t got   = 0u;
+    uint16_t total = mint_first(nonce, cert, &got);
+
+    page_rest(cert, total, got);
     return total;
 }
 
@@ -219,15 +311,15 @@ static void test_the_claims_inside_are_the_slice_2_vector(void)
     int              at = find(got, n, UCCS, UCCS_LEN);
 
     TEST_ASSERT_EQUAL_UINT16(UCCS_LEN, TFW_ALIAS_CLAIMS_LEN);
-    TEST_ASSERT_EQUAL_UINT16(UCCS_LEN, TFW_UCCS_V3_LEN(HAS_APP, 0u, TFWV_UCCS_V3_SWVER_LEN));
+    TEST_ASSERT_EQUAL_UINT16(UCCS_LEN, TFW_UCCS_V3_LEN(HAS_APP, HAS_HSM, TFWV_UCCS_V3_SWVER_LEN));
     TEST_ASSERT_EQUAL_INT(4 + (int)TFW_ALIAS_TBS_LEN - (int)UCCS_LEN, at);
     /* The one-layer set never carries the application's hash. */
     TEST_ASSERT_EQUAL(HAS_APP, find(got, n, APPHASH, TFW_SHA256_LEN) >= 0);
 }
 
-/* The two heads the layer set decides: under "fw" and "app" the extensions
- * [3] and the SEQUENCE OF pass 255 bytes and are 0x82 heads; under "fw"
- * alone both stay 0x81. The TBS is 0x82 under both. */
+/* The two heads the layer set decides: with "app" or the security-event
+ * record the extensions [3] and the SEQUENCE OF pass 255 bytes and are 0x82
+ * heads; under "fw" alone both stay 0x81. The TBS is 0x82 under every set. */
 static void test_the_extension_heads_are_in_the_layer_sets_form(void)
 {
     tfw_alias_parts_t p = pinned();
@@ -240,14 +332,14 @@ static void test_the_extension_heads_are_in_the_layer_sets_form(void)
                                      (uint8_t)(tbs_body >> 8), (uint8_t)tbs_body }),
                                  &got[4], 4u);
     TEST_ASSERT_EQUAL_HEX8(0xA3u, got[CERT_OFF_EXTS]);
-    if (HAS_APP) {
+    if (EXTS_82) {
         tag = (uint16_t)(((uint16_t)got[CERT_OFF_EXTS + 2u] << 8) | got[CERT_OFF_EXTS + 3u]);
         seq = (uint16_t)(((uint16_t)got[CERT_OFF_EXTS + 6u] << 8) | got[CERT_OFF_EXTS + 7u]);
         TEST_ASSERT_EQUAL_HEX8(0x82u, got[CERT_OFF_EXTS + 1u]);
         TEST_ASSERT_EQUAL_HEX8(0x30u, got[CERT_OFF_EXTS + 4u]);
         TEST_ASSERT_EQUAL_HEX8(0x82u, got[CERT_OFF_EXTS + 5u]);
-        TEST_ASSERT_EQUAL_UINT16(0x0112u, tag);
-        TEST_ASSERT_EQUAL_UINT16(0x010Eu, seq);
+        TEST_ASSERT_EQUAL_UINT16(PICK(0u, 0x0112u, 0x0110u, 0x0141u), tag);
+        TEST_ASSERT_EQUAL_UINT16(PICK(0u, 0x010Eu, 0x010Cu, 0x013Du), seq);
         TEST_ASSERT_EQUAL_UINT16(4u + seq, tag);
     } else {
         TEST_ASSERT_EQUAL_HEX8(0x81u, got[CERT_OFF_EXTS + 1u]);
@@ -288,7 +380,7 @@ static void test_the_software_root_certificate_carries_the_same_claims(void)
     TEST_ASSERT_EQUAL_UINT16(CERT_LEN + 1u, n);
     TEST_ASSERT_EQUAL_INT(4 + (int)TFW_ALIAS_SOFT_TBS_LEN - (int)UCCS_LEN,
                           find(got, n, UCCS, UCCS_LEN));
-    TEST_ASSERT_EQUAL_HEX8(HAS_APP ? 0x82u : 0x81u, got[CERT_OFF_EXTS + 1u]);
+    TEST_ASSERT_EQUAL_HEX8(EXTS_82 ? 0x82u : 0x81u, got[CERT_OFF_EXTS + 1u]);
 }
 
 /* The command path: the mint fills "fw" with the firmware measurement, "app"
@@ -410,6 +502,106 @@ static void test_the_csr_carries_the_claims_the_certificate_carried(void)
     TEST_ASSERT_TRUE(n > TFW_ALIAS_TBS_LEN);
 }
 
+/* Where the document carries this digest as its a6 submodule,
+ * 19 01 0A A1 62 61 36 <digest>, or -1. */
+static int find_a6(const uint8_t *doc, uint16_t n, const uint8_t dsd[TFW_HSM_DSD_LEN])
+{
+    uint8_t x[7u + TFW_HSM_DSD_LEN] = { 0x19, 0x01, 0x0A, 0xA1, 0x62, 0x61, 0x36 };
+
+    memcpy(&x[7], dsd, TFW_HSM_DSD_LEN);
+    return find(doc, n, x, sizeof x);
+}
+
+static void move_the_record(uint8_t what)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_append(1u, what, TFW_OK, 7u));
+}
+
+/* Each mint carries the digest of the record as it stands: the erased one's,
+ * then, once an event is recorded, the new one and not the old. */
+static void test_the_mint_carries_the_records_digest(void)
+{
+    static uint8_t cert[DOC_MAX];
+    uint8_t        erased[TFW_HSM_DSD_LEN], moved[TFW_HSM_DSD_LEN];
+    uint16_t       n;
+
+    provision();
+    app_on = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(erased));
+    n = mint(NONCE, cert);
+    TEST_ASSERT_TRUE(find_a6(cert, n, erased) >= 0);
+
+    move_the_record(1u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(moved));
+    TEST_ASSERT_TRUE(memcmp(erased, moved, sizeof erased) != 0);
+    n = mint(NONCE, cert);
+    TEST_ASSERT_TRUE(find_a6(cert, n, moved) >= 0);
+    TEST_ASSERT_EQUAL_INT(-1, find_a6(cert, n, erased));
+}
+
+/* One certificate reads the record once, at the mint: the pages after it and
+ * ATTEST_CSR carry the digest it took, though the record moved between them. */
+static void test_the_records_digest_is_taken_once_per_mint(void)
+{
+    static uint8_t    cert[DOC_MAX];
+    uint8_t           cri[DOC_MAX];
+    uint8_t           taken[TFW_HSM_DSD_LEN];
+    uint8_t           fw[TFW_SHA256_LEN], digest[TFW_SHA256_LEN];
+    uint8_t           out[TFW_MAX_PAYLOAD];
+    uint16_t          got = 0u, once, total;
+    tfw_reader_t      r;
+    tfw_writer_t      w;
+    tfw_alias_parts_t p;
+
+    provision();
+    app_on       = 1u;
+    g_head_reads = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(taken));
+    once = g_head_reads;
+    TEST_ASSERT_TRUE(once > 0u);
+
+    g_head_reads = 0u;
+    total = mint_first(NONCE, cert, &got);
+    TEST_ASSERT_TRUE(got < total);
+    TEST_ASSERT_EQUAL_UINT16(once, g_head_reads);
+
+    move_the_record(2u);
+    g_head_reads = 0u;
+    page_rest(cert, total, got);
+    tfw_reader_init(&r, NONCE, TFW_ALIAS_NONCE_LEN);
+    tfw_writer_init(&w, out, TFW_MAX_PAYLOAD);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cmd(&r, &w));
+    TEST_ASSERT_EQUAL_UINT16(0u, g_head_reads);
+    TEST_ASSERT_TRUE(find_a6(cert, total, taken) >= 0);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_measurement_for(NONCE, fw));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_layers_for(NONCE, &p));
+    p.nonce   = NONCE;
+    p.ueid    = tfw_attest_device_id();
+    p.fw_hash = fw;
+    p.pubkey  = tfw_model_deviceid_public();
+    p.sig     = NULL;
+    p.tier    = TFW_CRYPTO_SECURE_ELEMENT;
+    TEST_ASSERT_TRUE(find_a6(cri, collect_cri(&p, cri), taken) >= 0);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cri_digest(&p, digest));
+    TEST_ASSERT_TRUE(tfw_model_p256_verify(p.pubkey, digest, out));
+}
+
+/* A record that cannot be read refuses the mint with the store's status. */
+static void test_an_unreadable_record_refuses_the_mint(void)
+{
+    uint8_t      out[TFW_MAX_PAYLOAD];
+    tfw_reader_t r;
+    tfw_writer_t w;
+
+    provision();
+    app_on        = 1u;
+    g_head_get_st = TFW_ERR_NO_STORE;
+    tfw_reader_init(&r, NONCE, TFW_ALIAS_NONCE_LEN);
+    tfw_writer_init(&w, out, TFW_MAX_PAYLOAD);
+    TEST_ASSERT_EQUAL(TFW_ERR_NO_STORE, tfw_alias_cmd(&r, &w));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -421,5 +613,10 @@ int main(void)
     RUN_TEST(test_the_mint_fills_the_layers_and_the_root);
     RUN_TEST(test_an_application_with_no_evidence_is_a_zero_layer);
     RUN_TEST(test_the_csr_carries_the_claims_the_certificate_carried);
+    if (HAS_HSM) {
+        RUN_TEST(test_the_mint_carries_the_records_digest);
+        RUN_TEST(test_the_records_digest_is_taken_once_per_mint);
+        RUN_TEST(test_an_unreadable_record_refuses_the_mint);
+    }
     return UNITY_END();
 }

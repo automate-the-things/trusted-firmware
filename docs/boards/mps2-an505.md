@@ -134,8 +134,9 @@ The MPU rows run on `mps2-an500` only.
 both MPS2 boards. CI runs the two in the Cortex-M job (`cortex-m`).
 
 `make integration-test-cortex-m-tz` runs the `TZ=1` split: the non-secure image
-calls into the secure one, and a non-secure read of secure memory faults. CI
-does not run it. `make integration-test-tfm-wire BOARD=mps2-an505` runs CAPS and
+calls into the secure one, and a non-secure read of secure memory faults.
+`make integration-test-cortex-m` ends with it, so CI runs it.
+`make integration-test-tfm-wire BOARD=mps2-an505` runs CAPS and
 the attestation commands against the application under TF-M on `mps2-an521`; CI
 runs it through `scripts/tfm-qemu-wire-ci.sh`.
 

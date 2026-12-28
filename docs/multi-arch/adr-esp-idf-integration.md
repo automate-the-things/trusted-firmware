@@ -252,15 +252,18 @@ is on.
   `esp32-build` job runs `make esp32-build BOARD=esp32p4-poe`, the only place
   the P4 image is built, since no emulator exists for it, and links the
   `esp32-qemu` images without running them. It runs on a push, nightly, and
-  on a PR or a merge-queue run that changes an ESP32 path. The
+  on a PR or a merge-queue run that changes an ESP32 path. A push that has a
+  merge-queue proof, and a merge-queue run whose tree a green PR run tested,
+  skip it. The
   `esp32-qemu-test` job is a matrix of legs, one machine and one part of
   `qemu_test.py` each (`make esp32-qemu-test-<machine> ESP_QEMU_PART=<part>`);
   together they run all of `make esp32-qemu-test` on `esp32c3` and on
   `esp32`. It runs in the merge queue when
   the change touches an ESP32 path, nightly, and on a push to main that has no
   merge-queue run; never on a PR. Neither job has a skip guard: a missing
-  ESP-IDF or QEMU fails it. The `CI Gate` accepts a skipped `esp32-build` only
-  on a PR or merge-queue run with no ESP32 path change, and a skipped
+  ESP-IDF or QEMU fails it. On a change that is not documentation only, the
+  `CI Gate` accepts a skipped `esp32-build` only on a PR or merge-queue run
+  with no ESP32 path change or in the two proven cases above, and a skipped
   `esp32-qemu-test` only on a PR, on a merge-queue run with no ESP32 path
   change, or on a push that has a merge-queue proof. Otherwise either one
   skipped or failed fails the gate.

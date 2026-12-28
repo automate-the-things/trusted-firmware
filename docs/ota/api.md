@@ -71,8 +71,10 @@ serial only, except on the ESP32, whose TCP wire admits every command (below); `
 are on the Ethernet allow-list too, and an authorization
 holds only on the connection that sent it. `OTA_ACTIVATE` is linked on
 every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
-`OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`). An image
-without one answers `TFW_ERR_UNKNOWN_CMD` (4).
+`OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`), whether
+it stages the update or tfw-boot's own serial session installs it; `OTA_AUTH`
+with either feature. An image without one answers `TFW_ERR_UNKNOWN_CMD` (4).
+An image without the stager has no store, so its slot 1 is never pending.
 
 | Id | Command | Request | Reply |
 |---|---|---|---|

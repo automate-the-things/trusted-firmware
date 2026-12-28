@@ -283,7 +283,8 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    (`scripts/tfm-ns-layout.sh`), links our application there with
    `TFM_NS=1`, and signs it with TF-M's development non-secure key
    (`scripts/tfm-ns-sign.sh`) to `TFM_WORK/tfw-ns/tfw_ns_signed.bin`;
-   `make tfm-image-set BOARD=stm32h573i-dk TFM_NS_IMAGE=<signed image>` gathers BL2, the secure
+   `make tfm-image-set BOARD=stm32h573i-dk TFM_WORK=<dir>
+   TFM_NS_IMAGE=<signed image>`, with step 3's `<dir>`, gathers BL2, the secure
    image and it with their addresses from the build's `flash_layout.h`
    (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. The layout also
    carries `BL2_SETS_OB`, 1 when the build's `boot_hal_cfg.h` defines
@@ -293,7 +294,9 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    tfm-layout`) on the v2.3.1 checkout and shows it in its summary; it fails
    when the build's `BL2_SETS_OB` is not the `TFM_BL2_SETS_OB` this board's
    `profile.mk` expects at the pin.
-5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
+5. **The write.** `make tfm-flash BOARD=stm32h573i-dk TFM_WORK=<dir>
+   CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>`, with the same `<dir>` and
+   step 1's tool, whose record it reads,
    copies the set into a directory of its own, checks the copy, writes the
    three from it and reads each back. It refuses without a whole record,
    when the record does not show TZEN on, when the copy does not match its

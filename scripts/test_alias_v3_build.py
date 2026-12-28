@@ -2239,6 +2239,59 @@ class AliasV3BuildTest(unittest.TestCase):
                 with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
                     self.assertIn(version.encode(), f.read())
 
+    def test_an_image_with_the_event_record_builds_version_3(self):
+        # HSM=1 keeps the security-event record, whose digest version 3
+        # carries. The ATmega2560's RAM holds no HSM=1 image, so its objects
+        # are built by name; the test below links the MPS2's.
+        hsm = (_BOARD, "CRYPTO=soft", "MEASURE_SOFT_CSR=1", "HSM=1", "VERSION=0.5.1")
+        example = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for app in ((), (example,)):
+            with self.subTest(app=bool(app)):
+                d = self._make("firmware-dir", *hsm, "ALIAS_UCCS_V3=1", *app).stdout.strip()
+                objs = [os.path.join(d, "src", *n) for n in (
+                    ("caps", "alias_tmpl_v3.o"), ("caps", "uccs_v3.o"), ("caps", "alias.o"),
+                    ("caps", "csr.o"), ("core", "hsm_digest.o"))]
+                self._make(*hsm, "ALIAS_UCCS_V3=1", *app, *objs)
+                with open(self._layout(d), encoding="ascii") as f:
+                    self.assertEqual(
+                        ref_coswid.layout_header("0.5.1", bool(app), has_hsm=True), f.read())
+                # The objects hold link-time code, which gcc's own nm reads.
+                syms = subprocess.run(["avr-gcc-nm", "-u", objs[0]], capture_output=True, text=True,
+                                      check=True).stdout.split()
+                self.assertIn("tfw_hsm_claims_dsd", syms, "the mint takes no record digest")
+        # The sources each image links: one template, and the record's digest.
+        for v3, tmpl, other in (("1", "v3", "v2"), ("0", "v2", "v3")):
+            with self.subTest(ALIAS_UCCS_V3=v3):
+                srcs = self._make(*hsm, "ALIAS_UCCS_V3=" + v3,
+                                  "--eval", "tfw-srcs: ; @echo '$(FW_SRCS)'", "tfw-srcs").stdout.split()
+                self.assertEqual(1, srcs.count(f"src/caps/alias_tmpl_{tmpl}.c"))
+                self.assertEqual(1, srcs.count("src/core/hsm_digest.c"))
+                self.assertNotIn(f"src/caps/alias_tmpl_{other}.c", srcs)
+                self.assertNotIn("src/caps/alias_tmpl_v1.c", srcs)
+
+    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-gcc-nm"),
+                         "no Arm cross toolchain (arm-none-eabi-gcc, arm-none-eabi-gcc-nm): CI runs it")
+    def test_the_mps2_image_with_the_event_record_links_version_3(self):
+        example = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for app in ((), (example,)):
+            with self.subTest(app=bool(app)):
+                args = ("BOARD=mps2-an505", "CRYPTO=soft", "ALIAS_UCCS_V3=1", "VERSION=0.5.1", *app)
+                d = self._make("firmware-dir", *args).stdout.strip()
+                self._make("firmware", *args)
+                with open(self._layout(d), encoding="ascii") as f:
+                    self.assertEqual(
+                        ref_coswid.layout_header("0.5.1", bool(app), has_hsm=True), f.read())
+                obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+                syms = subprocess.run(["arm-none-eabi-gcc-nm", "-u", obj], capture_output=True,
+                                      text=True, check=True).stdout.split()
+                self.assertIn("tfw_hsm_claims_dsd", syms, "the mint takes no record digest")
+                tag_id, version = ref_coswid.read_id_header(self._header(d))
+                self.assertEqual("0.5.1", version)
+                with open(os.path.join(d, "trusted-firmware.elf"), "rb") as f:
+                    self.assertIn(tag_id, f.read(), "the image does not carry its tag-id")
+                with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+                    self.assertIn(tag_id, f.read())
+
     def test_a_version_the_template_cannot_carry_is_refused(self):
         # 256 characters pass the claims set's text string's 255; 31 put the
         # software root's [3] in another form than the element's.
@@ -2261,7 +2314,7 @@ class AliasV3BuildTest(unittest.TestCase):
         for args, why in ((("BOARD=mps2-an505", "TFM_NS=1", "TFM_NS_INCLUDE=" + psa, "TFM_NS_CODE_START=0x00100000",
                             "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000",
                             "TFM_NS_DATA_SIZE=0x00040000"), "secure DICE partition"),
-                          (("BOARD=esp32-qemu",), "ESP-IDF"),
+                          (("BOARD=esp32-qemu", "CRYPTO=none"), "no alias certificate builder"),
                           # Review #1644 item 7: refused while make parses, so
                           # no Cortex-M toolchain is needed to see it.
                           (("BOARD=nucleo-h563zi", "TZ=1"), "the TZ=1 split build"),

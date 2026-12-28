@@ -53,7 +53,7 @@ here.
 | 2 | … the alias chain | this | met | `xkms/avr/attestation.go` (`Attestation.Chain`, the chain `dice.Verify` checked, leaf first) | `xkms/avr/attestation_test.go`; `TestHardwareEnrollment` in `xkms/e2e/hw_enroll_test.go` (bench only) |
 | 3 | … and UCCS claims: nonce (10), ueid (256), measurements (273) | this | met | `src/caps/uccs.c`; `sdk/go/appevidence.go` (`AliasUCCS`); `xkms/avr/attestation.go` (`Attestation.Claims`) | `test/unit/test_uccs.c`; `TestAliasUCCSReturnsTheClaimsSet` in `sdk/go/appevidence_test.go` |
 | 4 | … including the application measurement | this | met | `tfw_app_evidence` (`include/tfw/app.h`) through `src/core/app_runner.c` into claim 273; `sdk/go/appevidence.go` (`ApplicationEvidence`) | `test_application_evidence_is_the_bytes_the_with_vector_pins` in `test/unit/test_uccs.c`; `TestApplicationEvidenceWithTheClaim` in `sdk/go/appevidence_test.go` |
-| 5 | … including the firmware measurement | this, with go-xkms | **unmet** in a default image where an application runs: claim 273 holds the firmware's measurement only where no application supplies evidence; otherwise the firmware's travels only in `ATTEST`'s `FWHash`, outside the DICE evidence. An `ALIAS_UCCS_V3=1` image carries both in claim 273; go-xkms does not appraise it yet (question 3) | `src/caps/uccs.c` (`coswid`, no application); `src/caps/attest.c` (`FWHash`); both together: `src/caps/uccs_v3.c`, `sdk/go/devicelayers.go` (`DeviceLayers`) | `test_no_application_evidence_is_the_bytes_the_without_vector_pins` in `test/unit/test_uccs.c` (no application only); both together: `test/unit/test_uccs_v3.c`, `TestDeviceLayersReadsTheVersion3Certificates` in `sdk/go/appevidence_test.go` |
+| 5 | … including the firmware measurement | this, with go-xkms | **unmet** in a default image where an application supplies evidence: claim 273 then holds the application's, and the firmware's measurement travels only in `ATTEST`'s `FWHash`, outside the DICE evidence. An `ALIAS_UCCS_V3=1` image always carries the firmware's in claim 273, beside the application's where it links one; go-xkms does not appraise it yet (question 3) | `src/caps/uccs.c` (`coswid`, no application); `src/caps/attest.c` (`FWHash`); both together: `src/caps/uccs_v3.c`, `sdk/go/devicelayers.go` (`DeviceLayers`) | `test_no_application_evidence_is_the_bytes_the_without_vector_pins` in `test/unit/test_uccs.c` (no application only); both together: `test/unit/test_uccs_v3.c`, `TestDeviceLayersReadsTheVersion3Certificates` in `sdk/go/appevidence_test.go` |
 | 6 | go-quicbaas composes go-xkms's generic DICE verification with this project's adapter as one hardware implementation | go-quicbaas; the adapter is this | met, the adapter's half; composition is R3 | `xkms/register.go`, `xkms/backends_avr.go` (type `tfw`) | `xkms/registration/registration_test.go`; `TestAVRBackendIsConstructableFromTheSDK` in `xkms/backends_avr_test.go`; `xkms/register_internal_test.go` |
 | 7 | That verification checks the evidence | go-xkms | theirs (go-xkms#1441, R5); the adapter runs `dice.Verify` before it hands anything over | `xkms/avr/attestation.go` | `TestDeviceAttest*` in `xkms/avr/device_attest_test.go` (the verifier's refusals, against recorded frames) |
 | 8 | go-trusted-platform reaches the device through go-quicbaas and never imports the adapter | go-trusted-platform | theirs; this project keeps `sdk/go` importable with no in-house dependency and supplies the listener | `sdk/go/tcp.go` (`Listen`, `NewListener`) | `sdk/go/tcp_test.go`; `make sdk-verify` |
@@ -68,8 +68,11 @@ here.
 ### Remaining slices
 
 1. **Requirement 5: the firmware measurement beside the application's.**
-   Claims-set version 3 carries both, one CoSWID file per layer, in an image
-   built with `ALIAS_UCCS_V3=1`, which is off by default. Left: a go-xkms
+   Claims-set version 3, in an image built with `ALIAS_UCCS_V3=1` (off by
+   default), has one CoSWID file per layer: `fw` always, and `app` where the
+   image links an application. Which files there are is fixed when the image is
+   built; an `app` file of 32 zero bytes means the application supplied no
+   evidence. Left: a go-xkms
    release that accepts version 3's CoSWID (go-xkms#2933), the `eat_profile`
    claim that release reads, and the builds version 3 refuses
    ([what is left](../manifest-device-layers/engineering.md#what-is-left)).
@@ -258,8 +261,9 @@ Ethernet answers `TFW_ERR_UNKNOWN_CMD` and is never dispatched
 architecture tiers (`hmac-p256`, `enclave`, `stm32h5`) unless the board profile
 sets `TFW_FEATURE_ATTEST_CSR 0`, as the ATmega32U4 and the i.MX 95 M7 do
 (`mk/firmware.mk`). A `CRYPTO=soft` image carries it only where the board's
-`BOARD_FEATURES_ON` names `ALIAS_CERT`, as mps2-an505 does; an `optiga` image
-never does. Among the AVR boards, the ATmega2560 and the ATmega328P carry it
+`BOARD_FEATURES_ON` names `ALIAS_CERT`, as mps2-an505 does, or where it is a
+`TFM_NS=1` image, whose secure partition answers it; an `optiga` image never
+does. Among the AVR boards, the ATmega2560 and the ATmega328P carry it
 ([which parts can enrol](../dice-attestation/architecture.md)).
 
 ### `sdk/go`
@@ -272,7 +276,7 @@ directly. go-quicbaas does not need to (R3).
 | `tfw.Listen`, `tfw.NewListener`, `(*Listener).Accept` → `*TCPDevice` | 8 |
 | `tfw.NetConfig`, `(NetConfig).MarshalBinary`, `(*NetConfig).UnmarshalBinary`, `tfw.DerivedMAC`, `(*Device).WriteNetConfig`, `(*Device).ReadNetConfig` | 6 (through `tfwctl netcfg`) |
 | `(*Device).Caps`, `Attest`, `AttestCert`, `AttestCSR` | 9, 11, 13, 15 (through the adapter) |
-| `(*Device).ProvInfo`, `ProvWriteConfig`, `ProvLock`, `ProvGenKey`, `ProvPubKey`, `ProvSeedUDS` | 3 (through `tfwprov`) |
+| `(*Device).ProvInfo`, `ProvWriteConfig`, `ProvLock`, `ProvGenKey`, `ProvPubKey`, `ProvSeedUDS`, `ProvWritePubKey` | 3 (through `tfwprov`) |
 | `tfwsim.StartElementEthernet` | tests: the real firmware, element tier, on both links |
 
 ### The `xkms` adapter
@@ -374,10 +378,12 @@ around one.
   ([dice-attestation/api.md](../dice-attestation/api.md)).
   The firmware's own measurement stays in `ATTEST`'s `FWHash`, outside the DICE
   evidence there, so requirement 5 above is unmet. An image built with
-  `ALIAS_UCCS_V3=1` carries both in 273, as the layers `fw` and `app`, and
-  `sdk/go`'s `DeviceLayers` reads them. It stays off by default: go-xkms does
-  not appraise that claims set yet (question 3), and `mk/firmware.mk` refuses
-  it with `HSM=1`, `TZ=1`, `TFM_NS=1` and ESP-IDF
+  `ALIAS_UCCS_V3=1` carries the firmware's in 273 as the layer `fw` and, where
+  it links an application, that application's as the layer `app`: 32 zero
+  bytes when it supplies no evidence. `sdk/go`'s `DeviceLayers` reads them.
+  Version 3 stays off by default: go-xkms does not appraise that claims set yet
+  (question 3), and `mk/firmware.mk` refuses it with `HSM=1`, `TZ=1`,
+  `TFM_NS=1` and ESP-IDF, and in an image that links no alias certificate
   ([manifest-device-layers](../manifest-device-layers/engineering.md#what-is-left)).
   Matching the profile from 273 is go-trusted-platform's
   ([application-sdk](../application-sdk/architecture.md)).

@@ -8,17 +8,25 @@
 MAKEFLAGS += --no-builtin-rules
 SHELL := /bin/bash
 
-# APP_REFERENCE and DEVICEID (hw-test, hw-enroll; mk/go.mk) come from a provisioning record and are
-# data. make exports a command-line variable to every $(shell) and recipe, and exporting a recursive
-# one expands it, so a $(shell ...) inside it would run at the first $(shell) below. Pinned to its
-# literal text here, before any $(shell), it is never expanded.
+# APP_REFERENCE, DEVICEID and CRI_DIGEST (hw-test, hw-enroll; mk/go.mk) come from a provisioning
+# record and are data. make exports a command-line variable to every $(shell) and recipe, and
+# exporting a recursive one expands it, so a $(shell ...) inside it would run at the first $(shell)
+# below. Pinned to its literal text here, before any $(shell), it is never expanded.
 override APP_REFERENCE := $(value APP_REFERENCE)
 override DEVICEID := $(value DEVICEID)
+override CRI_DIGEST := $(value CRI_DIGEST)
+override TFW_HW_APP_REFERENCE := $(value TFW_HW_APP_REFERENCE)
+override TFW_HW_DEVICEID := $(value TFW_HW_DEVICEID)
+override TFW_HW_CRI_DIGEST := $(value TFW_HW_CRI_DIGEST)
 
 # BOOT_PUBKEY (boot-provision-uds; mk/boot.mk) is a file name, and data the same way. Exported: the
 # recipe reads it from its environment, never as part of its own text.
 override BOOT_PUBKEY := $(value BOOT_PUBKEY)
 export BOOT_PUBKEY
+# BENCH_KEY and BENCH_PUBKEY (mk/boot-bench.mk) and TMPDIR, where that file puts the image with the
+# UDS in it, are paths and data the same way. One that is not given stays unset, for its default.
+# One that is given is exported by name: make exports a command-line variable, but not one an override has set again.
+$(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR,$(if $(filter undefined,$(origin $(v))),,$(eval override $(v) := $$(value $(v)))$(eval export $(v))))
 
 # VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
 # same way: one from the command line or the environment is pinned to its literal text here,

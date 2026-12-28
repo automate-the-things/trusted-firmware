@@ -24,8 +24,13 @@
 typedef enum {
     TFW_OK                   = 0,  /* success */
 
-    /* framing -- raised below the dispatcher */
-    TFW_ERR_CRC              = 1,  /* frame CRC mismatch */
+    /* integrity -- raised below the dispatcher for a frame, and by a command
+     * whose request arrived intact */
+    TFW_ERR_CRC              = 1,  /* frame CRC mismatch; or a stored record
+                                    * an OTA command reads (the platform block,
+                                    * the ESP32's tfw_floor) is damaged; or an
+                                    * exchange with a secure element failed its
+                                    * CRC */
 
     /* length and structure -- never the answer to a bad frame: an implausible
      * LEN gets no reply and counts in SYS_INFO's err_format, and a frame that
@@ -33,8 +38,7 @@ typedef enum {
     TFW_ERR_FRAMING          = 2,  /* OTA_END before every byte arrived, or a
                                     * malformed answer from a secure element */
     TFW_ERR_TOO_LONG         = 3,  /* a reply or an element's answer does not
-                                    * fit its buffer, or the bootloader got a
-                                    * PING longer than TFW_MAX_PAYLOAD */
+                                    * fit its buffer */
 
     /* dispatch -- the request never reached a capability module */
     TFW_ERR_UNKNOWN_CMD      = 4,  /* no table entry for this command id */

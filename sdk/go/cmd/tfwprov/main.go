@@ -87,6 +87,7 @@ the provisioning record, a JSON claims set (RFC 9711 ueid, RFC 7800 cnf.jwk):
 
 flags
 `)
+	unwatchFlags(flag.CommandLine)
 	flag.PrintDefaults()
 	fmt.Fprint(os.Stderr, `
 Neither a locked element nor a burned UDS can be undone. Run --commit on a spare part first.
@@ -127,8 +128,12 @@ func main() {
 	flag.StringVar(&nf.endpoint, "endpoint", "", "--bake-netblock: the host the device connects to, a.b.c.d:port")
 	flag.BoolVar(&nf.dhcp, "dhcp", false, "--bake-netblock: lease the address, mask and gateway by DHCP, in place of --ip/--mask/--gateway")
 	flag.Usage = usage
+	emptyFlag := watchEmptyFlags(flag.CommandLine)
 	flag.Parse()
 
+	if err := emptyFlag(); err != nil {
+		fail(err)
+	}
 	if *confirm2 {
 		// Refused rather than accepted as a synonym. --force is the flag
 		// someone types from muscle memory, which is exactly the reflex this
@@ -249,12 +254,11 @@ func main() {
 // It is the whole of tfwprov's traffic to a device, so a test that drives it
 // sees every frame the tool can send.
 //
-// The part chooses the tier: only the backend with no element answers ProvInfo
-// with UNSUPPORTED. tmpl is nil when no --config was given; a template that is
+// The part chooses the tier (readTier). tmpl is nil when no --config was given; a template that is
 // missing on one tier, or given on the other, stops the run at that read.
 func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recordPath string) error {
-	info, err := dev.ProvInfo(ctx)
-	if errors.Is(err, tfw.StatusErrUnsupported) {
+	info, efuse, err := readTier(ctx, dev)
+	if efuse {
 		fmt.Println("tier      eFuse UDS, no secure element")
 		if tmpl != nil {
 			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it")
@@ -288,6 +292,17 @@ func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recor
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 	return nil
+}
+
+// readTier asks the part its tier with ProvInfo, a read. Only the backend with
+// no element answers it with UNSUPPORTED: that is efuse, with no info and no
+// error. An element's info comes back otherwise.
+func readTier(ctx context.Context, dev *tfw.Device) (info *tfw.ElementInfo, efuse bool, err error) {
+	info, err = dev.ProvInfo(ctx)
+	if errors.Is(err, tfw.StatusErrUnsupported) {
+		return nil, true, nil
+	}
+	return info, false, err
 }
 
 // provisionUDS runs mode's steps on a part of the eFuse-UDS tier.
@@ -336,6 +351,54 @@ type bakeFlagError struct {
 
 func (e *bakeFlagError) Error() string {
 	return fmt.Sprintf("--%s belongs to --bake-eeprom; --dry-run/--verify/--commit do not use it", e.flag)
+}
+
+// setValue is a string flag's value that notes, as each value is set, whether
+// it is empty: once the flags are parsed only a flag's last value is left.
+type setValue struct {
+	flag.Value
+	onEmpty func()
+}
+
+func (v setValue) Set(s string) error {
+	if s == "" {
+		v.onEmpty()
+	}
+	return v.Value.Set(s)
+}
+
+// watchEmptyFlags has every string flag of fs watched while fs is parsed. The
+// function it returns refuses the first one given an empty value, also when a
+// later value replaced it. The checks on the parsed values read "" as a flag
+// not given, so a --config "$TEMPLATE" with the variable unset would let a
+// commit go on without a template. A flag of another type refuses "" itself.
+func watchEmptyFlags(fs *flag.FlagSet) func() error {
+	var err error
+	fs.VisitAll(func(f *flag.Flag) {
+		get, ok := f.Value.(flag.Getter)
+		if !ok {
+			return
+		}
+		if _, ok := get.Get().(string); !ok {
+			return
+		}
+		f.Value = setValue{Value: f.Value, onEmpty: func() {
+			if err == nil {
+				err = fmt.Errorf("--%s was given an empty value: give it one, or leave the flag out", f.Name)
+			}
+		}}
+	})
+	return func() error { return err }
+}
+
+// unwatchFlags undoes watchEmptyFlags: PrintDefaults names a flag's type, and
+// leaves out an empty default, only for the flag package's own values.
+func unwatchFlags(fs *flag.FlagSet) {
+	fs.VisitAll(func(f *flag.Flag) {
+		if v, ok := f.Value.(setValue); ok {
+			f.Value = v.Value
+		}
+	})
 }
 
 // rejectBakeFlags refuses any --bake-eeprom option set outside that mode.
