@@ -860,7 +860,6 @@ static void XYcZ_addC(uECC_word_t * X1,
     uECC_vli_set(X1, t7, num_words);                  /* move x3' to output */
 }
 
-/* result may overlap point. */
 /* trusted-firmware local change (patches/0002-ladder-yield-hook.patch): the
  * Montgomery ladder calls this after every step, at positions that do not
  * depend on the scalar, so a single-threaded caller can service deadlines
@@ -871,6 +870,7 @@ void uECC_set_yield(void (*yield_function)(void)) {
     g_yield_function = yield_function;
 }
 
+/* result may overlap point. */
 static void EccPoint_mult(uECC_word_t * result,
                           const uECC_word_t * point,
                           const uECC_word_t * scalar,

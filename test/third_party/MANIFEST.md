@@ -129,25 +129,30 @@ kmackay/micro-ecc, BSD-2-Clause (`LICENSE.micro-ecc.txt`), in
 tfw-boot `BOOT_SIG=p256-soft` backend (`boot/verify/verify_p256_soft.c`, verify
 only, built by `mk/boot.mk`), and the host software model of the ATECC608A
 (`test/model/atecc608a.c`, which signs, built by `mk/host.mk` with its own `-D`
-set). The test tree's v1.1 copy was removed, so one owner holds the curve code.
+set).
 
     tag             v1.2
     commit          541b3a78026420a3e369c4c9281c396b5e531113  (2024-11-13)
 
-ONE LOCAL PATCH, recorded in `src/third_party/micro-ecc/README.md` "Local
-changes" and as `patches/0001-verify-shamir-doubling-and-infinity.patch`:
-`uECC_verify` accepts the two valid Wycheproof P-256 signatures upstream
-rejects; and `patches/0002-ladder-yield-hook.patch`: the scalar-multiplication
-ladder calls an optional hook after every step (`uECC_set_yield`, unset by
-default), so the STM32H5 ETH_MAC image keeps deadlines running through a
-software sign (#584); and `patches/0003-avr-asm-add-sub-one-curve.patch`: the
-AVR assembly add and subtract (`uECC_OPTIMIZATION_LEVEL` 2) load their result
-pointer when one curve is built (#55); and
-`patches/0004-avr-asm-memory-clobber.patch`: every AVR assembly block that
-loads or stores through a pointer declares the memory it touches (#55). The
-`uECC.c` and `asm_avr.inc` hashes
-below therefore pin upstream plus those patches; every other file is upstream's
-bytes. Upstream's `LICENSE.txt` is committed as
+LOCAL PATCHES, applied in order to upstream's files with `patch -p1` and
+described in `src/third_party/micro-ecc/README.md` "Local changes":
+
+- `patches/0001-verify-shamir-doubling-and-infinity.patch` (`uECC.c`):
+  `uECC_verify` accepts the two valid Wycheproof P-256 signatures upstream
+  rejects.
+- `patches/0002-ladder-yield-hook.patch` (`uECC.c`, `uECC.h`): the
+  scalar-multiplication ladder calls an optional hook after every step
+  (`uECC_set_yield`, unset by default), so the STM32H5 ETH_MAC image keeps
+  deadlines running through a software sign (#584).
+- `patches/0003-avr-asm-add-sub-one-curve.patch` (`asm_avr.inc`): the AVR
+  assembly add and subtract (`uECC_OPTIMIZATION_LEVEL` 2) load their result
+  pointer when one curve is built (#55).
+- `patches/0004-avr-asm-memory-clobber.patch` (`asm_avr.inc`): every AVR assembly
+  block that loads or stores through a pointer declares the memory it touches
+  (#55).
+
+The `uECC.c`, `uECC.h` and `asm_avr.inc` hashes below pin upstream plus those
+patches; every other file is upstream's bytes. Upstream's `LICENSE.txt` is committed as
 `LICENSE.micro-ecc.txt`, because `make verify-vendor` finds files by name and
 Unity already owns `LICENSE.txt`. Curve and word selection are made on the
 compiler command line, not by editing `uECC.h`.
@@ -156,8 +161,8 @@ Seven source files are vendored, the ones `uECC.c` includes on AVR and on the
 host. The ARM `asm_*.inc` files are not: no build here selects an ARM platform.
 `asm_avr_mult_square.inc` is not either: only `uECC_OPTIMIZATION_LEVEL` 3 reads it.
 
-    f2a1cd70200c9e8e1e75ebb161ffeba32234ca9267de7802ca0be6b58fcd3f81  uECC.c
-    9d480aa6920155f68503064bebefb815a82aab318ab305efdcf04674d2a9cba7  uECC.h
+    5ec71680235eb1caa9091496522f671531b2a37d1df9772aea567967e6739e0e  uECC.c
+    82ed7612e8cf99dc394a5c897eb66a6eb88d623ebee9633bfd6325b75b520e55  uECC.h
     a8ff7957855e6520674cad4bcaf8f3e752d40f6c3f7501915c3504c777be1e7a  uECC_vli.h
     61bd255c0dca4c69dfc779cc5c1fe1cbff47039d4bb7f37578a88f63b7fca466  types.h
     9e9d8d6771731dce2e084a4469d0dd2e9ac6245c8773766198a83f82d24b6313  curve-specific.inc

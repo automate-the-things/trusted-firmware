@@ -135,6 +135,18 @@ Returns the function that will be used to generate random bytes.
 */
 uECC_RNG_Function uECC_get_rng(void);
 
+/* uECC_set_yield() function.
+trusted-firmware local change (patches/0002-ladder-yield-hook.patch).
+Set the function that a scalar multiplication calls after every step of its ladder, at
+positions that do not depend on the scalar, so that a single-threaded caller can service
+deadlines during a long multiplication. uECC_verify() does not call it.
+
+Inputs:
+    yield_function - The function to call, or 0 (the default) to call none. It must not
+                     start another multiplication, which would call it again.
+*/
+void uECC_set_yield(void (*yield_function)(void));
+
 /* uECC_curve_private_key_size() function.
 
 Returns the size of a private key for the curve in bytes.
