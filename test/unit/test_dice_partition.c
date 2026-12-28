@@ -48,6 +48,10 @@ static uint8_t DIGEST[32];
 uint32_t tfw_dice_partition_boot(void) { return BOOT; }
 uint32_t tfw_dice_partition_uptime_ms(void) { return UPTIME; }
 
+/* The partition's init status, as each case sets it (setUp: no inputs). */
+static tfw_status_t s_init_status;
+tfw_status_t tfw_dice_partition_init_status(void) { return s_init_status; }
+
 /* ---- alias.c's, attest.c's and csr.c's environment: not reached ------------- */
 
 tfw_status_t tfw_crypto_pubkey(uint8_t out[64])
@@ -193,6 +197,7 @@ void setUp(void)
     s_cert_win[2] = TFW_DICE_PSA_PAGE_MAX;
     psa_fake_service_reset();
     tfw_dice_core_clear();
+    s_init_status = TFW_ERR_NOT_PROVISIONED;
 }
 void tearDown(void) { tfw_dice_core_clear(); }
 
@@ -405,6 +410,45 @@ void test_before_init_every_type_is_not_provisioned_and_writes_nothing(void)
     }
 }
 
+/* review F2: a failed init is TFW_ERR_CRYPTO, not an unprovisioned device;
+ * an init that succeeded and a partition with no inputs stay not provisioned
+ * when the core is uninitialised. */
+void test_a_failed_init_answers_crypto_and_writes_nothing(void)
+{
+    static const tfw_status_t KEEP[] = { TFW_OK, TFW_ERR_NOT_PROVISIONED };
+    size_t i;
+    size_t k;
+
+    s_init_status = TFW_ERR_CRYPTO;
+    for (i = 0u; i < N_TYPES; i++) {
+        psa_fake_msg_t m = good(TYPES[i]);
+
+        refused(&m, (psa_status_t)TFW_ERR_CRYPTO);
+    }
+    s_init_status = TFW_ERR_RANGE;
+    {
+        psa_fake_msg_t m = good(TYPES[0]);
+
+        refused(&m, (psa_status_t)TFW_ERR_CRYPTO);
+    }
+    for (k = 0u; k < sizeof KEEP / sizeof KEEP[0]; k++) {
+        psa_fake_msg_t m = good(TYPES[0]);
+
+        s_init_status = KEEP[k];
+        refused(&m, (psa_status_t)TFW_ERR_NOT_PROVISIONED);
+    }
+}
+
+/* A failed init does not hide the shape refusals before the core is asked. */
+void test_a_failed_init_leaves_a_shape_refusal_alone(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_DEVICEID_PUB);
+
+    s_init_status = TFW_ERR_CRYPTO;
+    m.type = -1;
+    refused(&m, PSA_ERROR_NOT_SUPPORTED);
+}
+
 /* ---- refusals: nothing written --------------------------------------------- */
 
 void test_a_wrong_in_vector_size_is_refused(void)
@@ -527,6 +571,8 @@ int main(void)
     RUN_TEST(test_csr_is_the_cores);
     RUN_TEST(test_a_larger_out_vector_takes_the_listed_length);
     RUN_TEST(test_before_init_every_type_is_not_provisioned_and_writes_nothing);
+    RUN_TEST(test_a_failed_init_answers_crypto_and_writes_nothing);
+    RUN_TEST(test_a_failed_init_leaves_a_shape_refusal_alone);
     RUN_TEST(test_a_wrong_in_vector_size_is_refused);
     RUN_TEST(test_a_wrong_vector_count_is_refused);
     RUN_TEST(test_an_out_vector_too_small_is_refused);

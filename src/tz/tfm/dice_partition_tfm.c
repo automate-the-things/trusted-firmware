@@ -70,11 +70,17 @@ uint32_t tfw_dice_partition_boot(void) { return 0u; }
 
 uint32_t tfw_dice_partition_uptime_ms(void) { return 0u; }
 
+/* No inputs until a development build's init (or provisioning) sets it. */
+static tfw_status_t s_init_status = TFW_ERR_NOT_PROVISIONED;
+
+tfw_status_t tfw_dice_partition_init_status(void) { return s_init_status; }
+
 void tfw_dice_partition_main(void)
 {
 #ifdef TFW_DICE_DEV_INPUTS
-    /* On a failure every message is answered as not provisioned. */
-    (void)init_dev_inputs();
+    /* Kept: on a failure the dispatch answers TFW_ERR_CRYPTO, not
+     * TFW_ERR_NOT_PROVISIONED (tfw_dice_partition_init_status). */
+    s_init_status = init_dev_inputs();
 #endif
 
     for (;;) {

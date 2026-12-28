@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include "psa/service.h"
+#include "tfw/status.h"
 
 /* Answers one message: checks its type and vectors against dice_psa.h, reads
  * the in-vectors with psa_read into secure buffers, calls the core, and on
@@ -30,5 +31,13 @@ void tfw_dice_partition_main(void);
  * host by the test. */
 uint32_t tfw_dice_partition_boot(void);
 uint32_t tfw_dice_partition_uptime_ms(void);
+
+/* What the partition's tfw_dice_core_init returned at start: TFW_OK,
+ * TFW_ERR_NOT_PROVISIONED when the partition had no inputs to give it, or the
+ * failure. When the core answers TFW_ERR_NOT_PROVISIONED and this is a
+ * failure other than "no inputs", the dispatch answers TFW_ERR_CRYPTO, so a
+ * failed init is told apart from an unprovisioned device. Supplied by the
+ * platform glue and on host by the test. */
+tfw_status_t tfw_dice_partition_init_status(void);
 
 #endif /* TFW_TZ_TFM_DICE_PARTITION_H */
