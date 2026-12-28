@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# in-toolchain-template: v9 (v8 was ci-template v1.85.3; v7 was v1.85.0; v6 was v1.36; v5 was v1.34.1).
+# v9: the pids bound is 16384 (it was 4096). It counts threads, and on a host
+# with many cores a parallel build passed 4096, so a fork failed with
+# "resource temporarily unavailable". It bounds a runaway process; it is not a
+# tuning setting.
 # Run a command in the toolchain image against a copy of the checkout.
 set -euo pipefail
 
@@ -91,7 +96,7 @@ args=(
   --init
   --cap-drop ALL
   --security-opt no-new-privileges:true
-  --pids-limit 4096
+  --pids-limit 16384
   --memory "$memory"
   --memory-swap "$memory"
   --ulimit memlock=67108864:67108864
