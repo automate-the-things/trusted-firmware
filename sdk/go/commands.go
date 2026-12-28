@@ -20,7 +20,7 @@ import (
 const (
 	capsHeaderLen     = 14
 	capsAlgorithmsEnd = 16
-	capsPinPageLen    = 6 // pin, flags, port, bit, adc, pwm (#12: was 5, port and bit packed)
+	capsPinPageLen    = 6 // pin, flags, port, bit, adc, pwm
 )
 
 // The other fixed reply layouts, named where the numbers would otherwise be
@@ -132,10 +132,8 @@ func (d *Device) Caps(ctx context.Context) (*Caps, error) {
 
 // "There is nothing here", twice, and they are not the same shape.
 //
-// Port and bit are a whole byte each since #12 (they were nibbles of one byte,
-// capping a port at 16 bits). A pin with no digital port carries 0xFF in both,
-// which no port index can be: the old nibble test existed because 0xF0 was a
-// real encoding of A6, and that ambiguity is gone with the packing.
+// Port and bit are a whole byte each. A pin with no digital port carries 0xFF
+// in both, which no port index can be.
 const (
 	pinPortNone    = 0xFF // TFW_WIRE_PORT_NONE, in the port byte and the bit byte
 	pinADCChanNone = 0xFF // TFW_ADC_NONE, a whole byte
@@ -463,21 +461,15 @@ const EEPROMChunk = 8
 // (boards/atmega2560/board_profile.h). The network block follows at 0x140.
 //
 // Below it live the bootloader's public-key hash, the device serial, the boot
-// counter, the OTA state and -- element tier only, since issue #4 -- the
+// counter, the OTA state and -- element tier only -- the
 // AUTH_CHALLENGE/AUTH_RESPONSE session's operator public key. The device
 // refuses writes there unconditionally, and it must: without that refusal the
 // generic EEPROM primitive would let anyone on the serial line overwrite the
 // hash the bootloader verifies against, or the operator key that gates
 // reserved-region reads.
 //
-// Grew from 0x80 to 0xC0 when the operator public key was added: an address a
-// pre-#4 host could once write now falls inside the refused region if it
-// happens to land in [0x80, 0xC0). That is a real, deliberate narrowing --
-// see docs/wire-protocol/api.md. Grew again from 0xC0 to 0x140 when the confirm
-// request took its 64-byte signature (#125, #231): a pre-#125 host writing in
-// [0xC0, 0x140), the old network block among it, reads StatusErrProtectedRegion,
-// a status it already knows, and the network block it looks for at 0xC0 is
-// at NetConfigAddr.
+// A write below it reads StatusErrProtectedRegion; see
+// docs/wire-protocol/api.md. The network block is at NetConfigAddr.
 const EEPROMReservedEnd = 0x140
 
 // EEPROMRead reads up to EEPROMChunk bytes.

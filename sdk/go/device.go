@@ -55,8 +55,7 @@ const (
 // CryptoTier says which category of root of trust holds the device's key.
 // The host learns this from CAPS before trusting anything the device says.
 // The values name categories, not a ranking: a higher number is not a
-// stronger claim. They extend and never renumber (ADR #15 question 5, owner
-// question 323).
+// stronger claim. They extend and never renumber.
 type CryptoTier uint8
 
 // The crypto tiers, numbered as TFW_CRYPTO_* in include/tfw/types.h.
