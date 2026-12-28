@@ -274,6 +274,30 @@ static void test_begin_budget_per_boot(void)
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
 }
 
+static void test_begin_with_a_failed_query_keeps_the_upload(void)
+{
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, begin(stream_len));
+    assert_status(TFW_STAGE_IDLE, 0u);
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    send(0u, FRAME);
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, begin(stream_len));
+    assert_status(TFW_STAGE_RECEIVING, FRAME);
+
+    /* Past the budget the answer is the budget's, whatever the service says. */
+    for (unsigned i = 1u; i < TFW_OTA_BEGIN_BUDGET; i++) {
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    }
+    send(0u, FRAME);
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    send(FRAME, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
+}
+
 static void test_data_is_written_in_order_and_the_tail_is_held(void)
 {
     const uint32_t at = window();
@@ -396,9 +420,7 @@ static void test_status_reports_state_and_received(void)
 
 static void test_a_service_error_fails_the_stage_and_drops_the_candidate(void)
 {
-    /* BEGIN: each call it makes. */
-    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
-    assert_failed(TFW_ERR_INTERNAL, begin(stream_len));
+    /* BEGIN: each call it makes after its query. */
     psa_fwu_fake_fail(PSA_FWU_FAKE_START, PSA_ERROR_BAD_STATE);
     assert_failed(TFW_ERR_BAD_STATE, begin(stream_len));
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
@@ -444,6 +466,7 @@ int main(void)
     RUN_TEST(test_begin_refuses_a_length_out_of_range);
     RUN_TEST(test_begin_drops_a_left_over_candidate);
     RUN_TEST(test_begin_budget_per_boot);
+    RUN_TEST(test_begin_with_a_failed_query_keeps_the_upload);
     RUN_TEST(test_data_is_written_in_order_and_the_tail_is_held);
     RUN_TEST(test_data_out_of_order_is_refused);
     RUN_TEST(test_end_writes_the_image_part_of_the_tail_and_finishes);

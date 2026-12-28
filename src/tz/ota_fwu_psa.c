@@ -123,11 +123,18 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
 {
     uint32_t                 len = tfw_read_u32(r);
     psa_fwu_component_info_t info;
-    psa_status_t             st = psa_fwu_query(COMPONENT, &info);
+    psa_status_t             st;
 
     (void)w;
+    /* Every refusal before the budget is spent leaves the stage, and an upload
+     * under way, as it was. The per-boot budget, as the core stager's, comes
+     * first: past it the service is not asked. */
+    if (begins >= (uint8_t)TFW_OTA_BEGIN_BUDGET) {
+        return TFW_ERR_BAD_STATE;
+    }
+    st = psa_fwu_query(COMPONENT, &info);
     if (st != PSA_SUCCESS) {
-        return fail(from_psa(st));
+        return from_psa(st);
     }
     if (info.state == PSA_FWU_STAGED || info.state == PSA_FWU_TRIAL ||
         info.state == PSA_FWU_REJECTED) {
@@ -135,11 +142,6 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
     }
     if (len <= (uint32_t)TFW_BOOT_TRAILER_LEN || len > info.max_size) {
         return TFW_ERR_RANGE;
-    }
-    /* The per-boot budget, as the core stager's: refused before anything is
-     * erased, and the upload under way is left as it was. */
-    if (begins >= (uint8_t)TFW_OTA_BEGIN_BUDGET) {
-        return TFW_ERR_BAD_STATE;
     }
     begins++;   /* spent by the erase below, whether or not it succeeds */
     total    = len;
