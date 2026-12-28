@@ -726,7 +726,7 @@ const (
 	SPIClockDiv16 SPIClockDiv = 1
 	// SPIClockDiv64 is the divider code one step faster than SPIClockDiv128.
 	SPIClockDiv64 SPIClockDiv = 2
-	// SPIClockDiv128 is the slowest, and what tfw_bus_init() sets at boot.
+	// SPIClockDiv128 is the slowest, and the divider SPI starts with.
 	SPIClockDiv128 SPIClockDiv = 3
 )
 
@@ -734,9 +734,10 @@ const (
 // order. Applied immediately; a transfer already in flight should complete
 // before this is sent.
 //
-// tfw_bus_init() (main.c) already set mode 0, the slowest divider and
-// MSB-first at boot, so this is only needed to match a specific device --
-// mode 3 and MSB-first for an SD card, say.
+// SPI is off at boot, its pins free for GPIO, until the first SPI command or a
+// driver on the bus switches it on. A bus this was never called for starts in
+// mode 0 at the slowest divider, MSB-first, so this is only needed to match a
+// specific device -- mode 3 and MSB-first for an SD card, say.
 func (d *Device) ConfigureSPI(ctx context.Context, mode SPIMode, clkdiv SPIClockDiv, lsbFirst bool) error {
 	if mode > SPIMode3 {
 		return &ArgRangeError{
