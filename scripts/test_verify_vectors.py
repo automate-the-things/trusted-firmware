@@ -227,7 +227,8 @@ class TestVerifyVectors(unittest.TestCase):
                 ("TFWV_CSR_V2_CRI_LEN", "470u", "TFWV_CSR_V2_CRI in"),
                 ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT", "39u", "HASH_AT says ''")):
             for tail, ok in ((" + 1u", False), (" /* a */ + 1u /* b */", False),
-                             ("  /* a * b */ ", True)):
+                             ("  /* a * b */ ", True), (" // a * b", True), ("  //", True),
+                             (" // a \\", False), (" + 1u // a", False)):
                 with self.subTest(name, tail=tail):
                     self.setUp()
                     self.edit(C, rf"^#define {name}\b",
@@ -238,7 +239,55 @@ class TestVerifyVectors(unittest.TestCase):
                     else:
                         self.assertFails(r, msg)
 
-    # (12) A macro of those families that is not there is a failure too.
+    # (12) An escape ends with its C string fragment: "\x8" "4" is two bytes.
+    def test_split_escape_fails(self):
+        for name in ("TFWV_CSR_CRI", "TFWV_CSR_V2_CRI", "TFWV_OTA_ACTIVATE_SIG_STRUCTURE"):
+            with self.subTest(name):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                lines[i], n = re.subn(r'"(\\x[0-9A-F])([0-9A-F])', r'"\1" "\2', lines[i], count=1)
+                self.assertEqual(n, 1)
+                self.write(C, lines)
+                self.assertFails(self.run_script(), "not \\xHH throughout: ")
+
+    # (13) bash reads \0060 as one byte, 0x30, and C as two: the CSR text is
+    # \xHH throughout or it is refused, whatever bash makes of it.
+    def test_octal_escape_in_csr_fails(self):
+        for name in ("TFWV_CSR_CRI", "TFWV_CSR_V2_CRI"):
+            with self.subTest(name):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn('"\\x30', lines[i])
+                lines[i] = lines[i].replace('"\\x30', '"\\0060', 1)
+                self.write(C, lines)
+                self.assertFails(self.run_script(), f"{name} in {C} is not \\xHH throughout: ")
+
+    # (14) Only a // comment may follow a Go CRC value, and nothing a Go frame. A
+    # line that breaks this is reported even when C has no such vector.
+    def test_text_after_a_go_literal_fails(self):
+        for name, tail, shown in (
+                ("CRCZeroZero", " + 1", "  0x1d0f + 1"),
+                ("CRCZeroZero", "0", "  0x1d0f0"),
+                ("CRCZeroZero", " + 1 // a", "  0x1d0f + 1 // a"),
+                ("CRCZeroZero", " // a", None),
+                ("FrameHSMHeartbeatReq", ' + "\\x00"', '" + "\\x00'),
+                ("FrameHSMHeartbeatReq", "[1:]", '"[1:]')):
+            with self.subTest(name, tail=tail):
+                self.setUp()
+                self.edit(G, rf"^\t{name} *= ", lambda l: l + tail)
+                r = self.run_script()
+                if shown is None:
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                else:
+                    self.assertFails(r, f"in {G} with no counterpart in {C}:", shown)
+        for line, shown in (("\tCRCExtra = 0xBEEF + 1", "  0xbeef + 1"),
+                            ('\tFrameExtra = "\\xa5"[1:]', '"\\xa5"[1:]')):
+            with self.subTest(line):
+                self.setUp()
+                self.edit(G, r"^\tCRCZeroZero *= ", lambda l: l + "\n" + line)
+                self.assertFails(self.run_script(), f"in {G} with no counterpart in {C}:", shown)
+
+    # (15) A macro of those families that is not there is a failure too.
     def test_missing_macro_fails(self):
         lines = self.read(C)
         names = [m.group(1) for l in lines if (m := re.match(
