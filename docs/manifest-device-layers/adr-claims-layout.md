@@ -264,8 +264,8 @@ claim or item used as its standard says.
 
 The version-3 encoder (`src/caps/uccs_v3.c`, under `ALIAS_UCCS_V3=1`) writes
 the layout above without eat_profile, with the widened writer and template
-lengths, and one vector per layer set (`fw`, and `fw`+`app`). A third vector,
-`fw`+`app` with submods, pins the encoder only: `HSM=1` images refuse version 3.
+lengths, and one vector per layer set (`fw`, and `fw`+`app`). An `HSM=1` image's
+set carries submods too, and each layer set has a second vector with them.
 Each DER head around the claims set takes the shortest form for its length, `81`
 or `82`. The mint fills `"fw"`, `"app"`, oemid and hwmodel. An image that links
 no application has no `"app"` entry; an application that supplies no evidence is

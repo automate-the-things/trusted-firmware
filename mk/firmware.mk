@@ -399,8 +399,13 @@ FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
 # spells (demo-uecc0), so in a version 3 variant the application is the last
 # component: everything after its -app- is its name, and every build option
 # is named before it (review #1659). A version 1 variant keeps its path.
+# A version 3 variant names the security-event record too (-hsm): the claims set
+# with the record and the one without are two images of one board and tier. The
+# engine that keeps the record is linked on CRYPTO=soft alone (HSM_SRCS below), so
+# HSM=1 on another tier names nothing.
+FW_HSM_SUFFIX := $(if $(filter 1soft,$(HSM)$(CRYPTO)),-hsm)
 FW_VARIANT_POST := $(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
-FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
+FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_HSM_SUFFIX)$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
 FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
 # Version 3's build-written headers (below) and the name its tag-id is drawn

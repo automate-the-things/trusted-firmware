@@ -278,7 +278,8 @@ must join the two. Requirement numbers are those of "Requirements".
 | 7 | host | `test/unit/test_uccs_v3.c`: `test_v3_length_heads_follow_the_layer_set`, `test_v1_is_unchanged`, `test_v2_is_unchanged` | none until a layer set is added | each length equals its constant; versions 1 and 2 do not change |
 | 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
 | 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
-| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | when a refusal is lifted, that image joins the simulator round | a refused build fails before it compiles |
+| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | none until a refusal is lifted; then that image's own build test, and its simulator round | a refused build fails before it compiles |
+| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | the simulator round, to come with slice 2 of [plan 1555](../plans/1555.md): the MPS2 image runs under QEMU and answers `ATTEST_CERT` | the image links the version-3 template and carries its tag-id; in the round, the certificate's `"a6"` digest equals the digest of the device's own record |
 
 The host tier runs in `make host-test`, `make sdk-test` and
 `make scripts-test`. No bench run is needed for requirements 1 to 3: the
@@ -306,6 +307,8 @@ silicon can measure.
   `TZ=1` stays refused: that image links no alias certificate builder, so it has
   no claims set.
 - **A real image's round** (test strategy, requirements 1 to 3 and 8): slice 2.
+  The version-3 MPS2 image with the event record is built and linked; its round
+  under QEMU is still to come with that slice.
 
 Slice 6 waits for the DICE partition to read what MCUboot measured
 ("MCUboot's measurements under TF-M") and slice 3 for the go-xkms release that
