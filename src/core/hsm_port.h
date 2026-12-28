@@ -41,4 +41,11 @@ uint8_t tfw_hsm_port_sense(void);
  * engine raises S3. */
 tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set);
 
+/* Hand the A55 the `n` bytes of a tamper-event record (hsm_notice.h) at `rec`,
+ * which are the caller's and gone on return. Never waits for the A55: the
+ * response follows at once. TFW_ERR_UNSUPPORTED when the SoC has no channel to
+ * it. The answer is for the port's own tests: hsm_notice.c ignores it, and
+ * the engine acts the same. */
+tfw_status_t tfw_hsm_port_notice(const uint8_t *rec, uint8_t n);
+
 #endif

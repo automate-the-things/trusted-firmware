@@ -3301,6 +3301,7 @@ $(HOST_DIR)/tfwsim-otaboot: $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c tools/tfws
 # jig and auto simulators answer HSM_* with TFW_ERR_UNKNOWN_CMD as before.
 TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
+                   src/core/hsm_notice.c src/core/crc32.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
 TFWSIM_HSM_DEFS := -DTFW_FEATURE_HSM=1
 # The alias claims set's version these two simulators mint (#283). Version 2 by
