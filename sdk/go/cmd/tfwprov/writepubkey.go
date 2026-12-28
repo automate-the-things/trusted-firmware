@@ -41,8 +41,10 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 	if path == "" {
 		return errors.New("--slot belongs to --write-pubkey <file>")
 	}
-	if slot < 0 || slot > 15 {
-		return fmt.Errorf("--write-pubkey requires --slot, an element slot 0-15 (the public-key slots are %d and %d)",
+	// The firmware answers RANGE for any other slot before it touches the
+	// element, which writePubKey would report as a slotUnknown.
+	if slot != int(tfw.SlotImageSigning) && slot != int(tfw.SlotSecureBootKey) {
+		return fmt.Errorf("--write-pubkey requires --slot %d (image signing) or --slot %d (secure boot), the element's public-key slots",
 			tfw.SlotImageSigning, tfw.SlotSecureBootKey)
 	}
 	if len(args) != 1 {
