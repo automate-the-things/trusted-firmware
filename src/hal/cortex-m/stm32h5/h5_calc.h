@@ -17,6 +17,8 @@
 
 #include <stdint.h>
 
+#include "../cm_tone.h"
+
 /* The USART's BRR for `baud` from its kernel clock, oversampling by 16 (OVER8
  * 0): the clock over the rate, rounded to the nearest. The USART takes 16 to
  * 0xFFFF; 0 is returned for a rate outside that, and for a zero rate, which
@@ -88,33 +90,25 @@ static inline uint8_t tfw_h5_iwdg_timing(uint32_t lsi_hz, uint32_t period_s,
  * the smallest that brings the count inside the 16-bit counter (finest
  * resolution), each step rounded to the nearest. 0, the outputs untouched,
  * for 0 Hz or a rate past a third of the clock (fewer than two counts a match). */
+#define TFW_H5_TONE_COUNT_MIN 2u
 #define TFW_H5_TONE_COUNT_MAX 0x10000u   /* ARR + 1, a 16-bit counter */
-#define TFW_H5_TONE_DIV_MAX   0x10000u   /* PSC + 1, a 16-bit prescaler */
 
 static inline uint8_t tfw_h5_tone_psc_arr(uint32_t tim_hz, uint32_t hz,
                                           uint16_t *psc, uint16_t *arr)
 {
-    uint64_t twice;
-    uint64_t match;
-    uint64_t div;
-    uint64_t count;
+    uint32_t match = tfw_cm_tone_half(tim_hz, hz, TFW_H5_TONE_COUNT_MIN);
+    uint32_t div;
+    uint32_t count;
 
-    if (hz == 0u) {
+    if (match == 0u) {
         return 0u;
     }
-    twice = 2u * (uint64_t)hz;
-    match = ((uint64_t)tim_hz + hz) / twice;
+    /* match is at most 2^31, so div is at most 2^15 and PSC holds it. A div
+     * above 1 means hz is under tim_hz / 2^16, so hz * div does not overflow,
+     * and the count it gives is at most TFW_H5_TONE_COUNT_MAX and at least
+     * half of it. */
     div   = (match + TFW_H5_TONE_COUNT_MAX - 1u) / TFW_H5_TONE_COUNT_MAX;
-    if (div == 0u) {
-        div = 1u;
-    }
-    if (div > TFW_H5_TONE_DIV_MAX) {
-        return 0u;
-    }
-    count = ((uint64_t)tim_hz + hz * div) / (twice * div);
-    if (count < 2u || count > TFW_H5_TONE_COUNT_MAX) {
-        return 0u;
-    }
+    count = tfw_cm_tone_half(tim_hz, hz * div, TFW_H5_TONE_COUNT_MIN);
     *psc = (uint16_t)(div - 1u);
     *arr = (uint16_t)(count - 1u);
     return 1u;
