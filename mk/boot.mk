@@ -1275,7 +1275,7 @@ boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
 boot-flash: $(BOOT_FLASH_HEX)
-	@$(ARCH_BOOT_FLASH)
+	@$(if $(BOOT_FLASH_LOCAL),$(BOOT_ISP_LOCAL); )$(ARCH_BOOT_FLASH)
 
 # BOOT_PUBKEY is the image-signing public key boot-provision-uds puts in the release tfw-boot: a PEM PUBLIC KEY. The Makefile takes its name as data.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
@@ -1287,6 +1287,8 @@ $(error boot-provision-uds: REFUSED. BOOT_PUBKEY="$(BOOT_PUBKEY)" is not one pat
 endif
 endif
 
+# BOOT_FLASH_LOCAL, set by boot-provision-uds, has this make check its own programmer too: an app.mk can give boot-flash another ISP_PORT than the target that ran it.
+BOOT_FLASH_LOCAL ?=
 # $(call BOOT_SHQ,<text>): <text> as one single-quoted shell word.
 BOOT_SHQ = '$(subst ','\'',$(1))'
 # What is left once the UDS is on the part, with the programmer that wrote it, so lock-check reads the same part. This makefile writes no lock bit.
@@ -1298,7 +1300,7 @@ BOOT_UDS_LAST_STEP = \
 # The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
 BOOT_ISP_LOCAL = \
   if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
-    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
+    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was written to the part" >&2; exit 1; \
   fi
 
 # BOOT_PUBKEY's 64 bytes against the bench key's, in $$tmp/bench.pub. The bench key's private half is on a bench, so a part that trusts it is not a released part.

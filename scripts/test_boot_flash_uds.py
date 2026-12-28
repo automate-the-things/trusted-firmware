@@ -528,6 +528,20 @@ class BootFlashUds(unittest.TestCase):
                     self.assert_refused(r, "BENCH_PUBKEY names no file")
                     self.assert_part_untouched()
         junk = self.run_dir / "junk.pub"
+    def test_provision_uds_refuses_a_network_programmer_of_the_inner_make(self):
+        # An application may set a port for one target: here boot-flash's is not
+        # the port boot-provision-uds read.
+        app = self.run_dir / "app"
+        app.mkdir()
+        (app / "main.c").write_text("")
+        (app / "app.mk").write_text("APP_NAME := port\nAPP_SRCS := main.c\n"
+                                    "boot-flash: ISP_PORT = net:192.0.2.1:5555\n")
+        r = self.provision(f"APP_DIR={app}")
+        self.assert_refused(r, "boot-flash: REFUSED. ISP_PORT names a network programmer")
+        calls = self.log.with_name(self.log.name + ".calls").read_text()
+        self.assertIn("lock:r:-:h", calls)
+        self.assertNotIn("net:", calls)
+
         junk.write_text("")
         self.assert_refused(self.provision(f"BENCH_PUBKEY={junk}"),
                             f"BENCH_PUBKEY={junk} is not a P-256 public key in PEM")
