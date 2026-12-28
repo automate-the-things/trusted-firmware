@@ -395,14 +395,17 @@ $(TZ_DIR)/tz_ns.elf: $(TZ_NS_SRCS) $(TZ_HDRS) $(TZ_MAP) $(TZ_DIR)/tz_ns.ld $(TZ_
 tz-firmware: tz-guard
 	@$(MAKE) --no-print-directory tz-size-check
 
-# Each image against its regions in the board's map: code (load end), the NSC region's veneers (secure image), RAM (.data and .bss).
+# Each image against its regions in the board's map: code (load end), the NSC region's veneers (secure image), RAM (.data and .bss). An image whose symbols cannot all be read fails; tz_ns has no NSC region.
 tz-size-check: tz-guard $(TZ_DIR)/tz_s.elf $(TZ_DIR)/tz_ns.elf
 	@fail=0; for img in tz_s tz_ns; do \
-	   tz_nsc_used=0; tz_nsc_size=0; \
-	   eval "$$($(ARCH_NM) $(TZ_DIR)/$$img.elf | awk '$$3 ~ /^__tz_(code|ram|nsc)_(used|size)$$/ { print substr($$3, 3) "=$$((0x" $$1 "))" }')"; \
+	   tz_code_used=; tz_code_size=; tz_nsc_used=; tz_nsc_size=; tz_ram_used=; tz_ram_size=; \
+	   if [ "$$img" = tz_ns ]; then tz_nsc_used=0; tz_nsc_size=0; fi; \
+	   syms=$$($(ARCH_NM) $(TZ_DIR)/$$img.elf) || { echo "tz-size-check: cannot measure $$img: $(ARCH_NM) failed"; fail=1; continue; }; \
+	   eval "$$(printf '%s\n' "$$syms" | awk '$$3 ~ /^__tz_(code|ram|nsc)_(used|size)$$/ { print substr($$3, 3) "=$$((0x" $$1 "))" }')"; \
+	   if [ -z "$$tz_code_used" ] || [ -z "$$tz_code_size" ] || [ -z "$$tz_nsc_used" ] || [ -z "$$tz_nsc_size" ] || \
+	      [ -z "$$tz_ram_used" ] || [ -z "$$tz_ram_size" ]; then echo "tz-size-check: cannot measure $$img: a __tz_ symbol is missing"; fail=1; continue; fi; \
 	   printf '%-14s %-5s code %6d / %-6d nsc %4d / %-4d ram %6d / %-6d\n' "$(BOARD)" "$$img" \
 	     "$$tz_code_used" "$$tz_code_size" "$$tz_nsc_used" "$$tz_nsc_size" "$$tz_ram_used" "$$tz_ram_size"; \
-	   if [ -z "$$tz_code_used" ] || [ -z "$$tz_ram_used" ]; then echo "tz-size-check: cannot measure $$img"; fail=1; continue; fi; \
 	   if [ "$$tz_code_used" -gt "$$tz_code_size" ] || [ "$$tz_nsc_used" -gt "$$tz_nsc_size" ] || \
 	      [ "$$tz_ram_used" -gt "$$tz_ram_size" ]; then echo "TZ BUDGET EXCEEDED for $(BOARD) $$img"; fail=1; fi; \
 	 done; exit $$fail
