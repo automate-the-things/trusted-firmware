@@ -150,6 +150,9 @@ described in `src/third_party/micro-ecc/README.md` "Local changes":
 - `patches/0004-avr-asm-memory-clobber.patch` (`asm_avr.inc`): every AVR assembly
   block that loads or stores through a pointer declares the memory it touches
   (#55).
+- `patches/0005-declare-sign-with-k.patch` (`uECC.c`, `uECC.h`): `uECC.h`
+  declares `uECC_sign_with_k`, the deterministic-k entry point the software
+  device-ID sign uses. No code changes.
 
 The `uECC.c`, `uECC.h` and `asm_avr.inc` hashes below pin upstream plus those
 patches; every other file is upstream's bytes. Upstream's `LICENSE.txt` is committed as
@@ -161,8 +164,8 @@ Seven source files are vendored, the ones `uECC.c` includes on AVR and on the
 host. The ARM `asm_*.inc` files are not: no build here selects an ARM platform.
 `asm_avr_mult_square.inc` is not either: only `uECC_OPTIMIZATION_LEVEL` 3 reads it.
 
-    5ec71680235eb1caa9091496522f671531b2a37d1df9772aea567967e6739e0e  uECC.c
-    82ed7612e8cf99dc394a5c897eb66a6eb88d623ebee9633bfd6325b75b520e55  uECC.h
+    4d7f19e9de0fdef7097402685655450232ecbc6b9e3776ab76ac3c0721522a6b  uECC.c
+    6e6a1119d0034526581993b1076e50a690eace532e0fa3f39bf5672fbd3e636b  uECC.h
     a8ff7957855e6520674cad4bcaf8f3e752d40f6c3f7501915c3504c777be1e7a  uECC_vli.h
     61bd255c0dca4c69dfc779cc5c1fe1cbff47039d4bb7f37578a88f63b7fca466  types.h
     9e9d8d6771731dce2e084a4469d0dd2e9ac6245c8773766198a83f82d24b6313  curve-specific.inc

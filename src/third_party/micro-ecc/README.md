@@ -64,3 +64,8 @@ it.
   and subtract edges and RFC 6979 A.2.5's key and signature at both levels,
   and failed at its first check before the patch. Level 3's blocks and the
   other curves' reductions are not compiled here and are left as upstream.
+- `patches/0005-declare-sign-with-k.patch`, in `uECC.h` and in the comment of
+  `uECC.c` `uECC_sign_with_k`. Upstream defines that function, which signs with
+  the caller's k, and declares it nowhere. `src/crypto/deviceid_p256.c` signs
+  through it with the k that RFC 6979 derives, so `uECC.h` declares it. No code
+  changes.

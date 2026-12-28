@@ -48,12 +48,6 @@
 #include "../core/secure_zero.h"
 #include "deviceid_p256.h"
 
-/* micro-ecc v1.2 defines this, "for testing", without declaring it in uECC.h.
- * It is ECDSA with the caller's k, big-endian, which RFC 6979 needs. */
-int uECC_sign_with_k(const uint8_t *private_key, const uint8_t *message_hash,
-                     unsigned hash_size, const uint8_t *k, uint8_t *signature,
-                     uECC_Curve curve);
-
 /* No-op unless a build defines it (deviceid_p256.h). */
 __attribute__((weak)) void tfw_sign_yield(void) {}
 
