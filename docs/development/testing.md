@@ -148,6 +148,12 @@ A call split across lines (`delay`, then any blank or comment-only lines, then
 `(10)`) is still a call, reported at the line of the name. Comment lines are skipped, and `_delay_us`, the bus-timing primitive behind
 `tfw_hal_delay_us`, stays allowed.
 
+`make lint-no-vtable`, also part of `make lint`, keeps the HAL substituted at
+link time. In the same directories it refuses a function pointer that carries a
+HAL function's name (`path:line: hal-pointer`) and a HAL function's address kept
+in a table or a variable (`path:line: hal-address`). A callback parameter, and a
+table of functions that are not the HAL's, stay allowed.
+
 ### Exemptions proposed, not granted
 
 In these places the elapsed time is what is under test, so the fixed interval
