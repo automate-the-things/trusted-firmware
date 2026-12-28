@@ -5,8 +5,9 @@
  * certificate behind four non-secure-callable entry points.
  *
  * The service holds no secret itself. The core (dice_core.c) keeps the public
- * state, the UEID, the firmware hash and the certificate tier; it hands the
- * UDS and the CDI to the provider (dice_crypto.h) at init and keeps neither.
+ * state, the UEID, the firmware hash and the certificate tier. At init it
+ * passes its caller's pointers to the UDS and the CDI on to the provider's
+ * derive (dice_crypto.h) and copies neither; clearing them is the caller's.
  * The provider holds the seeds or keys made from them, and no entry point
  * returns one. Every caller buffer is checked against the caller's size before
  * anything is written; a refusal leaves the buffer untouched.

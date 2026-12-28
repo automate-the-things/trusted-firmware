@@ -39,7 +39,9 @@ target_sources(tfm_app_rot_partition_tfw_dice
         ${TFW_ROOT}/src/core/secure_zero.c
 )
 
-# The sources TF-M generates from tfw_dice.yaml.
+# The sources TF-M generates from tfw_dice.yaml. make tfm-secure compiles and
+# links them. No src/crypto/ source is listed above, so a live reference from
+# the core to one fails that link.
 target_sources(tfm_app_rot_partition_tfw_dice
     PRIVATE
         ${TFW_DICE_GENERATED}/auto_generated/intermedia_tfw_dice.c
