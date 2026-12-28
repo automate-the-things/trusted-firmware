@@ -5,6 +5,7 @@
   give the image's own SHA-256, MCUboot's length of the image, and MCUboot's
   security counter as its version. A refusal drops the candidate. `OTA_BEGIN` now
   refuses a length that is not whole pages, and keeps an upload under way when its
-  budget is spent or the service does not answer; `OTA_STATUS` counts only bytes
-  the service took, and reports a left-over that could not be dropped at boot. No
-  image links the stager yet.
+  budget is spent or the service does not answer; `OTA_STATUS` counts the stream
+  bytes that successful `OTA_DATA` calls accepted, those of the held tail too, and
+  reports a left-over that could not be dropped at boot. No image links the stager
+  yet.
