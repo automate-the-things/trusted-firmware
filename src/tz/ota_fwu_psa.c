@@ -8,12 +8,16 @@
  *   OTA_BEGIN  [total_len:4]  the component emptied of what an earlier session
  *              left, then psa_fwu_start. TFW_ERR_BAD_STATE while an update is
  *              staged, on trial or being rolled back, and past
- *              TFW_OTA_BEGIN_BUDGET; TFW_ERR_RANGE for a length no larger than
- *              a trailer or larger than the component.
+ *              TFW_OTA_BEGIN_BUDGET; TFW_ERR_RANGE for a length that is no
+ *              larger than a trailer, larger than the component or not whole pages.
  *   OTA_DATA   [offset:4][bytes] in order. What lies before the tail window
  *              (ota_fwu_psa.h) is image and is written; the window is held.
- *   OTA_END    every byte arrived and the trailer parsed: the rest of the
- *              image written, then psa_fwu_finish.
+ *   OTA_END    every byte arrived and the trailer parsed; the trailer bound to
+ *              this board, not below the floor, its length the image's and its
+ *              version the image's security counter; the rest of the image
+ *              written, its hash the trailer's measurement; then
+ *              psa_fwu_finish. TFW_ERR_PROTECTED_REGION for the floor and for
+ *              the counter.
  *   OTA_STATUS [state:1][received:4] the session's own counters.
  *
  * A session that fails drops its candidate. The service has no read call, so
@@ -28,6 +32,7 @@
 #include "tfw/config.h"
 #include "boot_image.h"
 #include "../core/ota_stage.h"
+#include "mcuboot_image.h"
 #include "ota_fwu_psa.h"
 
 #define COMPONENT   ((psa_fwu_component_t)FWU_COMPONENT_ID_NONSECURE)
@@ -44,10 +49,14 @@ static uint32_t tail_at;
  * the service. Outside the window less than one aligned block waits here. */
 static uint32_t written;
 static uint8_t  held[TFW_FWU_TAIL_MAX + WRITE_ALIGN];
+/* The stream's first bytes, MCUboot's header: OTA_END reads them when they are
+ * with the service. */
+static uint8_t  head[TFW_MCUBOOT_HDR_LEN];
 
 static tfw_status_t from_psa(psa_status_t st)
 {
     switch (st) {
+    case PSA_SUCCESS:                 return TFW_OK;
     case PSA_ERROR_INVALID_SIGNATURE: return TFW_ERR_CRYPTO;
     case PSA_ERROR_BAD_STATE:         return TFW_ERR_BAD_STATE;
     default:                          return TFW_ERR_INTERNAL;
@@ -83,63 +92,73 @@ static tfw_status_t fail(tfw_status_t st)
     return st;
 }
 
-/* The first n held bytes to the service, in pieces it allows. Its largest
- * write is a multiple of its alignment, so only the last piece can be
- * unaligned. */
-static psa_status_t write_held(uint32_t n)
+/* The first n held bytes to the service, in pieces it allows, and into the
+ * image's hash. Its largest write is a multiple of its alignment, so only the
+ * last piece can be unaligned. */
+static tfw_status_t write_held(uint32_t n)
 {
-    psa_status_t st = PSA_SUCCESS;
+    tfw_status_t st = TFW_OK;
 
-    for (uint32_t at = 0u; at < n && st == PSA_SUCCESS; at += PSA_FWU_MAX_WRITE_SIZE) {
+    for (uint32_t at = 0u; at < n && st == TFW_OK; at += PSA_FWU_MAX_WRITE_SIZE) {
         uint32_t piece = n - at;
 
         if (piece > PSA_FWU_MAX_WRITE_SIZE) {
             piece = PSA_FWU_MAX_WRITE_SIZE;
         }
-        st = psa_fwu_write(COMPONENT, written + at, &held[at], piece);
+        st = from_psa(psa_fwu_write(COMPONENT, written + at, &held[at], piece));
+        if (st == TFW_OK) {
+            st = tfw_fwu_hash_add(&held[at], piece);
+        }
     }
     return st;
 }
 
 /* At boot: no session. A failed or a finished update is left as the service
- * reports it. */
+ * reports it. The stage is FAILED when the service does not answer, or keeps
+ * a candidate that is to be dropped. */
 void tfw_stage_init(void)
 {
     psa_fwu_component_info_t info;
+    psa_status_t             st;
 
-    state    = TFW_STAGE_IDLE;
     total    = 0u;
     received = 0u;
     begins   = 0u;
     tail_at  = 0u;
     written  = 0u;
-    if (psa_fwu_query(COMPONENT, &info) == PSA_SUCCESS &&
+    st = psa_fwu_query(COMPONENT, &info);
+    if (st == PSA_SUCCESS &&
         (info.state == PSA_FWU_WRITING || info.state == PSA_FWU_CANDIDATE)) {
-        (void)empty(info.state);
+        st = empty(info.state);
     }
+    state = st == PSA_SUCCESS ? TFW_STAGE_IDLE : TFW_STAGE_FAILED;
 }
 
 tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
 {
     uint32_t                 len = tfw_read_u32(r);
     psa_fwu_component_info_t info;
-    psa_status_t             st = psa_fwu_query(COMPONENT, &info);
+    psa_status_t             st;
+    tfw_status_t             hashing;
 
     (void)w;
+    /* Every refusal before the budget is spent leaves the stage, and an upload
+     * under way, as it was. The per-boot budget, as the core stager's, comes
+     * first: past it the service is not asked. */
+    if (begins >= (uint8_t)TFW_OTA_BEGIN_BUDGET) {
+        return TFW_ERR_BAD_STATE;
+    }
+    st = psa_fwu_query(COMPONENT, &info);
     if (st != PSA_SUCCESS) {
-        return fail(from_psa(st));
+        return from_psa(st);
     }
     if (info.state == PSA_FWU_STAGED || info.state == PSA_FWU_TRIAL ||
         info.state == PSA_FWU_REJECTED) {
         return TFW_ERR_BAD_STATE;
     }
-    if (len <= (uint32_t)TFW_BOOT_TRAILER_LEN || len > info.max_size) {
+    if (len <= (uint32_t)TFW_BOOT_TRAILER_LEN || len > info.max_size ||
+        (len % (uint32_t)TFW_OTA_PAGE_MAX) != 0u) {
         return TFW_ERR_RANGE;
-    }
-    /* The per-boot budget, as the core stager's: refused before anything is
-     * erased, and the upload under way is left as it was. */
-    if (begins >= (uint8_t)TFW_OTA_BEGIN_BUDGET) {
-        return TFW_ERR_BAD_STATE;
     }
     begins++;   /* spent by the erase below, whether or not it succeeds */
     total    = len;
@@ -153,6 +172,10 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
     if (st != PSA_SUCCESS) {
         return fail(from_psa(st));
     }
+    hashing = tfw_fwu_hash_begin();
+    if (hashing != TFW_OK) {
+        return fail(hashing);
+    }
     state = TFW_STAGE_RECEIVING;
     return TFW_OK;
 }
@@ -162,8 +185,8 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
     uint32_t       off = tfw_read_u32(r);
     uint8_t        n   = tfw_reader_remaining(r);
     const uint8_t *p   = tfw_read_blob(r, n);
+    uint32_t       end;
     uint32_t       ready;
-    psa_status_t   st;
 
     (void)w;
     if (state != TFW_STAGE_RECEIVING) {
@@ -172,29 +195,61 @@ tfw_status_t tfw_stage_cmd_data(tfw_reader_t *r, tfw_writer_t *w)
     if (off != received || (uint32_t)n > total - received) {
         return TFW_ERR_RANGE;
     }
+    for (uint32_t i = 0u; i < n && off + i < sizeof head; i++) {
+        head[off + i] = p[i];
+    }
     memcpy(&held[received - written], p, n);
-    received += n;
+    end = received + n;
     /* The whole blocks before the window. */
-    ready = (received < tail_at ? received : tail_at) - written;
+    ready = (end < tail_at ? end : tail_at) - written;
     ready &= ~(uint32_t)(WRITE_ALIGN - 1u);
-    if (ready == 0u) {
-        return TFW_OK;
+    if (ready != 0u) {
+        tfw_status_t st = write_held(ready);
+
+        if (st != TFW_OK) {
+            return fail(st);
+        }
+        written += ready;
+        memmove(held, &held[ready], end - written);
     }
-    st = write_held(ready);
-    if (st != PSA_SUCCESS) {
-        return fail(from_psa(st));
-    }
-    written += ready;
-    memmove(held, &held[ready], received - written);
+    /* Counted once taken: the bytes of a frame that failed are not. */
+    received = end;
     return TFW_OK;
+}
+
+/* Holds the trailer against this board, the floor, and what MCUboot reads in
+ * the image that ends within the first image_max bytes of the stream. */
+static tfw_status_t permit(const tfw_boot_trailer_t *tr, uint32_t image_max)
+{
+    tfw_mcuboot_image_t img;
+    uint32_t            floor;
+    tfw_status_t        st = tfw_boot_binding_permit(tr, (uint8_t)TFW_BOARD_ID);
+
+    if (st == TFW_OK) {
+        st = tfw_fwu_floor(&floor);
+    }
+    if (st == TFW_OK) {
+        st = tfw_boot_rollback_permit(tr->image_version, floor);
+    }
+    if (st == TFW_OK) {
+        st = tfw_mcuboot_read(head, held, written, image_max - written, &img);
+    }
+    if (st == TFW_OK && img.len != tr->image_len) {
+        st = TFW_ERR_CRYPTO;
+    }
+    /* The one number: the version the host sees is the one MCUboot enforces. */
+    if (st == TFW_OK && img.counter != tr->image_version) {
+        st = TFW_ERR_PROTECTED_REGION;
+    }
+    return st;
 }
 
 tfw_status_t tfw_stage_cmd_end(tfw_reader_t *r, tfw_writer_t *w)
 {
     tfw_boot_trailer_t tr;
+    uint8_t            digest[TFW_BOOT_MEASURE_LEN];
     uint32_t           image_max;
-    tfw_status_t       parsed;
-    psa_status_t       st;
+    tfw_status_t       st;
 
     (void)r;
     (void)w;
@@ -205,21 +260,30 @@ tfw_status_t tfw_stage_cmd_end(tfw_reader_t *r, tfw_writer_t *w)
         return fail(TFW_ERR_FRAMING);
     }
     image_max = total - (uint32_t)TFW_BOOT_TRAILER_LEN;
-    parsed = tfw_boot_trailer_parse(&held[image_max - written], &tr);
-    if (parsed != TFW_OK) {
-        return fail(parsed);
+    st = tfw_boot_trailer_parse(&held[image_max - written], &tr);
+    if (st != TFW_OK) {
+        return fail(st);
     }
     /* An image that ends before the window has had what follows it written as
      * if it were image. */
     if (tr.image_len < written || tr.image_len > image_max) {
         return fail(TFW_ERR_RANGE);
     }
-    st = write_held(tr.image_len - written);
-    if (st == PSA_SUCCESS) {
-        st = psa_fwu_finish(COMPONENT);
+    st = permit(&tr, image_max);
+    if (st == TFW_OK) {
+        st = write_held(tr.image_len - written);
     }
-    if (st != PSA_SUCCESS) {
-        return fail(from_psa(st));
+    if (st == TFW_OK) {
+        st = tfw_fwu_hash_end(digest);
+    }
+    if (st == TFW_OK && memcmp(digest, tr.measurement, sizeof digest) != 0) {
+        st = TFW_ERR_CRYPTO;
+    }
+    if (st == TFW_OK) {
+        st = from_psa(psa_fwu_finish(COMPONENT));
+    }
+    if (st != TFW_OK) {
+        return fail(st);
     }
     state = TFW_STAGE_COMPLETE;
     return TFW_OK;
