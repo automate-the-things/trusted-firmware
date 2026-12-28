@@ -1718,8 +1718,9 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
                                   $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The stager over the PSA Firmware Update API, against a fake of TF-M's service (#1692).
-$(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c boot/boot_image.c src/core/ota_auth.c \
-                              test/mock/psa_fwu_fake.c boot/boot_platform.c \
+$(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
+                              boot/boot_image.c src/core/ota_auth.c \
+                              test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)

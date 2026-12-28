@@ -7,10 +7,12 @@
  *
  * The oracle is the command mapping of the row: BEGIN empties the component
  * and starts it, DATA writes what lies before the tail window and nothing of
- * the window, END writes the image's rest and nothing of the envelope, the
+ * the window, END holds the trailer against the image, the board and the floor,
+ * and writes the image's rest and nothing of the envelope, the
  * padding or the trailer, and a session that fails leaves the component READY.
  * The stream is composed here as the row lays it out, its trailer by
- * tfw_boot_trailer_serialise.
+ * tfw_boot_trailer_serialise and its image from the MCUboot layout that
+ * src/tz/mcuboot_image.h cites.
  */
 #include <stdint.h>
 #include <string.h>
@@ -20,11 +22,14 @@
 #include "tfw/config.h"
 #include "tfw/protocol.h"
 #include "boot_image.h"
+#include "boot_platform.h"
 #include "reader.h"
 #include "writer.h"
 #include "dispatch.h"
 #include "ota_stage.h"
 #include "psa_fwu_fake.h"
+#include "sha256.h"
+#include "../../src/tz/mcuboot_image.h"
 #include "../../src/tz/ota_fwu_psa.h"
 
 #define ENVELOPE_LEN 300u
@@ -35,35 +40,106 @@
 #define ALIGN        (1u << PSA_FWU_LOG2_WRITE_ALIGN)
 /* A frame's bytes, off the write alignment too. */
 #define FRAME        59u
+/* The image's version, and so its security counter. */
+#define VERSION      7u
+/* Its protected TLV area, the counter alone, and the other, a hash alone. */
+#define PROT_LEN     (2u * TFW_MCUBOOT_TLV_LEN + 4u)
+#define TLV_LEN      (2u * TFW_MCUBOOT_TLV_LEN + 32u)
+#define TLV_HASH     0x10u
 
 /* src/core/ota_auth.c's view of the dispatcher; no command here reaches it. */
 uint8_t tfw_dispatch_last(void) { return 0u; }
 uint8_t tfw_dispatch_last_ok(void) { return 0u; }
 
-static uint8_t  stream[PSA_FWU_FAKE_MAX_SIZE];
-static uint32_t stream_len;
+/* What the image that links the adapter gives it: the hash, over the
+ * project's own SHA-256, and the floor. Each fails while its status is set. */
+static tfw_sha256_t hash;
+static tfw_status_t hash_begin_st;
+static tfw_status_t hash_add_st;
+static tfw_status_t hash_end_st;
+static uint32_t     floor_version;
+static tfw_status_t floor_st;
+
+tfw_status_t tfw_fwu_hash_begin(void)
+{
+    tfw_sha256_init(&hash);
+    return hash_begin_st;
+}
+
+tfw_status_t tfw_fwu_hash_add(const uint8_t *p, uint32_t len)
+{
+    tfw_sha256_update(&hash, p, (uint16_t)len);
+    return hash_add_st;
+}
+
+tfw_status_t tfw_fwu_hash_end(uint8_t out[TFW_BOOT_MEASURE_LEN])
+{
+    tfw_sha256_final(&hash, out);
+    return hash_end_st;
+}
+
+tfw_status_t tfw_fwu_floor(uint32_t *out)
+{
+    *out = floor_version;
+    return floor_st;
+}
+
+static uint8_t            stream[PSA_FWU_FAKE_MAX_SIZE];
+static uint32_t           stream_len;
+static tfw_boot_trailer_t trailer;
+
+/* The trailer at the stream's end, as it now stands. */
+static void seal(void)
+{
+    tfw_boot_trailer_serialise(&trailer, &stream[stream_len - (uint32_t)TFW_BOOT_TRAILER_LEN]);
+}
+
+static void put_tlv(uint32_t at, uint16_t type, uint32_t len)
+{
+    tfw_boot_wr_u16(&stream[at], type);
+    tfw_boot_wr_u16(&stream[at + 2u], (uint16_t)len);
+}
+
+/* An MCUboot image of len bytes at the stream's start. */
+static void compose_image(uint32_t len)
+{
+    const uint32_t tlv_at  = len - TLV_LEN;
+    const uint32_t prot_at = tlv_at - PROT_LEN;
+
+    for (uint32_t i = 0u; i < len; i++) {
+        stream[i] = (uint8_t)(i * 31u + (i >> 8));
+    }
+    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_MAGIC], TFW_MCUBOOT_MAGIC);
+    tfw_boot_wr_u16(&stream[TFW_MCUBOOT_HDR_SIZE], TFW_MCUBOOT_HDR_LEN);
+    tfw_boot_wr_u16(&stream[TFW_MCUBOOT_HDR_PROT_SIZE], PROT_LEN);
+    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_IMG_SIZE], prot_at - TFW_MCUBOOT_HDR_LEN);
+    put_tlv(prot_at, TFW_MCUBOOT_TLV_PROT_MAGIC, PROT_LEN);
+    put_tlv(prot_at + TFW_MCUBOOT_TLV_LEN, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
+    tfw_boot_wr_u32(&stream[prot_at + 2u * TFW_MCUBOOT_TLV_LEN], VERSION);
+    put_tlv(tlv_at, TFW_MCUBOOT_TLV_MAGIC, TLV_LEN);
+    put_tlv(tlv_at + TFW_MCUBOOT_TLV_LEN, TLV_HASH, 32u);
+}
 
 /* [image][u16 envelope length][envelope][0xFF padding][trailer v1], a whole
- * number of pages, for a trailer that says trailer_image_len. */
+ * number of pages, for a trailer that says trailer_image_len and measures that
+ * many bytes. */
 static void compose(uint32_t image_len, uint32_t trailer_image_len)
 {
-    uint32_t           used = image_len + 2u + ENVELOPE_LEN + (uint32_t)TFW_BOOT_TRAILER_LEN;
-    tfw_boot_trailer_t tr;
+    uint32_t used = image_len + 2u + ENVELOPE_LEN + (uint32_t)TFW_BOOT_TRAILER_LEN;
 
     stream_len = (used + PAGE - 1u) / PAGE * PAGE;
     TEST_ASSERT_LESS_OR_EQUAL_UINT32(sizeof stream, stream_len);
     memset(stream, 0xFF, sizeof stream);
-    for (uint32_t i = 0u; i < image_len; i++) {
-        stream[i] = (uint8_t)(i * 31u + (i >> 8));
-    }
+    compose_image(image_len);
     stream[image_len]      = (uint8_t)(ENVELOPE_LEN & 0xFFu);
     stream[image_len + 1u] = (uint8_t)(ENVELOPE_LEN >> 8);
     memset(&stream[image_len + 2u], 0xE5, ENVELOPE_LEN);
-    memset(&tr, 0, sizeof tr);
-    tr.image_version = 7u;
-    tr.image_len     = trailer_image_len;
-    tr.board_id      = 1u;
-    tfw_boot_trailer_serialise(&tr, &stream[stream_len - (uint32_t)TFW_BOOT_TRAILER_LEN]);
+    memset(&trailer, 0, sizeof trailer);
+    trailer.image_version = VERSION;
+    trailer.image_len     = trailer_image_len;
+    trailer.board_id      = (uint8_t)TFW_BOARD_ID;
+    tfw_sha256(stream, (uint16_t)trailer_image_len, trailer.measurement);
+    seal();
 }
 
 static uint8_t      reply[8];
@@ -154,10 +230,16 @@ static void assert_failed(tfw_status_t st, tfw_status_t got)
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, 1u));
 }
 
-/* A new boot over an empty component, and the whole stream of an image. */
+/* A new boot over an empty component and no floor, and the whole stream of an
+ * image. */
 static void fresh(void)
 {
     psa_fwu_fake_reset();
+    hash_begin_st = TFW_OK;
+    hash_add_st   = TFW_OK;
+    hash_end_st   = TFW_OK;
+    floor_version = 0u;
+    floor_st      = TFW_OK;
     tfw_stage_init();
     compose(IMAGE_LEN, IMAGE_LEN);
 }
@@ -166,6 +248,15 @@ static void upload(void)
 {
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
     send(0u, stream_len);
+}
+
+/* The composed stream arrives whole, and END refuses it before the finish. */
+static void assert_end_refuses(tfw_status_t want)
+{
+    upload();
+    assert_failed(want, end());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+    fresh();
 }
 
 /* Where the window of the composed stream starts: the last aligned offset
@@ -406,30 +497,22 @@ static void test_end_writes_the_image_part_of_the_tail_and_finishes(void)
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
     assert_staged(700u);
 
-    /* An image that ends where the window starts, and one that ends before it:
-     * its envelope is with the service already. */
+    /* A length that ends where the window starts is held against the image's
+     * own; one that ends before it is out of range, its envelope with the
+     * service already. */
     fresh();
     compose(IMAGE_LEN, window());
-    upload();
-    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
-    assert_staged(window());
-    fresh();
+    assert_end_refuses(TFW_ERR_CRYPTO);
     compose(IMAGE_LEN, window() - 1u);
-    upload();
-    assert_failed(TFW_ERR_RANGE, end());
+    assert_end_refuses(TFW_ERR_RANGE);
 
-    /* An image up to the trailer, and one that runs into it. */
-    fresh();
+    /* The same for one up to the trailer, and one that runs into it. */
     compose(IMAGE_LEN, stream_len - TFW_BOOT_TRAILER_LEN);
-    upload();
-    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
-    fresh();
+    assert_end_refuses(TFW_ERR_CRYPTO);
     compose(IMAGE_LEN, stream_len - TFW_BOOT_TRAILER_LEN + 1u);
-    upload();
-    assert_failed(TFW_ERR_RANGE, end());
+    assert_end_refuses(TFW_ERR_RANGE);
 
     /* A stream that does not end in a trailer, and one not all here. */
-    fresh();
     stream[stream_len - TFW_BOOT_TRAILER_LEN] ^= 1u;
     upload();
     assert_failed(TFW_ERR_UNSUPPORTED, end());
@@ -437,6 +520,77 @@ static void test_end_writes_the_image_part_of_the_tail_and_finishes(void)
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
     send(0u, stream_len - 1u);
     assert_failed(TFW_ERR_FRAMING, end());
+}
+
+static void test_end_accepts_a_trailer_that_describes_the_image(void)
+{
+    /* At the floor, the header in more than one frame. */
+    floor_version = VERSION;
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, data(0u, 0u, 9u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, data(9u, 9u, 9u));
+    send(18u, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_CANDIDATE, psa_fwu_fake_state());
+
+    /* A second session's hash and header are its own. */
+    compose(IMAGE_LEN - 1u, IMAGE_LEN - 1u);
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN - 1u);
+}
+
+static void test_end_refuses_another_boards_trailer(void)
+{
+    trailer.board_id = (uint8_t)(TFW_BOARD_ID + 1u);
+    seal();
+    assert_end_refuses(TFW_ERR_UNSUPPORTED);
+}
+
+static void test_end_refuses_a_version_below_the_floor(void)
+{
+    floor_version = VERSION + 1u;
+    assert_end_refuses(TFW_ERR_PROTECTED_REGION);
+    /* A floor that cannot be read is not a floor of 0. */
+    floor_st = TFW_ERR_INTERNAL;
+    assert_end_refuses(TFW_ERR_INTERNAL);
+}
+
+static void test_end_refuses_a_measurement_that_is_not_the_images(void)
+{
+    trailer.measurement[TFW_BOOT_MEASURE_LEN - 1u] ^= 1u;
+    seal();
+    assert_end_refuses(TFW_ERR_CRYPTO);
+    /* An image changed in what DATA wrote, and in what END writes. */
+    stream[TFW_MCUBOOT_HDR_LEN] ^= 1u;
+    assert_end_refuses(TFW_ERR_CRYPTO);
+    stream[IMAGE_LEN - 1u] ^= 1u;
+    assert_end_refuses(TFW_ERR_CRYPTO);
+}
+
+static void test_end_refuses_a_length_that_is_not_the_images(void)
+{
+    /* Each measured as it says, so the length alone is wrong. */
+    compose(IMAGE_LEN, IMAGE_LEN - 1u);
+    assert_end_refuses(TFW_ERR_CRYPTO);
+    compose(IMAGE_LEN, IMAGE_LEN + 1u);
+    assert_end_refuses(TFW_ERR_CRYPTO);
+    /* An image MCUboot would not read, measured as it is. */
+    stream[TFW_MCUBOOT_HDR_MAGIC] ^= 1u;
+    tfw_sha256(stream, IMAGE_LEN, trailer.measurement);
+    seal();
+    assert_end_refuses(TFW_ERR_CRYPTO);
+}
+
+static void test_end_refuses_a_version_that_is_not_mcuboots_counter(void)
+{
+    trailer.image_version = VERSION + 1u;
+    seal();
+    assert_end_refuses(TFW_ERR_PROTECTED_REGION);
+    trailer.image_version = VERSION - 1u;
+    seal();
+    assert_end_refuses(TFW_ERR_PROTECTED_REGION);
 }
 
 static void test_status_reports_state_and_received(void)
@@ -492,6 +646,20 @@ static void test_a_service_error_fails_the_stage_and_drops_the_candidate(void)
     psa_fwu_fake_fail(PSA_FWU_FAKE_FINISH, PSA_ERROR_INVALID_SIGNATURE);
     assert_failed(TFW_ERR_CRYPTO, end());
 
+    /* The hash, at each of its calls. */
+    fresh();
+    hash_begin_st = TFW_ERR_INTERNAL;
+    assert_failed(TFW_ERR_INTERNAL, begin(stream_len));
+    fresh();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    hash_add_st = TFW_ERR_INTERNAL;
+    assert_failed(TFW_ERR_INTERNAL, data(0u, 0u, FRAME));
+    fresh();
+    upload();
+    hash_end_st = TFW_ERR_INTERNAL;
+    assert_failed(TFW_ERR_INTERNAL, end());
+    fresh();
+
     /* The next session is whole. */
     upload();
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
@@ -512,6 +680,12 @@ int main(void)
     RUN_TEST(test_data_out_of_order_is_refused);
     RUN_TEST(test_data_that_fails_is_not_counted);
     RUN_TEST(test_end_writes_the_image_part_of_the_tail_and_finishes);
+    RUN_TEST(test_end_accepts_a_trailer_that_describes_the_image);
+    RUN_TEST(test_end_refuses_another_boards_trailer);
+    RUN_TEST(test_end_refuses_a_version_below_the_floor);
+    RUN_TEST(test_end_refuses_a_measurement_that_is_not_the_images);
+    RUN_TEST(test_end_refuses_a_length_that_is_not_the_images);
+    RUN_TEST(test_end_refuses_a_version_that_is_not_mcuboots_counter);
     RUN_TEST(test_status_reports_state_and_received);
     RUN_TEST(test_a_service_error_fails_the_stage_and_drops_the_candidate);
     return UNITY_END();

@@ -4,7 +4,7 @@
  * The stager's entry points (src/core/ota_stage.h) over the PSA Firmware
  * Update API, for a board whose secure side is TF-M: src/tz/ota_fwu_psa.c
  * defines them in place of src/core/ota_stage.c. This header holds the size of
- * what the adapter keeps in RAM.
+ * what the adapter keeps in RAM, and what it needs from the image it is in.
  *
  * The update stream is
  *
@@ -19,6 +19,7 @@
 
 #include "tfw/boot.h"
 #include "tfw/config.h"
+#include "tfw/status.h"
 #include "../core/suit.h"
 
 /* The most of MCUboot's TLV area, at the end of the image, that is held. */
@@ -28,5 +29,19 @@
  * field, less than a page of padding, the trailer) and the image's TLV area. */
 #define TFW_FWU_TAIL_MAX \
     (TFW_FWU_TLV_MAX + 2u + TFW_SUIT_ENVELOPE_MAX + TFW_OTA_PAGE_MAX + TFW_BOOT_TRAILER_LEN)
+
+/* Defined by the image that links the adapter; a status other than TFW_OK
+ * fails the session. */
+
+/* The SHA-256 of the image as it is written. One at a time: hash_begin starts
+ * a new one, whatever became of the last. */
+tfw_status_t tfw_fwu_hash_begin(void);
+tfw_status_t tfw_fwu_hash_add(const uint8_t *p, uint32_t len);
+tfw_status_t tfw_fwu_hash_end(uint8_t out[TFW_BOOT_MEASURE_LEN]);
+
+/* The lowest image_version OTA_END accepts: MCUboot's stored security counter
+ * for the component. A floor that cannot be read is an error, never 0, so that
+ * no image passes for want of one. */
+tfw_status_t tfw_fwu_floor(uint32_t *out);
 
 #endif /* TFW_OTA_FWU_PSA_H */
