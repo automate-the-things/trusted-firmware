@@ -72,6 +72,12 @@ refuses is also in [the host SDK CLI reference](../host-sdk/cli.md#tfwprov--prov
 | `--write-pubkey` | `""` | write a P-256 public key into an element slot through `PROV_WRITE_PUBKEY` ([api](api.md#prov_write_pubkey)). The file is the raw 64-byte X‖Y or a PEM `PUBLIC KEY` (a SubjectPublicKeyInfo, RFC 5480) holding a P-256 key; anything else — a private key, another PEM type, another algorithm or curve, a point off P-256, a second block — is refused naming why, before the port opens. Sends X, then Y, and exits 1 unless the slot reads back as the key. Its own mode: takes `--slot`, `--baud` and `--timeout` and refuses every other flag by name |
 | `--slot` | `-1` (none) | `--write-pubkey`: the slot, 0–15; the element takes `2` (the boot image-signing key) and `15` (the TrustFLEX secure-boot key) and answers `RANGE` for any other |
 
+A flag given an empty value is refused in every mode, as soon as the flags are
+parsed: `--config "$TEMPLATE"` with the variable unset ends with
+`--config was given an empty value: give it one, or leave the flag out`, and
+never runs as if the flag were absent. An empty default in the table is the
+flag left out.
+
 A flag of one bake mode given without that mode is refused, never ignored:
 `--serial` without `--bake-eeprom`, or `--mac` or `--dhcp` without `--bake-netblock`.
 A wire flag beside a bake mode is refused the same way: `--config`, `--yes-i-mean-it`,
