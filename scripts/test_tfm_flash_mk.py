@@ -672,6 +672,23 @@ class HwInputsWinOverTheirExports(unittest.TestCase):
                             self.assertEqual(rc, 0, err)
                             self.assertEqual(seen, [given])
 
+    def test_a_conflicting_exports_text_never_runs(self):
+        # make expands a recursive command-line variable to export it to the first $(shell), before any recipe's own value of it.
+        for name, (value, _, runs) in self.INPUTS.items():
+            exported = f"TFW_HW_{name}"
+            for run in runs:
+                for by_parent in (False, True):
+                    with self.subTest(run=run[0], name=name, by_parent=by_parent), tempfile.TemporaryDirectory() as tmp:
+                        mark = Path(tmp, "ran")
+                        text = f"$(shell touch {mark})"
+                        # A parent make hands its command line down with each $ doubled and each space escaped.
+                        args, env = ((), {"MAKEFLAGS": " -- " + f"{exported}={text}".replace("$", "$$").replace(" ", "\\ ")}) \
+                            if by_parent else ((f"{exported}={text}",), None)
+                        rc, seen, err = run_with_fake_go(*run, f"{name}={value}", *args, record=exported, env=env)
+                        self.assertFalse(mark.exists(), f"make executed text from {exported}")
+                        self.assertEqual(rc, 0, err)
+                        self.assertEqual(seen, [value])
+
 
 class CriDigestIsData(unittest.TestCase):
     """CRI_DIGEST is literal data as DEVICEID and APP_REFERENCE are: 64 hex digits or nothing (#608)."""

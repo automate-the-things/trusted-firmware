@@ -66,7 +66,7 @@ HW_SPI_LOOPBACK ?=
 # TFW_HW_APP_REFERENCE in the environment ($(value) keeps make from expanding
 # it), read only as "$$TFW_HW_APP_REFERENCE", and app-reference-check refuses
 # anything but 64 hex digits before the board run starts. The Makefile's first
-# lines pin APP_REFERENCE itself to its literal text. override: a
+# lines pin both names to their literal text. override: a
 # TFW_HW_APP_REFERENCE on the command line or from a parent make would
 # otherwise win over it without a message.
 hw-test hw-enroll: override export TFW_HW_APP_REFERENCE = $(APP_REFERENCE)
