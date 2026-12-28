@@ -51,12 +51,15 @@ typedef uint16_t psa_key_derivation_step_t;
 #define PSA_KEY_ID_NULL                ((psa_key_id_t)0)
 #define PSA_KEY_LIFETIME_VOLATILE      ((psa_key_lifetime_t)0x00000000u)
 
+#define PSA_KEY_TYPE_HMAC              ((psa_key_type_t)0x1100u)
 #define PSA_ECC_FAMILY_SECP_R1         ((psa_ecc_family_t)0x12u)
 #define PSA_KEY_TYPE_ECC_KEY_PAIR(curve) \
     ((psa_key_type_t)(0x7100u | (psa_key_type_t)(curve)))
 
 #define PSA_ALG_NONE                   ((psa_algorithm_t)0)
 #define PSA_ALG_SHA_256                ((psa_algorithm_t)0x02000009u)
+#define PSA_ALG_HMAC(hash) \
+    ((psa_algorithm_t)(0x03800000u | ((hash) & 0x000000ffu)))
 #define PSA_ALG_ECDSA(hash) \
     ((psa_algorithm_t)(0x06000600u | ((hash) & 0x000000ffu)))
 #define PSA_ALG_DETERMINISTIC_ECDSA(hash) \
@@ -123,6 +126,12 @@ static inline psa_key_derivation_operation_t psa_key_derivation_operation_init(v
 psa_status_t psa_hash_compute(psa_algorithm_t alg, const uint8_t *input,
                               size_t input_length, uint8_t *hash,
                               size_t hash_size, size_t *hash_length);
+psa_status_t psa_import_key(const psa_key_attributes_t *attributes,
+                            const uint8_t *data, size_t data_length,
+                            psa_key_id_t *key);
+psa_status_t psa_mac_compute(psa_key_id_t key, psa_algorithm_t alg,
+                             const uint8_t *input, size_t input_length,
+                             uint8_t *mac, size_t mac_size, size_t *mac_length);
 psa_status_t psa_key_derivation_setup(psa_key_derivation_operation_t *op,
                                       psa_algorithm_t alg);
 psa_status_t psa_key_derivation_input_bytes(psa_key_derivation_operation_t *op,
@@ -146,12 +155,21 @@ psa_status_t psa_get_key_attributes(psa_key_id_t key,
 /*
  * Host fake controls (psa_fake.c), not PSA.
  *
- * The fake makes a P-256 key from the derivation's 32 output bytes as
- * src/crypto/deviceid_p256.c makes one from a seed, so the soft tier's
- * vectors hold over the PSA provider; it signs with RFC 6979 as that file
- * does. It refuses, with PSA_ERROR_NOT_PERMITTED, a key whose usage holds
- * anything but PSA_KEY_USAGE_SIGN_HASH or that names a second algorithm, and
- * a sign under any algorithm but the key's own.
+ * psa_import_key takes a P-256 key pair (its 32-byte private scalar, which
+ * must be in [1, n-1]) or an HMAC key; psa_mac_compute is HMAC-SHA256 from
+ * src/crypto/sha256.c. The fake signs with RFC 6979 as
+ * src/crypto/deviceid_p256.c does, so the soft tier's vectors hold over the
+ * PSA provider. It refuses, with PSA_ERROR_NOT_PERMITTED, a P-256 key whose
+ * usage holds anything but PSA_KEY_USAGE_SIGN_HASH or that names a second
+ * algorithm, an HMAC key with any usage but PSA_KEY_USAGE_SIGN_MESSAGE or any
+ * algorithm but HMAC-SHA256, and a sign or MAC under any algorithm but the
+ * key's own.
+ *
+ * The key derivation calls stay only to hold PSA's rule the provider once
+ * broke: psa_key_derivation_output_key after a SECRET supplied by
+ * psa_key_derivation_input_bytes is PSA_ERROR_NOT_PERMITTED (a key may be
+ * drawn only from a secret that was itself a key), so the fake never makes a
+ * key from a derivation.
  */
 typedef enum {
     PSA_FAKE_HASH_COMPUTE = 0,
@@ -161,6 +179,8 @@ typedef enum {
     PSA_FAKE_EXPORT_PUBLIC,
     PSA_FAKE_SIGN_HASH,
     PSA_FAKE_DESTROY,
+    PSA_FAKE_IMPORT,
+    PSA_FAKE_MAC_COMPUTE,
     PSA_FAKE_CALL_COUNT
 } psa_fake_call_t;
 
