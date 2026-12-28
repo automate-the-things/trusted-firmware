@@ -7,7 +7,7 @@
 tfw_status_t tfw_dice_boot_record_read(const tfw_dice_boot_record_t *rec, const char *component,
                                        uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN])
 {
-    if (rec->sw_type_len != strlen(component) ||
+    if (rec->sw_type_len == 0 || rec->sw_type_len != strlen(component) ||
         memcmp(rec->sw_type, component, rec->sw_type_len) != 0) {
         return TFW_ERR_BAD_STATE;
     }
