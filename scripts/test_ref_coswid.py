@@ -558,6 +558,37 @@ class Reference(unittest.TestCase):
             with open(target, "rb") as f:
                 self.assertEqual(want, f.read())
 
+    def test_the_esp_idf_options_are_taken_only_where_they_mean_something(self):
+        # An option the command would ignore is an answer drawn over less than
+        # its caller named, so each is refused outside its own form.
+        with tempfile.TemporaryDirectory() as d:
+            hdr, out = os.path.join(d, "id.h"), os.path.join(d, "ref.coswid")
+            made = ["--id-header", hdr, "--tag-name", "n", "--version", VERSION]
+            fw = "fw=" + DIGEST.hex()
+            for args in (made + ["--esp-idf-build", d],
+                         made + ["--sdkconfig", hdr],
+                         made + ["--input-tree", d],
+                         made + ["--sealed-image", hdr],
+                         ["--tag-name", "n", "--version", VERSION, "--sealed-image", hdr,
+                          "--out", out],
+                         ["--tag-name", "n", "--version", VERSION, "--layer", fw,
+                          "--esp-idf-build", d, "--out", out]):
+                with self.subTest(args=[a for a in args if a.startswith("--")]), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(2, ref_coswid.main(args))
+                    self.assertRegex(err.getvalue(), "^ref_coswid: ")
+            self.assertEqual([], os.listdir(d))
+
+    def test_a_text_keeps_no_root(self):
+        # The innermost root names a path, and a path that only begins with a
+        # root's letters is not under it.
+        roots = [("top", "/r"), ("in", "/r/in")]
+        got = ref_coswid.pathless("-I/r/in/a -I/r/b -I/r2/c", roots)
+        self.assertIn("in/a", got)
+        self.assertIn("top/b", got)
+        self.assertIn("/r2/c", got)
+        self.assertNotIn("/r/", got)
+
 
 if __name__ == "__main__":
     unittest.main()
