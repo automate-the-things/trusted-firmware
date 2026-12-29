@@ -21,6 +21,7 @@
  *   PWM         the twelve slices' control, divider, compare and wrap registers
  *   ADC         the SAR converter, ADC0-2 on GPIO26-28
  *   UART0       an Arm PL011, the byte link, on GPIO0 (TX) and GPIO1 (RX)
+ *   SPI0        an Arm PL022, the SPI master, on GPIO16 to GPIO19 (pl022.c)
  *   OTP         the page locks and the guarded read aliases; no image uses it
  *
  * Every block on the APB has the atomic aliases the datasheet describes at
@@ -289,6 +290,36 @@
 #define TFW_RP_IC_ABRT_TXDATA_NOACK  (1u << 3)
 #define TFW_RP_IC_ABRT_NOACK         0x1Fu
 #define TFW_RP_IC_ABRT_ARB_LOST      (1u << 12)
+
+/* ---- SPI0, an Arm PrimeCell SSP (PL022), pl022.c's. Base and offsets §12.3.5,
+ * table 1152. The reset line §7.5.3 table 567, bit 18. SPI0 is function F1 on
+ * GPIO16 (RX, the controller's MISO), GPIO17 (CSn), GPIO18 (SCK) and GPIO19
+ * (TX, MOSI), §1.2.3 table 3. The bit clock is worked from SSPCLK, which is
+ * clk_peri (§12.3.3.3). */
+#define TFW_RP_RESET_SPI0       (1u << 18)
+#define TFW_RP_FUNC_SPI         1u
+#define TFW_RP_SPI0_RX_GPIO     16u
+#define TFW_RP_SPI0_CSN_GPIO    17u
+#define TFW_RP_SPI0_TX_GPIO     19u
+
+#define TFW_RP_SPI0_BASE        0x40080000u
+#define TFW_RP_SPI0_CR0         TFW_CM_REG(TFW_RP_SPI0_BASE + 0x000u) /* table 1153 */
+#define TFW_RP_SPI0_CR1         TFW_CM_REG(TFW_RP_SPI0_BASE + 0x004u) /* table 1154 */
+#define TFW_RP_SPI0_DR          TFW_CM_REG(TFW_RP_SPI0_BASE + 0x008u) /* table 1155 */
+#define TFW_RP_SPI0_SR          TFW_CM_REG(TFW_RP_SPI0_BASE + 0x00Cu) /* table 1156 */
+#define TFW_RP_SPI0_CPSR        TFW_CM_REG(TFW_RP_SPI0_BASE + 0x010u) /* table 1157 */
+
+/* SSPCR0 (table 1153): DSS 0111 is an 8-bit frame and FRF 00 Motorola's; SPO
+ * is the clock's polarity and SPH its phase. */
+#define TFW_RP_SPI_CR0_DSS_8     0x7u
+#define TFW_RP_SPI_CR0_SPO       (1u << 6)
+#define TFW_RP_SPI_CR0_SPH       (1u << 7)
+#define TFW_RP_SPI_CR0_SCR_SHIFT 8u
+/* SSPCR1 (table 1154): SSE enables the port; MS clear is a master. */
+#define TFW_RP_SPI_CR1_SSE       (1u << 1)
+/* SSPSR (table 1156): the receive FIFO is not empty; a frame is under way. */
+#define TFW_RP_SPI_SR_RNE        (1u << 2)
+#define TFW_RP_SPI_SR_BSY        (1u << 4)
 
 /* ---- TIMER1, the tone's (hal_tone.c); TIMER0 is left free. Base §2.2
  * table 13; TIMELR, ALARM0, ARMED, INTR and INTE §12.8.5, the register list;

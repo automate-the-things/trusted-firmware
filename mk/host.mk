@@ -4138,6 +4138,24 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/test \
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The rp2350 SPI master over SPI0's register model, the same way. TFW_CM_SPI
+# is what turns the master on, and no board row sets it: hal_bus.c is linked a
+# second time without it, its functions renamed nospi_*, to hold the answer of
+# every image built today.
+HOST_RP2350_SPI_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
+                         -DTFW_RP_SPI_POLLS=2000uL -Iboot/hal/cortex-m/test \
+                         -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m
+$(HOST_DIR)/rp2350_bus_nospi.o: src/hal/cortex-m/rp2350/hal_bus.c src/hal/cortex-m/rp2350/soc_regs.h \
+                                src/hal/cortex-m/rp2350/soc_calc.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) $(EXTRA_CFLAGS) \
+	    $(foreach f,i2c_init i2c_xfer spi_init spi_xfer ow_reset ow_write ow_read,-Dtfw_hal_$(f)=nospi_$(f)) \
+	    -c -o $@ $<
+$(HOST_DIR)/test_rp2350_spi: test/unit/test_rp2350_spi.c src/hal/cortex-m/rp2350/hal_bus.c \
+                             src/hal/cortex-m/rp2350/pl022.c src/hal/cortex-m/rp2350/hal_gpio.c \
+                             test/model/cortex-m/rp2350/spi_model.c $(HOST_DIR)/rp2350_bus_nospi.o \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) -DTFW_CM_SPI=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the
 # host's. The model's cells are regfile_model.c's.
