@@ -3,7 +3,8 @@
 #
 # make tfm-image-set and make tfm-flash (row #608 slice 9) against a stub STM32_Programmer_CLI that logs
 # every call and keeps what it is given in a directory: the refusals (no record, TZEN off in the
-# record, a set that is not one build, a BL2 that programs option bytes on its first boot), the
+# record or not shown, a set that is not one build, a BL2 that programs option bytes on its first boot, a
+# secure boot address in the record that is not BL2's), the
 # addresses from TF-M's flash_layout.h, and no option-byte, RDP, erase or OTP command on any path. No
 # board, no probe.
 import json
@@ -53,8 +54,9 @@ LAYOUT = """#define FLASH_AREA_SCRATCH_OFFSET (0x0)
 PIN_LAYOUT = ["BL2_AT=0x0C010000", "S_AT=0x0C038000", "NS_AT=0x08088000"]
 
 # The platform's boot_hal_cfg.h, its HAL include and all: TF-M v2.3.1's defines TFM_DEV_MODE, and with it
-# TFM_ENABLE_SET_OB, so its BL2 programs the secure watermarks, WRP and HDP itself on its first boot
-# (low_level_security.c, LL_SECU_CheckStaticProtections). CFG_NO_SET_OB is the same file without it.
+# TFM_ENABLE_SET_OB, so a BL2 built from it as it stands programs the secure watermarks, WRP and HDP itself on
+# its first boot (low_level_security.c, LL_SECU_CheckStaticProtections). CFG_NO_SET_OB is the same file without
+# it, as scripts/tfm-build.sh's build of this board leaves it (scripts/test_tfm_build.py).
 CFG_SET_OB = """#include "stm32h5xx_hal.h"
 #define TFM_DEV_MODE
 #define TFM_WRP_PROTECT_ENABLE
@@ -62,7 +64,11 @@ CFG_SET_OB = """#include "stm32h5xx_hal.h"
 #define TFM_ENABLE_SET_OB
 #endif
 """
-CFG_NO_SET_OB = CFG_SET_OB.replace("#define TFM_DEV_MODE\n", "")
+CFG_NO_SET_OB = CFG_SET_OB.replace("#define TFM_DEV_MODE\n", "").replace("#define TFM_WRP_PROTECT_ENABLE\n", "")
+# The two switches that make BL2 start only with WRP and HDP on its own pages.
+PROTECT = ("TFM_WRP_PROTECT_ENABLE", "TFM_HDP_PROTECT_ENABLE")
+CFG_PROTECTED = CFG_NO_SET_OB + "".join(f"#define {m}\n" for m in PROTECT)
+DEV_BL2 = "DEVELOPMENT BL2 (BL2_PROTECTED=0)"
 # A boot_hal_cfg.h whose flag the build's own defines switch: only the compile command of the file that
 # uses it (the build's compile_commands.json) can tell whether the packaged BL2 programs option bytes.
 CFG_BY_BUILD_FLAG = """#include "stm32h5xx_hal.h"
@@ -75,6 +81,12 @@ CFG_UNLESS_BUILD_FLAG = CFG_BY_BUILD_FLAG.replace("#ifdef", "#ifndef")
 SETOB_USER = """#include "boot_hal_cfg.h"
 #ifdef TFM_ENABLE_SET_OB
 int set_ob;
+#endif
+#ifdef TFM_WRP_PROTECT_ENABLE
+int wrp;
+#endif
+#ifdef TFM_HDP_PROTECT_ENABLE
+int hdp;
 #endif
 """
 
@@ -137,12 +149,24 @@ class TfmFlashTest(unittest.TestCase):
         r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
-    def record(self, tzen):
+    def record(self, tzen, boot="0x0C0100C3"):
+        # boot is SECBOOTR_CUR: the pinned BL2's address, the boot lock open, unless the case gives another.
+        self.write_record(f"   USER_SECURE Option Bytes:\n     TZEN         : {tzen} (Trust zone)\n"
+                          f"SECBOOTR_CUR : {boot}\n")
+
+    def write_record(self, option_bytes):
         f = self.rec / f"{BOARD}-{PROBE}-20260101T000000Z.flash.bin"
         f.write_bytes(b"\xff" * FLASH_TOTAL)
         subprocess.run(f"sha256sum {f} > {f}.sha256", shell=True, check=True)
-        (self.rec / f"{BOARD}-{PROBE}-20260101T000000Z.optionbytes.txt").write_text(
-            f"   USER_SECURE Option Bytes:\n     TZEN         : {tzen} (Trust zone)\n")
+        (self.rec / f"{BOARD}-{PROBE}-20260101T000000Z.optionbytes.txt").write_text(option_bytes)
+
+    def record_command(self, tool="stm32cubeprog"):
+        return f"make board-record BOARD={BOARD} CM_FLASH_TOOL={tool} CM_PROBE_SERIAL={PROBE} CM_RECORD_DIR={self.rec}\n"
+
+    def page_section(self, out, step):
+        """The board page's bench section, which the refusal out names with its step."""
+        self.assertIn(f"docs/boards/{BOARD}.md, TF-M bench run, step {step}", out)
+        return (REPO / "docs" / "boards" / f"{BOARD}.md").read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
 
     def image_set(self):
         rc, out = self.make("tfm-image-set", f"TFM_NS_IMAGE={self.ns}")
@@ -162,7 +186,7 @@ class TfmFlashTest(unittest.TestCase):
     def test_layout_addresses(self):
         self.image_set()
         env = (self.work / "flash" / "layout.env").read_text()
-        self.assertEqual(env.split(), PIN_LAYOUT + ["BL2_SETS_OB=0"])
+        self.assertEqual(env.split(), PIN_LAYOUT + ["BL2_SETS_OB=0", "BL2_PROTECTED=0"])
 
     def test_bl2_is_not_at_the_start_of_flash(self):
         # The board starts at SECBOOTADD; at the pin BL2 is linked for 0x0C010000, behind the scratch area, and
@@ -179,13 +203,13 @@ class TfmFlashTest(unittest.TestCase):
         self.assertIn(f"scripts/tfm-layout-check.sh 0x0C000000 0x08000000 {FLASH_TOTAL}", out)
         rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=0")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=0"])
+        self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=0", "BL2_PROTECTED=0"])
 
     def test_layout_reads_whether_bl2_sets_option_bytes(self):
         (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
-        rc, out = self.make("tfm-layout")
+        rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=1")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=1"])
+        self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=1", "BL2_PROTECTED=0"])
 
     def layout_sets_ob(self):
         rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=")
@@ -211,31 +235,65 @@ class TfmFlashTest(unittest.TestCase):
         self.compile_db(user=False)
         self.assertEqual(self.layout_sets_ob(), ["BL2_SETS_OB=1"])
 
+    def test_layout_says_whether_bl2_wants_wrp_and_hdp(self):
+        # 1 only with both switches; one alone, neither, and a build that left no record for them are 0.
+        def protected():
+            rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=")
+            self.assertEqual(rc, 0, out)
+            return [w for w in out.split() if w.startswith("BL2_PROTECTED=")], out
+        for cfg, want in ((CFG_PROTECTED, "1"), (CFG_NO_SET_OB, "0"),
+                          *((CFG_PROTECTED.replace(f"#define {m}\n", ""), "0") for m in PROTECT)):
+            with self.subTest(cfg=cfg):
+                (self.inc / "boot_hal_cfg.h").write_text(cfg)
+                self.assertEqual(protected()[0], ["BL2_PROTECTED=" + want])
+        (self.inc / "boot_hal_cfg.h").write_text(CFG_PROTECTED)
+        self.compile_db(user=False)
+        got, out = protected()
+        self.assertEqual(got, ["BL2_PROTECTED=0"])
+        self.assertIn("the configuration is unknown, answered 0", out)
+        (self.work / "build" / "compile_commands.json").unlink()
+        self.assertEqual(protected()[0], ["BL2_PROTECTED=0"])
+
+    def test_the_set_and_the_flash_name_a_development_bl2(self):
+        # Printed before the first write, and only for a BL2 without the protections; the flash goes on.
+        for cfg, dev in ((CFG_NO_SET_OB, True), (CFG_PROTECTED, False)):
+            with self.subTest(development=dev):
+                (self.inc / "boot_hal_cfg.h").write_text(cfg)
+                rc, out = self.make("tfm-image-set", f"TFM_NS_IMAGE={self.ns}")
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(out.count(DEV_BL2), int(dev), out)
+                self.record("0xB4")
+                rc, out = self.flash()
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(out.count(DEV_BL2), int(dev), out)
+                if dev:
+                    self.assertLess(out.index(DEV_BL2), out.index("bl2.bin at"))
+
     def test_layout_compares_the_expected_value(self):
-        # The board's profile.mk states BL2_SETS_OB at the pinned TF-M (1): equal passes, different fails, the
+        # The board's profile.mk states what its build answers for BL2_SETS_OB (0): equal passes, different fails, the
         # output's format unchanged either way; a board that states none passes with a note on stderr.
-        rc, out = self.make("tfm-layout")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("expects TFM_BL2_SETS_OB=1", out)
-        (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
         r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", f"TFM_WORK={self.work}",
                             "tfm-layout"], cwd=REPO, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.split(), PIN_LAYOUT + ["BL2_SETS_OB=1"])
-        rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=0")
+        self.assertEqual(r.stdout.split(), PIN_LAYOUT + ["BL2_SETS_OB=0", "BL2_PROTECTED=0"])
+        rc, out = self.make("tfm-layout", "TFM_BL2_SETS_OB=1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("expects TFM_BL2_SETS_OB=1", out)
+        (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
+        rc, out = self.make("tfm-layout")
         self.assertNotEqual(rc, 0)
         self.assertIn("expects TFM_BL2_SETS_OB=0", out)
         r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", f"TFM_WORK={self.work}",
                             "TFM_BL2_SETS_OB=", "tfm-layout"], cwd=REPO, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.split(), PIN_LAYOUT + ["BL2_SETS_OB=1"])
+        self.assertEqual(r.stdout.split(), PIN_LAYOUT + ["BL2_SETS_OB=1", "BL2_PROTECTED=0"])
         self.assertIn("states no TFM_BL2_SETS_OB", r.stderr)
 
     def test_profile_states_the_pinned_value(self):
-        # TF-M v2.3.1's stm32h573i_dk BL2 programs option bytes on its first boot; CI's tfm-secure job runs
-        # make tfm-layout on that build, so a build that answers otherwise fails there.
+        # scripts/tfm-build.sh builds the stm32h573i_dk BL2 to program no option byte; CI's tfm-secure job runs make
+        # tfm-layout on that build, so a build that answers otherwise fails there.
         profile = (REPO / "boards" / BOARD / "profile.mk").read_text()
-        self.assertRegex(profile, r"(?m)^TFM_BL2_SETS_OB\s*:=\s*1\s*$")
+        self.assertRegex(profile, r"(?m)^TFM_BL2_SETS_OB\s*:=\s*0\s*$")
 
     def test_layout_without_boot_hal_cfg_fails(self):
         (self.inc / "boot_hal_cfg.h").unlink()
@@ -266,13 +324,74 @@ class TfmFlashTest(unittest.TestCase):
         self.assertIn("A lane may set it on this development board (company ruling 1881)", out)
         self.assertNotIn("owner", out)
         # The page and the step it names are the ones that say how.
-        page = re.search(rf"(docs/boards/{BOARD}\.md), TF-M bench run, step 2;", out)
-        self.assertIsNotNone(page, out)
-        section = (REPO / page.group(1)).read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
-        self.assertIn("\n2. **TZEN ", section)
-        # The new record is taken with the tool this flash reads it by.
-        self.assertIn(f"make board-record BOARD={BOARD} CM_FLASH_TOOL=stm32cubeprog CM_PROBE_SERIAL={PROBE}", out)
+        self.assertIn("\n2. **TZEN", self.page_section(out, 2))
+        # The new record is taken with the tool this flash reads it by, into the directory it reads.
+        self.assertIn(self.record_command(), out)
         self.assertEqual(self.calls(), [])
+
+    def test_an_unknown_tzen_asks_for_a_new_record(self):
+        # No value, one that is neither on nor off, or two: nothing says TZEN is off, so nobody is sent to set it.
+        self.image_set()
+        boot = "SECBOOTR_CUR : 0x0C0100C3\n"
+        for text in (boot, "", "TZEN : \n" + boot, "TZEN : 0x00\n" + boot, "TZEN : 0xB45\n" + boot,
+                     "TZEN : 0xC3\nTZEN : 0xB4\n" + boot, None):
+            with self.subTest(record=text):
+                self.write_record(text or "")
+                if text is None:
+                    next(self.rec.glob("*.optionbytes.txt")).unlink()
+                rc, out = self.flash()
+                self.assertNotEqual(rc, 0)
+                self.assertIn("REFUSED", out)
+                self.assertIn("the board's state is unknown. Take a new record, which only reads the board", out)
+                self.assertIn(self.record_command(), out)
+                self.assertNotIn("step 2", out)
+                self.assertNotIn("may set it", out)
+                self.assertEqual(self.calls(), [])
+
+    def test_the_record_command_names_the_build_directorys_records(self):
+        # CM_RECORD_DIR left alone follows BUILD_DIR, and the refusal prints where that leads.
+        self.rec = self.tmp / "out" / "records"
+        self.rec.mkdir(parents=True)
+        self.record("0xC3")
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", STUB_LOG=str(self.log), STUB_MEM=str(self.mem))
+        r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", f"TFM_WORK={self.work}",
+                            f"BUILD_DIR={self.tmp / 'out'}", "tfm-flash", f"CM_PROBE_SERIAL={PROBE}"],
+                           cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(self.record_command(), r.stderr)
+
+    def test_refuses_a_boot_address_that_is_not_bl2s(self):
+        self.image_set()
+        needed = "at 0x0C010000 it needs 0x0C0100xx (SECBOOTADD 0xC0100)"
+        # The delivered board's, and one bit off at each end of SECBOOTADD.
+        for boot in ("0x0C0000C3", "0x0C0101C3", "0x8C0100C3"):
+            with self.subTest(boot=boot):
+                self.record("0xB4", boot)
+                rc, out = self.flash()
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"shows SECBOOTR_CUR {boot}, so the board does not start this set's BL2: {needed}", out)
+                self.assertIn("SECBOOTADD", self.page_section(out, 2))
+                self.assertIn(self.record_command(), out)
+                self.assertEqual(self.calls(), [])
+        # Not shown: only a new record is asked for, with the tool whose record has the line.
+        tzen = "TZEN : 0xB4\n"
+        for text, read in ((tzen, ""), (tzen + "SECBOOTR_CUR : \n", ""), (tzen + "SECBOOTR_CUR : 0x0C01\n", "0x0C01"),
+                           (tzen + "SECBOOTR_CUR : unread\n", "unread"),
+                           (tzen + "SECBOOTR_CUR : 0x0C0100C3\nSECBOOTR_CUR : 0x0C0000C3\n", "0x0C0100C3\n0x0C0000C3")):
+            with self.subTest(record=text):
+                self.write_record(text)
+                rc, out = self.flash()
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"gives no single readable SECBOOTR_CUR (read: '{read}')", out)
+                self.assertIn("needs 0x0C0100xx (SECBOOTADD 0xC0100)", out)
+                self.assertIn(self.record_command("pyocd"), out)
+                self.assertEqual(self.calls(), [])
+        # The low byte is the boot lock, open or not, and is not compared.
+        for boot in ("0x0C0100C3", "0x0C0100B4"):
+            with self.subTest(boot=boot):
+                self.record("0xB4", boot)
+                rc, out = self.flash()
+                self.assertEqual(rc, 0, out)
 
     def test_refuses_mixed_set(self):
         self.image_set()
@@ -281,6 +400,7 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("is not one build", out)
+        self.assertIn(f"Run make tfm-image-set BOARD={BOARD} TFM_WORK={self.work}\n", out)
         self.assertEqual(self.calls(), [])
 
     def test_refuses_without_set(self):
@@ -329,18 +449,20 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("REFUSED. This set's BL2 programs option bytes on its first boot", out)
+        self.assertIn(f"make tfm-secure-dev BOARD={BOARD} TFM_WORK={self.work} builds a BL2 that programs none", out)
         self.assertEqual(self.calls(), [])
 
     def test_refuses_a_set_without_the_option_byte_line(self):
         self.image_set()
         self.record("0xB4")
         env = self.work / "flash" / "layout.env"
-        env.write_text("\n".join(PIN_LAYOUT) + "\n")
+        env.write_text("\n".join([*PIN_LAYOUT, "BL2_PROTECTED=0"]) + "\n")
         subprocess.run("sha256sum bl2.bin s.bin ns.bin layout.env > images.sha256", shell=True, check=True,
                        cwd=self.work / "flash")
         rc, out = self.flash()
         self.assertNotEqual(rc, 0)
         self.assertIn("programs option bytes on its first boot", out)
+        self.assertIn(f"Run make tfm-image-set BOARD={BOARD} TFM_WORK={self.work}\n", out)
         self.assertEqual(self.calls(), [])
 
     def rewrite_set(self, layout, names="bl2.bin s.bin ns.bin layout.env"):
@@ -353,7 +475,7 @@ class TfmFlashTest(unittest.TestCase):
         # variable of that name fills it in.
         self.image_set()
         self.record("0xB4")
-        full = dict(zip(["BL2_AT", "S_AT", "NS_AT", "BL2_SETS_OB"], [*(v.split("=")[1] for v in PIN_LAYOUT), "0"]))
+        full = dict(kv.split("=") for kv in [*PIN_LAYOUT, "BL2_SETS_OB=0", "BL2_PROTECTED=0"])
         for name, val in full.items():
             text = "".join(f"{k}={v}\n" for k, v in full.items() if k != name)
             self.rewrite_set(text)
@@ -372,9 +494,10 @@ class TfmFlashTest(unittest.TestCase):
         # twice or a stray line stops the flash.
         self.image_set()
         self.record("0xB4")
-        good = "\n".join(PIN_LAYOUT) + "\nBL2_SETS_OB=0\n"
+        good = "\n".join(PIN_LAYOUT) + "\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n"
         for bad in (good.replace("NS_AT=0x08088000", "NS_AT=0x08200000"), good + "BL2_SETS_OB=0\n",
-                    good + "BL2_SETS_OB=1\n", good + "stray line\n"):
+                    good + "BL2_SETS_OB=1\n", good + "BL2_PROTECTED=1\n",
+                    good.replace("BL2_PROTECTED=0\n", ""), good + "stray line\n"):
             with self.subTest(layout=bad):
                 self.rewrite_set(bad)
                 rc, out = self.flash()
@@ -385,7 +508,7 @@ class TfmFlashTest(unittest.TestCase):
     def test_refuses_a_list_without_layout_env(self):
         self.image_set()
         self.record("0xB4")
-        self.rewrite_set("\n".join(PIN_LAYOUT) + "\nBL2_SETS_OB=0\n", names="bl2.bin s.bin ns.bin")
+        self.rewrite_set("\n".join(PIN_LAYOUT) + "\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n", names="bl2.bin s.bin ns.bin")
         rc, out = self.flash()
         self.assertNotEqual(rc, 0, out)
         self.assertIn("images.sha256 does not cover layout.env", out)
@@ -421,7 +544,7 @@ class TfmFlashTest(unittest.TestCase):
 
 
 class TfmLayoutCheck(unittest.TestCase):
-    GOOD = "BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n"
+    GOOD = "BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n"
 
     def check(self, text, env=None):
         r = subprocess.run(["scripts/tfm-layout-check.sh", "0x0C000000", "0x08000000", str(FLASH_TOTAL)], cwd=REPO,
@@ -429,15 +552,16 @@ class TfmLayoutCheck(unittest.TestCase):
         return r.returncode, r.stdout, r.stderr
 
     def test_the_environment_does_not_change_the_result(self):
-        # A caller's sets_ob neither fills in a missing BL2_SETS_OB nor makes a single one "given twice".
-        for val in ("0", "1"):
-            with self.subTest(sets_ob=val):
-                rc, _, err = self.check(self.GOOD.replace("BL2_SETS_OB=0\n", ""), env={"sets_ob": val})
-                self.assertNotEqual(rc, 0)
-                self.assertIn("no BL2_SETS_OB", err)
-                rc, out, err = self.check(self.GOOD, env={"sets_ob": val})
-                self.assertEqual(rc, 0, err)
-                self.assertEqual(out, self.GOOD)
+        # A caller's variable neither fills in a missing field nor makes a single one "given twice".
+        for var, field in (("sets_ob", "BL2_SETS_OB"), ("protected", "BL2_PROTECTED")):
+            for val in ("0", "1"):
+                with self.subTest(var=var, value=val):
+                    rc, _, err = self.check(self.GOOD.replace(field + "=0\n", ""), env={var: val})
+                    self.assertNotEqual(rc, 0)
+                    self.assertIn("no " + field, err)
+                    rc, out, err = self.check(self.GOOD, env={var: val})
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(out, self.GOOD)
 
     def test_passes_a_good_layout_through(self):
         rc, out, err = self.check(self.GOOD)
@@ -445,41 +569,48 @@ class TfmLayoutCheck(unittest.TestCase):
         self.assertEqual(out, self.GOOD)
 
     def test_refuses_a_missing_address(self):
-        rc, _, err = self.check("BL2_AT=0x0C010000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n")
+        rc, _, err = self.check("BL2_AT=0x0C010000\nNS_AT=0x08088000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("no S_AT", err)
 
-    def test_refuses_a_missing_or_bad_option_byte_line(self):
-        rc, _, err = self.check(self.GOOD.replace("BL2_SETS_OB=0\n", ""))
-        self.assertNotEqual(rc, 0)
-        self.assertIn("no BL2_SETS_OB", err)
-        for bad in ("yes", "", "01", "0x0"):
-            with self.subTest(value=bad):
-                rc, _, err = self.check(self.GOOD.replace("BL2_SETS_OB=0", "BL2_SETS_OB=" + bad))
+    def test_refuses_a_missing_or_bad_bl2_line(self):
+        for field in ("BL2_SETS_OB", "BL2_PROTECTED"):
+            line = field + "=0"
+            with self.subTest(field=field):
+                rc, _, err = self.check(self.GOOD.replace(line + "\n", ""))
                 self.assertNotEqual(rc, 0)
-                self.assertIn("BL2_SETS_OB is not 0 or 1", err)
-        rc, _, err = self.check(self.GOOD + "BL2_SETS_OB=1\n")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("BL2_SETS_OB given twice", err)
-        rc, out, err = self.check(self.GOOD.replace("BL2_SETS_OB=0", "BL2_SETS_OB=1"))
-        self.assertEqual(rc, 0, err)
+                self.assertIn("no " + field, err)
+                for bad in ("yes", "", "01", "0x0"):
+                    rc, _, err = self.check(self.GOOD.replace(line, f"{field}={bad}"))
+                    self.assertNotEqual(rc, 0)
+                    self.assertIn(field + " is not 0 or 1", err)
+                rc, _, err = self.check(self.GOOD + field + "=1\n")
+                self.assertNotEqual(rc, 0)
+                self.assertIn(field + " given twice", err)
+                one = self.GOOD.replace(line, field + "=1")
+                rc, out, err = self.check(one)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(out, one)
 
     def test_refuses_a_duplicate_address(self):
-        rc, _, err = self.check("BL2_AT=0x0C038000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n")
+        rc, _, err = self.check("BL2_AT=0x0C038000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("the same address", err)
-        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08038000\nBL2_SETS_OB=0\n")
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08038000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("the same flash offset", err)
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08010000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("BL2_AT and NS_AT are the same flash offset", err)
         rc, _, err = self.check(self.GOOD + "NS_AT=0x08088000\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("NS_AT given twice", err)
 
     def test_refuses_an_address_outside_the_flash(self):
-        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08200000\nBL2_SETS_OB=0\n")
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08200000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("NS_AT 0x08200000 is outside the flash", err)
-        rc, _, err = self.check("BL2_AT=0x08000000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n")
+        rc, _, err = self.check("BL2_AT=0x08000000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("BL2_AT 0x08000000 is outside the flash", err)
 
@@ -848,16 +979,24 @@ class TfmBenchProcedure(unittest.TestCase):
         self.assertIn(self.commands()["tfm-secure-dev"].replace("<dir>", str(self.work)), out)
 
     def test_the_bench_tables_wire_run_names_its_inputs(self):
-        # HW_TFM=1 refuses to start without the two.
+        # HW_TFM=1 refuses to start without DEVICEID and APP_REFERENCE; the first three pick the board.
+        # One command, wherever it is given: the ADR's bench row and remaining slice, and the page's step 6.
         adr = (REPO / "docs" / "multi-arch" / "adr-stm32h573i-dk-onboarding.md").read_text()
         rows = [line for line in adr.splitlines() if line.startswith("| 14 | bench |")]
         self.assertEqual(len(rows), 1, rows)
-        runs = re.findall(r"`make hw-test ([^`]*)`", rows[0])
-        self.assertEqual([[word.split("=")[0] for word in re.findall(r"[A-Z_]+=", run)] for run in runs],
-                         [["HW_TFM", "DEVICEID", "APP_REFERENCE"]])
+        remaining = adr.split("\n### Remaining slices")[1].split("\n## ")[0]
+        page = (REPO / "docs" / "boards" / f"{BOARD}.md").read_text()
+        step = page.split("\n## TF-M bench run")[1].split("\n6. ")[1].split("\n## ")[0]
+        for name, text in {"bench row": rows[0], "remaining slice": remaining, "page step 6": step}.items():
+            with self.subTest(where=name):
+                runs = [run for run in re.findall(r"`make hw-test ([^`]*)`", text) if "HW_TFM=1" in run]
+                self.assertEqual([re.findall(r"([A-Z_]+)=", run) for run in runs],
+                                 [["BOARD", "PORT", "CM_PROBE_SERIAL", "HW_TFM", "DEVICEID", "APP_REFERENCE",
+                                   "CRI_DIGEST"]])
+                self.assertIn(f"BOARD={BOARD}", runs[0].split())
 
     def test_the_layout_help_names_the_procedures_build(self):
-        # As make help prints it: help ends a description at its second ": ".
+        # As make help prints it.
         rc, out = self.make("help")
         self.assertEqual(rc, 0, out)
         lines = [line for line in out.splitlines() if re.search(r"\x1b\[36mtfm-layout +\x1b\[0m ", line)]

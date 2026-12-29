@@ -7,8 +7,6 @@
 #include "../core/reader.h"
 #include "../core/writer.h"
 tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w);
-tfw_status_t tfw_tone_cmd_start(tfw_reader_t *r, tfw_writer_t *w);
-tfw_status_t tfw_tone_cmd_stop(tfw_reader_t *r, tfw_writer_t *w);
 
 /* Which feature drives a pin. pwm.c and tone.c answer, or pwm_none.c and
  * tone_none.c in an image without the feature. The pin must be one the board

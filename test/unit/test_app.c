@@ -285,7 +285,7 @@ static void test_configuration_lands_after_the_boot_block(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(in, out, 3);
 }
 
-/* #640, owner ruling 1234: [0x140, 0x160) is the network block on every
+/* #640: [0x140, 0x160) is the network block on every
  * image, Ethernet or not, and application config starts at 0x160 above it. */
 static void test_a_config_write_never_touches_the_network_block(void)
 {

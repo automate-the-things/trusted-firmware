@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The soft root's identity as the P-256 DeviceID, src/crypto/soft/id_p256.c,
  * driven directly (#48, #130): the public point and the ES256 signature for a
@@ -91,18 +93,15 @@ static const uint8_t SEED_SIG[64] = {
 static uint8_t CDI[32];
 
 /* Steps of the point-multiplication ladder the sign runs (the weak hook in
- * deviceid_p256.c): one multiplication is one ladder's count. */
+ * deviceid_p256.c): one multiplication is one ladder's count. A test that
+ * installs the hook with uECC_set_yield before a whole tfw_soft_id_sign counts
+ * every multiplication of the call, a public-key one before the sign too. */
 static unsigned long yields;
 
 void tfw_sign_yield(void)
 {
     yields++;
 }
-
-/* micro-ecc's ladder hook (src/third_party/micro-ecc, patched): installed by
- * the test before a whole tfw_soft_id_sign, it counts every multiplication of
- * the call, a public-key one before the sign installs it too. */
-void uECC_set_yield(void (*yield_function)(void));
 
 void setUp(void)
 {

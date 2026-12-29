@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The memory image store (OTA_STORE := mem) from both of its sides: the
  * application's driver, src/store/mem.c, and tfw-boot's, which answers

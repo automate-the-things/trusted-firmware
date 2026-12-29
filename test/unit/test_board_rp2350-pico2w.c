@@ -126,8 +126,8 @@ static void test_each_pwm_row_is_its_own_gpios_slice_and_no_slice_is_shared(void
 }
 #else
 /* The PERIPH=0 row is GPIO only: no converter input, no PWM row, no tone and
- * no EEPROM. The PERIPH=1 row (TFW_CM_PERIPH), the default since ruling 697
- * lifted the AVR gate (#7) for the RP2350, turns them on. */
+ * no EEPROM. The PERIPH=1 row (TFW_CM_PERIPH), the default, turns them
+ * on. */
 static void test_the_periph_0_row_is_gpio_only(void)
 {
     for (uint8_t i = 0u; i < TFW_PIN_COUNT; i++) {

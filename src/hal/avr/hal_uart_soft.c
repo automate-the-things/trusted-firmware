@@ -40,8 +40,7 @@
  * rather than on a scope.
  *
  * This file lives under src/hal/avr, one of the four places a preprocessor
- * conditional is permitted. It contains none beyond the two ring-size
- * defaults (TFW_UART_RX_RING, TFW_UART_TX_RING).
+ * conditional is permitted. It contains none.
  */
 
 #include <avr/io.h>
@@ -51,35 +50,9 @@
 #include "tfw/hal.h"
 #include "tfw/config.h"
 
-/* ------------------------------------------------------------------ rings */
-/*
- * Two single-producer/single-consumer rings, identical in design to the
- * hardware UART's and for the same reason: each index is written by exactly one
- * side, a byte-wide load or store on AVR is one instruction and therefore
- * atomic, so no lock is needed anywhere. The asserts are not decoration -- at
- * 512 bytes an index would be two bytes wide, the single-instruction property
- * would evaporate, and the reader could observe a half-updated index.
- */
-#ifndef TFW_UART_RX_RING
-#define TFW_UART_RX_RING 64u
-#endif
-#ifndef TFW_UART_TX_RING
-#define TFW_UART_TX_RING 64u
-#endif
-
-_Static_assert((TFW_UART_RX_RING & (TFW_UART_RX_RING - 1u)) == 0u,
-               "TFW_UART_RX_RING must be a power of two: the index wraps by masking");
-_Static_assert((TFW_UART_TX_RING & (TFW_UART_TX_RING - 1u)) == 0u,
-               "TFW_UART_TX_RING must be a power of two: the index wraps by masking");
-_Static_assert(TFW_UART_RX_RING <= 256u && TFW_UART_TX_RING <= 256u,
-               "ring indices must fit in a uint8_t, or the lock-free single-writer "
-               "property depends on a multi-byte store being atomic, which it is not");
-
-static volatile uint8_t rx_buf[TFW_UART_RX_RING];
-static volatile uint8_t rx_head, rx_tail;   /* head: ISR writes. tail: main writes. */
-
-static volatile uint8_t tx_buf[TFW_UART_TX_RING];
-static volatile uint8_t tx_head, tx_tail;   /* head: main writes. tail: ISR writes. */
+/* The two rings and tfw_hal_uart_rx, the hardware UART's own, and why neither
+ * ring needs a lock. */
+#include "uart_ring.h"
 
 /* ------------------------------------------------------------- bit timing */
 /*
@@ -240,7 +213,7 @@ ISR(TIMER1_COMPA_vect)
         }
         /* start bit 0 in bit 0, data in bits 1..8, stop bit 1 in bit 9 */
         tx_frame = (uint16_t)(((uint16_t)tx_buf[tx_tail] << 1) | 0x0200u);
-        tx_tail  = (uint8_t)((tx_tail + 1u) & (TFW_UART_TX_RING - 1u));
+        uart_ring_tx_pop();
         tx_left  = 10u;
     }
     if (tx_frame & 1u) {
@@ -330,14 +303,7 @@ ISR(TIMER1_COMPB_vect)
          * on a CRC failure, which is a recoverable frame loss; a byte that is
          * wrong but well-formed is not. */
         if (high) {
-            uint8_t next = (uint8_t)((rx_head + 1u) & (TFW_UART_RX_RING - 1u));
-            /* A full ring drops the byte rather than overwriting the oldest,
-             * for the reason the hardware UART gives: a corrupt frame that
-             * still passes a length check is worse than a lost one. */
-            if (next != rx_tail) {
-                rx_buf[rx_head] = rx_shift;
-                rx_head         = next;
-            }
+            uart_ring_rx_put(rx_shift);
         }
         rx_arm();
         return;
@@ -352,25 +318,11 @@ ISR(TIMER1_COMPB_vect)
     rx_left--;
 }
 
-uint8_t tfw_hal_uart_rx(uint8_t *out)
-{
-    if (rx_tail == rx_head) {
-        return 0u;
-    }
-    *out    = rx_buf[rx_tail];
-    rx_tail = (uint8_t)((rx_tail + 1u) & (TFW_UART_RX_RING - 1u));
-    return 1u;
-}
-
 uint8_t tfw_hal_uart_tx_try(uint8_t byte)
 {
-    uint8_t next = (uint8_t)((tx_head + 1u) & (TFW_UART_TX_RING - 1u));
-
-    if (next == tx_tail) {
-        return 0u;                      /* full: the caller retries next poll */
+    if (!uart_ring_tx_put(byte)) {
+        return 0u;
     }
-    tx_buf[tx_head] = byte;
-    tx_head         = next;
     /* TIMSK is read-modify-written by both ISRs here, so this one -- the only
      * one in thread context -- must be atomic. Without the guard an interrupt
      * landing between the read and the write loses whichever bit the ISR
@@ -392,9 +344,8 @@ uint8_t tfw_hal_uart_tx_try(uint8_t byte)
          * block and before the unmask, because a compare landing between the
          * two would set it again and the same window reopens.
          *
-         * The failure only appears on the SECOND reply after an idle period,
-         * which is why no test here catches it and why the bit timing has
-         * never been executed on emulated silicon.
+         * The failure only appears on the SECOND reply after an idle period.
+         * test_avr_uart_soft_mutate.c checks the order of the two writes.
          */
         TIFR   = (uint8_t)_BV(OCF1A);
         TIMSK |= (uint8_t)_BV(OCIE1A);

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The application runner on an image that links the Ethernet network block
  * (#640, owner ruling 1234). The network block (include/tfw/eth.h,

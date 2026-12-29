@@ -6,6 +6,8 @@
 # scripts/tfm-flash-layout.sh, make tfm-layout and tfm-flash).
 #
 # scripts/tfm-build-sets-ob.py BUILD MACRO
+# scripts/tfm-build-sets-ob.py --none BUILD MACRO...
+# scripts/tfm-build-sets-ob.py --all BUILD MACRO...
 #
 # Prints 1 or 0. The answer is the build's own: BUILD/compile_commands.json
 # (scripts/tfm-build.sh configures with CMAKE_EXPORT_COMPILE_COMMANDS=ON) holds
@@ -16,6 +18,13 @@
 # any of them. Where the build left no record, or none of a file that names
 # MACRO, the configuration is unknown and the answer is 1, never 0: the caller
 # refuses a 1. A command this cannot read again, or one that fails, stops here.
+#
+# --none prints nothing and fails, naming each MACRO whose answer is 1: the
+# build's own check of a BL2 that programs no option byte (scripts/tfm-build.sh).
+#
+# --all prints 1 when each MACRO is defined in every recorded file that names
+# it, and 0 otherwise: make tfm-layout's BL2_PROTECTED. There 1 is the answer
+# that reassures, so an unknown configuration prints 0.
 import json
 import re
 import shlex
@@ -33,10 +42,13 @@ def die(msg):
     sys.exit(1)
 
 
-def unknown(msg):
-    print(f"tfm-build-sets-ob: {msg}: the configuration is unknown, answered 1", file=sys.stderr)
-    print(1)
-    sys.exit(0)
+class Unknown(Exception):
+    """The build left no record that answers for the macro."""
+
+
+def unknown(why, answered):
+    print(f"tfm-build-sets-ob: {why}: the configuration is unknown, answered {answered}", file=sys.stderr)
+    return answered
 
 
 def args_of(entry):
@@ -73,22 +85,20 @@ def preprocess(entry, src):
     return r.stdout
 
 
-def main():
-    if len(sys.argv) != 3:
-        die("usage: tfm-build-sets-ob.py BUILD MACRO")
-    build, macro = Path(sys.argv[1]), sys.argv[2]
+def uses(build, macro):
+    """For each recorded file that names macro, whether it was compiled with it defined."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", macro):
         die(f"'{macro}' is not a macro name")
     db = build / "compile_commands.json"
     if not db.is_file():
-        unknown(f"no {db} (the build did not record its compile commands)")
+        raise Unknown(f"no {db} (the build did not record its compile commands)")
     try:
         entries = json.loads(db.read_text())
     except (OSError, ValueError) as e:
         die(f"cannot read {db}: {e}")
     word = re.compile(rf"\b{macro}\b")
     defined = re.compile(rf"^#define {macro}(\s|$)", re.M)
-    users = 0
+    named = False
     for entry in entries:
         src = Path(entry.get("directory") or ".") / entry.get("file", "")
         try:
@@ -97,13 +107,43 @@ def main():
             continue
         if not word.search(text):
             continue
-        users += 1
-        if defined.search(preprocess(entry, src)):
-            print(1)
-            return
-    if users == 0:
-        unknown(f"no file in {db} names {macro}")
-    print(0)
+        named = True
+        yield bool(defined.search(preprocess(entry, src)))
+    if not named:
+        raise Unknown(f"no file in {db} names {macro}")
+
+
+def answer(build, macro):
+    """1 when a file was compiled with macro defined, or when that is unknown."""
+    try:
+        return int(any(uses(build, macro)))
+    except Unknown as e:
+        return unknown(e, 1)
+
+
+def all_defined(build, macros):
+    """1 when every file that names one of macros was compiled with it defined, 0 when not or unknown."""
+    try:
+        return int(all(all(uses(build, macro)) for macro in macros))
+    except Unknown as e:
+        return unknown(e, 0)
+
+
+def main():
+    args = sys.argv[1:]
+    mode = args.pop(0) if args[:1] in (["--none"], ["--all"]) else ""
+    if len(args) < 2 or (len(args) > 2 and not mode):
+        die("usage: tfm-build-sets-ob.py BUILD MACRO, or --none BUILD MACRO..., or --all BUILD MACRO...")
+    build, macros = Path(args[0]), args[1:]
+    if mode == "--all":
+        print(all_defined(build, macros))
+        return
+    if not mode:
+        print(answer(build, macros[0]))
+        return
+    still = [macro for macro in macros if answer(build, macro)]
+    if still:
+        die(f"{build} does not show a build without {', '.join(still)}")
 
 
 if __name__ == "__main__":

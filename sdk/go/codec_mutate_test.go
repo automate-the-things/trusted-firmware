@@ -159,7 +159,8 @@ func TestDecodeMutationsPastTheCRC(t *testing.T) {
 // statusNamesWant are the names of the 21 statuses the protocol defines,
 // literal here: a renumbering moves one of them under another's name.
 var statusNamesWant = []string{
-	"ok", "frame CRC mismatch", "framing error", "message too long",
+	"ok", "CRC error in the frame, a stored record or a secure element exchange",
+	"framing error", "message too long",
 	"unknown command", "wrong argument count", "pin out of range",
 	"unsupported on this build or pin", "peripheral busy", "timed out",
 	"bus NACK", "value out of range", "no free slot", "pin is reserved",

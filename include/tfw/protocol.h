@@ -42,11 +42,9 @@
 #define TFW_OP_RESPONSE_BIT  0x80u  /* set on OP to mark a response */
 #define TFW_OP_EVENT         0xFFu  /* unsolicited event; never a response */
 
-#define TFW_HDR_SOF          0u
 #define TFW_HDR_LEN          1u
 #define TFW_HDR_SEQ          2u
 #define TFW_HDR_OP           3u
-#define TFW_HDR_STATUS       4u
 
 #define TFW_FRAME_OVERHEAD   4u  /* SOF + LEN + CRC16 */
 #define TFW_LEN_MIN          2u  /* SEQ + OP, an empty request */
@@ -117,12 +115,12 @@
 #define TFW_CMD_ONEWIRE_RESET     0x52u
 #define TFW_CMD_ONEWIRE_WRITE     0x53u
 #define TFW_CMD_ONEWIRE_READ      0x54u
-/* Neither bus had a way for the host to choose its clock, mode or bit order --
- * every board booted the generic I2C/SPI primitives, if it booted them at all,
- * at whatever the crypto provider or nothing had left the registers in. These
- * two let a host ask for a specific configuration; tfw_bus_init() (main.c)
- * still applies a sane default at boot so the bus works before either is
- * ever sent. [hz:4] and [mode:1][clkdiv:1][lsb_first:1] respectively. */
+/* The clock, mode and bit order of the two buses, for a host that needs other
+ * values than the defaults. A bus is off after a boot, and I2C_XFER or SPI_XFER
+ * switches its own on with the defaults (src/caps/bus.c), so each works before
+ * either command is ever sent. I2C_CONFIG carries [hz:4], SPI_CONFIG
+ * [mode:1][clkdiv:1][lsb_first:1]. An element build refuses I2C_CONFIG, because
+ * the element's driver owns that bus (src/caps/bus.c). */
 #define TFW_CMD_I2C_CONFIG        0x55u
 #define TFW_CMD_SPI_CONFIG        0x56u
 
@@ -172,9 +170,9 @@
 #define TFW_CMD_OTA_DATA          0x69u  /* [offset:4][bytes:1..] */
 #define TFW_CMD_OTA_END           0x6Au  /* no payload; verification follows */
 #define TFW_CMD_OTA_STATUS        0x6Bu  /* -> [state:1][received:4] */
-/* ADR decision 8 (owner ruling 2026-10-17, items 21 and 55), served by the
- * application. OTA_INFO is serial only; OTA_ACTIVATE, OTA_CONFIRM and OTA_AUTH
- * are on the Ethernet allow-list too (owner ruling 1881 TF-1, link_eth.h). */
+/* Served by the application (ADR decision 8). OTA_INFO is serial only;
+ * OTA_ACTIVATE, OTA_CONFIRM and OTA_AUTH are on the Ethernet allow-list too
+ * (src/proto/link_eth.h). */
 #define TFW_CMD_OTA_INFO          0x6Cu  /* [slot:1] -> 44 bytes, see ota_ctl.c */
 #define TFW_CMD_OTA_ACTIVATE      0x6Du  /* [mode:1]: 0 next reset, 1 reset now */
 #define TFW_CMD_OTA_CONFIRM       0x6Eu  /* no payload; TRIAL -> CONFIRMED */

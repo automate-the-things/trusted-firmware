@@ -18,6 +18,7 @@
 #include "dice_core.h"
 #include "../caps/alias.h"
 #include "../caps/csr.h"
+#include "../core/le32.h"
 #include "../crypto/deviceid_p256.h"  /* TFW_DEVICEID_LABEL only: no code */
 #include "tfw/protocol.h"
 
@@ -161,7 +162,7 @@ static tfw_status_t tbs_digest(const tfw_alias_parts_t *p,
 }
 
 tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
-                                      uint16_t off, uint8_t *out, uint8_t cap,
+                                      uint16_t off, uint8_t *out, uint32_t cap,
                                       uint16_t *total, uint8_t *got)
 {
     uint8_t           pub[TFW_DICE_KEY_LEN];
@@ -225,12 +226,6 @@ tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
 #define ATT_OFF_ALG       73u
 #define ATT_OFF_SIG       74u
 
-static void put_u32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v);       p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-
 tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
                                   uint32_t boot, uint32_t uptime_ms,
                                   uint8_t out[TFW_ATTEST_LEN])
@@ -250,8 +245,8 @@ tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
     memcpy(&frame[ATT_OFF_NONCE], nonce, TFW_ATTEST_NONCE_LEN);
     memcpy(&frame[ATT_OFF_DEVICE_ID], s_ueid, TFW_ATTEST_ID_LEN);
     memcpy(&frame[ATT_OFF_FW_HASH], s_fw_hash, sizeof s_fw_hash);
-    put_u32(&frame[ATT_OFF_BOOTCOUNT], boot);
-    put_u32(&frame[ATT_OFF_UPTIME], uptime_ms);
+    tfw_put_le32(&frame[ATT_OFF_BOOTCOUNT], boot);
+    tfw_put_le32(&frame[ATT_OFF_UPTIME], uptime_ms);
     if (s_crypto->sha256(frame, (uint16_t)ATT_OFF_ALG, digest) != TFW_OK ||
         s_crypto->p256_sign(TFW_DICE_KEY_DEVICEID, digest, &frame[ATT_OFF_SIG]) != TFW_OK) {
         return refused();

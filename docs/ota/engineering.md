@@ -145,7 +145,7 @@ main, each with where; every other item is unmet (the table above).
 
 1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#618); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
 2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 710 B ([below](#the-32u4-measured)) or a decision (#618).
-3. ATmega32U4 `ETH=1` stager: 18 470 / 14 336, 4 134 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
+3. ATmega32U4 `ETH=1` stager: 18 522 / 14 336, 4 186 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
 4. Manifest check on the soft tier: in `tfw-boot` on the Cortex-M boards, under the image key it links ([plan 1807](../plans/1807.md), slices 6 and 8); the ATmega2560's soft row takes no update and checks none.
 5. Cortex-M33 under TF-M (#1692): `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature, the authorization, the trailer and the manifest checked in our update partition; the slices are in [plan 1692](../plans/1692.md).
 6. i.MX 95 M7 under AHAB, the trailer beside the container signature: an image that stages and links `src/core/ota_gate_imx95.c`, and the AHAB container; with #15 and trusted-imx95.
@@ -239,13 +239,13 @@ dropped or weakened to save bytes.
 
 | Image | Command | Flash | RAM | Result |
 |---|---|---|---|---|
-| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 844 / 14 336 | 778 / 1 280 | fits |
-| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 15 004 / 14 336 | 805 / 1 280 | 668 B over |
-| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 470 / 14 336 | 919 / 1 280 | 4 134 B over |
+| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 870 / 14 336 | 779 / 1 280 | fits |
+| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 15 044 / 14 336 | 806 / 1 280 | 708 B over |
+| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 522 / 14 336 | 920 / 1 280 | 4 186 B over |
 | tfw-boot, row `:0:1` with the `PREV` restore | `make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1` | ld: `text` overflowed by 1 710 B; core 5 972 / 4 096 | 639 | 1 710 B over |
 
-The W5100 driver and the network stack alone take the application 668 bytes
-past its line; the stager adds 3 466 more.
+The W5100 driver and the network stack alone take the application 708 bytes
+past its line; the stager adds 3 478 more.
 
 **The boot overrun.** The `:0:1` core (`measure/core.elf` of the candidate
 build) is 5 860 bytes of text and 112 of initialised data, against the `:0:0`
@@ -313,12 +313,12 @@ measure the application.
 | `atmega328p:atecc608a:atecc608a:atecc608a:0:0` | 3 698 / 4 096, rec. (`make bootloader`, avr-gcc 14.2.0) | ≤ 300, rec. (avr-gcc 14.2.0), one call site | ≥ 3 398 | ≤ 698 | no OTA in boot, nothing to stage: n/a | full, fits |
 | `atmega32u4:atecc608a:atecc608a:atecc608a:0:0` | 3 700 / 4 096, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 400 | ≤ 696 | n/a, as the 328P | full, fits |
 | `atmega2560:atecc608a:atecc608a:atecc608a:0:0` | 3 756 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 456 | ≤ 4 736 | n/a | full, fits |
-| `atmega2560:atecc608a:atecc608a:atecc608a:1:0` | 8 138 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 7 838 | ≤ 354 | ≤ 100, est.; app 29 186 / 65 536 with the manifest check, rec. ([below](#the-manifest-check-on-the-atmega2560)) | full, fits |
+| `atmega2560:atecc608a:atecc608a:atecc608a:1:0` | 8 138 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 7 838 | ≤ 354 | ≤ 100, est.; app 29 384 / 65 536 with the manifest check, rec. ([below](#the-manifest-check-on-the-atmega2560)) | full, fits |
 | `atmega2560:atecc608a:atecc608a:atecc608a:0:1` | 7 056 / 8 192, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 6 456 | ≤ 1 736 | ≤ 100, est.; app as above | full, fits |
 | `atmega2560:soft:soft:p256-soft:0:0` | 8 164 / 8 192, rec. (as above) | ≤ 304, rec. (avr-gcc 14.2.0) | not built: the soft row keeps the full gate | 28 with the full gate, rec. | n/a | full, by the split gate |
 | `mps2-an505:soft:soft:p256-soft:0:0` | 6 956 / 32 768, rec. (`make bootloader-check`, arm-none-eabi-gcc 14.2.1); ram 324 / 32 768 | not measured | not built: soft row | 25 812 with the full gate, rec. | n/a | full, by the split gate |
-| `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (measured with the `PREV` restore, `BOOT_PREV=1`; the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1 484 bytes over without it) | 5 816 / 4 096: 1 720 over, rec. (`make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 216 | ≥ 1 120 over | ≤ 100, est.; app 22 910 / 28 672 with `ETH=1` and the stager, rec. (`make firmware BOARD=atmega328p ETH=1`) | does not fit either way |
-| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 806 / 4 096: 1 710 over, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 206 | ≥ 1 110 over | ≤ 100, est.; app with `ETH=1` and the stager 18 470 / 14 336, 4 134 over, rec. (`make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
+| `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (measured with the `PREV` restore, `BOOT_PREV=1`; the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1 484 bytes over without it) | 5 816 / 4 096: 1 720 over, rec. (`make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 216 | ≥ 1 120 over | ≤ 100, est.; app 22 964 / 28 672 with `ETH=1` and the stager, rec. (`make firmware BOARD=atmega328p ETH=1`) | does not fit either way |
+| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 806 / 4 096: 1 710 over, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 206 | ≥ 1 110 over | ≤ 100, est.; app with `ETH=1` and the stager 18 522 / 14 336, 4 186 over, rec. (`make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
 
 The table leaves out the supported Cortex-M rows other than the `mps2-an505`
 base row.
@@ -411,8 +411,8 @@ No `#if` outside the four allowed places selects any of this.
   a board with no `OTA_STORE` is a build error. A serial image with the stager
   gets the `-stage` suffix; an Ethernet image without it gets `-nostage`.
   An architecture whose update path is its own names it in `ARCH_OTA_SRCS`
-  (`mk/arch/esp32.mk`: `src/hal/esp32/hal_ota.c` and
-  `boot/hal/esp32/l0_floor.c`). Those are then the stager on every image, in
+  (`mk/arch/esp32.mk`: `src/hal/esp32/hal_ota.c`, and `l0_floor.c` and
+  `l0_floor_fuse.c` of `boot/hal/esp32/`). Those are then the stager on every image, in
   place of `ota_stage.c` and the store, with `ota_auth.c` and `boot/boot_image.c`, and
   `-DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_INFO=1
   -DTFW_FEATURE_OTA_ACTIVATE=1 -DTFW_FEATURE_OTA_CTL=1 -DTFW_ARCH_OTA=1`.
@@ -465,9 +465,9 @@ in [wiznet-probe.md](../development/wiznet-probe.md), "Toolchain".
 
 | Image | Flash | RAM |
 |---|---|---|
-| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 29 186 / 65 536 | 1 197 / 2 048 |
-| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 400 / 65 536 | 1 179 / 2 048 |
-| The check's cost | 3 786 | 18 |
+| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 29 384 / 65 536 | 1 198 / 2 048 |
+| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 600 / 65 536 | 1 180 / 2 048 |
+| The check's cost | 3 784 | 18 |
 
 The ADR's estimate is about 3 086 bytes: 2 886 for the reader, linked against
 stubs, plus up to 200 for the check.

@@ -62,8 +62,8 @@ static void handle(tfw_transport_t *t)
     /* A frame from another connection than the last one's finds no command
      * before it and no operator session: what the last left held (OTA_AUTH's
      * authorization) and the session AUTH_RESPONSE opened belong to their own
-     * connection and end here (owner ruling 1881 TF-1; the ADR's open
-     * question 8, ruling 109). Without the second, a session opened on serial
+     * connection and end here (the ADR's open question 8).
+     * Without the second, a session opened on serial
      * would let an OTA_AUTH sent over TCP activate. */
     if (tfw_link_new_conn()) {
         tfw_dispatch_refused(op);

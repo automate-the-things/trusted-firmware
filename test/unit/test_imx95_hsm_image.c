@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The board's HSM image on the register model (#50 slice 9): the real engine
  * (hsm_engine.c, hsm_payload.c, hsm_cmd.c, hsm_loop.c, hsm_record.c,
@@ -23,6 +25,7 @@
 #include "imx95_model.h"
 #include "tfw/crypto.h"
 #include "tfw/protocol.h"
+#include "core/crc32.h"
 #include "core/hsm.h"
 #include "core/hsm_cmd.h"
 #include "core/hsm_loop.h"
@@ -91,7 +94,7 @@ static void platform(struct tfw_imx95_model *mm)
     n_seen++;
     mm->scmi.shm[7] = 0u;   /* SUCCESS */
     mm->scmi.shm[5] = 8u;   /* header and status */
-    mm->scmi.shm[3] = tfw_scmi_crc32(0u, (const uint8_t *)&mm->scmi.shm[6], 8u);
+    mm->scmi.shm[3] = tfw_crc32(0u, (const uint8_t *)&mm->scmi.shm[6], 8u);
     mm->scmi.shm[1] = TFW_SCMI_SHM_FREE;
 }
 

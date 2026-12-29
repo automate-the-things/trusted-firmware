@@ -73,3 +73,11 @@ tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
     (void)set;
     return TFW_ERR_UNSUPPORTED;
 }
+
+/* The AN505 has no second processor to tell. */
+tfw_status_t tfw_hsm_port_notice(const uint8_t *rec, uint8_t n)
+{
+    (void)rec;
+    (void)n;
+    return TFW_ERR_UNSUPPORTED;
+}

@@ -226,7 +226,7 @@ static void test_alias_cert_subject_is_the_alias_pub(void)
     TEST_ASSERT_FALSE(contains(got, n, dev + 32));
 }
 
-/* tfw_dice_alias_cert clamps the caller's cap to TFW_DICE_PAGE_MAX; a cap
+/* The core clamps the caller's cap to TFW_DICE_PAGE_MAX; a cap
  * cut to its low byte would give 256 an empty page and 300 a 44-byte one. */
 static void test_a_cap_past_page_max_returns_one_full_page(void)
 {

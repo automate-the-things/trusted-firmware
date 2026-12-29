@@ -31,7 +31,7 @@ $(TFWPROV_BIN): FORCE
 	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(abspath $@) ./cmd/tfwprov
 
 # Outside the image directory's lock, under ALIAS_UCCS_V3=1, the generated block and every bake
-# object asked for by its file name are built by a make under the lock (review #1659 round 13),
+# object asked for by its file name are built by a make under the lock,
 # as the bake image is: a make of block.c for another SERIAL outside it could replace the source
 # between a locked bake's generation and its compile, and the image it flashes would carry the
 # other serial. Their own rules (below) are the locked make's, and a build without version 3's.
@@ -82,8 +82,8 @@ $(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
 endif
 
-# Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it (review
-# #1645 round 7): the bake image is built and then read (sized, or programmed) by one make holding
+# Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it:
+# the bake image is built and then read (sized, or programmed) by one make holding
 # the lock, so another build for other provisioning inputs cannot replace it between the two.
 ifeq ($(ALIAS_V3_OUTER),)
 ## platform-bake: build the bench image that bakes a platform identity block (BOARD=, SERIAL=)

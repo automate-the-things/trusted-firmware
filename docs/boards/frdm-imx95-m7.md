@@ -78,9 +78,13 @@ is answered. Until then `tfw_crypto_init` refuses and sends nothing, and:
 | `ATTEST` | `TFW_ERR_CRYPTO`: the evidence cannot be signed |
 
 With the enclave up, the tier is `TFW_CRYPTO_SOC_ENCLAVE` and the one algorithm
-is ES256. The provider verifies no image signature (`tfw_crypto_verify_image`
-answers `TFW_ERR_UNSUPPORTED`), so the OTA gate would refuse every image on this
-tier (`src/crypto/ele/provider.c`, `src/core/ota_gate_imx95.c`).
+is ES256. `tfw_crypto_verify_image`, the OTA gate's signature check, asks the
+enclave under the key in the image's own slot (`boot/verify/p256_key_slot.c`),
+once the slot's SHA-256 is `pubkey_hash` of the platform block at `0x0003F000`.
+The slot is built erased: until the key and the block are provisioned, or while
+the enclave is not up, every image is refused (`src/crypto/ele/provider.c`,
+`src/core/ota_gate_imx95.c`). Host-tested against the model enclave, not run on
+the board.
 
 ## tfw-boot
 

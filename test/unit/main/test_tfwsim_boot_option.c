@@ -1,11 +1,13 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * test/unit/main/test_tfwsim_boot_option.c -- tfwsim's bootloader options
- * (tools/tfwsim/boot_host.c, #629).
+ * (tools/tfwsim/boot_host.c).
  *
- * --boot-key wants exactly 64 bytes, --app-image needs the key, and an option
- * without its argument is refused. boot_host.c is linked alone: every symbol
- * it calls but this test does not exercise is a stand-in below, and
- * tfwsim_reboot counts and jumps back to the test (it does not return).
+ * --boot-key wants exactly 64 bytes, --app-image and --boot-floor need the key,
+ * and an option without its argument is refused. boot_host.c is linked alone:
+ * every symbol it calls but this test does not exercise is a stand-in below,
+ * and tfwsim_reboot counts and jumps back to the test (it does not return).
  *
  * boot_host.c's state is file-static and one process runs every case, so the
  * cases run in the order main() lists them: nothing turns the key on until
@@ -151,6 +153,31 @@ static int option(const char *a, const char *b)
     return tfwsim_boot_option(b == NULL ? 1 : 2, argv);
 }
 
+/* Power on is refused with exit status 2, and stderr says exactly `want`. */
+static void expect_power_on_refused(const char *want)
+{
+    char   got[128];
+    size_t n;
+    int    saved, rc;
+    FILE  *f = tmpfile();
+
+    TEST_ASSERT_NOT_NULL(f);
+    (void)fflush(stderr);
+    saved = dup(STDERR_FILENO);
+    TEST_ASSERT_TRUE(saved >= 0);
+    TEST_ASSERT_TRUE(dup2(fileno(f), STDERR_FILENO) >= 0);
+    rc = tfwsim_boot_power_on();
+    (void)fflush(stderr);
+    (void)dup2(saved, STDERR_FILENO);
+    (void)close(saved);
+    rewind(f);
+    n = fread(got, 1u, sizeof got - 1u, f);
+    got[n] = '\0';
+    (void)fclose(f);
+    TEST_ASSERT_EQUAL_INT(2, rc);
+    TEST_ASSERT_EQUAL_STRING(want, got);
+}
+
 void setUp(void)
 {
     reboots     = 0u;
@@ -203,7 +230,7 @@ static void test_a_65_byte_key_is_refused(void)
 static void test_an_image_without_the_key_is_refused_at_power_on(void)
 {
     TEST_ASSERT_EQUAL_INT(2, option("--app-image", "image.bin"));
-    TEST_ASSERT_EQUAL_INT(2, tfwsim_boot_power_on());
+    expect_power_on_refused("tfwsim: --app-image needs --boot-key\n");
     /* No key is on, so a reset is the mock's, not a boot pass. */
     if (setjmp(reboot_jmp) == 0) {
         __wrap_tfw_hal_reset();
@@ -215,6 +242,13 @@ static void test_an_image_without_the_key_is_refused_at_power_on(void)
 static void test_a_floor_is_taken(void)
 {
     TEST_ASSERT_EQUAL_INT(2, option("--boot-floor", "3"));
+}
+
+/* Before any --app-image, whose own refusal would come first. */
+static void test_a_floor_without_the_key_is_refused_at_power_on(void)
+{
+    TEST_ASSERT_EQUAL_INT(2, option("--boot-floor", "3"));
+    expect_power_on_refused("tfwsim: --boot-floor needs --boot-key\n");
 }
 
 static void test_a_64_byte_key_turns_the_bootloader_on(void)
@@ -252,8 +286,9 @@ int main(void)
     RUN_TEST(test_a_missing_key_file_is_refused);
     RUN_TEST(test_a_63_byte_key_is_refused);
     RUN_TEST(test_a_65_byte_key_is_refused);
-    RUN_TEST(test_an_image_without_the_key_is_refused_at_power_on);
     RUN_TEST(test_a_floor_is_taken);
+    RUN_TEST(test_a_floor_without_the_key_is_refused_at_power_on);
+    RUN_TEST(test_an_image_without_the_key_is_refused_at_power_on);
     RUN_TEST(test_a_64_byte_key_turns_the_bootloader_on);
     RUN_TEST(test_the_usage_names_every_option);
     return UNITY_END();

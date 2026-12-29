@@ -21,7 +21,8 @@
 # checked: the partition is linked, and no micro-ecc, no src/crypto/sha256.c
 # and no Initial Attestation code is (the partition's crypto is PSA Crypto).
 # A platform that asks for firmware update is then held to
-# scripts/tfm-fwu-facts.sh: the update path's needs of the build (#1692).
+# scripts/tfm-fwu-facts.sh: the update path's needs of the build (#1692), and
+# stm/stm32h573i_dk to a BL2 that programs no option byte.
 set -euo pipefail
 
 die() { echo "tfm-build: $*" >&2; exit 1; }
@@ -85,10 +86,18 @@ EXTRA_CRYPTO=(-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="$PARTITION/crypto_
 # stm/stm32h573i_dk sets all of it, arm/mps2/an521 none. TF-M refuses the
 # partition without the platform's support and MCUboot's data sharing, and its
 # default strategy, OVERWRITE_ONLY, cannot revert.
+#
+# stm/stm32h573i_dk's BL2 would program the secure watermarks, WRP and HDP on
+# its first boot, which no recipe here may do: BL2_ARGS compiles it without
+# that (scripts/tfm-bl2-no-option-bytes.cmake), and BL2_ARGS set also asks for
+# the check of it after the build.
 FWU=OFF
 FWU_ARGS=()
+BL2_ARGS=()
 case $PLATFORM in
-stm/stm32h573i_dk) FWU=ON ;;
+stm/stm32h573i_dk)
+	FWU=ON
+	BL2_ARGS=(-DCMAKE_PROJECT_INCLUDE="$HERE/tfm-bl2-no-option-bytes.cmake") ;;
 arm/mps2/an521)
 	FWU=ON
 	FWU_ARGS=(-DPLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT=ON
@@ -102,7 +111,8 @@ arm/mps2/an521)
 esac
 
 # CMAKE_EXPORT_COMPILE_COMMANDS leaves build/compile_commands.json: how BL2 was
-# compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's BL2_SETS_OB).
+# compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's
+# BL2_SETS_OB and BL2_PROTECTED).
 step "building BL2 and the secure image for $PLATFORM with the DICE partition"
 cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFM_PLATFORM="$PLATFORM" \
@@ -117,6 +127,7 @@ cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFM_EXTRA_PARTITION_PATHS="$PARTITION" \
 	"${EXTRA_CRYPTO[@]}" \
 	"${FWU_ARGS[@]}" \
+	"${BL2_ARGS[@]}" \
 	>"$LOGS/configure.log" 2>&1 ||
 	die "configure failed; see $LOGS/configure.log"
 cmake --build "$BUILD" -- install >"$LOGS/build.log" 2>&1 ||
@@ -157,11 +168,18 @@ fi
 [ "$FWU" = OFF ] || "$HERE/tfm-fwu-facts.sh" "$WORK" ||
 	die "the $PLATFORM build cannot carry the update path"
 
+[ ${#BL2_ARGS[@]} -eq 0 ] ||
+	python3 -B "$HERE/tfm-build-sets-ob.py" --none "$BUILD" \
+		TFM_ENABLE_SET_OB TFM_WRP_PROTECT_ENABLE TFM_HDP_PROTECT_ENABLE ||
+	die "the $PLATFORM build's BL2 programs option bytes, or stops where WRP or HDP is not set"
+
 echo "TF-M $TFM_TAG ($TFM_COMMIT), $PLATFORM, $PROFILE, CMAKE_BUILD_TYPE=$BUILD_TYPE"
 if [ "$DEV_INPUTS" = ON ]; then
 	echo "DEVELOPMENT IMAGE: the DICE partition runs on fixed test inputs; its evidence is development evidence"
 else
 	echo "DICE inputs: none (the partition answers TFW_ERR_NOT_PROVISIONED until a UDS is provisioned)"
 fi
+[ ${#BL2_ARGS[@]} -eq 0 ] ||
+	echo "DEVELOPMENT BL2: it programs no option byte and runs without WRP and HDP on its own pages; never for a shipped board"
 echo "BL2: $BL2"
 echo "secure image: $SECURE"

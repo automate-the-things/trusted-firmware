@@ -8,7 +8,8 @@
  * model's MU through tfw_ele_provider_init_on(), the seam in
  * ele_provider.h. A wrapper around the model enclave records each request
  * and can fail one chosen command, so the fail-closed paths are reached
- * without changing the model.
+ * without changing the model. The image key slot and the NVM window that
+ * holds the platform block are this file's.
  */
 #include <string.h>
 
@@ -19,15 +20,22 @@
 #include "ele_mu.h"
 #include "uECC.h"
 
+#include "tfw/boot.h"
 #include "tfw/crypto.h"
+#include "tfw/hal.h"
 #include "tfw/protocol.h"
 #include "tfw/status.h"
 #include "tfw/types.h"
 
+#include "boot_platform.h"
 #include "../../src/crypto/ele/ele_provider.h"
 
 #define MU 0x60200000u
 #define LOG_MAX 64u
+
+/* In place of p256_key_slot.c. Writable here so each test installs the key it
+ * needs; the provider only reads it. */
+uint8_t tfw_boot_p256_key[64];
 
 static struct tfw_imx95_model *m;
 
@@ -36,6 +44,18 @@ static uint8_t  log_cmd[LOG_MAX];    /* command of each request, in order */
 static uint32_t log_n;
 static uint32_t gen_lifetime;        /* word 5 of the last key generate */
 static uint32_t gen_count;
+static uint8_t  block[TFW_BOOT_EE_BLOCK_LEN]; /* the platform block */
+static tfw_status_t nvm_status;      /* what the NVM window answers */
+
+/* Copies the block whatever it answers: a caller that ignores the status
+ * reads a block that parses. */
+tfw_status_t tfw_hal_nvm_read(uint16_t addr, uint8_t *buf, uint8_t len)
+{
+    TEST_ASSERT_EQUAL_UINT16(TFW_BOOT_EE_BASE, addr);
+    TEST_ASSERT_EQUAL_UINT8(sizeof block, len);
+    memcpy(buf, block, len);
+    return nvm_status;
+}
 
 static uint8_t cmd_of(uint32_t hdr)
 {
@@ -97,6 +117,9 @@ void setUp(void)
     log_n = 0u;
     gen_lifetime = 0xFFFFFFFFu;
     gen_count = 0u;
+    memset(tfw_boot_p256_key, 0xFF, sizeof tfw_boot_p256_key);
+    memset(block, 0xFF, sizeof block);
+    nvm_status = TFW_OK;
 }
 
 void tearDown(void)
@@ -115,12 +138,44 @@ static void reports_no_tier(void)
     TEST_ASSERT_EQUAL_HEX16(0u, tfw_crypto_algorithms());
 }
 
+/* Write a platform block whose pin is the hash of `key`. */
+static void pin(const uint8_t key[64])
+{
+    tfw_boot_platform_t p;
+
+    memset(&p, 0, sizeof p);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(key, 64u, p.pubkey_hash));
+    tfw_boot_platform_serialise(&p, block);
+}
+
+/* A key pair that is not the enclave's, derived from `name`, and its
+ * signature over `digest`. */
+static void sign_as(const char *name, const uint8_t digest[32], uint8_t pub[64],
+                    uint8_t sig[64])
+{
+    uint8_t priv[32];
+
+    digest_of(name, priv);
+    TEST_ASSERT_EQUAL_INT(1, uECC_compute_public_key(priv, pub, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL_INT(1, uECC_sign(priv, digest, 32u, sig, uECC_secp256r1()));
+}
+
+/* The provider up, the slot and the pin holding one image key, and that key's
+ * signature over `digest`. */
+static void image_signed(uint8_t digest[32], uint8_t sig[64])
+{
+    up();
+    digest_of("image", digest);
+    sign_as("image key", digest, tfw_boot_p256_key, sig);
+    pin(tfw_boot_p256_key);
+}
+
 void test_init_refuses_a_zero_base_and_sends_nothing(void)
 {
     uint8_t pub[64];
 
-    /* TFW_IMX95_ELE_MU_BASE stays zero until slice 10 fills it from IMX95SRM,
-     * after slice 6 links the provider: init refuses on it. */
+    /* TFW_IMX95_ELE_MU_BASE stays zero until slice 4 fills it from IMX95SRM:
+     * init refuses on it. */
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_init());
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_ele_provider_init_on(0u));
     m = tfw_imx95_model_get();
@@ -210,19 +265,103 @@ void test_algorithms_is_es256_only(void)
     TEST_ASSERT_EQUAL_HEX16(TFW_ALGBIT_ECDSA_P256_SHA256, tfw_crypto_algorithms());
 }
 
-void test_counter_hmac_verify_image_are_unsupported(void)
+void test_counter_and_hmac_are_unsupported(void)
 {
-    uint8_t out[32], digest[32], sig[64];
+    uint8_t out[32], digest[32];
     uint32_t ctr = 0u;
 
     memset(digest, 0, sizeof digest);
-    memset(sig, 0, sizeof sig);
     up();
     uint32_t before = log_n;
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_counter(0u, &ctr));
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_hmac(0u, digest, sizeof digest, out));
-    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_verify_image(digest, sig));
     TEST_ASSERT_EQUAL_UINT32(before, log_n);
+}
+
+void test_verify_image_accepts_the_pinned_key(void)
+{
+    uint8_t digest[32], sig[64];
+
+    image_signed(digest, sig);
+    uint32_t before = log_n;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_image(digest, sig));
+    /* One message, the verify, under the slot's key. */
+    TEST_ASSERT_EQUAL_UINT32(before + 1u, log_n);
+    TEST_ASSERT_EQUAL_UINT32(1u, count_cmd(TFW_ELE_SIGN_VERIFY));
+    TEST_ASSERT_EQUAL_MEMORY(tfw_boot_p256_key, tfw_ele_provider_dma()->peer, 64u);
+}
+
+void test_verify_image_refuses_a_changed_digest(void)
+{
+    uint8_t digest[32], sig[64];
+
+    image_signed(digest, sig);
+    digest[0] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+    /* The enclave's verdict, not a refusal before it was asked. */
+    TEST_ASSERT_EQUAL_UINT32(1u, count_cmd(TFW_ELE_SIGN_VERIFY));
+}
+
+void test_verify_image_refuses_a_key_that_is_not_the_pin(void)
+{
+    uint8_t digest[32], sig[64];
+
+    /* The signature is good under the slot's key; the pin names another. */
+    image_signed(digest, sig);
+    sign_as("another key", digest, tfw_boot_p256_key, sig);
+    uint32_t before = log_n;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+    TEST_ASSERT_EQUAL_UINT32(before, log_n);
+}
+
+void test_verify_image_refuses_an_erased_key_or_block(void)
+{
+    uint8_t digest[32], sig[64], key[64];
+
+    image_signed(digest, sig);
+    memcpy(key, tfw_boot_p256_key, sizeof key);
+    uint32_t before = log_n;
+
+    /* An erased slot, under a pin that names it. */
+    memset(tfw_boot_p256_key, 0xFF, sizeof tfw_boot_p256_key);
+    pin(tfw_boot_p256_key);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+
+    memcpy(tfw_boot_p256_key, key, sizeof key);
+    memset(block, 0xFF, sizeof block);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+
+    /* The right pin in a block whose CRC does not hold. */
+    pin(key);
+    block[TFW_BOOT_EE_O_CRC] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+
+    pin(key);
+    nvm_status = TFW_ERR_RANGE;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+
+    TEST_ASSERT_EQUAL_UINT32(before, log_n);
+    nvm_status = TFW_OK;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_image(digest, sig));
+}
+
+void test_verify_image_fails_closed_on_an_enclave_error(void)
+{
+    uint8_t digest[32], sig[64];
+
+    image_signed(digest, sig);
+    fail_cmd = TFW_ELE_SIGN_VERIFY;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+    TEST_ASSERT_EQUAL_UINT32(1u, count_cmd(TFW_ELE_SIGN_VERIFY));
+
+    /* The enclave not up: refused, with no key loaded and nothing sent. */
+    fail_cmd = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_ele_provider_init_on(0u));
+    uint32_t before = log_n;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+    TEST_ASSERT_EQUAL_UINT32(before, log_n);
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, tfw_ele_provider_dma()->peer,
+                                 sizeof tfw_ele_provider_dma()->peer);
 }
 
 void test_enclave_error_fails_closed(void)
@@ -291,7 +430,12 @@ int main(void)
     RUN_TEST(test_verify_operator_accepts_good_refuses_bad);
     RUN_TEST(test_random_comes_from_the_enclave);
     RUN_TEST(test_algorithms_is_es256_only);
-    RUN_TEST(test_counter_hmac_verify_image_are_unsupported);
+    RUN_TEST(test_counter_and_hmac_are_unsupported);
+    RUN_TEST(test_verify_image_accepts_the_pinned_key);
+    RUN_TEST(test_verify_image_refuses_a_changed_digest);
+    RUN_TEST(test_verify_image_refuses_a_key_that_is_not_the_pin);
+    RUN_TEST(test_verify_image_refuses_an_erased_key_or_block);
+    RUN_TEST(test_verify_image_fails_closed_on_an_enclave_error);
     RUN_TEST(test_enclave_error_fails_closed);
     RUN_TEST(test_no_persistent_key_is_requested);
     RUN_TEST(test_tier_is_soc_enclave);

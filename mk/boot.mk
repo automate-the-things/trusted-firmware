@@ -76,7 +76,7 @@ BOOT_OTA_SRCS := boot/recovery/recovery_ota.c boot/boot_ota.c boot/boot_session.
 BOOT_OTA_DEFS :=
 else
 # The Cortex-M halt names its refusal in an EVENT frame, so it takes the framer; the AVR halt has no room for it and stops mute.
-BOOT_OTA_SRCS := $(BOOT_HAL_DIR)/recovery_halt.c $(if $(filter cortex-m,$(ARCH)),src/proto/frame.c)
+BOOT_OTA_SRCS := $(BOOT_HAL_DIR)/recovery_halt.c boot/recovery/session_none.c $(if $(filter cortex-m,$(ARCH)),src/proto/frame.c)
 BOOT_OTA_DEFS :=
 endif
 
@@ -536,7 +536,7 @@ BOOT_TEST_STM32H5_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/stm32h573i-dk
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_h5_hal_soc
 $(BOOT_TEST_DIR)/test_h5_hal_soc: src/hal/cortex-m/stm32h5/test/test_h5_hal_soc.c \
         src/hal/cortex-m/stm32h5/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) -Iboot/hal/cortex-m/rp2350/test -Isrc/hal/cortex-m/stm32h5 \
+	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/stm32h5 \
 	   -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The RP2350's sector read-modify-write (row rp2350): the arithmetic every tfw-boot flash write goes through, over a RAM flash the test supplies in place of rp_flash_rom.c's boot ROM calls.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_flash
@@ -555,13 +555,13 @@ $(BOOT_TEST_DIR)/test_mcxn_uart: boot/hal/cortex-m/mcxn94x/test/test_mcxn_uart.c
         boot/hal/cortex-m/mcxn94x/mcxn_uart.c src/hal/cortex-m/mcxn94x/lpuart_baud.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Iboot/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# boot_uart.c itself under the FRDM-MCXN947's profile, which names the link's port and pins: the RP2350's test cm_regs.h comes ahead of the real one, so every SYSCON and PORT access lands in the test's register model, and the test stands in for mcxn_uart.c.
+# boot_uart.c itself under the FRDM-MCXN947's profile, which names the link's port and pins: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of the real one, so every SYSCON and PORT access lands in the test's register model, and the test stands in for mcxn_uart.c.
 BOOT_TEST_MCXN_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/frdm-mcxn947,\
                           $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_boot_uart
 $(BOOT_TEST_DIR)/test_mcxn_boot_uart: boot/hal/cortex-m/mcxn94x/test/test_mcxn_boot_uart.c \
         boot/hal/cortex-m/mcxn94x/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -Iboot/hal/cortex-m/rp2350/test -Iboot/hal/cortex-m/mcxn94x \
+	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/mcxn94x \
 	  -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The enclave tier's DICE layer 0 (#426 slice 5), boot_els.c on the shared ELS driver over slice 3's register model: test/model's cm_regs.h sends every ELS and clock access to the test.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_els_boot
@@ -584,27 +584,27 @@ RP2350_BOOT_TEST_DIR := boot/hal/cortex-m/rp2350/test
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_uart
 $(BOOT_TEST_DIR)/test_boot_rp2350_uart: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_uart.c \
         boot/hal/cortex-m/rp2350/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # Its sector erase and program through the boot ROM, the same way: rp_flash_rom.c whole, over the test's ROM table model in place of rp_rom_lookup.c and its interrupt mask in place of cm_regs.h's.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_rom
 $(BOOT_TEST_DIR)/test_boot_rp2350_rom: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_rom.c \
         boot/hal/cortex-m/rp2350/rp_flash_rom.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The SoC half both images link, src/hal/cortex-m/rp2350/hal_soc.c: the clock bring-up, the watchdog and the reset cause over the same register model.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_rp2350_hal_soc
 $(BOOT_TEST_DIR)/test_rp2350_hal_soc: $(RP2350_BOOT_TEST_DIR)/test_rp2350_hal_soc.c \
         src/hal/cortex-m/rp2350/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m \
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m \
 	  -Isrc/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: its own cm_regs.h in boot/hal/cortex-m/mps2/test/comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
+# Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
 BOOT_TEST_MPS2_AN505_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-an505,\
                                 $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_mps2_uart
 $(BOOT_TEST_DIR)/test_boot_mps2_uart: $(MPS2_BOOT_TEST_DIR)/test_boot_mps2_uart.c \
         boot/hal/cortex-m/mps2/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_MPS2_AN505_CFLAGS) -I$(MPS2_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_MPS2_AN505_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # Tfw-boot's STM32H5 UART, the RP2350's way, under the STM32H573I-DK's profile, over the register file test_stm32h5_uart uses: test/model/cortex-m/ comes ahead of src/hal/cortex-m/ so its cm_regs.h, under -DTFW_CM_MODEL_REGFILE, sends every TFW_CM_REG to regfile_model.c.
 BOOT_TEST_H5_CFLAGS = -DTFW_CM_MODEL_REGFILE -Itest/model/cortex-m -Isrc/hal/cortex-m \
@@ -642,13 +642,13 @@ $(BOOT_TEST_DIR)/test_boot_nrf54l_rram: $(NRF54L_BOOT_TEST_DIR)/test_boot_nrf54l
 	@$(HOST_CC) $(BOOT_TEST_NRF54L_CFLAGS) $(EXTRA_CFLAGS) -o $@ \
 	  $(filter-out %/boot_rram.c %.h,$^) $(EXTRA_LDFLAGS)
 
-# The MCXN947's early clock and WWDT0, src/hal/cortex-m/mcxn94x/hal_soc.c, which both images link, the RP2350's way under the FRDM-MCXN947's profile: the RP2350's test cm_regs.h comes ahead of the real one, so every SYSCON, SCG and WWDT access lands in the test's register model and the interrupt mask is the test's; the test stands in for soc_reset.c.
+# The MCXN947's early clock and WWDT0, src/hal/cortex-m/mcxn94x/hal_soc.c, which both images link, the RP2350's way under the FRDM-MCXN947's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of the real one, so every SYSCON, SCG and WWDT access lands in the test's register model and the interrupt mask is the test's; the test stands in for soc_reset.c.
 MCXN_SOC_TEST_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/frdm-mcxn947,\
                          $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_hal_soc
 $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_soc.c \
         src/hal/cortex-m/mcxn94x/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(MCXN_SOC_TEST_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mcxn94x \
+	@$(HOST_CC) $(MCXN_SOC_TEST_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mcxn94x \
 	  -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
@@ -682,7 +682,7 @@ $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate: test/unit/boot/test_boot_hal_esp32_
 # store read the simulated secure version; no fuse on a board is burned.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse
 $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse: test/unit/boot/test_boot_hal_esp32_mutate.c \
-        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_store.c \
+        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_fuse.c boot/hal/esp32/l0_floor_store.c \
         test/mock/esp32/efuse_sim.c | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
 	   -Itools/suit-emit -Isrc/third_party/micro-ecc -Itest/mock/esp32 -DCONFIG_IDF_TARGET_ESP32P4=1 \
@@ -741,15 +741,15 @@ $(BOOT_TEST_DIR)/test_boot_ota_store_avr_mutate_2560: test/unit/boot/test_boot_o
         boot/hal/avr/boot_ota_store_avr.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) -Itest/mock/avr_regs $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# recovery_halt.c alone: cli and power-down over test/mock/avr_regs.
+# recovery_halt.c with the no-op session of its row: cli and power-down over test/mock/avr_regs.
 $(BOOT_TEST_DIR)/test_boot_recovery_halt_avr_mutate: test/unit/boot/test_boot_recovery_halt_avr_mutate.c \
-        boot/hal/avr/recovery_halt.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+        boot/hal/avr/recovery_halt.c boot/recovery/session_none.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Itest/mock/avr_regs $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# boot/hal/cortex-m/recovery_halt.c alone, with the framer it sends its EVENT through, under the MPS2 AN505's profile.
+# boot/hal/cortex-m/recovery_halt.c with the no-op session of its row and the framer it sends its EVENT through, under the MPS2 AN505's profile.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_cm_recovery_halt
 $(BOOT_TEST_DIR)/test_boot_cm_recovery_halt: boot/hal/cortex-m/test/test_boot_cm_recovery_halt.c \
-        boot/hal/cortex-m/recovery_halt.c src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
+        boot/hal/cortex-m/recovery_halt.c boot/recovery/session_none.c src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) -Iboot -Itest/model/cortex-m -Itest/model -Isrc/hal/cortex-m -Isrc/proto \
 	   $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-an505,$(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS))) \
@@ -957,17 +957,17 @@ $(BOOT_TEST_MPS2_BINS): $(BOOT_TEST_DIR)/test_boot_slots_mps2-%: test/unit/boot/
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(call BOOT_TEST_MPS2_CFLAGS,mps2-$*) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The factory copy of the A/B rows, on host memory mapped at mps2-an505's addresses; tfw_cm_dsb comes through the rp2350 test cm_regs.h.
+# The factory copy of the A/B rows, on host memory mapped at mps2-an505's addresses; tfw_cm_dsb comes through the stand-in cm_regs.h beside the test.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_cm_boot_factory
 # host-test runs it too, through boot-soc-host-test: the rule above expanded its prerequisites when it was read, so the binary joins them here; the verdict reads BOOT_SOC_HOST_TEST_BINS when it runs and so checks its exit status.
 BOOT_SOC_HOST_TEST_BINS += $(BOOT_TEST_DIR)/test_cm_boot_factory
 boot-soc-host-test: $(BOOT_TEST_DIR)/test_cm_boot_factory $(BOOT_TEST_DIR)/test_cm_boot_factory.run
 $(BOOT_TEST_DIR)/test_cm_boot_factory: boot/hal/cortex-m/test/test_cm_boot_factory.c \
         boot/hal/cortex-m/boot_factory.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) -I$(RP2350_BOOT_TEST_DIR) $(call BOOT_TEST_MPS2_CFLAGS,mps2-an505) $(EXTRA_CFLAGS) \
+	@$(HOST_CC) -I$(CM_BOOT_TEST_DIR) $(call BOOT_TEST_MPS2_CFLAGS,mps2-an505) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The SoC file both MPS2 images link, src/hal/cortex-m/mps2/hal_soc.c, the RP2350 UART's way: its test's cm_regs.h comes ahead of src/hal/cortex-m, so every TFW_CM_REG lands in the test's access log.
+# The SoC file both MPS2 images link, src/hal/cortex-m/mps2/hal_soc.c, the RP2350 UART's way: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG lands in the test's access log.
 MPS2_SOC_TEST_DIR := src/hal/cortex-m/mps2/test
 BOOT_TEST_MPS2_SOC_BINS := $(BOOT_TEST_DIR)/test_mps2_soc_wdog-an505 $(BOOT_TEST_DIR)/test_mps2_soc_wdog-an500
 BOOT_TEST_BINS += $(BOOT_TEST_MPS2_SOC_BINS)
@@ -980,7 +980,7 @@ MPS2_I2C_BASE_an505 := 0x4020C000u
 MPS2_I2C_BASE_an500 := 0x40029000u
 MPS2_FPGAIO_BASE_an505 := 0x40302000u
 MPS2_FPGAIO_BASE_an500 := 0x40028000u
-BOOT_TEST_MPS2_SOC_CFLAGS = -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mps2 -Isrc/hal/cortex-m \
+BOOT_TEST_MPS2_SOC_CFLAGS = -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mps2 -Isrc/hal/cortex-m \
                             $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-$(1),\
                               $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS))) \
                             -DTEST_WDOG_BASE=$(MPS2_WDOG_BASE_$(1)) -DTEST_SPI_BASE=$(MPS2_SPI_BASE_$(1)) \
@@ -1284,9 +1284,11 @@ boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
-# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked.
-BOOT_FLASH_ISP ?=
-ifneq ($(BOOT_FLASH_ISP),)
+# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked. It is taken from that call alone, which also puts its own name in BOOT_FLASH_ISP_FROM: from anywhere else it would replace the whole ARCH_ISP of any boot-flash.
+ifneq ($(origin BOOT_FLASH_ISP),undefined)
+ifneq ($(origin BOOT_FLASH_ISP):$(filter environment,$(origin BOOT_FLASH_ISP_FROM)):$(value BOOT_FLASH_ISP_FROM):$(filter 0,$(MAKELEVEL)),command line:environment:boot-provision-uds:)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. Only boot-provision-uds sets BOOT_FLASH_ISP, in its own call of boot-flash; leave it off the command line, out of the environment and out of app.mk, and name the programmer with ISP_PROG and ISP_PORT)
+endif
 boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
 endif
 boot-flash: $(BOOT_FLASH_HEX)

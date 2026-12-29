@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The DICE core (#608 slice 1): the DICE service's state and operations with
- * no CMSE in them, so the same code runs behind the row #590 TFW_NSC entries
+ * The DICE core: the DICE service's state and operations with
+ * no CMSE in them, so the same code runs behind the TFW_NSC entries
  * (dice_service.c) and inside a TF-M partition, where the arguments arrive
  * through psa_read into secure buffers.
  *
@@ -61,10 +61,11 @@ tfw_status_t tfw_dice_core_alias_pub(uint8_t out[TFW_DICE_KEY_LEN]);
 tfw_status_t tfw_dice_core_alias_sign(const uint8_t digest[TFW_DICE_DIGEST_LEN],
                                       uint8_t sig[TFW_DICE_SIG_LEN]);
 /* The window [off, off+cap) of the alias certificate for nonce: *total is the
- * whole certificate's length, *got the bytes written (<= cap). Past the end
- * is TFW_ERR_RANGE. */
+ * whole certificate's length, *got the bytes written, at most cap and at most
+ * TFW_DICE_PAGE_MAX: a larger cap is served as one full page, so out never
+ * needs more than that. Past the end is TFW_ERR_RANGE. */
 tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
-                                      uint16_t off, uint8_t *out, uint8_t cap,
+                                      uint16_t off, uint8_t *out, uint32_t cap,
                                       uint16_t *total, uint8_t *got);
 /* The 164-byte ATTEST evidence frame for nonce (#608 slice 2), built here
  * from secure state and signed with the DeviceID key over the bytes before

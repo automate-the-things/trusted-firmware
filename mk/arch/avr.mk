@@ -75,9 +75,12 @@ BOOT_FIRST_FLASH    ?= 0
 # The bytes a factory record holds: every fuse byte and the lock byte of a classic AVR, by avrdude's memory names.
 ARCH_FACTORY_BYTES := lfuse hfuse efuse lock
 
+# Where boot-flash saves what it read from a part, the factory record and the EEPROM copy; the Makefile's `clean` keeps it.
+ARCH_RECORD_DIR = $(BUILD_DIR)/records
+
 # The first boot flash.
 ARCH_BOOT_FIRST_FLASH = \
-    rec=$(BUILD_DIR)/factory-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ); \
+    rec=$(ARCH_RECORD_DIR)/factory-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ); \
     echo "$@: first boot flash: EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse); writing the factory record first"; \
     lines=""; \
     for f in $(ARCH_FACTORY_BYTES); do \
@@ -86,7 +89,7 @@ ARCH_BOOT_FIRST_FLASH = \
         *) echo "$@: could not read $$f: avrdude printed '$$v'; nothing was written to the part" >&2; exit 1;; esac; \
       lines="$$lines$$(printf 'FACTORY_%-5s := %s' $$(echo $$f | tr a-z A-Z) $$v)\n"; \
     done; \
-    mkdir -p $(BUILD_DIR) && \
+    mkdir -p $(ARCH_RECORD_DIR) && \
     $(ARCH_ISP) -U eeprom:r:$$rec.eeprom.bin:r -U flash:r:$$rec.flash.bin:r || \
       { echo "$@: FAILED reading the EEPROM and flash for the factory record; nothing was written to the part" >&2; exit 1; }; \
     { echo "\# The factory record of $(BOARD) ($(AVRDUDE_PART)), read by boot-flash"; \
@@ -126,9 +129,9 @@ ARCH_BOOT_FLASH = \
   elif [ "$(BOOT_FIRST_FLASH)" = 1 ]; then \
     $(ARCH_BOOT_FIRST_FLASH); \
   elif [ "$(BOOT_EEPROM_RESTORE)" = 1 ]; then \
-    save=$(BUILD_DIR)/eeprom-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ).hex; \
+    save=$(ARCH_RECORD_DIR)/eeprom-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ).hex; \
     echo "$@: EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse); saving the EEPROM to $$save"; \
-    mkdir -p $(BUILD_DIR) && \
+    mkdir -p $(ARCH_RECORD_DIR) && \
     $(ARCH_ISP) -U eeprom:r:$$save:i && \
     $(ARCH_ISP) -v -Uflash:w:$<:i && \
     $(ARCH_ISP) -D -U eeprom:w:$$save:i && \

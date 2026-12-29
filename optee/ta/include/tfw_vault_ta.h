@@ -13,7 +13,7 @@
  * operation and no attestation. An item lives in the TA's heap in secure-world
  * RAM only, never in REE FS or RPMB, and is lost at reboot.
  *
- * The access model (owner decision, ruling 1876, item 491):
+ * The access model:
  *   - A session opens only with a group or application login (GROUP,
  *     APPLICATION, USER_APPLICATION, GROUP_APPLICATION). PUBLIC, USER and
  *     any other login answer TEE_ERROR_ACCESS_DENIED.
@@ -120,7 +120,8 @@
  * The status codes the TA answers, GP TEE_Result values:
  *   SUCCESS         the command did what it says.
  *   GENERIC         STORE when the 64-bit handle serial is spent; nothing is
- *                   kept.
+ *                   kept. Not a failed random source: that has no code, it
+ *                   panics the TA, which ends the instance and its items.
  *   ACCESS_DENIED   a session opened with a login not listed above, or a
  *                   MAINT_* command from other than the maintenance identity.
  *   BAD_PARAMETERS  wrong parameter types, a missing buffer, an item size

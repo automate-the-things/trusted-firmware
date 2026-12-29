@@ -1,11 +1,14 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
- * tools/tfwsim/sim_boot.h -- tfw-boot in front of the simulated firmware (#52).
+ * tools/tfwsim/sim_boot.h -- tfw-boot in front of the simulated firmware.
  *
  * Two implementations, one per binary, chosen by the link as the tier is:
  * boot_host.c runs the real tfw-boot (boot/boot_main.c) through the host boot
  * HAL before the firmware starts and at every reset the firmware asks for;
- * boot_none.c is a simulator with no bootloader, the firmware starting as it
- * always has. Without --boot-key, boot_host.c behaves as boot_none.c.
+ * boot_none.c is a simulator with no bootloader. Without --boot-key,
+ * boot_host.c starts the firmware as boot_none.c does, and refuses
+ * --app-image and --boot-floor, which need the key.
  */
 #ifndef TFWSIM_SIM_BOOT_H
 #define TFWSIM_SIM_BOOT_H

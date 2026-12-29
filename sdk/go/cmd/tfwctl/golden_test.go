@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package main
 
 import (
@@ -478,16 +481,16 @@ func TestGoldenUsage(t *testing.T) {
 }
 
 // sharedUsageLines is the lines of the usage text with more than one entry: the
-// first one's verb, to the verbs of those after it.
+// first one's verb, to the whole syntax of those after it.
 var sharedUsageLines = map[string][]string{
-	"tone":        {"notone"},
-	"eeprom-read": {"eeprom-write"},
-	"1wire-reset": {"1wire-write", "1wire-read"},
+	"tone":        {"notone <pin>"},
+	"eeprom-read": {"eeprom-write <addr> <hex>"},
+	"1wire-reset": {"1wire-write <pin> <hex>", "1wire-read <pin> <count>"},
 }
 
 // usageEntries returns the verbs with an entry in the usage text: the first
 // word of a line indented by two spaces, and on a shared line that of each
-// listed column. Any other column is a description.
+// column that is a listed syntax. Any other column is a description.
 func usageEntries(text string) map[string]bool {
 	entries := map[string]bool{}
 	for _, line := range regexp.MustCompile(`(?m)^  \S.*$`).FindAllString(text, -1) {
@@ -495,8 +498,8 @@ func usageEntries(text string) map[string]bool {
 		first, _, _ := strings.Cut(columns[0], " ")
 		entries[first] = true
 		for _, column := range columns[1:] {
-			word, _, _ := strings.Cut(column, " ")
-			if slices.Contains(sharedUsageLines[first], word) {
+			if slices.Contains(sharedUsageLines[first], column) {
+				word, _, _ := strings.Cut(column, " ")
 				entries[word] = true
 			}
 		}
@@ -510,8 +513,9 @@ func TestUsageEntriesReadsNoDescription(t *testing.T) {
 		"  ping [text]        echo text through the device\n" +
 		"                     reset is not an entry here\n" +
 		"  tone <pin> <hz>                  notone <pin>\n" +
+		"  eeprom-read <addr> <count>       eeprom-write is not an entry here\n" +
 		"  caps\n")
-	want := map[string]bool{"ping": true, "tone": true, "notone": true, "caps": true}
+	want := map[string]bool{"ping": true, "tone": true, "notone": true, "eeprom-read": true, "caps": true}
 	if !maps.Equal(got, want) {
 		t.Fatalf("entries %v, want %v", got, want)
 	}

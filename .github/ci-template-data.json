@@ -1,5 +1,5 @@
 {
-  "version": "ci-template v1.86.0",
+  "version": "ci-template v1.90.0",
   "comment": "trusted-firmware's jobs for the template tests (scripts/testdata/ci-v185-tests.py, ci-v186-tests.py). No root Go module: no job runs the affected-package selector and there is no affected-audit job; integration-image builds FROM base and takes no toolchain image.",
   "consumers": [
     "lint",

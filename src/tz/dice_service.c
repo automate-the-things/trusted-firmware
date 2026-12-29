@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The secure-world DICE service (#590 slice b): the row #590 TFW_NSC entries
- * over the DICE core (dice_core.c, #608 slice 1) and its soft provider.
+ * The secure-world DICE service: the TFW_NSC entries over the DICE core
+ * (dice_core.c) and its soft provider (dice_crypto_soft.c).
  *
  * This file holds the CMSE side only: each entry checks the non-secure
  * pointers it was handed (TFW_NS_CHECK), copies the inputs into secure memory,
@@ -90,9 +90,7 @@ tfw_status_t tfw_dice_alias_cert(tfw_dice_cert_page_t *req)
     if (!TFW_NS_CHECK(r.out, r.cap) || r.off > UINT16_MAX) {
         return TFW_ERR_RANGE;
     }
-    st = tfw_dice_core_alias_cert(r.nonce, (uint16_t)r.off, page,
-                                  (uint8_t)(r.cap < TFW_DICE_PAGE_MAX ? r.cap : TFW_DICE_PAGE_MAX),
-                                  &t, &g);
+    st = tfw_dice_core_alias_cert(r.nonce, (uint16_t)r.off, page, r.cap, &t, &g);
     if (st != TFW_OK) {
         return st;
     }

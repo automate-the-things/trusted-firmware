@@ -139,8 +139,11 @@ hw-test-run = $(or $(HW_TEST_RUN),$(if $(filter 1,$(HW_TFM)),$(hw-tfm-rows)))
 # The page check compares names only; TestAPISurface compares the signatures,
 # fields, constant values and build constraints recorded in testdata/api/, so
 # an incompatible change fails this target too.
+# docs/xkms-adapter/api.md is held to xkms/ by name here as well; xkms's own
+# TestAPISurface needs its private modules, so xkms-test runs it.
 api-doc-check:
 	@python3 -B scripts/api-doc-check.py $(CURDIR)
+	@python3 -B scripts/api-doc-check.py $(CURDIR) docs/xkms-adapter/api.md $(XKMS_DIR)
 	@python3 scripts/deps-check.py download $(SDK_DIR)
 	@cd $(SDK_DIR) && out=$$($(GO) test -count=1$(call go-tags,-tags) -run '^TestAPISurface' . 2>&1) || \
 	  { echo "$$out"; exit 1; }; echo "api-doc-check: the exported API of sdk/go matches testdata/api/"
@@ -156,8 +159,16 @@ sdk-lint: api-doc-check
 ## sdk-verify: check the module graph carries no in-house dependency
 # sdk/go's `go mod verify` is go-mod-verify's (mk/stages.mk): it reads the
 # network, so it runs nightly (scans.yml), not on every pull request.
+# In-house is every module of the project's owner or organisation outside this
+# repository, whatever its name, on either side of a replacement. A `go list`
+# that fails leaves the graph unknown, so it fails the gate
+# (scripts/test_sdk_verify.py).
+SDK_INHOUSE := ^github\.com/(jeremyhahn|automate-the-things)/
+SDK_OWN     := ^github\.com/jeremyhahn/trusted-firmware(/|$$)
 sdk-verify:
-	@if cd $(SDK_DIR) && $(GO) list -m all | grep -E 'jeremyhahn/(go-|xkey)' | grep -v 'trusted-firmware'; then \
+	@mods=$$(cd $(SDK_DIR) && $(GO) list -m all) || \
+	  { echo "sdk-verify: go list failed, so the module graph is not known"; exit 1; }; \
+	if printf '%s\n' "$$mods" | tr ' ' '\n' | grep -iE '$(SDK_INHOUSE)' | grep -vE '$(SDK_OWN)'; then \
 	  echo "LAYER 0 VIOLATION: sdk/go depends on an in-house module (see above)"; exit 1; \
 	fi
 	@echo "sdk/go: zero in-house dependencies -- Layer 0 invariant holds"

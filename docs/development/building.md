@@ -145,6 +145,17 @@ upstream, so they run in `.github/workflows/scans.yml`, never in the CI Gate.
 
 `make help` lists every target.
 
+The scaffold's common names run the targets above and below:
+
+| Name | Runs |
+|---|---|
+| `make all` | `build` |
+| `make fmt` | `gofmt -w` over `sdk/go`, `test/integration/esp32` and `xkms/`; the C sources are left alone |
+| `make vet` | `go-vet`: gofmt and `go vet` on `test/integration/esp32`; `sdk-lint` does the same for `sdk/go` |
+| `make gosec` | `go-gosec`: `sdk/go` and `test/integration/esp32`; `xkms-security` scans `xkms/` |
+| `make bench` | `bench-run`: one board's image measured under simavr against its budget ([performance.md](performance.md)) |
+| `make coverage-report` | `coverage`, `sdk-coverage` and `xkms-coverage`, one after another, each with its own floor |
+
 ## Host tests
 
 ```sh

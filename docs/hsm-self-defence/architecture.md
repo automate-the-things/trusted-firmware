@@ -82,7 +82,7 @@ its place (`documentation.md` §9).
 | AHAB, S2, and the container that carries the tenant key | IMX95RM, AHAB chapter; IMX95SRM (both NDA) | **No**, to file (title only) |
 | The tamper pins, S1, and their event | IMX95SRM, tamper chapter, and the fuse map (NDA). No open standard defines a tamper event model; the SoC's is the one this row implements | **No**, to file (title only) |
 | The board: PHYs, hotplug pins, J22 | NXP UM12527 Rev. 1.0, *FRDM-IMX95-PRO Board User Manual* (cited by `../imx95/architecture.md`) | **No**, to file |
-| The policy and script envelope | draft-ietf-suit-manifest-37; draft-ietf-suit-mti-23 (ES256, SHA-256); RFC 9052 (COSE_Sign1) | Yes: `docs/reference/draft-ietf-suit-manifest-37.txt`, `draft-ietf-suit-mti-23.txt`, `rfc9052.txt`, `rfc9053.txt` |
+| The policy and script envelope | draft-ietf-suit-manifest-38; draft-ietf-suit-mti-23 (ES256, SHA-256); RFC 9052 (COSE_Sign1) | Yes: `docs/reference/draft-ietf-suit-manifest-38.txt`, `draft-ietf-suit-mti-23.txt`, `rfc9052.txt`, `rfc9053.txt` |
 | The policy payload | RFC 8949 (deterministic CBOR), RFC 8610 (CDDL) | Yes: `rfc8949.txt`, `rfc8610.txt` |
 | The signature check | FIPS 180-4 (SHA-256); ECDSA P-256 under RFC 9053 | Yes: `NIST.FIPS.180-4.pdf`, `rfc9053.txt` |
 | The channel | This project's wire protocol (`docs/wire-protocol/`) | Ours |
@@ -295,8 +295,24 @@ on a tamper, with one meaning each:
 | The tamper-event record, to the board's key service | No: it carries a CRC and no key | Quarantine only: new key operations are refused and the sessions end, until the A55 is reset |
 | The signed request, to go-xkms (`ele-cross-domain-lock`) | Yes: signed, with a counter, bound to the device | The lock of the key store, or the deletion of its keys. No other message causes either |
 
+The record (`src/core/hsm_notice.c`) carries one of two codes:
+
+| Code | Sent |
+|---|---|
+| `TAMPER_ASSERTED` | Once for each response that holds an action other than A6, before its first action |
+| `SHUTDOWN_IMMINENT` | Before the first of A2, A3 and A5 in a response |
+
+A wipe and its lockdown are one response. The contract's two zeroisation codes
+are never sent: go-xkms learns of a wipe from the M7's signed answer at its
+start. While lockdown is latched, each HSM_HEARTBEAT makes the M7 send its
+latest code again, so a service that starts late still learns of it. Each
+record takes the next sequence number, and the first after a reset of the M7
+is 1.
+
 The M7 waits for no answer to the record, and its own actions (A1 to A5) depend
-on neither message. The slices are 1, 5 and 7 of [plan 50](../plans/50.md).
+on neither message: a record the port refuses changes no action. The host, QEMU
+and i.MX 95 ports refuse it; the i.MX 95's channel is slice 5. The slices are
+1, 5 and 7 of [plan 50](../plans/50.md).
 
 ### The report
 
@@ -318,7 +334,7 @@ designed here.
 Decided in [`adr-response-policy-format.md`](adr-response-policy-format.md);
 the shape, in brief:
 
-- **Envelope** (ADR D1): a SUIT envelope (draft-ietf-suit-manifest-37) with the
+- **Envelope** (ADR D1): a SUIT envelope (draft-ietf-suit-manifest-38) with the
   payload integrated, authenticated by a `COSE_Sign1_Tagged` (RFC 9052), ES256
   and SHA-256 (draft-ietf-suit-mti-23). One SUIT reader for images, policy
   sets and scripts (L1): `tfw_suit_read_integrated`

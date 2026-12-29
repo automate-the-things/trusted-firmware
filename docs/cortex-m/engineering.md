@@ -139,7 +139,8 @@ runs it on mps2-an505, both in `make integration-test-cortex-m`. In the TF-M
 build, BL2 is MCUboot; the
 default build uses tfw-boot (`BOOT_SUPPORTED` in `mk/boot.mk`).
 The secure world is built in CI and has not run on the board; its bench run
-is `docs/boards/stm32h573i-dk.md`, "TF-M bench run", in the onboarding ADR
+is the section "TF-M bench run" of `docs/boards/stm32h573i-dk.md`, and what is
+left of it is in the onboarding ADR
 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
 TZEN and the secure watermark may be set and regressed on the dev
 board; nothing permanent (no OTP, fuse or lock).
@@ -395,7 +396,7 @@ byte in software. The select is released before init touches the port, as on
 AVR. A transfer accepts one select, pin reference port 1 bit 8 (MISC bit 8);
 any other is `TFW_ERR_BAD_PIN`. A frame not done in 2000 µs releases the
 select and returns `TFW_ERR_TIMEOUT`. `pl022.c` joins `ARCH_BUS_SRCS`, so the
-`atecc608a:I2C=1` row's boot-time `tfw_bus_init` also sets the port up.
+`atecc608a:I2C=1` row links it too; the first SPI command sets the port up.
 Both board tables name the select as pin 2, port 1 bit 8, flagged digital
 (it is driven as a digital output); `hal_gpio.c` still refuses port 1, so `PIN_MODE` and `DIGITAL_WRITE` cannot reach
 it, and `SPI_XFER` takes an unclaimed select. `TFW_FEATURE_SPI` is 0 by
@@ -555,6 +556,7 @@ runs it. Its map and SoC directory are in
 | `test/integration/cortex-m/qemu_wire_test.sh` | `make integration-test-cortex-m-wire` | the tfwctl wire suite and the QEMU rows per board ([the wire suite on QEMU](#the-wire-suite-on-qemu)) |
 | `test/integration/cortex-m/qemu_tz_test.sh` | `make integration-test-cortex-m-tz`, which `make integration-test-cortex-m` ends with | the `TZ=1` split on mps2-an505: the secure image enters the non-secure one, a call through the NSC veneer returns, a non-secure read of secure SRAM is a SecureFault |
 | `scripts/test_qemu_tz_run.py` | `make scripts-test` | what `qemu_tz_test.sh` refuses; `make integration-test-cortex-m` builds the split for the NUCLEO-H563ZI and runs it on mps2-an505 |
+| `scripts/test_tz_size_check.py` | `make scripts-test` | what `make tz-size-check` refuses, on mps2-an505 with a stub compiler and `nm`: in the secure or the non-secure image, an `nm` that fails, a missing `__tz_` symbol, and a use past its region; two images inside their regions pass |
 | `scripts/test_qemu_wire_args.py` | `make scripts-test` | the modes `qemu_wire_test.sh` accepts |
 | `firmware-matrix` | `make build` | both boards' rows build with every other board |
 
@@ -628,14 +630,18 @@ Every boot uses the soft-tier image
 build:
 
 1. **`boot.bin`** is provisioned: `cm_image.c` patches a random UDS into it.
-   This boot runs every row in the table [below](#the-suite-rows-per-board) except one, including the
-   OTA and app rows, and passes
+   This boot runs the rows the table [below](#the-suite-rows-per-board) marks
+   as run, except those it puts on `boot-unprovisioned.bin` or on the staging
+   image, and passes
    `DEVICEID`, the soft root's key from `addrs.env`, so the identity rows
    can verify against it.
 2. **`boot-unprovisioned.bin`** is the same boot with its UDS slot left
-   erased. It runs only `TestFirmwareAttestRefusedUnprovisioned`, which
+   erased. It runs `TestFirmwareAttestRefusedUnprovisioned`, which
    needs a device that has not been provisioned: the soft root reports
-   NOT_PROVISIONED and the application refuses ATTEST.
+   NOT_PROVISIONED and the application refuses ATTEST. On mps2-an505 it also
+   runs the two rows of a device that issues no certificate and no CSR
+   (`SoftwareTierStillCannotIssueACertificate`,
+   `AttestCSRReportsADeviceThatCannotIssueOne`).
 
 ### The state dump of a failed row
 
@@ -791,7 +797,7 @@ the security-event record it keeps (#283).
 
 **The staging image's OTA rows.** On both boards the wire run boots a
 second image: the application built with `OTA_STAGE=1`, under tfw-boot's
-store row (`p256-soft:0:1`). That boot runs the firmware, OTA and app rows.
+store row (`p256-soft:0:1`). That boot runs the firmware, refusal, OTA and app rows.
 The firmware and app rows match the table above. The OTA rows differ:
 
 | Row (`TestFirmware…`) | mps2-an505 (0x40) | mps2-an500 (0x42) |
@@ -903,11 +909,13 @@ tfw-boot's row `nrf54l15-dk:soft:soft:p256-soft:0:0`.
 
 `boards/frdm-mcxn947` is NXP's MCXN947, a Cortex-M33, as data, with its SoC
 half in `src/hal/cortex-m/mcxn94x/`: the FRO12M clock, the pin banks, WWDT0,
-the LPUART4 byte link on LP_FLEXCOMM4 and the RGPIO pins. It is soft tier only,
+the LPUART4 byte link on LP_FLEXCOMM4 and the RGPIO pins. It has the soft and
+enclave tiers,
 board id `0x46` (allocated in
 [`board-id-registry.md`](../boards/board-id-registry.md)). The application builds
-(`make firmware BOARD=frdm-mcxn947 CRYPTO=soft`), in `firmware-matrix` and in
-its own CI step. tfw-boot builds for it too, as the row
+(`make firmware BOARD=frdm-mcxn947`, `CRYPTO=soft` or `CRYPTO=enclave`), in
+`firmware-matrix` and in
+a CI step per tier. tfw-boot builds for it too, as the row
 `frdm-mcxn947:soft:soft:p256-soft:0:0` in `bootloader-check` (and
 `frdm-mcxn947:enclave:soft:p256-soft:0:0`, the CDI in the ELS): P-256 verify, a
 polled LPUART4 and a flash writer through the boot ROM's flash driver in

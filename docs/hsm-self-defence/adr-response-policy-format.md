@@ -29,7 +29,7 @@ All are copied in [`../reference/`](../reference/README.md).
 
 | Standard | What this ADR takes from it |
 |---|---|
-| draft-ietf-suit-manifest-37 (pinned) | The envelope (§8.2), the authentication wrapper (§8.3), the sequence number (§8.4.2), integrated payloads (§5.5, §7.5), vendor and class ids |
+| draft-ietf-suit-manifest-38 (pinned) | The envelope (§8.2), the authentication wrapper (§8.3), the sequence number (§8.4.2), integrated payloads (§5.5, §7.5), vendor and class ids |
 | draft-ietf-suit-mti-23 (pinned) | The authentication half of `suit-sha256-es256-ecdh-a128ctr`: SHA-256 and ES256 |
 | RFC 9052 | `COSE_Sign1_Tagged` and the `Sig_structure` (§4.2, §4.4) |
 | RFC 9053 | ES256 (`-7`), the raw r‖s signature (§2.1) |
@@ -63,7 +63,7 @@ row's, and everything around it is the standards above.
 
 ### D1. A SUIT envelope with the payload integrated — PROPOSED
 
-A policy set and a script each travel as a `SUIT_Envelope_Tagged` (-37 §8.2).
+A policy set and a script each travel as a `SUIT_Envelope_Tagged` (-38 §8.2).
 Its authentication wrapper (§8.3) holds one `COSE_Sign1_Tagged` over the
 manifest digest. The payload is integrated (§5.5, §7.5): an envelope member
 under a text-string key, serialized as a bstr. The manifest names it with a
@@ -99,7 +99,7 @@ gets two more class ids beside its image class id, derived the same way:
 They are literals in the board profile, like the image class id. The verifier
 is told which class it expects and refuses any other with
 `TFW_ERR_UNSUPPORTED`, as `tfw_suit_gate` refuses a foreign binding. Binding
-to one device rather than one board (`suit-parameter-device-identifier`, -37
+to one device rather than one board (`suit-parameter-device-identifier`, -38
 §8.4.8.5) is question 7.
 
 ### D3. The tenant's P-256 public key, in the M7 image — PROPOSED
@@ -128,7 +128,7 @@ tenant's whole **policy set**: a list of policies, entry 0 the tenant's
 default. A newer set replaces the old one whole. The model's selection names
 an entry of the current set by its index.
 
-- **Floor.** `suit-manifest-sequence-number` (-37 §8.4.2). The floor is the
+- **Floor.** `suit-manifest-sequence-number` (-38 §8.4.2). The floor is the
   higher of a minimum built into the M7 image and the highest number verified
   since reset. A set below it is refused with `TFW_ERR_PROTECTED_REGION`, as
   `tfw_suit_gate` refuses an old image. A set equal to it is accepted only if
@@ -198,7 +198,7 @@ Rejected:
 | Alternative | Why not |
 |---|---|
 | Native code or a bytecode interpreter | A second code-signing path beside AHAB, and an interpreter in privileged M7 code |
-| SUIT command sequences as the script language | They sequence fetch, copy and invoke; response actions would be `suit-command-custom` (-37 §8.4.11), whose meaning we would design anyway |
+| SUIT command sequences as the script language | They sequence fetch, copy and invoke; response actions would be `suit-command-custom` (-38 §8.4.11), whose meaning we would design anyway |
 
 ### D7. The check, in order — PROPOSED
 

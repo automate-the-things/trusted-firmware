@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The no-feature stand-ins of src/core (#163): handoff_none.c,
  * platform_id_none.c, app_runner_none.c, auth_session_none.c,

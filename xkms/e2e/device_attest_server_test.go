@@ -1,17 +1,7 @@
 //go:build codec_json
 
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package e2e
 
@@ -42,6 +32,7 @@ import (
 	"github.com/jeremyhahn/go-xkms/pkg/acme/client"
 	"github.com/jeremyhahn/go-xkms/pkg/acme/common"
 	"github.com/jeremyhahn/go-xkms/pkg/acme/server/handlers"
+	"github.com/jeremyhahn/go-xkms/pkg/acme/storage"
 	"github.com/jeremyhahn/go-xkms/pkg/acme/storage/objstore"
 	"github.com/jeremyhahn/go-xkms/pkg/ca"
 	xkmsstorage "github.com/jeremyhahn/go-xkms/pkg/storage"
@@ -67,7 +58,7 @@ type attestingCA struct {
 var oidCTPoison = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 3}
 
 // ReserveSerial reserves the serial the ACME issuer signs its precertificate
-// and then its final certificate under (go-xkms v0.65.0-alpha). It fixes the
+// and then its final certificate under. It fixes the
 // validity window with the serial, so the two tbsCertificates match.
 func (a *attestingCA) ReserveSerial(context.Context) (*big.Int, error) {
 	serial := big.NewInt(time.Now().UnixNano())
@@ -140,6 +131,17 @@ type deviceAttestServer struct {
 	issued chan *x509.Certificate
 }
 
+// newMemoryFactory is ACME storage over an in-memory key-value store: the server
+// and the client each keep their state in one of their own.
+func newMemoryFactory(t *testing.T) storage.Factory {
+	t.Helper()
+	kv, err := kvadapter.New(xkmsstorage.NewMemory())
+	require.NoError(t, err)
+	factory, err := objstore.NewFactoryFromKVStore(kv)
+	require.NoError(t, err)
+	return factory
+}
+
 // startDeviceAttestServer serves the real handlers over TLS, verifying
 // attestations with verifier -- the production trust-anchor verifier, whose
 // roots the caller chose -- and issuing from the root issuerCert/issuerKey. The
@@ -148,11 +150,6 @@ type deviceAttestServer struct {
 func startDeviceAttestServer(t *testing.T, issuerCert *x509.Certificate, issuerKey crypto.Signer, verifier deviceattest01.AttestationVerifier) *deviceAttestServer {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	kv, err := kvadapter.New(xkmsstorage.NewMemory())
-	require.NoError(t, err)
-	factory, err := objstore.NewFactoryFromKVStore(kv)
-	require.NoError(t, err)
 
 	issued := make(chan *x509.Certificate, 1)
 	mockCA := &mocks.MockCertificateAuthority{}
@@ -171,7 +168,7 @@ func startDeviceAttestServer(t *testing.T, issuerCert *x509.Certificate, issuerK
 		CAAIdentities:  []string{"acme.test"},
 		ChallengeMap:   map[string]common.ChallengeVerifierFunc{},
 		Logger:         logger,
-		StorageFactory: factory,
+		StorageFactory: newMemoryFactory(t),
 		AttestingVerifiers: map[string]common.AttestingVerifier{
 			common.ChallengeTypeDeviceAttest01: handlers.NewDeviceAttestVerifier(verifier),
 		},
@@ -195,11 +192,8 @@ func startDeviceAttestServer(t *testing.T, issuerCert *x509.Certificate, issuerK
 	return &deviceAttestServer{Server: server, issued: issued}
 }
 
-// newDeviceAttestRoundTripClient registers an ACME account against server. In
-// go-xkms's own package it kept the client's state in unexported in-memory
-// mocks (newMockStorage and friends, which live in that package's test files);
-// here the client's state goes in the exported objstore factory over an
-// in-memory key-value store, the same storage the server side uses.
+// newDeviceAttestRoundTripClient registers an ACME account against server,
+// whose own certificate is the one TLS root the client trusts.
 func newDeviceAttestRoundTripClient(t *testing.T, server *deviceAttestServer) *client.Client {
 	t.Helper()
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
@@ -214,10 +208,7 @@ func newDeviceAttestClient(t *testing.T, directoryURL string, trustedRoots []str
 	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
-	kv, err := kvadapter.New(xkmsstorage.NewMemory())
-	require.NoError(t, err)
-	factory, err := objstore.NewFactoryFromKVStore(kv)
-	require.NoError(t, err)
+	factory := newMemoryFactory(t)
 	accounts, err := factory.AccountDAO()
 	require.NoError(t, err)
 	certificates, err := factory.CertificateDAO()

@@ -10,7 +10,7 @@
  * alias_v3_layout.h and the layer set's header names its own as TFW_ALIAS_V3_F_*:
  * 1 is the 81 form (tag, 81, one length byte), 2 the 82 form (tag, 82, two).
  * The claims set's own OCTET STRING head is one of them, F_CLAIMS: the
- * claims-layout ADR (decision 4, owner ruling 2040) widens the set's length
+ * claims-layout ADR (decision 4) widens the set's length
  * to 16 bits, and a version up to 255 bytes long takes the set to 467, or to
  * 510 with the security-event record's digest.
  * alias_tmpl_v3.c asserts each form against the length it heads, so a header
