@@ -94,8 +94,12 @@ class SbomGo(unittest.TestCase):
                 run(["cyclonedx", "validate", "--fail-on-errors", "--input-version", "v1_6",
                      "--input-file", os.path.join(self.dir, name)])
                 module = MODULES[name.split(".")[0]]
-                self.assertEqual(bom["metadata"]["component"]["name"],
-                                 f"github.com/jeremyhahn/trusted-firmware/{module}")
+                own = bom["metadata"]["component"]
+                self.assertEqual(own["name"], f"github.com/jeremyhahn/trusted-firmware/{module}")
+                # The tool detects no licence for these; scripts/sbom-components.json has it.
+                self.assertEqual(own["licenses"], [{"expression": "AGPL-3.0-or-later OR LicenseRef-commercial"}])
+                std, = (c for c in bom["components"] if c["name"] == "std")
+                self.assertEqual(std["licenses"], [{"license": {"id": "BSD-3-Clause"}}])
         serials = {bom["serialNumber"] for bom in self.boms.values()}
         self.assertEqual(len(serials), len(self.boms))
 

@@ -7,6 +7,11 @@ The components are the vendored trees the image's .d files name, the compiler
 and the C library. scripts/sbom-components.json says where the version of each
 is pinned and which file shows its licence. A tree the table does not know, a
 pin that cannot be read and a missing .d file are errors: no SBOM is printed.
+
+With --all the components are every entry of the table (make licence-check),
+those with scope "excluded" being used only to build or test. An entry with
+"sbom": "sbom-go" is left out: it gives the licence of a Go module, which the
+SBOMs of make sbom-go list.
 """
 
 import argparse
@@ -48,12 +53,13 @@ def vendored_tree(source):
 
 def pin(entry, key):
     """The one value the entry's pin file gives for key: "    <key>  <value>"
-    or "## <key> <value>" in a manifest, "<key> <value>," in a VERSION line."""
+    or "## <key> <value>" in a manifest, "<key> <value>," in a VERSION line,
+    "<key>=<value>" in a shell script, "<key> := <value>" in a makefile."""
     text = read(entry["pin_file"])
     if "pin_section" in entry:
         text = "".join(section for section in re.split(r"(?m)^(?=## )", text)
                        if section.startswith(f"## {entry['pin_section']} "))
-    values = re.findall(rf"(?m)(?:^|^    |^## |, ){re.escape(key)} +([^\s,]+)", text)
+    values = re.findall(rf"(?m)(?:^|^    |^## |, ){re.escape(key)}(?: *:?= *| +)([^\s,]+)", text)
     if len(values) != 1:
         raise Refused(f"{entry['pin_file']} gives {len(values)} values of "
                       f"{key!r} for {entry['name']}, not one")
@@ -72,13 +78,19 @@ def output(*command):
     return line
 
 
+def licences(licence):
+    """The CycloneDX "licenses" of a table entry's licence."""
+    if re.search(r" (AND|OR|WITH) |^LicenseRef-", licence):
+        return [{"expression": licence}]
+    # "id" takes an SPDX identifier, which holds no space; other words are a "name".
+    return [{"license": {"name" if " " in licence else "id": licence}}]
+
+
 def component(entry, version):
     """The CycloneDX component of a table entry."""
     out = {"type": "library", "name": entry["name"], "version": version}
     if "licence" in entry:
-        # "id" takes an SPDX identifier, which holds no space; other words are a "name".
-        kind = "name" if " " in entry["licence"] else "id"
-        out["licenses"] = [{"license": {kind: entry["licence"]}}]
+        out["licenses"] = licences(entry["licence"])
     if "commit_key" in entry:
         out["pedigree"] = {"commits": [{"uid": pin(entry, entry["commit_key"])}]}
     if "tree" in entry:
@@ -128,26 +140,45 @@ def libc(table, name, cc, dpkg_query):
     return component(entry, installed(owner, dpkg_query))
 
 
+def everything(table, dpkg_query):
+    """The components of every entry that make sbom-go does not list."""
+    for entry in table:
+        if entry.get("sbom") != "sbom-go":
+            version = (installed(entry["package"], dpkg_query) if "package" in entry
+                       else pin(entry, entry["version_key"]))
+            yield {**component(entry, version), "scope": entry.get("scope", "required")}
+
+
+def image(table, args):
+    """The components of one image."""
+    cc = args.cc.split()
+    compiler = {"type": "application", "name": os.path.basename(cc[-1]),
+                "version": output(*cc, "-dumpversion")}
+    return [*linked(table, args.d_files), compiler, libc(table, args.libc, cc, args.dpkg_query)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("name", "version", "source-commit", "cc", "libc", "dpkg-query"):
+    for option in ("name", "version", "source-commit", "dpkg-query"):
         parser.add_argument("--" + option, required=True)
-    parser.add_argument("d_files", nargs="+", metavar="FILE.d")
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--cc")
+    parser.add_argument("--libc")
+    parser.add_argument("d_files", nargs="*", metavar="FILE.d")
     args = parser.parse_args()
+    of_image = (args.cc, args.libc, args.d_files)
+    if any(of_image) if args.all else not all(of_image):
+        parser.error("give either --all, or --cc, --libc and the .d files of an image")
     try:
         if not args.version or not args.source_commit:
             raise Refused("the image has no VERSION or no SOURCE_COMMIT")
         table = json.loads(read(TABLE))
-        cc = args.cc.split()
-        compiler = {"type": "application", "name": os.path.basename(cc[-1]),
-                    "version": output(*cc, "-dumpversion")}
         bom = {
             "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
             "metadata": {"component": {
                 "type": "firmware", "name": args.name, "version": args.version,
                 "pedigree": {"commits": [{"uid": args.source_commit}]}}},
-            "components": [*linked(table, args.d_files), compiler,
-                           libc(table, args.libc, cc, args.dpkg_query)],
+            "components": list(everything(table, args.dpkg_query)) if args.all else image(table, args),
         }
     except (Refused, OSError) as e:
         sys.exit(f"sbom: {args.name}: {e}")

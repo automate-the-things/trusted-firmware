@@ -111,6 +111,24 @@ test-tools:
 scripts-test: cm-dk-pack-test
 	@python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
+# ----------------------------------------------------------- licence-check
+## licence-check: hold the licence of every dependency to docs/licence-allowlist, no network
+# The dependencies are the modules of the sbom-go files, tests included, and every entry of
+# scripts/sbom-components.json. The recipe's status, which make prints as "Error <n>", is 1 when a
+# dependency is off the list and 2 when the list is malformed or an input is missing; make itself
+# exits 2 for both. No stage runs this target while a dependency is off the list.
+LICENCE_ALLOWLIST ?= docs/licence-allowlist
+LICENCE_BOM = $(BUILD_DIR)/licence-check/components.cdx.json
+licence-check: export TFW_REL_VERSION = $(value VERSION)
+licence-check: sbom-go
+	@mkdir -p $(dir $(LICENCE_BOM))
+	@python3 -B scripts/sbom_firmware.py --all --name trusted-firmware --version "$$TFW_REL_VERSION" \
+	  --source-commit "$(SOURCE_COMMIT)" --dpkg-query "$(DPKG_QUERY)" > $(LICENCE_BOM) || exit 2; \
+	 $(CYCLONEDX) validate --input-format json --input-version v1_6 --fail-on-errors \
+	   --input-file $(LICENCE_BOM) >&2 || exit 2; \
+	 python3 -B scripts/licence_check.py "$(LICENCE_ALLOWLIST)" $(LICENCE_BOM) \
+	   $(foreach m,$(GO_MODULES) $(XKMS_DIR),$(REL_DIR)/sbom/$(subst /,-,$(m)).test.cdx.json)
+
 # -------------------------------------------------------- integration-test
 ## integration-test: stage 3 -- integration-test-host in the integration image, under compose
 # The template's contract: the integration image built at this commit (with the
@@ -320,4 +338,4 @@ deps-check-tools:
 .PHONY: build build-tools test test-tools integration-test integration-test-host integration-test-tools \
         security security-novuln vuln security-tools go-vet go-mod-verify go-gosec go-govulncheck go-golangci \
         secrets-scan trivy-image xkms-security xkms-vuln deps-check xkms-deps-check deps-check-tools scripts-test \
-        test-shards-list it-shards-list test-asan-host-1 test-asan-host-2
+        test-shards-list it-shards-list test-asan-host-1 test-asan-host-2 licence-check

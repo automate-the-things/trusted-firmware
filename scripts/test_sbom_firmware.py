@@ -226,24 +226,83 @@ class Table(unittest.TestCase):
         with open(_TABLE, encoding="utf-8") as f:
             self.table = json.load(f)
 
+    def everything(self, status="installed"):
+        """The run of sbom_firmware.py --all, with each package in dpkg's status."""
+        with tempfile.TemporaryDirectory() as tmp:
+            dpkg_query = os.path.join(tmp, "dpkg-query")
+            with open(dpkg_query, "w", encoding="ascii") as f:
+                f.write(FAKE_DPKG_QUERY % ("", status))
+            os.chmod(dpkg_query, 0o755)
+            return subprocess.run(
+                ["python3", "-B", os.path.join(_HERE, "sbom_firmware.py"), "--all", "--name", "all",
+                 "--version", "1", "--source-commit", "0", "--dpkg-query", dpkg_query],
+                capture_output=True, text=True, check=False)
+
+    def test_all_lists_every_entry_but_the_go_modules(self):
+        run = self.everything()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        found = {c["name"]: c for c in json.loads(run.stdout)["components"]}
+        entries = {e["name"]: e for e in self.table if e.get("sbom") != "sbom-go"}
+        self.assertEqual(set(found), set(entries))
+        self.assertLess(len(entries), len(self.table))
+        self.assertEqual({n: c["scope"] for n, c in found.items()},
+                         {n: e.get("scope", "required") for n, e in entries.items()})
+        # One of each form of pin: a package, a shell script, a makefile.
+        self.assertEqual(found["libgcc-avr"]["version"], "9.9-gcc-avr")
+        tag, commit = re.search(r"^TFM_TAG=(\S+)\nTFM_COMMIT=(\S+)", read("scripts/tfm-pins.sh"), re.M).groups()
+        self.assertEqual((found["TF-M"]["version"], found["TF-M"]["pedigree"]["commits"]),
+                         (tag, [{"uid": commit}]))
+        self.assertEqual(found["OP-TEE"]["version"],
+                         re.search(r"^OPTEE_RELEASE *:= (\S+)", read("mk/optee.mk"), re.M)[1])
+        # An SPDX identifier, an SPDX expression and other words.
+        self.assertEqual([found[n]["licenses"] for n in ("Unity", "libgcc-avr", "newlib-nano", "ed25519-donna")],
+                         [[{"license": {"id": "MIT"}}],
+                          [{"expression": "GPL-3.0-or-later WITH GCC-exception-3.1"}],
+                          [{"expression": "LicenseRef-newlib"}],
+                          [{"license": {"name": "public domain"}}]])
+
+    def test_all_refuses_a_package_that_is_not_installed(self):
+        run = self.everything(status="not-installed")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("not-installed", run.stderr)
+
+    def test_every_pin_and_package_has_an_entry(self):
+        known = {(e["pin_file"], e[key]) for e in self.table if "pin_file" in e
+                 for key in ("version_key", "commit_key") if key in e}
+        # mk/arch/esp32.mk pins the same ESP-IDF, and BASE_DIGEST is what the BASE_IMAGE tag named.
+        known |= {("scripts/tool-pins.sh", "ESP_IDF_VERSION"), ("scripts/tool-pins.sh", "BASE_IMAGE")}
+        pins = {(path, key) for path in ("scripts/tool-pins.sh", "scripts/tfm-pins.sh",
+                                         "mk/optee.mk", "mk/arch/esp32.mk")
+                for key in re.findall(r"(?m)^([A-Z]\w*_(?:VERSION|IMAGE|DIGEST|TAG|RELEASE|COMMIT|PIN)) *:?=", read(path))}
+        self.assertEqual(pins - known, set())
+        packages = {line.partition("#")[0].strip() for line in read("docker/packages.txt").splitlines()} - {""}
+        self.assertEqual({e["package"] for e in self.table if "package" in e}, packages)
+
+    def test_a_licence_names_the_file_it_was_read_from(self):
+        for e in self.table:
+            with self.subTest(e["name"]):
+                self.assertEqual("licence" in e, bool(e.get("licence_file")))
+
     def test_every_vendored_tree_has_an_entry(self):
         trees = {f"{parent}/{e.name}"
                  for parent in ("src/third_party", "third_party", "test/third_party")
                  for e in os.scandir(os.path.join(_ROOT, parent)) if e.is_dir()}
         self.assertEqual({c["tree"] for c in self.table if "tree" in c}, trees)
         for c in self.table:
-            for key in ("pin_file", "licence_file"):
+            # The licence file of a package or a tool is not in the repository.
+            for key in ("pin_file", "licence_file") if "tree" in c else ("pin_file",):
                 if key in c:
                     self.assertTrue(os.path.isfile(os.path.join(_ROOT, c[key])), c[key])
 
     def test_no_entry_holds_a_version(self):
         keys = {"name", "tree", "package", "pin_file", "pin_section", "version_key",
-                "commit_key", "licence", "licence_file"}
+                "commit_key", "licence", "licence_file", "scope", "sbom"}
         for c in self.table:
             with self.subTest(c["name"]):
                 self.assertLessEqual(set(c), keys)
                 for key, value in c.items():
-                    self.assertNotRegex(value, r"\d+\.\d+|[0-9a-f]{8,}", key)
+                    if key != "licence":  # an SPDX identifier holds one
+                        self.assertNotRegex(value, r"\d+\.\d+|[0-9a-f]{8,}", key)
 
 
 if __name__ == "__main__":

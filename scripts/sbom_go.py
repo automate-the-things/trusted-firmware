@@ -14,7 +14,8 @@ licences. It asks `go mod why`, which ignores build tags, and so lists modules
 no build links; and it marks a linked module as test-only when the shortest
 import path to it runs through a test. `go list -deps` therefore decides which
 components each file keeps, and their scope. A linked module the tool did not
-list is an error.
+list is an error. scripts/sbom-components.json gives the licence of a module
+that the tool detects none for.
 
 `cyclonedx validate` checks both files before either has its name, and a run
 that fails leaves neither. The caller sets GOFLAGS, GOPROXY and GOMODCACHE.
@@ -27,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 import uuid
+
+import sbom_firmware
 
 SPEC_VERSION = "1.6"
 # One "path version" line for each package of another module: the replacement's,
@@ -42,6 +45,15 @@ def linked(go, module, *flags):
     return dict(line.split() for line in out.splitlines() if line)
 
 
+def licensed(component):
+    """Return component with the licence the table gives, unless the tool detected one."""
+    if component.get("licenses") or component.get("evidence", {}).get("licenses"):
+        return component
+    table = json.loads(sbom_firmware.read(sbom_firmware.TABLE))
+    return next(({**component, "licenses": sbom_firmware.licences(entry["licence"])} for entry in table
+                 if entry.get("sbom") == "sbom-go" and entry["name"] == component["name"]), component)
+
+
 def trim(bom, keep, shipped):
     """Return bom with the standard library and the modules of keep alone, and
     scope "excluded" on each that is not in shipped."""
@@ -54,13 +66,14 @@ def trim(bom, keep, shipped):
             scope = "required" if c["name"] == "std" or c["name"] in shipped else "excluded"
             # The tool takes the version of a module replaced by a directory from git, and
             # gives none when it cannot.
-            kept.append({**c, "version": c.get("version") or keep[c["name"]], "scope": scope})
+            kept.append(licensed({**c, "version": c.get("version") or keep[c["name"]], "scope": scope}))
     # An edge to a component left out goes with it, so the graph is not guaranteed
     # to reach every component that is linked: it is not transitively complete.
     refs = {c["bom-ref"] for c in (*kept, bom["metadata"]["component"])}
     dependencies = [{**d, "dependsOn": [r for r in d.get("dependsOn", ()) if r in refs]}
                     for d in bom["dependencies"] if d["ref"] in refs]
-    return {**bom, "serialNumber": f"urn:uuid:{uuid.uuid4()}",
+    metadata = {**bom["metadata"], "component": licensed(bom["metadata"]["component"])}
+    return {**bom, "serialNumber": f"urn:uuid:{uuid.uuid4()}", "metadata": metadata,
             "components": kept, "dependencies": dependencies}
 
 
