@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 )
@@ -159,8 +158,9 @@ var syncFile = (*os.File).Sync
 // writeRecord replaces path whole, through a rename in its own directory, so
 // a crash leaves the old record or the new one and never half of either. The
 // file is synced before the rename and the directory after it, so a record
-// reported as written is still there after a power loss. The file is
-// os.CreateTemp's, mode 0600: the record names a device.
+// reported as written is still there after a power loss, where the system can
+// sync a directory (syncDir). The file is os.CreateTemp's, mode 0600: the
+// record names a device.
 func writeRecord(path string, r *provRecord) error {
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
@@ -187,22 +187,6 @@ func writeRecord(path string, r *provRecord) error {
 		return fmt.Errorf("--record: %s is written but may not survive a power loss: %w", path, err)
 	}
 	return nil
-}
-
-// syncDir makes a rename in dir durable. A file system that cannot sync a
-// directory says so with EINVAL or an unsupported operation, and there is
-// nothing more to do on it.
-func syncDir(dir string) error {
-	d, err := os.Open(dir) // #nosec G304 -- the directory of the record the operator names
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }() // read-only: a Close error has lost no data
-	err = syncFile(d)
-	if errors.Is(err, syscall.EINVAL) || errors.Is(err, errors.ErrUnsupported) {
-		return nil
-	}
-	return err
 }
 
 // recordSerial is --bake-eeprom's half: it starts the record with the UEID,

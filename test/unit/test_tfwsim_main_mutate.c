@@ -546,10 +546,22 @@ static void test_run_starts_with_no_partial_frame_from_an_earlier_run(void)
     TEST_ASSERT_EQUAL_INT(TFW_OK, got[1].status);
 }
 
-static void test_run_brings_the_bus_up(void)
+static void test_run_starts_with_i2c_off_after_an_earlier_run_took_its_pins(void)
 {
-    TEST_ASSERT_EQUAL_INT(0, run_pipe(NULL, 0u, 0));
-    TEST_ASSERT_NOT_EQUAL_UINT32(0xFFFFFFFFu, tfw_mock_last_i2c_hz());
+    const uint8_t hz[4]  = { 0xA0u, 0x86u, 0x01u, 0x00u };   /* 100 kHz */
+    const uint8_t sda[2] = { TFW_I2C_PIN_SDA, 1u };
+    uint8_t wire[32];
+    size_t  n = frame(wire, sizeof wire, 1u, TFW_CMD_I2C_CONFIG, hz, 4u);
+
+    TEST_ASSERT_EQUAL_INT(0, run_pipe(wire, n, 0));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, got[1].status);
+    TEST_ASSERT_EQUAL_UINT32(100000u, tfw_mock_last_i2c_hz());
+    ngot = 0u;
+    outlen = 0u;
+    n = frame(wire, sizeof wire, 2u, TFW_CMD_DIGITAL_WRITE, sda, 2u);
+    TEST_ASSERT_EQUAL_INT(0, run_pipe(wire, n, 0));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, got[1].status);
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, tfw_mock_last_i2c_hz());
 }
 
 static void test_run_applies_the_environment_after_the_reset(void)
@@ -889,7 +901,7 @@ int main(void)
     RUN_TEST(test_run_sweeps_a_timer_that_falls_due);
     RUN_TEST(test_run_starts_with_no_timer_from_an_earlier_run);
     RUN_TEST(test_run_starts_with_no_partial_frame_from_an_earlier_run);
-    RUN_TEST(test_run_brings_the_bus_up);
+    RUN_TEST(test_run_starts_with_i2c_off_after_an_earlier_run_took_its_pins);
     RUN_TEST(test_run_applies_the_environment_after_the_reset);
     RUN_TEST(test_run_fails_1_on_an_unreadable_input);
     RUN_TEST(test_run_with_eth_still_ends_0_when_input_closes);

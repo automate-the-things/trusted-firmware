@@ -42,9 +42,10 @@ HAL_DIR = "src/hal/esp32"
 BOOT_HAL_DIR = "boot/hal/esp32"
 L0_CMAKE = BOOT_HAL_DIR + "/bootloader_components/main/CMakeLists.txt"
 ARCH_MK = "mk/arch/esp32.mk"
-# Layer 0's floor record parser, the one boot/hal file the application links
-# (ARCH_OTA_SRCS): it reads the floor; the writer stays layer 0's.
-L0_FLOOR_PARSER = BOOT_HAL_DIR + "/l0_floor.c"
+# Layer 0's floor record parser and its read of the eFuse secure version, the
+# two boot/hal files the application links (ARCH_OTA_SRCS): they read the
+# floors; the writer stays layer 0's.
+L0_FLOOR_READERS = (BOOT_HAL_DIR + "/l0_floor.c", BOOT_HAL_DIR + "/l0_floor_fuse.c")
 
 # The layer-0 verify each board's ESP_L0_VERIFY selects, and the generated key
 # slot, which esp32-build writes from boot/verify/p256_key_slot.c's.
@@ -219,10 +220,10 @@ class ImageObjectList(unittest.TestCase):
             for f in srcs:
                 self.assertFalse(f.startswith("src/hal/") and not f.startswith(HAL_DIR + "/"),
                                  "%s links %s" % (image, f))
-                # Layer 0's floor record parser is shared with the
+                # Layer 0's two floor reads are shared with the
                 # application (#52, mk/arch/esp32.mk); its flash writer,
                 # l0_floor_store.c, and every other boot/hal file stay out.
-                if f == L0_FLOOR_PARSER:
+                if f in L0_FLOOR_READERS:
                     continue
                 self.assertFalse(f.startswith(("test/", "boot/hal/")), "%s links %s" % (image, f))
 
@@ -392,8 +393,8 @@ DEV_KEY = "test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem"
 DEV_KEY_SHA = "test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pub.sha256"
 
 
-def build_dry_run(*extra):
-    """esp32-build's dry run for the QEMU board: (rc, stdout, stderr)."""
+def build_dry_run(*extra, environ=None):
+    """esp32-build's dry run for the QEMU board, `environ` added to its environment: (rc, stdout, stderr)."""
     args = ["make", "--no-print-directory", "-n", "esp32-build", "BOARD=esp32-qemu",
             "ESP_TARGET=esp32c3"] + list(extra)
     env = make_env()
@@ -401,6 +402,7 @@ def build_dry_run(*extra):
     env.pop("ESP_PRODUCTION", None)
     env.pop("ESP_IMAGE_VERSION", None)
     env.pop("ESP_SECURE_VERSION", None)
+    env.update(environ or {})
     run = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
     return run.returncode, run.stdout, run.stderr
 
@@ -505,6 +507,16 @@ class SecureVersion(unittest.TestCase):
         self.assertEqual((3, 3), self.stamped("ESP_IMAGE_VERSION=3", "ESP_SECURE_VERSION=3"))
         self.assertEqual((16, 40), self.stamped("ESP_IMAGE_VERSION=40", "ESP_SECURE_VERSION=16"))
 
+    def test_an_image_version_past_the_trailers_field_stops_the_build(self):
+        # The trailer's image_version is a u32 (include/tfw/boot.h).
+        self.assertEqual((1, 2**32 - 1), self.stamped("ESP_IMAGE_VERSION=%d" % (2**32 - 1)))
+        for value in (2**32, 2**64 + 1, 10**40):
+            with self.subTest(value=value):
+                rc, out, err = build_dry_run("ESP_IMAGE_VERSION=%d" % value)
+                self.assertNotEqual(0, rc, "esp32-build took an image version the trailer cannot hold")
+                self.assertIn("ESP_IMAGE_VERSION %d is past the trailer's 32-bit version field" % value,
+                              err)
+
     def test_a_secure_version_past_the_efuse_stops_the_build(self):
         rc, out, err = build_dry_run("ESP_IMAGE_VERSION=40", "ESP_SECURE_VERSION=17")
         self.assertNotEqual(0, rc, "esp32-build took a secure version the eFuse cannot hold")
@@ -540,6 +552,22 @@ class SecureVersion(unittest.TestCase):
                         self.assertFalse(os.path.exists(ran), "a shell ran the version")
                         self.assertNotEqual(0, rc, "esp32-build took it")
                         self.assertIn("is not a number", err)
+
+    def test_make_runs_no_function_in_a_version(self):
+        # Here make itself would run the command, on expanding the value.
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("ESP_IMAGE_VERSION", "ESP_SECURE_VERSION"):
+                for source in ("command line", "environment"):
+                    with self.subTest(name=name, source=source):
+                        ran = os.path.join(tmp, name + "-" + source.replace(" ", "-"))
+                        value = "$(shell touch %s)" % ran
+                        if source == "environment":
+                            rc, out, err = build_dry_run(environ={name: value})
+                        else:
+                            rc, out, err = build_dry_run("%s=%s" % (name, value))
+                        self.assertFalse(os.path.exists(ran), "make ran the version")
+                        self.assertNotEqual(0, rc, "esp32-build took it")
+                        self.assertIn("%s %s is not a number" % (name, value), err)
 
 
 # A driver that answers what a compiler is asked before the build runs, its

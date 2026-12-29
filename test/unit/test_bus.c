@@ -338,18 +338,12 @@ static void test_spi_config_rejects_the_wrong_argument_count(void)
     TEST_ASSERT_EQUAL_UINT8(0xFFu, tfw_mock_last_spi_mode());
 }
 
-/* The I2C default alone: SPI keeps the setting it has. */
-static void test_bus_init_applies_the_config_defaults(void)
+/* Each bus starts with its first command, so a boot asks the HAL for neither. */
+static void test_bus_init_switches_no_bus_on(void)
 {
-    TEST_ASSERT_EQUAL(TFW_OK,
-        run(TFW_CMD_I2C_CONFIG, (const uint8_t[]){ 0x80u, 0x1Au, 0x06u, 0x00u }, 4u));
-    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_SPI_CONFIG, (const uint8_t[]){ 3u, 2u, 1u }, 3u));
-    TEST_ASSERT_EQUAL_UINT32(400000uL, tfw_mock_last_i2c_hz());
     tfw_bus_init();
-    TEST_ASSERT_EQUAL_UINT32(TFW_I2C_DEFAULT_HZ, tfw_mock_last_i2c_hz());
-    TEST_ASSERT_EQUAL_UINT8(3u, tfw_mock_last_spi_mode());
-    TEST_ASSERT_EQUAL_UINT8(2u, tfw_mock_last_spi_clkdiv());
-    TEST_ASSERT_EQUAL_UINT8(1u, tfw_mock_last_spi_lsb());
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFuL, tfw_mock_last_i2c_hz());
+    TEST_ASSERT_EQUAL_UINT8(0xFFu, tfw_mock_last_spi_mode());
 }
 
 /*
@@ -677,7 +671,7 @@ int main(void)
     RUN_TEST(test_spi_config_refuses_a_clkdiv_past_three);
     RUN_TEST(test_spi_config_refuses_a_bit_order_past_one);
     RUN_TEST(test_spi_config_rejects_the_wrong_argument_count);
-    RUN_TEST(test_bus_init_applies_the_config_defaults);
+    RUN_TEST(test_bus_init_switches_no_bus_on);
     RUN_TEST(test_timer_pwm_tone_and_onewire_on_an_spi_pin_are_reserved);
     RUN_TEST(test_spi_xfer_keeps_ss_as_chip_select_and_refuses_mosi_and_sck);
     return UNITY_END();

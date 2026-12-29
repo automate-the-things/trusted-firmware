@@ -228,7 +228,7 @@ func equalInts(a, b []int) bool {
 // authDevice refuses OTA_ACTIVATE and OTA_CONFIRM unless an OTA_AUTH whose
 // signature verifies over msg came just before. While an activation is
 // pending, the same OTA_ACTIVATE again with no OTA_AUTH since is a retry and
-// is taken; any other answers BAD_STATE (docs/ota/api.md, m1117 (1)).
+// is taken; any other answers BAD_STATE (docs/ota/api.md).
 // oneShot is the device before that rule, which never takes a retry; lax
 // takes one after a new OTA_AUTH too.
 type authDevice struct {
@@ -452,26 +452,31 @@ func TestTrailerOfRefusesAnUnknownTrailerVersion(t *testing.T) {
 	}
 }
 
-// imageOf is image() with the given segment lengths.
-func imageOf(segs []int, version uint32) []byte {
+// imageOf builds an ESP-IDF image with segments of the given lengths, its
+// appended SHA-256 and a trailer v1 carrying version, as l0_seal.py lays it
+// out. The trailer's measurement is that SHA-256, or measurement when given.
+func imageOf(segs []int, version uint32, measurement ...byte) []byte {
 	img := make([]byte, espHeaderLen)
 	img[0], img[1], img[espHashAppended] = espMagic, byte(len(segs)), 1
 	for _, n := range segs {
-		img = binary.LittleEndian.AppendUint32(img, 0x3C000000)
-		img = binary.LittleEndian.AppendUint32(img, uint32(n))
+		img = binary.LittleEndian.AppendUint32(img, 0x3C000000) // load address
+		img = binary.LittleEndian.AppendUint32(img, uint32(n))  // length
 		img = append(img, make([]byte, n)...)
 	}
 	for len(img)%16 != 15 {
 		img = append(img, 0)
 	}
-	img = append(img, 0xEF)
+	img = append(img, 0xEF) // the checksum byte
 	digest := sha256.Sum256(img)
 	img = append(img, digest[:]...)
 	tr := make([]byte, trailerLen)
 	binary.LittleEndian.PutUint32(tr, trailerMagic)
 	binary.LittleEndian.PutUint16(tr[trVersion:], trailerVersion)
 	binary.LittleEndian.PutUint32(tr[trImageVersion:], version)
-	copy(tr[trMeasurement:], digest[:])
+	if measurement == nil {
+		measurement = digest[:]
+	}
+	copy(tr[trMeasurement:], measurement)
 	return append(img, tr...)
 }
 
@@ -559,6 +564,52 @@ func TestOTALogKeepsTheFirstAndLast(t *testing.T) {
 	}
 	if r := l.last[2]; r.err != nil || r.status != tfw.StatusErrBadState || r.cmd != tfw.CmdOTAEnd {
 		t.Fatalf("a status refusal is recorded as %+v", r)
+	}
+}
+
+func TestOTALogInfoRecordsTheReply(t *testing.T) {
+	full := make([]byte, tfw.OTAInfoLen)
+	for i := range full {
+		full[i] = byte(i)
+	}
+	var st tfw.Status
+	var p []byte
+	d := fakeT(t, func(tfw.Cmd, []byte) (tfw.Status, []byte) { return st, p })
+	l := &otaLog{d: d, start: time.Now()}
+
+	st, p = tfw.StatusOK, full
+	si, err := l.info(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if si.Flags != 2 || si.Floor != 0x06050403 || si.State != 7 || si.ImageVersion != 0x0B0A0908 ||
+		!bytes.Equal(si.Measurement[:], full[12:]) {
+		t.Errorf("parsed %+v", si)
+	}
+	p = full[:tfw.OTAInfoLen-1]
+	var short *tfw.ShortReplyError
+	if _, err := l.info(context.Background(), 1); !errors.As(err, &short) {
+		t.Errorf("a short reply: %v", err)
+	}
+	st, p = tfw.StatusErrBadState, nil
+	if _, err := l.info(context.Background(), 1); !errors.Is(err, tfw.StatusErrBadState) {
+		t.Errorf("a refusal: %v", err)
+	}
+	for i, want := range []reply{
+		{n: 1, length: tfw.OTAInfoLen},
+		{n: 2, length: tfw.OTAInfoLen - 1},
+		{n: 3, status: tfw.StatusErrBadState},
+	} {
+		want.cmd, want.elapsed = tfw.CmdOTAInfo, l.first[i].elapsed
+		if l.first[i] != want {
+			t.Errorf("reply %d recorded as %v, want %v", i+1, l.first[i], want)
+		}
+	}
+	gone, stop := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusOK, nil })
+	stop()
+	lost := &otaLog{d: gone, start: time.Now()}
+	if _, err := lost.info(context.Background(), 0); err == nil || lost.first[0].err == nil {
+		t.Errorf("a broken link: %v, recorded as %v", err, lost.first[0])
 	}
 }
 

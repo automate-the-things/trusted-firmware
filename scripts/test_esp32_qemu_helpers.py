@@ -220,6 +220,37 @@ class TestEsp32QemuHelpers(unittest.TestCase):
             "wire": ["21574", "21575"],
         })
 
+    # (6) the two logs' lines every OTA step's verdict reads
+    def test_ota_slots_are_the_info_lines_in_order(self):
+        m1, m2 = "a" * 64, "b" * 64
+        path = Path(self.tmp.name) / "ota.log"
+        path.write_text("\n".join([
+            f"ota: slot 0 state 2 version 1 floor 0 flags 0x00 measurement {m1}",
+            "wirecheck: ota: 9 commands in 1s",
+            "ota: slot 1 state 3 version 0 floor 0 flags 0x00 measurement " + "c" * 63,
+            f"ota: slot 1 state 3 version 12 floor 10 flags 0x1f measurement {m2}",
+        ]) + "\n")
+        self.assertEqual(self.h.ota_slots(path), [(0, 2, 1, 0, 0, m1), (1, 3, 12, 10, 0x1f, m2)])
+
+    def test_ota_info_is_the_running_slots_last_line(self):
+        path = Path(self.tmp.name) / "info.log"
+        lines = [f"ota: slot {slot} state {st} version {v} floor 2 flags 0x04 measurement {m * 64}"
+                 for slot, st, v, m in ((0, 2, 1, "a"), (0, 3, 2, "b"), (1, 2, 3, "c"))]
+        with mock.patch.object(self.h, "wirecheck", lambda *a: 0):
+            path.write_text("\n".join(lines) + "\n")
+            self.assertEqual(self.h.ota_info("wc", 1, path), (3, 2, 2, 4, "b" * 64))
+            path.write_text(lines[2] + "\n")
+            with self.assertRaisesRegex(self.h.Failure, "^no OTA_INFO line for the running slot"):
+                self.h.ota_info("wc", 1, path)
+
+    def test_verified_is_each_app_and_its_measurement(self):
+        m1, m2 = "a" * 64, "b" * 64
+        path = Path(self.tmp.name) / "boot.log"
+        path.write_text(f"tfw-l0: app at 0x20000 verified, measurement {m1}\n"
+                        "tfw-l0: app at 0x1a0000 failed verification\n"
+                        f"tfw-l0: app at 0x1a0000 verified, measurement {m2}\n")
+        self.assertEqual(self.h.verified(path), [("20000", m1), ("1a0000", m2)])
+
 
 class TestEsp32QemuParts(unittest.TestCase):
     """--part (#1535): CI's legs each run some parts; with none, all run, and

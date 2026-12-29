@@ -340,9 +340,11 @@ The part must be running a provisioning image (`PROVISION=1`) of the
    tfwprov --dry-run <port>
    ```
 
-   The first line must read `tier      eFuse UDS, no secure element`. The plan
-   says whether the part holds a UDS. If it does, stop: see "If the part is
-   already provisioned" below.
+   The first line must read
+   `tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED`.
+   If the part has a secure element, stop: its provisioning image is too old,
+   and this task is not for it. The plan says whether the part holds a UDS. If
+   it does, stop: see "If the part is already provisioned" below.
 
 2. **Commit, on a spare part first.** This burns an eFuse key block. **It
    cannot be undone, and the part takes no second UDS.**
@@ -432,7 +434,7 @@ the application.
 
 | Setting | Why it is load-bearing |
 |---|---|
-| `BODLEVEL` (brown-out detection) | an EEPROM write on a sagging supply corrupts rather than fails, and this EEPROM holds key material and the platform's trust anchor. With BOD enabled the part halts below the voltage threshold instead of writing garbage. This is a security setting here, not a reliability one. |
+| `BODLEVEL` (brown-out detection) | an EEPROM write on a sagging supply corrupts rather than fails, and this EEPROM holds the platform block: the update trial's state, the device serial, the operator public key and, on the software tier, the rollback floor (`include/tfw/boot.h`). It holds no secret. With BOD enabled the part halts below the voltage threshold instead of writing garbage. This is a security setting here, not a reliability one. |
 | `DWEN` (debugWIRE) | debugWIRE reads SRAM directly and defeats every lock bit below it. It must stay unprogrammed, and — the trap — it can only be cleared over debugWIRE or high-voltage programming once set, never over ISP. A part shipped with `DWEN` on and lock bits set has an open debug channel nobody can close over ISP. |
 | Lock bits (`BLB0`/`BLB1`/`LB`) | they stop **external** access only — ISP, JTAG, debugWIRE, high-voltage programming. They do **not** constrain application code at all. A firmware bug that exposes "read any flash address" gives away everything the lock bits were protecting, and no fuse setting prevents that. |
 

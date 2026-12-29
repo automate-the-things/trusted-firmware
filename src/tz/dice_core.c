@@ -162,7 +162,7 @@ static tfw_status_t tbs_digest(const tfw_alias_parts_t *p,
 }
 
 tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
-                                      uint16_t off, uint8_t *out, uint8_t cap,
+                                      uint16_t off, uint8_t *out, uint32_t cap,
                                       uint16_t *total, uint8_t *got)
 {
     uint8_t           pub[TFW_DICE_KEY_LEN];

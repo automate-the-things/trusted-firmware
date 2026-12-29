@@ -347,8 +347,10 @@ static void test_an_empty_payload_is_refused(void)
  * A command, a condition or a parameter that suit-install does not hold in
  * this profile is refused, whether the draft defines it or not, and whether
  * soft failure is set or not. Each case is a whole envelope, built here and
- * validly signed under the caller's key. The shared sequence is read by the
- * image reader's code, whose tables are in test_suit.c. */
+ * validly signed under the caller's key. Arguments and values follow the
+ * draft's CDDL, and a map's keys are in order: only the item a case names
+ * gives the reader a reason to refuse. The shared sequence is read by the image
+ * reader's code, whose tables are in test_suit.c. */
 typedef struct {
     uint8_t  b[TFW_SUIT_ENVELOPE_MAX];
     uint16_t n;
@@ -357,7 +359,7 @@ typedef struct {
 typedef struct {
     const char *what;
     uint8_t     n;
-    uint8_t     b[20];
+    uint8_t     b[40];
 } item_t;
 
 /* Each a command and its argument: two elements of the sequence. */
@@ -371,15 +373,16 @@ static const item_t commands[] = {
     { "condition abort",                2u, { 0x0e, 0x0f } },
     { "condition device-identifier",    3u, { 0x18, 0x18, 0x0f } },
     { "directive set-component-index",  2u, { 0x0c, 0x00 } },
-    /* [h'<soft failure, then command 99>', nil] */
-    { "directive try-each",             13u, { 0x0f, 0x82, 0x49, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
-                                               0x18, 0x63, 0x0f, 0x00, 0xf6 } },
+    /* [h'<soft failure, then image match>', h'<abort>', nil] */
+    { "directive try-each",             15u, { 0x0f, 0x83, 0x47, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
+                                               0x03, 0x0f, 0x43, 0x82, 0x0e, 0x0f, 0xf6 } },
     { "directive write",                2u, { 0x12, 0x0f } },
     { "directive copy",                 2u, { 0x16, 0x0f } },
     { "directive invoke",               2u, { 0x17, 0x0f } },
     { "directive swap",                 3u, { 0x18, 0x1f, 0x0f } },
-    { "directive run-sequence",         11u, { 0x18, 0x20, 0x48, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
-                                               0x18, 0x63, 0x0f } },
+    /* h'<soft failure, then image match>' */
+    { "directive run-sequence",         10u, { 0x18, 0x20, 0x47, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
+                                               0x03, 0x0f } },
 };
 
 static const item_t parameters[] = {
@@ -387,6 +390,8 @@ static const item_t parameters[] = {
     { "unknown custom parameter -257",  4u, { 0x39, 0x01, 0x00, 0x00 } },
     { "parameter vendor-identifier",    18u, { 0x01, 0x50 } },
     { "parameter class-identifier",     18u, { 0x02, 0x50 } },
+    /* h'<[-16, 32 bytes]>' */
+    { "parameter image-digest",         39u, { 0x03, 0x58, 0x24, 0x82, 0x2f, 0x58, 0x20 } },
     { "parameter component-slot",       2u, { 0x05, 0x00 } },
     { "parameter strict-order",         2u, { 0x0c, 0xf5 } },
     { "parameter soft-failure",         2u, { 0x0d, 0xf5 } },
@@ -406,6 +411,8 @@ static const item_t parameters[] = {
 #define URI_PARAM       104u    /* 21: "#policy" */
 #define URI_PARAM_LEN   9u
 #define MANIFEST_OFFSET 122u
+#define SOFT_FAILURE    13u
+#define URI             21u
 
 static void put(bytes_t *o, const uint8_t *d, uint16_t n)
 {
@@ -495,15 +502,40 @@ static void assert_unsupported(const char *what, uint16_t n)
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(UNSET, kind, what);
 }
 
-/* 20, {21: "#policy"}, with soft failure set or not. */
-static void put_override(bytes_t *o, uint8_t soft)
+/* The bytes of an item's label. */
+static uint8_t label_len(const item_t *i)
 {
-    static const uint8_t soft_failure[2] = { 0x0du, 0xf5u };   /* 13: true */
+    if (i->b[0] < 0x18u) { return 1u; }
+    return i->b[0] == 0x18u ? 2u : 3u;
+}
 
+/* Where a label stands in a map's key order: a negative one is last. */
+static uint8_t key_of(const item_t *i)
+{
+    if (i->b[0] < 0x18u) { return i->b[0]; }
+    return i->b[0] == 0x18u ? i->b[1] : 0xFFu;
+}
+
+/* 20, {21: "#policy"}, with soft failure set or not, and `item`, when there is
+ * one, at its place in the key order. Soft failure as the item is written
+ * once. */
+static void put_override(bytes_t *o, uint8_t soft, const item_t *item)
+{
+    static const uint8_t soft_failure[2] = { SOFT_FAILURE, 0xf5u };   /* 13: true */
+    uint8_t              key;
+
+    if (item != NULL && key_of(item) == SOFT_FAILURE) {
+        soft = 1u;
+        item = NULL;
+    }
+    key = item != NULL ? key_of(item) : 0u;
     put1(o, 0x14u);
-    put1(o, soft != 0u ? 0xA2u : 0xA1u);
+    put1(o, (uint8_t)(0xA1u + (soft != 0u ? 1u : 0u) + (item != NULL ? 1u : 0u)));
+    if (item != NULL && key < SOFT_FAILURE) { put_item(o, item); }
     if (soft != 0u) { put(o, soft_failure, sizeof soft_failure); }
+    if (item != NULL && key > SOFT_FAILURE && key < URI) { put_item(o, item); }
     put(o, &SUIT_POLICY_MANIFEST[URI_PARAM], URI_PARAM_LEN);
+    if (item != NULL && key > URI) { put_item(o, item); }
 }
 
 static const uint8_t fetch_match[4] = { 0x15u, 0x0fu, 0x03u, 0x0fu };
@@ -516,7 +548,7 @@ static void test_the_built_envelope_is_the_vectors_and_reads(void)
     uint16_t            n;
 
     put1(&seq, 0x86u);
-    put_override(&seq, 0u);
+    put_override(&seq, 0u, NULL);
     put(&seq, fetch_match, sizeof fetch_match);
     n = build_env(&seq, NULL);
     TEST_ASSERT_EQUAL_UINT16(sizeof SUIT_POLICY_ENVELOPE, n);
@@ -539,7 +571,7 @@ static void test_an_unsupported_command_in_install_is_refused(void)
 
                 put1(&seq, (at == 0u || at == 3u) ? 0x88u : 0x86u);
                 if (at == 0u) { put_item(&seq, &commands[i]); }
-                put_override(&seq, soft);
+                put_override(&seq, soft, NULL);
                 if (at == 1u) { put_item(&seq, &commands[i]); } else { put(&seq, &fetch_match[0], 2u); }
                 if (at == 2u) { put_item(&seq, &commands[i]); } else { put(&seq, &fetch_match[2], 2u); }
                 if (at == 3u) { put_item(&seq, &commands[i]); }
@@ -549,47 +581,53 @@ static void test_an_unsupported_command_in_install_is_refused(void)
     }
 }
 
-/* Beside the URI, and in its place. */
+/* Beside the URI, and its label in place of the URI's, before the URI's
+ * value. */
 static void test_an_unsupported_parameter_in_install_is_refused(void)
 {
-    static const uint8_t soft_failure[2] = { 0x0du, 0xf5u };
-    uint8_t              i, soft, in_place;
+    uint8_t i, soft;
 
     for (i = 0u; i < COUNT(parameters); i++) {
-        for (soft = 0u; soft < 2u; soft++) {
-            for (in_place = 0u; in_place < 2u; in_place++) {
-                bytes_t seq = { { 0u }, 0u };
+        const item_t *p     = &parameters[i];
+        bytes_t       label = { { 0u }, 0u };
 
-                put1(&seq, 0x86u);
-                put1(&seq, 0x14u);
-                put1(&seq, (uint8_t)(0xA2u + soft - in_place));
-                if (soft != 0u) { put(&seq, soft_failure, sizeof soft_failure); }
-                put_item(&seq, &parameters[i]);
-                if (in_place == 0u) {
-                    put(&seq, &SUIT_POLICY_MANIFEST[URI_PARAM], URI_PARAM_LEN);
-                }
-                put(&seq, fetch_match, sizeof fetch_match);
-                assert_unsupported(parameters[i].what, build_env(&seq, NULL));
-            }
+        for (soft = 0u; soft < 2u; soft++) {
+            bytes_t seq = { { 0u }, 0u };
+
+            put1(&seq, 0x86u);
+            put_override(&seq, soft, p);
+            put(&seq, fetch_match, sizeof fetch_match);
+            assert_unsupported(p->what, build_env(&seq, NULL));
         }
+
+        put1(&label, 0x86u);
+        put1(&label, 0x14u);
+        put1(&label, 0xA1u);
+        put(&label, p->b, label_len(p));
+        put(&label, &SUIT_POLICY_MANIFEST[URI_PARAM + 1u], URI_PARAM_LEN - 1u);
+        put(&label, fetch_match, sizeof fetch_match);
+        assert_unsupported(p->what, build_env(&label, NULL));
     }
 }
 
 /* The profile has no suit-validate: a manifest that carries one beside a good
- * suit-install is refused, whatever the sequence holds. */
+ * suit-install is refused, whatever the sequence holds: first the sequence the
+ * reader accepts as suit-install, then each refused command. */
 static void test_a_validate_sequence_is_refused(void)
 {
     static const uint8_t soft_failure[5] = { 0x84u, 0x14u, 0xa1u, 0x0du, 0xf5u };
     uint8_t              i, soft;
+    bytes_t              inst = { { 0u }, 0u };
+
+    put1(&inst, 0x86u);
+    put_override(&inst, 0u, NULL);
+    put(&inst, fetch_match, sizeof fetch_match);
+    assert_unsupported("suit-validate", build_env(&inst, &inst));
 
     for (i = 0u; i < COUNT(commands); i++) {
         for (soft = 0u; soft < 2u; soft++) {
-            bytes_t inst = { { 0u }, 0u };
-            bytes_t val  = { { 0u }, 0u };
+            bytes_t val = { { 0u }, 0u };
 
-            put1(&inst, 0x86u);
-            put_override(&inst, 0u);
-            put(&inst, fetch_match, sizeof fetch_match);
             if (soft != 0u) {
                 put(&val, soft_failure, sizeof soft_failure);
             } else {

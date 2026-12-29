@@ -314,7 +314,6 @@ app's RSA signature (`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=n`). Layer
 
 <a id="runs"></a>
 <a id="row-48-flash-layer-0-boot-check-wire-over-ethernet"></a>
-<a id="row-48-the-wire-over-ethernet-on-vlan-101"></a>
 
 ## Runs on the board: feature matrix
 

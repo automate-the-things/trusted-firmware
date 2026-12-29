@@ -83,6 +83,18 @@ NO_BOOT_ROW = ("nucleo-h563zi",)
 NO_BOOT_ROW_TEXT = "is not a supported configuration. No tfw-boot configuration fits {board}."
 
 
+# Each board's CM_FLASH_TOOL, and the record command a refused write gives: with the
+# tool and the directory of the run that refused, or the record it takes is not
+# the one the next run reads (#608).
+FLASH_TOOL = {"stm32h573i-dk": "stm32cubeprog", "nucleo-h563zi": "stm32cubeprog", "rp2350-pico2w": "picotool",
+              "nrf54l15-dk": "jlink", "frdm-mcxn947": "pyocd"}
+RECORD_HINT = "make board-record BOARD={board} CM_FLASH_TOOL={tool} CM_PROBE_SERIAL=SN1 CM_RECORD_DIR={records}"
+
+# The boards cortex-m-dk-image signs a set for, and those bench-flash writes one to.
+DK_BOARDS = ("stm32h573i-dk", "frdm-mcxn947", "rp2350-pico2w")
+BENCH_BOARDS = ("stm32h573i-dk", "frdm-mcxn947")
+
+
 PRINT = "tfw-print-%: ; @echo $($*)"
 
 
@@ -202,7 +214,7 @@ class TestDryRun(Bench):
                 self.assertIn(f"command -v {b['tool']} >/dev/null", out)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", out)
                 self.assertIn(f"[ \"$(stat -c %s \"$f\")\" -eq {b['total']} ] && sha256sum -c --status \"$f.sha256\"", out)
-                self.assertIn("make board-record BOARD=" + board + " CM_PROBE_SERIAL=SN1", out)
+                self.assertIn(RECORD_HINT.format(board=board, tool=FLASH_TOOL[board], records="build/records"), out)
                 self.assertNotIn("objcopy", out)
                 self.assertNotIn("mktemp --suffix=.bin", out)
                 self.assertIn(b["write"].format(bin=binfile), out)
@@ -226,6 +238,27 @@ class TestDryRun(Bench):
                 write = b["write"].format(bin=binfile).replace(b["app"], b["base"])
                 self.assertIn(write, r.stdout)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", r.stdout)
+
+    def test_boot_flash_names_the_signed_set(self):
+        # The plain build has no pinned key and boot-flash writes no platform
+        # block, so the board halts silently after a write that read back equal
+        # (#608): the last line says so and names the set that boots, and
+        # bench-flash only on a board it writes.
+        for board, b in BOARDS.items():
+            if board in NO_BOOT_ROW:
+                continue
+            with self.subTest(board=board):
+                r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                named = f"make cortex-m-dk-image BOARD={board}"
+                if board not in DK_BOARDS:
+                    self.assertNotIn("cortex-m-dk-image", r.stdout)
+                    continue
+                self.assertIn("it halts silently", r.stdout)
+                self.assertIn(named, r.stdout)
+                self.assertLess(r.stdout.index("read back equal"), r.stdout.index(named))
+                (self.assertIn if board in BENCH_BOARDS else self.assertNotIn)(
+                    f"make bench-flash BOARD={board}", r.stdout)
 
     def test_record_lines(self):
         for board, b in BOARDS.items():
@@ -461,7 +494,16 @@ class TestRefusals(Bench):
                 r = self.flash(board, "CM_PROBE_SERIAL=SN1")
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(f"flash: REFUSED. No whole factory record of {board} with probe SN1", r.stderr)
+                hint = RECORD_HINT.format(board=board, tool=FLASH_TOOL[board], records=self.records)
+                self.assertIn(f"  {hint}\n", r.stderr)
                 self.assertEqual(self.calls(), [])
+
+    def test_the_record_hint_names_the_tool_of_the_run(self):
+        # A run with another tool than the board's own: the record it asks for is that tool's.
+        r = self.flash("stm32h573i-dk", "CM_PROBE_SERIAL=SN1", "CM_FLASH_TOOL=pyocd")
+        self.assertNotEqual(r.returncode, 0)
+        hint = RECORD_HINT.format(board="stm32h573i-dk", tool="pyocd", records=self.records)
+        self.assertIn(f"  {hint}\n", r.stderr)
 
     def test_boot_flash_without_record_is_refused(self):
         # A HEX that fits the boot region, so the record alone stops the write;

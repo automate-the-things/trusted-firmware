@@ -12,8 +12,8 @@ tfw_status_t tfw_gpio_cmd_mode(tfw_reader_t *r, tfw_writer_t *w);
 tfw_status_t tfw_gpio_cmd_read(tfw_reader_t *r, tfw_writer_t *w);
 tfw_status_t tfw_gpio_cmd_write(tfw_reader_t *r, tfw_writer_t *w);
 
-/* 1 for a pin this build uses itself: the board's flags say so, or SPI holds
- * it since its first use (bus.h). */
+/* 1 for a pin this build uses itself: the board's flags say so, or SPI or I2C
+ * holds it since its first use (bus.h). */
 uint8_t      tfw_gpio_pin_taken(tfw_pin_t pin);
 
 /* The pin's reference, for a command that drives it: the board's answer for a

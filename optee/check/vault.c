@@ -292,6 +292,45 @@ static int tfw_vault_check_maint_refused(TEEC_Session *s)
                                  TFW_VAULT_TA_VEC_ACCESS_DENIED, &a, &b);
 }
 
+/* A session as this process's effective group, the login the TA binds the items to. */
+static TEEC_Result tfw_vault_check_open(TEEC_Context *ctx, TEEC_Session *s, const TEEC_UUID *uuid,
+                                        uint32_t *origin)
+{
+    gid_t gid = getegid();
+    TEEC_Operation op;
+    tfw_check_op(&op, TEEC_PARAM_TYPES(TEEC_NONE, TEEC_NONE, TEEC_NONE, TEEC_NONE));
+    return TEEC_OpenSession(ctx, s, uuid, TEEC_LOGIN_GROUP, &gid, &op, origin);
+}
+
+/*
+ * An item outlives the last session: stored through *s, which is the only one
+ * and which this closes, it fetches back through a new session.
+ */
+static int tfw_vault_check_kept_alive(TEEC_Context *ctx, const TEEC_UUID *uuid, TEEC_Session *s)
+{
+    uint8_t in[TFW_VAULT_CHECK_ITEM];
+    uint8_t out[TFW_VAULT_CHECK_ITEM + 8u];
+    uint8_t h[TFW_VAULT_CHECK_H];
+    size_t len = sizeof(out);
+    TEEC_Session next;
+    uint32_t origin = 0;
+    int stored;
+    int fetched;
+    int wiped;
+    tfw_vault_check_fill_bytes(in, sizeof(in), 6u);
+    memset(out, 0, sizeof(out));
+    stored = tfw_vault_check_store(s, in, sizeof(in), h, TFW_VAULT_TA_VEC_SUCCESS);
+    TEEC_CloseSession(s);
+    if (!stored || tfw_vault_check_open(ctx, &next, uuid, &origin) != TEEC_SUCCESS)
+        return 0;
+    fetched = tfw_vault_check_fetch(&next, h, out, &len, TFW_VAULT_TA_VEC_SUCCESS) &&
+              len == sizeof(in) && memcmp(out, in, sizeof(in)) == 0;
+    /* Wiped whatever the fetch answered: a kept-alive instance would hold it until reboot. */
+    wiped = tfw_vault_check_wipe(&next, h, TFW_VAULT_TA_VEC_SUCCESS);
+    TEEC_CloseSession(&next);
+    return fetched && wiped;
+}
+
 /* A public session is refused by the TA with ACCESS_DENIED, and leaves no session. */
 static int tfw_vault_check_public_refused(TEEC_Context *ctx, const TEEC_UUID *uuid)
 {
@@ -313,10 +352,8 @@ int tfw_vault_check(FILE *out)
     const TEEC_UUID uuid = TFW_VAULT_TA_UUID;
     struct tfw_check c = { out, 0, 0 };
     uint8_t wiped[TFW_VAULT_CHECK_H];
-    gid_t gid = getegid();
     TEEC_Context ctx;
     TEEC_Session s;
-    TEEC_Operation op;
     uint32_t origin = 0;
     uint32_t held = 0;
     TEEC_Result rc;
@@ -329,8 +366,7 @@ int tfw_vault_check(FILE *out)
         fprintf(out, "tfw-ta-check: FAIL vault context 0x%08x\n", (unsigned)rc);
         return -1;
     }
-    tfw_check_op(&op, TEEC_PARAM_TYPES(TEEC_NONE, TEEC_NONE, TEEC_NONE, TEEC_NONE));
-    rc = TEEC_OpenSession(&ctx, &s, &uuid, TEEC_LOGIN_GROUP, &gid, &op, &origin);
+    rc = tfw_vault_check_open(&ctx, &s, &uuid, &origin);
     if (rc != TEEC_SUCCESS) {
         fprintf(out, "tfw-ta-check: FAIL vault session 0x%08x origin %u\n", (unsigned)rc,
                 (unsigned)origin);
@@ -351,7 +387,7 @@ int tfw_vault_check(FILE *out)
     tfw_check_verdict(&c, "vault-bad-types", tfw_vault_check_bad_types(&s));
     tfw_check_verdict(&c, "vault-unknown-id", tfw_vault_check_unknown(&s));
     tfw_check_verdict(&c, "vault-maint-refused", tfw_vault_check_maint_refused(&s));
-    TEEC_CloseSession(&s);
+    tfw_check_verdict(&c, "vault-kept-alive", tfw_vault_check_kept_alive(&ctx, &uuid, &s));
     tfw_check_verdict(&c, "vault-public-refused", tfw_vault_check_public_refused(&ctx, &uuid));
     TEEC_FinalizeContext(&ctx);
 
