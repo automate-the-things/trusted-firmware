@@ -85,7 +85,7 @@ ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMODCACHE=/gomodcache
 RUN apk add --no-cache git
 WORKDIR /src
 
-# Download the module cache in its own layer.
+# Download the module cache in its own layer. go mod download leaves out the go.mod files of the modules no package needs; go list -m all fetches them, and cyclonedx-gomod (make sbom-go) reads the whole module graph offline.
 COPY sdk/go/go.mod sdk/go/go.sum ./sdk/go/
 COPY test/integration/esp32/go.mod test/integration/esp32/go.sum ./test/integration/esp32/
 COPY xkms/go.mod xkms/go.sum ./xkms/
@@ -100,7 +100,7 @@ RUN --mount=type=secret,id=gomodauth --mount=type=secret,id=goproxy \
       echo "==> go mod download: no module credentials mounted; github.com/jeremyhahn/* resolves from the public proxy only"; \
     fi; \
     retry() { n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; n=$((n+1)); sleep $((n*5)); done; }; \
-    for d in sdk/go test/integration/esp32 xkms; do (cd "$d" && retry go mod download); done
+    for d in sdk/go test/integration/esp32 xkms; do (cd "$d" && retry go mod download && retry go list -m all >/dev/null); done
 RUN for d in sdk/go test/integration/esp32 xkms; do (cd "$d" && go mod verify) || exit 1; done
 
 # ---------------------------------------------------------------------------
@@ -169,7 +169,7 @@ RUN { echo "# trusted-firmware devcontainer (toolchain)"; \
         go version -m "$(command -v "$t")" | awk -v t="$t" '$1=="mod"{print t, $3; exit}'; \
       done; \
       trivy --version | head -1; \
-      gh --version | head -1; \
+      gh --version || exit 1; \
       echo cyclonedx-gomod; cyclonedx-gomod version || exit 1; \
       echo cyclonedx; cyclonedx --version || exit 1; \
     } > /etc/ci-toolchain.txt
