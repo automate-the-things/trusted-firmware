@@ -48,6 +48,37 @@ unsigned int tfw_tee_mock_frees;
 unsigned int tfw_tee_mock_frees_dirty;
 size_t tfw_tee_mock_heap;
 size_t tfw_tee_mock_heap_used;
+unsigned int tfw_tee_mock_macs;
+unsigned int tfw_tee_mock_macs_uncleared;
+/* The addresses of the uncleared ones, as numbers: they are compared, never followed. */
+static uintptr_t mock_mac_at[TFW_TEE_MOCK_MACS_MAX];
+
+static void mock_mac_written(const void *mac)
+{
+    unsigned int i;
+
+    tfw_tee_mock_macs++;
+    for (i = 0u; i < tfw_tee_mock_macs_uncleared; i++)
+        if (mock_mac_at[i] == (uintptr_t)mac)
+            return;
+    if (tfw_tee_mock_macs_uncleared == TFW_TEE_MOCK_MACS_MAX)
+        abort();
+    mock_mac_at[tfw_tee_mock_macs_uncleared++] = (uintptr_t)mac;
+}
+
+static void mock_mac_cleared(const void *buffer, size_t size)
+{
+    uintptr_t at = (uintptr_t)buffer;
+    unsigned int i = 0u;
+
+    while (i < tfw_tee_mock_macs_uncleared) {
+        if (size >= (size_t)SHA256_DIGEST_LENGTH && mock_mac_at[i] >= at &&
+            mock_mac_at[i] - at <= size - (size_t)SHA256_DIGEST_LENGTH)
+            mock_mac_at[i] = mock_mac_at[--tfw_tee_mock_macs_uncleared];
+        else
+            i++;
+    }
+}
 
 void tfw_tee_crypto_mock_reset(void)
 {
@@ -59,6 +90,8 @@ void tfw_tee_crypto_mock_reset(void)
     tfw_tee_mock_frees_dirty = 0u;
     tfw_tee_mock_heap = 0u;
     tfw_tee_mock_heap_used = 0u;
+    tfw_tee_mock_macs = 0u;
+    tfw_tee_mock_macs_uncleared = 0u;
 }
 
 TEE_Result TEE_AllocateOperation(TEE_OperationHandle *operation, uint32_t algorithm,
@@ -286,6 +319,7 @@ TEE_Result TEE_MACComputeFinal(TEE_OperationHandle operation, const void *messag
         return TEE_ERROR_GENERIC;
     *macLen = out;
     operation->mac_started = 0;
+    mock_mac_written(mac);
     return TEE_SUCCESS;
 }
 
@@ -296,6 +330,8 @@ void TEE_MemFill(void *buffer, uint8_t x, size_t size)
 
     for (i = 0u; i < size; i++)
         p[i] = x;
+    if (x == 0u)
+        mock_mac_cleared(buffer, size);
 }
 
 void TEE_MemMove(void *dest, const void *src, size_t size)

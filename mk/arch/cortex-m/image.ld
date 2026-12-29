@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * Every Cortex-M image, application and tfw-boot alike, on every SoC (#161;
- * mps2 and mcxn94x, SPEC row mcxn947). On mps2 that is the AN505 (Cortex-M33,
- * #161) and the AN500 (Cortex-M7): nothing here is TrustZone's, the script
- * places sections at the addresses it is given, so the two images' different
- * memory maps are their profiles' alone.
+ * Every Cortex-M image, application and tfw-boot alike, on every SoC whose
+ * profile names no script of its own: mps2, mcxn94x and stm32h5. On mps2 that
+ * is the AN505 (Cortex-M33) and the AN500 (Cortex-M7): nothing here is
+ * TrustZone's, the script places sections at the addresses it is given, so the
+ * two boards' different memory maps are their profiles' alone.
  *
  * No MEMORY block and no address: mk/arch/cortex-m.mk passes every one as a
  * symbol from the board's profile.mk, so this file cannot disagree with it.
@@ -20,9 +20,9 @@
  *   __stack                           the initial stack pointer, below both
  *
  * The image is laid out as for flash: .data's initial values follow the code
- * and the reset handler copies them. That is what the MCXN94x's flash needs,
- * and it is as true of mps2, whose code region is RAM (QEMU's SSRAM banks),
- * so the two SoCs take the same script.
+ * and the reset handler copies them. That is what the flash of the MCXN94x and
+ * the STM32H5 needs, and it holds on mps2 too, whose code region is RAM
+ * (QEMU's SSRAM banks), so the three SoCs take the same script.
  */
 
 ENTRY(tfw_cm_reset)

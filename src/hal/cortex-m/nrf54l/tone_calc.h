@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "tfw/status.h"
+#include "../cm_tone.h"
 
 #define TFW_NRF54L_TONE_CLOCK_HZ     16000000uL
 #define TFW_NRF54L_TONE_PRESCALE_MAX 9u
@@ -30,17 +31,14 @@ static inline tfw_status_t tfw_nrf54l_tone_calc(uint32_t hz, uint32_t *prescaler
 {
     uint32_t p;
 
-    if (hz == 0u || hz > TFW_NRF54L_TONE_CLOCK_HZ / 2u) {
-        return TFW_ERR_RANGE;
-    }
     for (p = 0u; p <= TFW_NRF54L_TONE_PRESCALE_MAX; p++) {
-        uint32_t clk  = TFW_NRF54L_TONE_CLOCK_HZ >> p;
-        uint32_t half = (clk + hz) / (2u * hz);   /* clk / 2hz, rounded */
+        uint32_t half = tfw_cm_tone_half(TFW_NRF54L_TONE_CLOCK_HZ >> p, hz,
+                                         TFW_NRF54L_TONE_CC_MIN);
 
+        if (half == 0u) {
+            return TFW_ERR_RANGE;
+        }
         if (half <= TFW_NRF54L_TONE_CC_MAX) {
-            if (half < TFW_NRF54L_TONE_CC_MIN) {
-                return TFW_ERR_RANGE;
-            }
             *prescaler = p;
             *cc        = half;
             return TFW_OK;

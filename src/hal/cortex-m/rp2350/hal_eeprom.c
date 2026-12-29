@@ -37,8 +37,7 @@
 #include "tfw/boot.h"
 #include "rp_flash.h"
 #include "soc_regs.h"
-
-void tfw_cm_tick_credit(tfw_ms_t ms);   /* hal_tick.c */
+#include "../cm_cycles.h"
 
 #define USER_EE_LEN ((uint32_t)TFW_EEPROM_SIZE - (uint32_t)TFW_BOOT_EE_LEN)
 

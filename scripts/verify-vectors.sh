@@ -13,13 +13,21 @@ fail=0
 
 # The values of each side, normalised to bare lowercase hex. On the Go side only
 # a // comment may follow the literal: a line with anything else keeps its text,
-# which equals no C value, so it is reported and never dropped.
-c_vals=$(sed -n 's/^#define TFWV_CRC_[A-Z_]*_RESULT *0x\([0-9A-Fa-f]*\)u$/\1/p' "$C" \
-         | tr 'A-F' 'a-f' | sort)
+# which equals no C value, so it is reported and never dropped. A C line that is
+# more than the literal is reported whole, whether or not Go has the value.
+crc='^#define TFWV_CRC_[A-Z0-9_]*_RESULT *0x([0-9A-Fa-f]+)u$'
+c_vals=$(sed -nE "s/$crc/\1/p" "$C" | tr 'A-F' 'a-f' | sort)
+c_odd=$(sed -nE "/^#define[[:blank:]]+TFWV_CRC_[A-Za-z0-9_]*_RESULT([^A-Za-z0-9_]|\$)/{
+  /$crc/!p
+}" "$C")
 g_vals=$(sed -n 's/^\tCRC[A-Za-z]* *= *0x//p' "$G" \
          | sed -E 's,^([0-9A-Fa-f]+)[[:blank:]]*(//.*)?$,\1,' | tr 'A-F' 'a-f' | sort)
 
 if [ -z "$c_vals" ]; then echo "no CRC result vectors found in $C"; fail=1; fi
+
+if [ -n "$c_odd" ]; then
+  echo "CRC result(s) in $C that are not one 0x...u literal:"; echo "$c_odd"; fail=1
+fi
 
 # Compare the value sets. Names differ by language convention; the VALUES are
 # the contract, and a value present on one side and absent on the other is the
@@ -38,10 +46,24 @@ fi
 # way -- by VALUE, not by name, since the two languages spell a byte string
 # differently. A frame one side pins and the other does not is the failure, and
 # a Go line with text after the literal keeps it, so it equals no C frame.
+# Equal text is equal bytes only where each escape is two digits and no digit
+# follows it: C's \x takes every hex digit there is, Go's takes two. So a line
+# of either side that is not one literal of \xHH throughout is reported whole.
 c_frames=$(sed -n 's/^#define TFWV_FRAME_[A-Z0-9_]* "\(.*\)"$/\1/p' "$C" | sort)
 g_frames=$(sed -n 's/^\tFrame[A-Za-z0-9]* *= *"/"/p' "$G" | sed 's/^"\(.*\)"$/\1/' | sort)
+c_odd=$(sed -nE '/^#define[[:blank:]]+TFWV_FRAME_/{
+  /^#define TFWV_FRAME_[A-Z0-9_]* "(\\x[0-9A-Fa-f]{2})+"$/!p
+}' "$C")
+g_odd=$(sed -nE '/^\tFrame[A-Za-z0-9_]*[[:blank:]]*=/{
+  /^\tFrame[A-Za-z0-9]* *= *"(\\x[0-9A-Fa-f]{2})+"$/!p
+}' "$G")
 
 if [ -z "$c_frames" ]; then echo "no wire frame vectors found in $C"; fail=1; fi
+for side in "$C:$c_odd" "$G:$g_odd"; do
+  if [ -n "${side#*:}" ]; then
+    echo "wire frame(s) in ${side%%:*} that are not \\xHH throughout:"; echo "${side#*:}"; fail=1
+  fi
+done
 cf_only=$(comm -23 <(echo "$c_frames") <(echo "$g_frames"))
 gf_only=$(comm -13 <(echo "$c_frames") <(echo "$g_frames"))
 if [ -n "$cf_only" ]; then
@@ -160,13 +182,16 @@ fi
 # The quoted fragments of a macro, one a line, the same joined, and the value of
 # a numeric one, which only blanks and one comment may follow (a // one that ends
 # in a backslash would take the next line with it). All are empty for a macro
-# that is not there, and the number for one that is more than a literal.
+# that is not there, and the number for one that is more than a literal. A string
+# that does not close on its line is given from its quote on: no reader below
+# takes a quote, so a string continued on the next line is refused.
 c_frags() {
   awk -v name="$1" '$1 == "#define" && $2 == name { on = 1 }
     on { line = $0
-         while (match(line, /"[^"]*"/)) {
+         while (match(line, /"([^"\\]|\\.)*"/)) {
            printf "%s\n", substr(line, RSTART + 1, RLENGTH - 2)
            line = substr(line, RSTART + RLENGTH) }
+         if (i = index(line, "\"")) printf "%s\n", substr(line, i)
          if ($0 !~ /\\$/) exit }' "$C"
 }
 c_text() { c_frags "$1" | tr -d '\n'; }
@@ -187,6 +212,14 @@ c_hex() {
     printf 'not \\xHH throughout: %s' "${frags//$'\n'/ }"
   fi
 }
+# A macro's plain text and \xHH escapes, joined for printf %b. It fails unless
+# bash and C read each fragment alike: no other escape, and no third hex digit.
+c_input() {
+  local frags re='^([^\\"]|\\x[0-9A-Fa-f]{2})*$' long='\\x[0-9A-Fa-f]{3}'
+  frags=$(c_frags "$1")
+  printf '%s' "${frags//$'\n'/}"
+  [[ $frags =~ $re && ! $frags =~ $long ]]
+}
 esc() { printf '%s' "$1" | sed 's/../\\x&/g'; }
 sha() { printf '%b' "$1" | sha256sum | cut -d' ' -f1; }
 
@@ -197,7 +230,9 @@ bad=0
 for v in ABC EMPTY 448; do
   want=$(c_text "TFWV_SHA256_$v"); in=
   if [ "$v" != EMPTY ]; then
-    in=$(c_text "TFWV_SHA256_${v}_INPUT")
+    if ! in=$(c_input "TFWV_SHA256_${v}_INPUT"); then
+      echo "TFWV_SHA256_${v}_INPUT in $C is not plain text and \\xHH: $in"; bad=1
+    fi
     if [ -z "$in" ]; then echo "no TFWV_SHA256_${v}_INPUT found in $C"; bad=1; fi
   fi
   if [ "$(sha "$in")" != "$want" ]; then
@@ -208,7 +243,10 @@ if [ "$bad" = 0 ]; then echo "SHA-256 vectors hold: 3 digests recomputed"; else 
 
 # RFC 4231 test case 1: H(K ^ opad || H(K ^ ipad || data)), K under one block.
 key=$(c_num TFWV_HMAC_TC1_KEY_BYTE); len=$(c_num TFWV_HMAC_TC1_KEY_LEN)
-data=$(c_text TFWV_HMAC_TC1_DATA); want=$(c_text TFWV_HMAC_TC1)
+want=$(c_text TFWV_HMAC_TC1); bad=0
+if ! data=$(c_input TFWV_HMAC_TC1_DATA); then
+  echo "TFWV_HMAC_TC1_DATA in $C is not plain text and \\xHH: $data"; bad=1
+fi
 pad() { # pad <byte>: the 64-byte key block XORed with it, as \xHH text
   local i
   for ((i = 0; i < 64; i++)); do printf '\\x%02x' $(((i < len ? key : 0) ^ $1)); done
@@ -217,8 +255,10 @@ if [ -z "$key" ] || [ -z "$len" ] || [ -z "$data" ] || [ -z "$want" ]; then
   echo "no HMAC vector found in $C"; fail=1
 elif [ "$(sha "$(pad 0x5c)$(esc "$(sha "$(pad 0x36)$data")")")" != "$want" ]; then
   echo "TFWV_HMAC_TC1 in $C is not the HMAC-SHA-256 of its key and data: '$want'"; fail=1
-else
+elif [ "$bad" = 0 ]; then
   echo "HMAC-SHA-256 vector holds: 1 tag recomputed"
+else
+  fail=1
 fi
 
 bad=0

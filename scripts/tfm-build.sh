@@ -111,7 +111,8 @@ arm/mps2/an521)
 esac
 
 # CMAKE_EXPORT_COMPILE_COMMANDS leaves build/compile_commands.json: how BL2 was
-# compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's BL2_SETS_OB).
+# compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's
+# BL2_SETS_OB and BL2_PROTECTED).
 step "building BL2 and the secure image for $PLATFORM with the DICE partition"
 cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFM_PLATFORM="$PLATFORM" \
@@ -178,5 +179,7 @@ if [ "$DEV_INPUTS" = ON ]; then
 else
 	echo "DICE inputs: none (the partition answers TFW_ERR_NOT_PROVISIONED until a UDS is provisioned)"
 fi
+[ ${#BL2_ARGS[@]} -eq 0 ] ||
+	echo "DEVELOPMENT BL2: it programs no option byte and runs without WRP and HDP on its own pages; never for a shipped board"
 echo "BL2: $BL2"
 echo "secure image: $SECURE"

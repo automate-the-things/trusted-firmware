@@ -330,6 +330,28 @@ static void test_soft_alias_cert_is_the_reference_chain(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, got, rn);
 }
 
+/* The core bounds the page itself, so a caller may pass on a capacity it was
+ * given: out is never written past TFW_DICE_PAGE_MAX bytes. */
+static void test_alias_cert_never_writes_past_one_full_page(void)
+{
+    static const uint32_t caps[] = { TFW_DICE_PAGE_MAX + 1u, 300u, 0xFFFFFFFFu };
+    uint8_t  pub[64], ref[640], digest[32], out[TFW_DICE_PAGE_MAX + 16u], g;
+    uint16_t rn, t;
+
+    TEST_ASSERT_EQUAL(TFW_OK, init_with(&tfw_dice_crypto_soft));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_pub(pub));
+    rn = reference_cert(pub, ref, sizeof ref, digest);
+    TEST_ASSERT_TRUE(rn > TFW_DICE_PAGE_MAX);
+    for (size_t i = 0u; i < sizeof caps / sizeof caps[0]; i++) {
+        memset(out, 0xEE, sizeof out);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_cert(NONCE, 0u, out, caps[i], &t, &g));
+        TEST_ASSERT_EQUAL_UINT16(rn, t);
+        TEST_ASSERT_EQUAL_UINT8(TFW_DICE_PAGE_MAX, g);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, out, TFW_DICE_PAGE_MAX);
+        TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, out + TFW_DICE_PAGE_MAX, sizeof out - TFW_DICE_PAGE_MAX);
+    }
+}
+
 /* Fixed development inputs on the TrustZone tier (dice_inputs_dev.c): the key
  * sits in the Crypto partition, but a public UDS is no hardware root, so the
  * signed certificate keeps notSecure (87 02 06 40) and the software root
@@ -823,6 +845,7 @@ int main(void)
     RUN_TEST(test_soft_deviceid_pub_is_the_pinned_point);
     RUN_TEST(test_soft_alias_pub_is_the_cdi_derived_key);
     RUN_TEST(test_soft_alias_cert_is_the_reference_chain);
+    RUN_TEST(test_alias_cert_never_writes_past_one_full_page);
     RUN_TEST(test_dev_inputs_keep_not_secure_on_the_trustzone_tier);
     RUN_TEST(test_soft_alias_sign_verifies_under_the_alias_pub_only);
     RUN_TEST(test_before_init_and_after_clear_is_not_provisioned);

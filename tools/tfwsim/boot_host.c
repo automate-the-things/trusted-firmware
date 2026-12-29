@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tools/tfwsim/boot_host.c -- the real tfw-boot in front of the soft simulator
  * (sim_boot.h).

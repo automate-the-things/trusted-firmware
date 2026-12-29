@@ -302,7 +302,11 @@ def toolchain():
                      ("actionlint", ci_tool("actionlint", "ACTIONLINT", "https://github.com/rhysd/actionlint")),
                      ("golangci-lint", ci_tool("golangci-lint", "GOLANGCI",
                                                "https://github.com/golangci/golangci-lint")),
-                     ("trivy", ci_tool("trivy", "TRIVY", "https://github.com/aquasecurity/trivy"))]:
+                     ("trivy", ci_tool("trivy", "TRIVY", "https://github.com/aquasecurity/trivy")),
+                     ("cyclonedx-gomod", ci_tool("cyclonedx-gomod", "CYCLONEDX_GOMOD",
+                                                 "https://github.com/CycloneDX/cyclonedx-gomod")),
+                     ("cyclonedx-cli", ci_tool("cyclonedx-cli", "CYCLONEDX_CLI",
+                                               "https://github.com/CycloneDX/cyclonedx-cli"))]:
         guarded(name, fn)
     return rep
 

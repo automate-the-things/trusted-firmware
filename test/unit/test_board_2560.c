@@ -356,12 +356,20 @@ static void test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits(void)
     expect_pin(TFW_SPI_PIN_SS,   TFW_ADDR_PINB, TFW_SPI_BIT_SS);
 }
 
+/* The TWI has one place on the part: SDA is PD1 and SCL is PD0. */
+static void test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits(void)
+{
+    expect_pin(TFW_I2C_PIN_SDA, TFW_ADDR_PIND, 1u);
+    expect_pin(TFW_I2C_PIN_SCL, TFW_ADDR_PIND, 0u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_click_element_is_on_the_twi_pins_at_0x36);
     RUN_TEST(test_the_click_element_does_not_collide_with_the_ethernet_shield);
     RUN_TEST(test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits);
+    RUN_TEST(test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits);
     RUN_TEST(test_digital_0_through_5_zigzag_across_ports_e_and_g);
     RUN_TEST(test_digital_6_through_9_map_to_port_h);
     RUN_TEST(test_digital_10_through_13_map_to_the_high_half_of_port_b);

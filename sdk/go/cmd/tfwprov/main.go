@@ -259,9 +259,10 @@ func main() {
 func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recordPath string) error {
 	info, efuse, err := readTier(ctx, dev)
 	if efuse {
-		fmt.Println("tier      eFuse UDS, no secure element")
+		fmt.Println("tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED")
 		if tmpl != nil {
-			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it")
+			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it. " +
+				"If it is a secure element whose older firmware answers PROV_INFO with UNSUPPORTED, flash a current PROVISION=1 image first")
 		}
 		return provisionUDS(ctx, dev, mode, recordPath)
 	}
@@ -294,9 +295,11 @@ func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recor
 	return nil
 }
 
-// readTier asks the part its tier with ProvInfo, a read. Only the backend with
-// no element answers it with UNSUPPORTED: that is efuse, with no info and no
-// error. An element's info comes back otherwise.
+// readTier asks the part its tier with ProvInfo, a read. UNSUPPORTED is efuse,
+// with no info and no error: the backend with no element answers it, and so does
+// older firmware on an element, which passes the element's execution error
+// through. So efuse picks the steps, and a text printed for it names both parts.
+// An element's info comes back otherwise.
 func readTier(ctx context.Context, dev *tfw.Device) (info *tfw.ElementInfo, efuse bool, err error) {
 	info, err = dev.ProvInfo(ctx)
 	if errors.Is(err, tfw.StatusErrUnsupported) {

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
-"""Unit tests for scripts/board-check.py's read_mk and mk_int (make scripts-test). No network."""
+"""Unit tests for scripts/board-check.py's read_mk, board_tiers and mk_int (make scripts-test). No network."""
 
 import importlib.util
 import os
@@ -40,6 +40,20 @@ class ReadMkTest(unittest.TestCase):
             f.write(PROFILE_MK)
         self.assertEqual(bc.read_mk(path),
                          {"A": "1", "B": "0x7000", "C": "x y", "H": "7", "I": ""})
+
+
+class BoardTiersTest(unittest.TestCase):
+    def test_a_line_is_joined_after_an_odd_number_of_backslashes(self):
+        for text, want in (("BOARD_TIERS := soft \\\n  optiga\n", ["soft", "optiga"]),
+                           ("# a comment \\\nBOARD_TIERS := soft\n", []),
+                           ("# a comment \\\\\nBOARD_TIERS := soft\n", ["soft"]),
+                           ("# a comment \\\\\\\nBOARD_TIERS := soft\n", [])):
+            with self.subTest(text=text):
+                with tempfile.TemporaryDirectory() as d:
+                    path = os.path.join(d, "profile.mk")
+                    with open(path, "w") as f:
+                        f.write(text)
+                    self.assertEqual(want, bc.board_tiers(path))
 
 
 class MkIntTest(unittest.TestCase):

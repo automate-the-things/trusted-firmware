@@ -12,6 +12,11 @@
  * the u32 at 0x04 is where the image ends (MOCK_ESP_O_END), and its last 32
  * bytes are the SHA-256 of the rest -- ESP-IDF's appended digest. What follows
  * that end in the slot (the trailer) is outside the check, as on the part.
+ * A sequential write erases each sector as the stream enters it, and the image
+ * check at esp_ota_end reads the slot, not the stream: past a short upload's
+ * last sector the slot keeps an earlier image, and an image header there may
+ * run on into it.
+ *
  * Any call on a handle that is not open (one aborted or ended already) is
  * counted in `stale` and must stay 0.
  *
@@ -27,13 +32,14 @@
 #include "tfw/status.h"
 #include "hal/esp32/l0_floor.h"
 
-#define MOCK_ESP_SLOT_LEN   4096u
+#define MOCK_ESP_SECTOR     4096u
+#define MOCK_ESP_SLOT_LEN   (3u * MOCK_ESP_SECTOR)
 #define MOCK_ESP_IMG_MAGIC  0xE9u
 #define MOCK_ESP_O_END      0x04u   /* the image's end, digest included */
 
 typedef struct {
     uint8_t              flash[2][MOCK_ESP_SLOT_LEN];
-    uint32_t             len[2];       /* the image each slot holds */
+    uint32_t             len[2];       /* the bytes of each slot its digest can be read from */
     esp_ota_img_states_t state[2];     /* otadata; UNDEFINED = no entry */
     uint8_t              running;      /* 0 or 1 */
     uint8_t              no_next;      /* no update partition at all */
