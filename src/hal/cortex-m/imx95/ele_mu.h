@@ -259,7 +259,7 @@
 #define TFW_ELE_MSG_WORDS 14u
 
 /* The client's results. 0 is success; each refusal has its own. */
-#define TFW_ELE_E_TIMEOUT 1   /* a register stayed empty or full past the bound */
+#define TFW_ELE_E_TIMEOUT 1   /* a register stayed empty or full past the bound: tfw_ele_call */
 #define TFW_ELE_E_MU      2   /* the MU reports no transmit or receive register */
 #define TFW_ELE_E_LENGTH  3   /* a request longer than TFW_ELE_MSG_WORDS */
 #define TFW_ELE_E_VERSION 4   /* the response's version is not 0x06 */
@@ -289,16 +289,40 @@ struct tfw_ele_msg {
 
 uint32_t tfw_ele_header(uint32_t command, uint32_t size, uint32_t tag);
 
-/* Send `cmd` and read the response into `rsp`. The words an earlier call
- * left in the receive registers when it gave up are read and dropped first,
- * TFW_ELE_MSG_WORDS at most, so none is read as this call's answer; one that
- * comes only after that is met by the checks here. The response must carry
+/* Send `cmd` and read the response into `rsp`. The response must carry
  * version 0x06, the response tag, the command's id and `rsp_words` as its
  * size, and the status word must say success; `status`, when set, gets the
  * status word whenever one was read. The words after a refused header are
- * read and dropped, for the next call's sake. Returns 0 or a TFW_ELE_E_ code. */
+ * read and dropped. Returns 0 or a TFW_ELE_E_ code.
+ *
+ * One request is out at a time, whichever channel sent it: what an earlier
+ * call left unfinished is kept here, not in the channel. After a
+ * TFW_ELE_E_TIMEOUT that is one of:
+ *
+ * - nothing, when no word of the request was written. The next call sends.
+ * - the reply, or its words not yet read, when the request was written whole;
+ *   the same holds when the words after a refused header do not all come. The
+ *   enclave may still act on the request and use its buffers. The next call
+ *   takes and drops what is owed, as long as the reply's header says, and
+ *   only then sends. A word that does not come within the bound makes that
+ *   call TFW_ELE_E_TIMEOUT with nothing sent, and the rest stays owed.
+ * - part of a request, when the wait ended between two of its words. Nothing
+ *   the MU shows says how to withdraw it, so every call is TFW_ELE_E_TIMEOUT
+ *   with nothing sent until tfw_ele_init. */
 int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd,
                      uint32_t rsp_words, struct tfw_ele_msg *rsp, uint32_t *status);
+
+/* Take and drop the reply an earlier call left owed, as tfw_ele_call does
+ * before it sends. 0 when nothing is owed any more: the enclave is done with
+ * that request's buffers. Else TFW_ELE_E_TIMEOUT: they may still be read and
+ * written. A caller that fills a buffer the enclave uses calls this first. */
+int32_t tfw_ele_settle(void);
+
+/* Forget what an earlier call left unfinished. Only for a caller that knows
+ * the MU holds no part of a request and no reply will come, because the unit
+ * was reset; after a mere timeout it would let the late reply answer the next
+ * request. The state is clear when the image starts. */
+void tfw_ele_init(void);
 
 /* GET_INFO's request, for a buffer of TFW_ELE_GET_INFO_LEN bytes at
  * `buf_addr`, the address the enclave sees. */

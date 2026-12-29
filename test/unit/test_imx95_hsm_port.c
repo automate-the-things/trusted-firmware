@@ -73,6 +73,7 @@ static uint32_t ele_req[ELE_MSGS][5];
 static uint32_t ele_n;
 static uint32_t ele_fail_at;
 static uint32_t ele_silent_at;
+static uint32_t ele_late_at;   /* its status word comes 50 reads past the bound */
 static uint8_t  info[TFW_ELE_GET_INFO_LEN];
 static uint8_t  info_image[TFW_ELE_GET_INFO_LEN];
 
@@ -116,6 +117,10 @@ static void enclave(struct tfw_imx95_model *mm)
     mm->ele.rsp[1] = (ele_n == ele_fail_at) ? 0x29u : 0xD6u;
     mm->ele.rsp[2] = 0x100u + ele_n;   /* the handle an open returns */
     mm->ele.rsp_len = n;
+    if (ele_n == ele_late_at) {
+        mm->ele.late_word  = 1u;
+        mm->ele.late_reads = TFW_IMX95_ELE_POLLS + 50u;
+    }
     if (cmd == TFW_ELE_GET_INFO && ele_n != ele_fail_at) {
         memcpy(info, info_image, sizeof info);
     }
@@ -128,6 +133,7 @@ void setUp(void)
 {
     uint32_t k;
 
+    tfw_ele_init();
     tfw_imx95_model_reset();
     m = tfw_imx95_model_get();
     m->scmi.mu_base   = MU;
@@ -161,6 +167,7 @@ void setUp(void)
     ele_n = 0u;
     ele_fail_at = 0u;
     ele_silent_at = 0u;
+    ele_late_at = 0u;
     memset(info, 0xFF, sizeof info);
     for (k = 0u; k < TFW_ELE_GET_INFO_LEN; k++) {
         info_image[k] = (uint8_t)(k ^ 0xA5u);
@@ -794,7 +801,8 @@ static void test_a4_a_key_in_the_last_slot_alone_is_a_wipe(void)
 /* A delete refused or left unanswered after a skipped zero slot is still
  * the wipe's answer: keys {0x51, 0, 0x53} delete 0x51 (request 4), skip the
  * zero slot, and request 5 deletes 0x53. Refused, the wipe answers
- * TFW_ERR_CRYPTO; unanswered, TFW_ERR_TIMEOUT; and both send every close. */
+ * TFW_ERR_CRYPTO and sends every close; unanswered, TFW_ERR_TIMEOUT, and no
+ * close is sent while the answer is owed. */
 static void test_a4_a_refused_delete_after_a_zero_slot_is_the_answer(void)
 {
     wipe.keys[1] = 0u;
@@ -811,10 +819,9 @@ static void test_a4_a_refused_delete_after_a_zero_slot_is_the_answer(void)
     wipe.keys[2] = 0x53u;
     ele_silent_at = 5u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, tfw_imx95_hsm_wipe(&ele, &wipe));
-    TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
+    TEST_ASSERT_EQUAL_UINT32(5u, ele_n);
     assert_strict_delete(3u, 0x51u);
     assert_strict_delete(4u, 0x53u);
-    assert_wipe_closes(5u);
 }
 
 static void test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried(void)
@@ -831,8 +838,8 @@ static void test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried(void)
 }
 
 /* What an A4 wipe sends when its session (1), key store (2) or key
- * management (3) open is refused or unanswered: that open, then a close for
- * each handle that did open, innermost first, and no delete. */
+ * management (3) open is refused: that open, then a close for each handle
+ * that did open, innermost first, and no delete. */
 static const uint32_t open_fail_n[3] = { 1u, 3u, 5u };
 static const uint32_t open_fail_seq[3][5] = {
     { TFW_ELE_SESSION_OPEN },
@@ -854,19 +861,16 @@ static void test_a4_a_refused_open_deletes_nothing_and_closes_what_opened(void)
     }
 }
 
-static void test_a4_an_unanswered_open_is_a_timeout_and_closes_what_opened(void)
+static void test_a4_an_unanswered_open_is_a_timeout_and_sends_nothing_more(void)
 {
-    uint32_t at, i;
+    uint32_t at;
 
     for (at = 1u; at <= 3u; at++) {
         setUp();
         ele_silent_at = at;
         TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, tfw_imx95_hsm_wipe(&ele, &wipe));
-        TEST_ASSERT_EQUAL_UINT32(open_fail_n[at - 1u], ele_n);
-        TEST_ASSERT_EQUAL_HEX32_ARRAY(open_fail_seq[at - 1u], ele_cmd, ele_n);
-        for (i = 0u; i < ele_n; i++) {
-            TEST_ASSERT_NOT_EQUAL(0x99u, ele_cmd[i]);
-        }
+        TEST_ASSERT_EQUAL_UINT32(at, ele_n);
+        TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, at);
     }
 }
 
@@ -874,15 +878,28 @@ static void test_a4_no_answer_to_a_delete_is_a_timeout_not_done(void)
 {
     ele_silent_at = 4u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, tfw_imx95_hsm_wipe(&ele, &wipe));
+    TEST_ASSERT_EQUAL_UINT32(4u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 4);
+}
+
+/* A delete answered late is not a wipe done, and its answer is taken before
+ * the next delete is sent: the rest of the wipe goes out as ever. */
+static void test_a4_a_late_answer_to_a_delete_is_a_timeout_and_the_rest_are_tried(void)
+{
+    ele_late_at = 4u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, tfw_imx95_hsm_wipe(&ele, &wipe));
     TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
     TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 8);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.early);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
 }
 
 /* Two deletes failing differently: the wipe answers the first failure, either
- * way round, and still tries every key and closes. */
+ * way round. The first answered late, the second refused; then the first
+ * refused, the second unanswered. */
 static void test_a4_two_failed_deletes_answer_the_first_failure(void)
 {
-    ele_silent_at = 4u;
+    ele_late_at   = 4u;
     ele_fail_at   = 5u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, tfw_imx95_hsm_wipe(&ele, &wipe));
     TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
@@ -892,14 +909,14 @@ static void test_a4_two_failed_deletes_answer_the_first_failure(void)
     ele_fail_at   = 4u;
     ele_silent_at = 5u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_imx95_hsm_wipe(&ele, &wipe));
-    TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
-    TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 8);
+    TEST_ASSERT_EQUAL_UINT32(5u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 5);
 }
 
 /* A close the enclave refuses or leaves unanswered (the key management,
  * key store and session closes, sixth to eighth in wipe_seq) does not
- * undo an acknowledged delete: the wipe is still done, and every close
- * after it is still sent. */
+ * undo an acknowledged delete: the wipe is still done. After a refused close
+ * the others are sent, after an unanswered one nothing is. */
 static void test_a4_a_refused_or_silent_close_keeps_an_acknowledged_wipe_done(void)
 {
     uint32_t at;
@@ -915,8 +932,8 @@ static void test_a4_a_refused_or_silent_close_keeps_an_acknowledged_wipe_done(vo
         setUp();
         ele_silent_at = at;
         TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_hsm_wipe(&ele, &wipe));
-        TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
-        TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 8);
+        TEST_ASSERT_EQUAL_UINT32(at, ele_n);
+        TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, at);
     }
 }
 
@@ -924,7 +941,7 @@ static void test_a4_a_refused_or_silent_close_keeps_an_acknowledged_wipe_done(vo
  * answers the delete's failure. */
 static void test_a4_a_refused_close_does_not_mask_a_failed_delete(void)
 {
-    ele_silent_at = 4u;
+    ele_late_at   = 4u;
     ele_fail_at   = 6u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, tfw_imx95_hsm_wipe(&ele, &wipe));
     TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
@@ -934,8 +951,8 @@ static void test_a4_a_refused_close_does_not_mask_a_failed_delete(void)
     ele_fail_at   = 4u;
     ele_silent_at = 7u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_imx95_hsm_wipe(&ele, &wipe));
-    TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
-    TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 8);
+    TEST_ASSERT_EQUAL_UINT32(7u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(wipe_seq, ele_cmd, 7);
 }
 
 static void test_a4_no_enclave_at_all_is_a_timeout(void)
@@ -1235,10 +1252,8 @@ static void test_s3_a_refused_or_silent_enclave_is_not_a_match(void)
     ele_fail_at = 0u;
     ele_silent_at = 2u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, attest(&att, ATT_LEN, &set));
-    TEST_ASSERT_EQUAL_UINT32(3u, ele_n);   /* an unanswered attestation still closes */
+    TEST_ASSERT_EQUAL_UINT32(2u, ele_n);   /* no close while the answer is owed */
     TEST_ASSERT_EQUAL_HEX32(ATT_ID, ele_cmd[1]);
-    TEST_ASSERT_EQUAL_HEX32(TFW_ELE_SESSION_CLOSE, ele_cmd[2]);
-    TEST_ASSERT_EQUAL_HEX32(0x101u, ele_req[2][1]);   /* the session that opened */
     TEST_ASSERT_EQUAL_HEX8_ARRAY(zero, report, ATT_LEN);
     m->ele.enclave = NULL;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_TIMEOUT, attest(&att, ATT_LEN, &set));
@@ -1430,8 +1445,9 @@ int main(void)
     RUN_TEST(test_a4_a_refused_delete_after_a_zero_slot_is_the_answer);
     RUN_TEST(test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried);
     RUN_TEST(test_a4_a_refused_open_deletes_nothing_and_closes_what_opened);
-    RUN_TEST(test_a4_an_unanswered_open_is_a_timeout_and_closes_what_opened);
+    RUN_TEST(test_a4_an_unanswered_open_is_a_timeout_and_sends_nothing_more);
     RUN_TEST(test_a4_no_answer_to_a_delete_is_a_timeout_not_done);
+    RUN_TEST(test_a4_a_late_answer_to_a_delete_is_a_timeout_and_the_rest_are_tried);
     RUN_TEST(test_a4_two_failed_deletes_answer_the_first_failure);
     RUN_TEST(test_a4_a_refused_or_silent_close_keeps_an_acknowledged_wipe_done);
     RUN_TEST(test_a4_a_refused_close_does_not_mask_a_failed_delete);
