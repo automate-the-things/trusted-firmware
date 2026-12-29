@@ -490,7 +490,7 @@ func TestAnOperatorsDeviceIDCertificateAnchorsATFMBoard(t *testing.T) {
 	require.NoError(t, err)
 	identity, err := deviceattest01.DeviceIdentityFromCertificate(deviceattest01.FormatDICE, alias)
 	require.NoError(t, err)
-	plane := newDiceEnrollment(t, held.record(identity, reference), tfmWirePermitted, held.root)
+	plane := newDiceEnrollment(t, held.record(identity, reference), notSecurePermitted, held.root)
 	t.Setenv(envACMEDirectory, plane.server.URL+"/acme/directory")
 	t.Setenv(envACMERoots, certificateFile(t, plane.server.Certificate().Raw))
 
