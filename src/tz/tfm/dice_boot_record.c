@@ -28,8 +28,12 @@
 #define COSE_SIGN1_TAG   18u
 #define COSE_SIGN1_ITEMS 4u
 
-/* The token's claim, and the labels of a component (RFC 9783). */
-#define CLAIM_SW_COMPONENTS 2399u
+/* The software components' claim in TF-M's default token profile, PSA_IOT_1
+ * (tfm_attest_iat_defs.h): -75006, which CBOR writes as the argument of a
+ * negative integer. */
+#define CLAIM_SW_COMPONENTS 75005u
+
+/* The labels of a component, the same in every profile (RFC 9783). */
 #define LABEL_TYPE          1u
 #define LABEL_VALUE         2u
 #define LABEL_DESC          6u
@@ -142,18 +146,10 @@ static int skip(cursor_t *c)
     return 1;
 }
 
-/* A map's integer label; a negative one is none this file looks for. */
-static int label(cursor_t *c, uint64_t *out)
+/* A map's integer label: its sign is the major type, CBOR_UINT or CBOR_NINT. */
+static int label(cursor_t *c, unsigned *major, uint64_t *out)
 {
-    unsigned major;
-
-    if (!head(c, &major, out) || major > CBOR_NINT) {
-        return 0;
-    }
-    if (major == CBOR_NINT) {
-        *out = 0;
-    }
-    return 1;
+    return head(c, major, out) && *major <= CBOR_NINT;
 }
 
 static int is_text(const cursor_t *c, const char *s)
@@ -172,12 +168,15 @@ static int component(cursor_t *c, component_t *out)
     }
     for (; n != 0u; n--) {
         uint64_t  name;
+        unsigned  major;
         cursor_t *member = NULL;
 
-        if (!label(c, &name)) {
+        if (!label(c, &major, &name)) {
             return 0;
         }
-        if (name == LABEL_TYPE) {
+        if (major != CBOR_UINT) {
+            /* Every label wanted here is positive. */
+        } else if (name == LABEL_TYPE) {
             member = &out->type;
         } else if (name == LABEL_VALUE) {
             member = &out->value;
@@ -239,11 +238,12 @@ static int claims(cursor_t c, cursor_t *secure, cursor_t *non_secure)
     }
     for (; n != 0u; n--) {
         uint64_t name;
+        unsigned major;
 
-        if (!label(&c, &name)) {
+        if (!label(&c, &major, &name)) {
             return 0;
         }
-        if (name != CLAIM_SW_COMPONENTS) {
+        if (major != CBOR_NINT || name != CLAIM_SW_COMPONENTS) {
             if (!skip(&c)) {
                 return 0;
             }

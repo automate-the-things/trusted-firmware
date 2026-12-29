@@ -23,6 +23,7 @@ import os
 import re
 import runpy
 import stat
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -88,6 +89,8 @@ DEV_MARKER = "0c004000 R tfw_dice_dev_inputs_marker"
 # TF-M's boot_hal_cfg.h for the STM32H573I-DK turns these on, and one file of
 # BL2 reads them; NO_OPTION_BYTES is the header that turns them off again.
 OB_MACROS = ("TFM_ENABLE_SET_OB", "TFM_WRP_PROTECT_ENABLE", "TFM_HDP_PROTECT_ENABLE")
+NO_DUMMY_OTP = os.path.join(os.path.realpath(REPO), "scripts", "tfm-bl2-no-dummy-otp.cmake")
+BLANK_OTP = os.path.join(PARTITION, "bl2_blank_otp.c")
 NO_OPTION_BYTES = os.path.join(PARTITION, "bl2_no_option_bytes.h")
 BOOT_HAL_CFG = """#ifndef BOOT_HAL_CFG_H
 #define BOOT_HAL_CFG_H
@@ -173,6 +176,22 @@ def new_key(path, algorithm=("EC", "-pkeyopt", "ec_paramgen_curve:P-256")):
                    check=True, capture_output=True, stdin=subprocess.DEVNULL)
     return subprocess.run(["openssl", "pkey", "-in", path, "-pubout", "-outform", "DER"],
                           check=True, capture_output=True, stdin=subprocess.DEVNULL).stdout
+
+
+def signed_image(body, fields, protected=(), extra=b""):
+    """An image as MCUboot's imgtool signs it: header, body and field lists."""
+    def listed(magic, entries, more=b""):
+        data = b"".join(struct.pack("<HH", kind, len(value)) + value for kind, value in entries) + more
+        return struct.pack("<HH", magic, 4 + len(data)) + data
+    first = listed(0x6908, protected) if protected else b""
+    header = struct.pack("<IIHHI", 0x96F3B83D, 0, 32, len(first), len(body)).ljust(32, b"\0")
+    return header + body + first + listed(0x6907, fields, extra)
+
+
+def boot_record(signer, claim=5, more=b""):
+    """The boot record imgtool puts into an image: a CBOR map of claims."""
+    return (b"\xa5\x01\x63SPE\x04\x652.3.1" + bytes([claim, 0x58, len(signer)]) + signer +
+            b"\x06\x66SHA256\x02\x58\x20" + b"\x33" * 32 + more)
 
 
 def write_signing_keys(work):
@@ -288,6 +307,56 @@ class DummyDataTest(unittest.TestCase):
                 self.assertEqual(proc.stderr, "tfm-dummy-data: %s holds %s\n" % (self.image, name))
                 # Part of one is not it: every TF-M build holds 8 bytes of one.
                 self.assertEqual(self.check(value[:-1]).returncode, 0)
+
+    def test_only_a_place_that_names_the_signer_may_hold_a_test_keys_hash(self):
+        digest = hashlib.sha256(write_signing_keys(self.work)[0]).digest()
+        held = "tfm-dummy-data: %s holds the hash of the test key secure.pem\n" % self.image
+        image = signed_image(b"\xa5" * 40, [(0x10, b"\x11" * 32), (0x01, digest), (0x22, b"\x30" * 70)])
+        protected = signed_image(b"\xa5" * 40, [(0x01, digest)], protected=[(0x50, bytes(4))])
+        for what, body in (("signed", image), ("with a protected list", protected),
+                           ("padded to its slot", image + b"\xff" * 64),
+                           ("signer of the boot record", signed_image(
+                               b"\xa5" * 40, [(0x10, b"\x11" * 32)], protected=[(0x60, boot_record(digest))]))):
+            with self.subTest(what):
+                proc = self.check(body)
+                self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        magic = len(protected) - 40
+
+        def recorded(record):
+            return signed_image(b"\xa5", [(0x10, b"\x11" * 32)], protected=[(0x60, record)])
+        refused = (
+            ("in the image too", signed_image(digest, [(0x01, digest)])),
+            ("after the last field", image + digest),
+            ("in another field", signed_image(b"\xa5", [(0x02, digest)])),
+            ("inside a longer field", signed_image(b"\xa5", [(0x01, digest + b"\0")])),
+            ("in the protected list", signed_image(b"\xa5", [], protected=[(0x01, digest)])),
+            ("no image header", b"\0" + image[1:]),
+            ("a list cut short", image[:-1]),
+            ("a field past the list's end", signed_image(b"\xa5", [(0x01, digest)], extra=b"\x10\0\x20\0")),
+            ("half a field at the end", signed_image(b"\xa5", [(0x01, digest)], extra=b"\x10\0")),
+            ("a list of another magic", protected[:magic] + b"\0" + protected[magic + 1:]),
+            ("in another claim of the boot record", recorded(boot_record(digest, claim=2))),
+            ("inside a longer signer", recorded(boot_record(digest + b"\0"))),
+            ("a second signer in the boot record", recorded(
+                b"\xa2" + (b"\x05\x58\x20" + digest) * 2)),
+            ("a boot record that goes on after its claims", recorded(boot_record(digest, more=b"\0"))),
+            ("a boot record cut short", recorded(boot_record(digest)[:-1])),
+            ("a boot record that is no map", recorded(b"\x85" + boot_record(digest)[1:])),
+            ("a boot record in another field", signed_image(
+                b"\xa5", [], protected=[(0x61, boot_record(digest))])),
+            ("a boot record in the unprotected list", signed_image(b"\xa5", [(0x60, boot_record(digest))])),
+        )
+        for what, body in refused:
+            with self.subTest(what):
+                proc = self.check(body)
+                self.assertEqual((proc.returncode, proc.stderr), (1, held))
+        # Neither place excuses a dummy value.
+        for name, value in dummy_data().items():
+            for body in (signed_image(b"\xa5", [(0x01, value)]), recorded(boot_record(value))):
+                with self.subTest(name):
+                    proc = self.check(body)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(" holds %s\n" % name, proc.stderr)
 
     def test_the_dummy_values_have_the_lengths_tfm_gives_them(self):
         values = list(dummy_data().values())
@@ -512,7 +581,7 @@ class TfmBuildTest(unittest.TestCase):
 
     def test_the_boards_bl2_programs_no_option_byte(self):
         injected = os.path.join(os.path.realpath(REPO), "scripts", "tfm-bl2-no-option-bytes.cmake")
-        for platform, extra in ((PLATFORM, ["-DCMAKE_PROJECT_INCLUDE=" + injected]),
+        for platform, extra in ((PLATFORM, ["-DCMAKE_PROJECT_INCLUDE=%s;%s" % (injected, NO_DUMMY_OTP)]),
                                 ("arm/mps2/an521", []), ("arm/mps3/an524", [])):
             with self.subTest(platform=platform):
                 # Only the board's build is asked: the others leave no record.
@@ -525,6 +594,23 @@ class TfmBuildTest(unittest.TestCase):
                 self.assertEqual("DEVELOPMENT BL2: it programs no option byte" in proc.stdout, bool(extra))
         with open(injected, encoding="utf-8") as f:
             self.assertIn(os.path.basename(NO_OPTION_BYTES), f.read())
+
+    def test_only_a_development_bl2_keeps_the_boards_filled_storage_area(self):
+        for dev in (False, True):
+            with self.subTest(dev=dev):
+                proc, _, cmake_calls, _ = self.run_script(
+                    dev=dev, symbols=GOOD_SYMBOLS + [DEV_MARKER] * dev, ob_left=())
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                got = [a for a in self.configure(cmake_calls) if "PROJECT_INCLUDE" in a]
+                self.assertEqual(len(got), 1)
+                self.assertIn("tfm-bl2-no-option-bytes.cmake", got[0])
+                self.assertEqual(NO_DUMMY_OTP in got[0], not dev)
+        with open(NO_DUMMY_OTP, encoding="utf-8") as f:
+            self.assertIn(os.path.basename(BLANK_OTP), f.read())
+        # The area is TF-M's own type at the place its linker script keeps, and holds nothing.
+        with open(BLANK_OTP, encoding="utf-8") as f:
+            self.assertRegex(f.read(), r'section\("\.BL2_OTP_Const"\)\)\)\n'
+                                       r"const struct flash_otp_nv_counters_region_t otp_stm_provision = \{ 0 \};")
 
     def test_a_bl2_with_an_option_byte_switch_left_on_is_refused(self):
         for macro in OB_MACROS:

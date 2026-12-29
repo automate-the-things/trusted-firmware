@@ -152,7 +152,7 @@ TF-M: it is tested on the host, on tokens of the shape TF-M's sources write.
 | Way | Answer | Where, in TF-M's source |
 |---|---|---|
 | `tfm_core_get_boot_data()`, the boot data the secure partition manager hands to a partition | refused with `PSA_ERROR_INVALID_ARGUMENT` | `secure_fw/spm/core/tfm_boot_data.c`: `access_policy_table` is a constant list of `TFM_SP_INITIAL_ATTESTATION`, `TFM_SP_FWU`, `TFM_SP_MEASURED_BOOT` and `TFM_SP_DPE`, and `tfm_core_check_boot_data_access_policy` refuses every other partition. Adding ours is a patch to TF-M |
-| `psa_initial_attest_get_token()`, the service `TFM_ATTESTATION_SERVICE` | **taken.** Allowed to a partition that lists the service in its manifest's `dependencies`. The token's software components (claim 2399) hold one map per image: `measurement-type` (1) `SPE` or `NSPE`, `measurement-value` (2) the image hash, `measurement-desc` (6) its algorithm | `secure_fw/spm/core/spm_ipc.c`: `tfm_spm_check_authorization`; `secure_fw/partitions/initial_attestation/attest_boot_data.c`: `attest_encode_sw_components_array`; in MCUboot, `boot/bootutil/src/boot_record.c`: `boot_save_boot_status` |
+| `psa_initial_attest_get_token()`, the service `TFM_ATTESTATION_SERVICE` | **taken.** Allowed to a partition that lists the service in its manifest's `dependencies`. The token's software components (claim -75006 in TF-M's default token profile, `PSA_IOT_1`) hold one map per image: `measurement-type` (1) `SPE` or `NSPE`, `measurement-value` (2) the image hash, `measurement-desc` (6) its algorithm | `secure_fw/spm/core/spm_ipc.c`: `tfm_spm_check_authorization`; `secure_fw/partitions/initial_attestation/attest_boot_data.c`: `attest_encode_sw_components_array`; in MCUboot, `boot/bootutil/src/boot_record.c`: `boot_save_boot_status` |
 | `tfm_measured_boot_read_measurement()`, the service `TFM_MEASURED_BOOT` | not taken: it returns a register, not an image hash (below). Allowed to a partition that lists the service in its manifest's `dependencies` | `secure_fw/spm/core/spm_ipc.c`: `tfm_spm_check_authorization`; in tf-m-extras, `partitions/measured_boot/measured_boot.c`: `is_read_access_prohibited` refuses no slot |
 | `psa_fwu_query()`, the Firmware Update service | no measurement of a running image: `candidate_digest` is the staged one's | `secure_fw/partitions/firmware_update/bootloader/mcuboot/tfm_mcuboot_fwu.c`: `get_second_image_digest` |
 
@@ -191,7 +191,13 @@ What binds the partition and the build:
   key, the attestation key, the seeds and the public key hashes BL2 trusts. A
   build without `--dev-inputs` leaves all of it out of BL2 and the secure image
   and refuses either image when it still holds any of the secrets or the hashes
-  of TF-M's public test keys. `make tfm-image-set` refuses such a set too, so
+  of TF-M's public test keys. TF-M's switch for that data,
+  `TFM_DUMMY_PROVISIONING`, does not reach the STM32H573, whose platform compiles
+  a filled one-time storage area into BL2: `scripts/tfm-bl2-no-dummy-otp.cmake`
+  compiles a blank one in its place, with no file of TF-M changed, and a board
+  with that BL2 starts no image until it is provisioned. A signed image names its
+  own signing key by hash, in the field `IMAGE_TLV_KEYHASH` and as the signer in
+  its boot record; those two places alone are not refused. `make tfm-image-set` refuses such a set too, so
   none is flashed. The device's own values are written when it is provisioned. A
   BL2 built with the public signing key itself (`MCUBOOT_BUILTIN_KEY`), and not
   with its hash, is not refused for that key: it is not provisioning data.

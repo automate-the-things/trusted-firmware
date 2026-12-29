@@ -121,9 +121,14 @@ esac
 MANIFEST_LIST=$(python3 -B "$HERE/tfm-attest-manifest.py" "$WORK/tf-m" "$WORK/attest") ||
 	die "cannot close TF-M's attestation service to the non-secure side"
 # TF-M compiles its dummy provisioning data in unless it is told not to.
+# stm/stm32h573i_dk's BL2 holds such data whatever that switch says, so a second
+# file goes to CMAKE_PROJECT_INCLUDE (scripts/tfm-bl2-no-dummy-otp.cmake).
 PROVISIONING_ARGS=()
-[ "$DEV_INPUTS" = ON ] ||
+if [ "$DEV_INPUTS" != ON ]; then
 	PROVISIONING_ARGS=(-DTFM_DUMMY_PROVISIONING=OFF)
+	[ "$PLATFORM" != stm/stm32h573i_dk ] ||
+		BL2_ARGS=("${BL2_ARGS[0]};$HERE/tfm-bl2-no-dummy-otp.cmake")
+fi
 
 # CMAKE_EXPORT_COMPILE_COMMANDS leaves build/compile_commands.json: how BL2 was
 # compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's

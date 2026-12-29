@@ -3,8 +3,8 @@
 /*
  * The image hashes BL2 recorded, read from TF-M's Initial Attestation token
  * (#1555). Each token here is built by a small CBOR writer in the shape TF-M
- * writes: COSE_Sign1 over a map of integer labels, whose claim 2399 holds one
- * map per image. A refused token leaves both hashes zero, whatever the output
+ * writes: COSE_Sign1 over a map of integer labels, whose claim -75006 (the
+ * software components in the profile PSA_IOT_1) holds one map per image. A refused token leaves both hashes zero, whatever the output
  * held before. Every token is read from a heap copy of its exact length, so
  * the address sanitizer sees a read past it. The last tests ask for the token
  * as the partition does, through a fake of the attestation service's call.
@@ -28,7 +28,10 @@ typedef struct {
     size_t  n;
 } buf_t;
 
-/* One entry of claim 2399. A NULL text or a zero hash_len leaves it out. */
+/* CBOR writes -75006 as a negative integer with this argument. */
+#define SW_COMPONENTS 75005u
+
+/* One entry of that claim. A NULL text or a zero hash_len leaves it out. */
 typedef struct {
     const char    *type;
     const uint8_t *hash;
@@ -72,9 +75,15 @@ static void head(buf_t *w, unsigned major, uint32_t arg)
     } else if (arg < 0x100u) {
         put_byte(w, major << 5 | 24u);
         put_byte(w, arg);
-    } else {
+    } else if (arg < 0x10000u) {
         put_byte(w, major << 5 | 25u);
         put_byte(w, arg >> 8);
+        put_byte(w, arg & 0xFFu);
+    } else {
+        put_byte(w, major << 5 | 26u);
+        put_byte(w, arg >> 24);
+        put_byte(w, (arg >> 16) & 0xFFu);
+        put_byte(w, (arg >> 8) & 0xFFu);
         put_byte(w, arg & 0xFFu);
     }
 }
@@ -114,10 +123,10 @@ static void component(buf_t *w, const component_t *c)
     }
 }
 
-/* Claim 2399 and its n components. */
+/* The components' claim and its n components. */
 static void components(buf_t *w, const component_t *c, size_t n)
 {
-    head(w, UINT, 2399u);
+    head(w, NINT, SW_COMPONENTS);
     head(w, ARRAY, (uint32_t)n);
     for (size_t i = 0; i < n; i++) {
         component(w, &c[i]);
@@ -243,9 +252,12 @@ static void test_a_claim_of_any_type_is_skipped(void)
     envelope(&w, &payload);
     assert_both_read(&w);
 
-    /* The negative label with the claim's own argument is another label. */
-    payload_of(&payload, 2u);
-    head(&payload, NINT, 2399u);
+    /* The positive label with the claim's own argument is another label, and
+     * so is 2399, the components' claim of the profile this build does not use. */
+    payload_of(&payload, 3u);
+    head(&payload, UINT, SW_COMPONENTS);
+    head(&payload, UINT, 0u);
+    head(&payload, UINT, 2399u);
     head(&payload, UINT, 0u);
     envelope(&w, &payload);
     assert_both_read(&w);
@@ -355,7 +367,7 @@ static void test_a_missing_or_repeated_components_claim_is_refused(void)
 
     payload.n = 0;
     head(&payload, MAP, 1u);
-    head(&payload, UINT, 2399u);
+    head(&payload, NINT, SW_COMPONENTS);
     head(&payload, MAP, 2u);
     component(&payload, &both[0]);
     component(&payload, &both[1]);
@@ -397,7 +409,7 @@ static void test_a_component_of_another_shape_is_refused(void)
         for (unsigned twice = 0; twice <= 1u; twice++) {
             payload.n = 0;
             head(&payload, MAP, 1u);
-            head(&payload, UINT, 2399u);
+            head(&payload, NINT, SW_COMPONENTS);
             head(&payload, ARRAY, 2u);
             component(&payload, &ns);
             head(&payload, MAP, twice != 0u && odd < 3u ? 4u : 3u);
@@ -423,7 +435,7 @@ static void test_a_component_of_another_shape_is_refused(void)
     /* A component that is an array, not a map. */
     payload.n = 0;
     head(&payload, MAP, 1u);
-    head(&payload, UINT, 2399u);
+    head(&payload, NINT, SW_COMPONENTS);
     head(&payload, ARRAY, 3u);
     component(&payload, &ns);
     component(&payload, &(component_t)SPE);

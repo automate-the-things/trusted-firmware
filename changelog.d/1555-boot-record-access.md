@@ -19,5 +19,7 @@
   `scripts/tfm-build.sh` without `--dev-inputs` leaves TF-M's dummy hardware
   unique key, attestation key, seeds and trusted key hashes out, and it and
   `make tfm-image-set` refuse an image that still holds any of the secrets or the
-  hash of a public test key. The device's own values are written when it is
-  provisioned.
+  hash of a public test key. On the STM32H573, whose platform compiles that data
+  into BL2 whatever TF-M's switch says, BL2 is built with a blank area instead,
+  and starts no image until the board is provisioned. The device's own values
+  are written when it is provisioned.

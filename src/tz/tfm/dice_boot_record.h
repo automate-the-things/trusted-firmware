@@ -5,9 +5,10 @@
  * token carries them. The partition asks for one token, reads the hashes and
  * clears it: the token never leaves the partition.
  *
- * The token is COSE_Sign1 (RFC 9052) over a CBOR map. Its claim 2399 holds one
+ * The token is COSE_Sign1 (RFC 9052) over a CBOR map. Its claim -75006, the
+ * software components in TF-M's default token profile (PSA_IOT_1), holds one
  * map per image, encoded by BL2: the image's name, its hash and the hash's
- * algorithm (RFC 9783, section 4.4.1). The value is the hash itself, the one
+ * algorithm, under the labels of RFC 9783, section 4.4.1. The value is the hash itself, the one
  * the signed image carries in IMAGE_TLV_SHA256. The signature is not checked:
  * the secure partition manager hands the answer over, and the key is the
  * device's own. docs/manifest-device-layers/engineering.md, "MCUboot's
