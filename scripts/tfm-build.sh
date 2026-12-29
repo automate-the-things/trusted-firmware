@@ -176,13 +176,13 @@ fi
 	die "the $PLATFORM build's BL2 programs option bytes, or stops where WRP or HDP is not set"
 
 # TF-M's secure_fw/CMakeLists.txt has the link write its map to bin/tfm_s.map.
-# The partition's archive and its generated load information are our own code.
+# The partition's archive is our own code.
 SBOM=$BUILD/bin/tfm_s.cdx.json
 rm -f "${SBOM:?}"
 if ! { python3 -B "$HERE/sbom_firmware.py" --name "tfm_s-${PLATFORM//\//-}" \
 	--version "$(<"$REPO/VERSION")" --source-commit "$(git -C "$REPO" rev-parse HEAD)" \
 	--dpkg-query dpkg-query --cc arm-none-eabi-gcc --build tfm --map "$BUILD/bin/tfm_s.map" \
-	--own libtfm_app_rot_partition_tfw_dice.a --own 'load_info_tfw_dice*' >"${SBOM:?}.new" &&
+	--own libtfm_app_rot_partition_tfw_dice.a >"${SBOM:?}.new" &&
 	cyclonedx validate --input-format json --input-version v1_6 --fail-on-errors \
 		--input-file "$SBOM.new" >&2 &&
 	mv -fT "${SBOM:?}.new" "${SBOM:?}"; }; then

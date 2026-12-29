@@ -337,7 +337,7 @@ if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "ins
     def test_the_tfm_secure_image_lists_the_components_it_links(self):
         newlib, gcc = "libnewlib-arm-none-eabi", "gcc-arm-none-eabi"
         dice = "secure_fw/libtfm_app_rot_partition_tfw_dice.a"
-        own = ("--own", "libtfm_app_rot_partition_tfw_dice.a", "--own", "load_info_tfw_dice*")
+        own = ("--own", "libtfm_app_rot_partition_tfw_dice.a")
         objects = "secure_fw/CMakeFiles/tfm_s.dir"
         inputs = [f"{dice}(tfw_dice.o)", f"{objects}/generated/load_info_tfw_dice.o",
                   f"{objects}/startup_stm32h5xx_s.o", "platform/libplatform_s.a(uart_stdout.o)"]
