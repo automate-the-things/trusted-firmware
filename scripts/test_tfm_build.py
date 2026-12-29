@@ -568,7 +568,8 @@ class TfmBuildTest(unittest.TestCase):
         self.assertIn('"version": %s,' % version, manifest)
         self.assertIn('"type": "APPLICATION-ROT"', manifest)
         deps = re.search(r'"dependencies": \[([^\]]*)\]', manifest).group(1)
-        self.assertEqual(re.findall(r'"(\w+)"', deps), ["TFM_CRYPTO"])
+        self.assertEqual(re.findall(r'"(\w+)"', deps),
+                         ["TFM_CRYPTO", "TFM_ATTESTATION_SERVICE"])
 
     def test_wrong_pinned_commit_stops_before_cmake(self):
         other = "1" * 40

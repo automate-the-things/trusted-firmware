@@ -1776,7 +1776,7 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The image hashes in TF-M's Initial Attestation token, as the DICE partition reads them.
 $(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/dice_boot_record.c \
-                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
+                                   src/core/secure_zero.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
 # own development inputs over the soft provider, never a copied constant.
@@ -1791,10 +1791,20 @@ $(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
 	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
-## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest header, from the partition's development inputs on the host
+## tfm-smoke-expected: the TF-M DICE smoke's header of expected values, its DeviceID key and ATTEST frame head up to the firmware hash, from the partition's development inputs on the host
 tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
-.PHONY: tfm-smoke-expected
+# The same values for one signed non-secure image, whose hash the evidence carries: written beside the image, for each run anew.
+TFM_IMAGE_EXPECTED := tfw_dice_image_expected.h
+## tfm-image-expected: never run; the expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest under TF-M for the signed non-secure image TFM_SIGNED=<file>, as a header beside it
+tfm-image-expected: $(HOST_DIR)/tfm_smoke_expected
+	@[ -f "$(TFM_SIGNED)" ] || { echo "$@: name the signed non-secure image: TFM_SIGNED=<file>" >&2; exit 1; }
+	@d=$$(cd "$$(dirname "$(TFM_SIGNED)")" && pwd) && \
+	 hash=$$(python3 -B scripts/tfm-image-hash.py "$(TFM_SIGNED)") && \
+	 t=$$(mktemp "$${d:?}/$(TFM_IMAGE_EXPECTED).XXXXXX") && { \
+	   $< "$$hash" > "$${t:?}" && mv -f "$${t:?}" "$${d:?}/$(TFM_IMAGE_EXPECTED)" && \
+	   echo "$@: $$d/$(TFM_IMAGE_EXPECTED)" || { rm -f "$${t:?}"; exit 1; }; }
+.PHONY: tfm-smoke-expected tfm-image-expected
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
 # The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
 # device-attest-01 test runs (#608 slice 6).

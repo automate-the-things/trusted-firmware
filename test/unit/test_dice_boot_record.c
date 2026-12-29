@@ -6,13 +6,15 @@
  * writes: COSE_Sign1 over a map of integer labels, whose claim 2399 holds one
  * map per image. A refused token leaves both hashes zero, whatever the output
  * held before. Every token is read from a heap copy of its exact length, so
- * the address sanitizer sees a read past it.
+ * the address sanitizer sees a read past it. The last tests ask for the token
+ * as the partition does, through a fake of the attestation service's call.
  */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "unity.h"
+#include "psa/initial_attestation.h"
 #include "../../src/tz/tfm/dice_boot_record.h"
 
 /* A SHA-256's length, as a literal: a changed define fails. */
@@ -555,6 +557,108 @@ static void test_a_changed_byte_never_leaves_half_an_answer(void)
     }
 }
 
+/* ---- the partition's call -------------------------------------------------- */
+
+/* What the attestation service writes and answers, and what it was asked. */
+static struct {
+    buf_t        reply;
+    psa_status_t status;
+    size_t       token_size;
+    unsigned     calls;
+    size_t       challenge_size;
+    uint8_t     *buf;
+    size_t       buf_size;
+} service;
+
+psa_status_t psa_initial_attest_get_token(const uint8_t *auth_challenge, size_t challenge_size,
+                                          uint8_t *token_buf, size_t token_buf_size,
+                                          size_t *token_size)
+{
+    TEST_ASSERT_NOT_NULL(auth_challenge);
+    TEST_ASSERT_LESS_OR_EQUAL(token_buf_size, service.reply.n);
+    service.calls++;
+    service.challenge_size = challenge_size;
+    service.buf            = token_buf;
+    service.buf_size       = token_buf_size;
+    memcpy(token_buf, service.reply.b, service.reply.n);
+    *token_size = service.token_size;
+    return service.status;
+}
+
+/* The service hands over both images' token. */
+static void service_ready(void)
+{
+    const component_t both[] = { SPE, NSPE };
+
+    memset(&service, 0, sizeof service);
+    token(&service.reply, both, 2u);
+    service.token_size = service.reply.n;
+    service.status     = PSA_SUCCESS;
+}
+
+/* Asks once, wants the hash want, and finds nothing left of the token. */
+static void assert_fw_hash(const uint8_t want[HASH_LEN])
+{
+    uint8_t fw_hash[HASH_LEN];
+
+    memset(fw_hash, 0xEE, sizeof fw_hash);
+    tfw_dice_boot_record_fw_hash(fw_hash);
+    TEST_ASSERT_EQUAL_MEMORY(want, fw_hash, HASH_LEN);
+    TEST_ASSERT_EQUAL_UINT(1u, service.calls);
+    TEST_ASSERT_EACH_EQUAL_UINT8(0, service.buf, service.buf_size);
+}
+
+static void test_the_firmware_hash_is_the_non_secure_images(void)
+{
+    service_ready();
+    assert_fw_hash(non_secure_hash);
+    /* One of the three challenge sizes the service takes, and the size of its
+     * longest token. */
+    TEST_ASSERT_EQUAL_UINT(32u, service.challenge_size);
+    TEST_ASSERT_EQUAL_UINT(0x250u, service.buf_size);
+}
+
+/* A whole token beside an error is not read. */
+static void test_no_token_gives_a_zero_firmware_hash(void)
+{
+    static const uint8_t zero[HASH_LEN];
+
+    service_ready();
+    service.status = PSA_ERROR_DOES_NOT_EXIST;
+    assert_fw_hash(zero);
+
+    service_ready();
+    service.reply.n = service.token_size = 0u;
+    assert_fw_hash(zero);
+}
+
+static void test_a_refused_token_gives_a_zero_firmware_hash(void)
+{
+    static const uint8_t zero[HASH_LEN];
+    const component_t    one[] = { SPE };
+
+    service_ready();
+    service.token_size--;
+    assert_fw_hash(zero);
+
+    /* A size past the buffer is not followed: the payload's length, 0x248,
+     * puts the signature after the buffer's end. */
+    service_ready();
+    service.reply.b[7] = 0x59u;
+    service.reply.b[8] = 0x02u;
+    service.reply.b[9] = 0x48u;
+    service.token_size = 0x300u;
+    assert_fw_hash(zero);
+    service_ready();
+    service.token_size = SIZE_MAX;
+    assert_fw_hash(zero);
+
+    service_ready();
+    token(&service.reply, one, 1u);
+    service.token_size = service.reply.n;
+    assert_fw_hash(zero);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -571,5 +675,8 @@ int main(void)
     RUN_TEST(test_another_envelope_is_refused);
     RUN_TEST(test_a_length_the_token_does_not_hold_is_refused);
     RUN_TEST(test_a_changed_byte_never_leaves_half_an_answer);
+    RUN_TEST(test_the_firmware_hash_is_the_non_secure_images);
+    RUN_TEST(test_no_token_gives_a_zero_firmware_hash);
+    RUN_TEST(test_a_refused_token_gives_a_zero_firmware_hash);
     return UNITY_END();
 }

@@ -8,7 +8,13 @@
  * lengths are taken, which is what TF-M writes. Nothing recurses.
  */
 #include <string.h>
+#include "psa/initial_attestation.h"
 #include "dice_boot_record.h"
+#include "../../core/secure_zero.h"
+
+/* The service's shortest challenge, and its longest token as TF-M is built. */
+#define CHALLENGE_LEN 32u
+#define TOKEN_MAX     0x250u
 
 /* CBOR's major types (RFC 8949, section 3.1). */
 #define CBOR_UINT  0u
@@ -278,4 +284,23 @@ tfw_status_t tfw_dice_boot_record_read(const uint8_t *token, size_t len, tfw_dic
     memcpy(out->secure, secure.p, sizeof out->secure);
     memcpy(out->non_secure, non_secure.p, sizeof out->non_secure);
     return TFW_OK;
+}
+
+void tfw_dice_boot_record_fw_hash(uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN])
+{
+    /* Fixed: the token is read here, never sent, so nothing asks it to be fresh. */
+    static const uint8_t challenge[CHALLENGE_LEN] = { 0 };
+    /* Static: the partition's stack is 0x1000 bytes (tfw_dice.yaml). */
+    static uint8_t         token[TOKEN_MAX];
+    tfw_dice_boot_record_t record;
+    size_t                 len = 0;
+
+    if (psa_initial_attest_get_token(challenge, sizeof challenge, token, sizeof token, &len) != PSA_SUCCESS ||
+        len > sizeof token) {
+        len = 0;
+    }
+    /* No token is refused as a truncated one is, and a refusal leaves zeros. */
+    (void)tfw_dice_boot_record_read(token, len, &record);
+    memcpy(out, record.non_secure, sizeof record.non_secure);
+    tfw_secure_zero(token, sizeof token);
 }

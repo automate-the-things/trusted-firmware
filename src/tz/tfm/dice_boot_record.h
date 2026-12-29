@@ -2,8 +2,8 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The image hashes MCUboot (BL2) recorded, as TF-M's Initial Attestation
- * token carries them. This file reads one token; the call for it is the
- * partition's (dice_partition_tfm.c), and the token never leaves it.
+ * token carries them. The partition asks for one token, reads the hashes and
+ * clears it: the token never leaves the partition.
  *
  * The token is COSE_Sign1 (RFC 9052) over a CBOR map. Its claim 2399 holds one
  * map per image, encoded by BL2: the image's name, its hash and the hash's
@@ -42,5 +42,11 @@ typedef struct {
  * named twice; and for a component whose algorithm or length is not
  * SHA-256's. */
 tfw_status_t tfw_dice_boot_record_read(const uint8_t *token, size_t len, tfw_dice_boot_record_t *out);
+
+/* The hash of the running non-secure image, from a token asked of the
+ * attestation service over a fixed challenge. It is all zeros, which match no
+ * image, when the service gives no token or the reader refuses it. The token
+ * is cleared on every path. */
+void tfw_dice_boot_record_fw_hash(uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN]);
 
 #endif /* TFW_TZ_TFM_DICE_BOOT_RECORD_H */

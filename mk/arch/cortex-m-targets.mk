@@ -662,13 +662,14 @@ tfm-flash:
 
 .PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-bin tfm-ns-image tfm-ns-target tfm-ota-row tfm-ota-image
 
-# Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the DeviceID key make tfm-smoke-expected derives on the host from the partition's development inputs. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
+# Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the values make tfm-image-expected derives on the host from the partition's development inputs and the signed image's hash. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
 TFM_WIRE_S_AT  ?= 0x10080000
 TFM_WIRE_NS_AT ?= 0x10100000
 
 ## integration-test-tfm-wire: never run; mps2-an505 under TF-M: CAPS, ATTEST, ATTEST_CERT and ATTEST_CSR over the wire from our non-secure image on QEMU mps2-an521, after make tfm-secure-dev and make tfm-ns-image in TFM_WORK
-integration-test-tfm-wire: tfm-smoke-expected
-	@TFM_WIRE_EXPECTED="$(TFM_SMOKE_EXPECTED)" test/integration/cortex-m/qemu_tfm_wire_test.sh \
+integration-test-tfm-wire: TFM_SIGNED = $(TFM_NS_OUT)/tfw_ns_signed.bin
+integration-test-tfm-wire: tfm-image-expected
+	@TFM_WIRE_EXPECTED="$(TFM_NS_OUT)/$(TFM_IMAGE_EXPECTED)" test/integration/cortex-m/qemu_tfm_wire_test.sh \
 	   "$(TFM_WORK)/build/bin/bl2.axf" "$(TFM_WORK)/build/bin/tfm_s_signed.bin@$(TFM_WIRE_S_AT)" \
 	   "$(TFM_NS_OUT)/tfw_ns_signed.bin@$(TFM_WIRE_NS_AT)"
 
