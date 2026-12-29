@@ -538,7 +538,9 @@ static void test_a_signature_over_a_wrapped_digest_array_is_refused(void)
  * A command, a condition or a parameter the profile lacks is refused, whether
  * the draft defines it or not, and whether soft failure is set or not. Each
  * case is a whole manifest, built here and validly signed, so the refusal is
- * the manifest reader's. */
+ * the manifest reader's. Arguments and values follow the draft's CDDL, and a
+ * map's keys are in order: only the item a case names gives the reader a
+ * reason to refuse. */
 typedef struct {
     uint8_t  b[TFW_SUIT_ENVELOPE_MAX];
     uint16_t n;
@@ -563,16 +565,17 @@ static const item_t commands[] = {
     { "condition abort",                1u, 2u, { 0x0e, 0x0f } },
     { "condition device-identifier",    2u, 3u, { 0x18, 0x18, 0x0f } },
     { "directive set-component-index",  1u, 2u, { 0x0c, 0x00 } },
-    /* [h'<soft failure, then command 99>', nil] */
-    { "directive try-each",             1u, 13u, { 0x0f, 0x82, 0x49, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
-                                                   0x18, 0x63, 0x0f, 0x00, 0xf6 } },
+    /* [h'<soft failure, then image match>', h'<abort>', nil] */
+    { "directive try-each",             1u, 15u, { 0x0f, 0x83, 0x47, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
+                                                   0x03, 0x0f, 0x43, 0x82, 0x0e, 0x0f, 0xf6 } },
     { "directive write",                1u, 2u, { 0x12, 0x0f } },
     { "directive fetch",                1u, 2u, { 0x15, 0x0f } },
     { "directive copy",                 1u, 2u, { 0x16, 0x0f } },
     { "directive invoke",               1u, 2u, { 0x17, 0x0f } },
     { "directive swap",                 2u, 3u, { 0x18, 0x1f, 0x0f } },
-    { "directive run-sequence",         2u, 11u, { 0x18, 0x20, 0x48, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
-                                                   0x18, 0x63, 0x0f } },
+    /* h'<soft failure, then image match>' */
+    { "directive run-sequence",         2u, 10u, { 0x18, 0x20, 0x47, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
+                                                   0x03, 0x0f } },
 };
 
 static const item_t parameters[] = {
@@ -596,6 +599,7 @@ static const item_t parameters[] = {
 #define PARAM_IDS_LEN  75u
 #define PARAM_SIZE     97u
 #define PARAM_SIZE_LEN 3u
+#define SOFT_FAILURE   13u
 
 static void put(bytes_t *o, const uint8_t *d, uint16_t n)
 {
@@ -612,25 +616,42 @@ static void put1(bytes_t *o, uint8_t v)
 static void put_bstr(bytes_t *o, const bytes_t *s)
 {
     TEST_ASSERT_TRUE(s->n <= 0xFFu);
-    put1(o, 0x58u);
-    put1(o, (uint8_t)s->n);
+    if (s->n < 24u) {
+        put1(o, (uint8_t)(0x40u | s->n));
+    } else {
+        put1(o, 0x58u);
+        put1(o, (uint8_t)s->n);
+    }
     put(o, s->b, s->n);
 }
 
-/* The profile's parameters with soft failure set or not, and `item`, when
- * there is one, beside the image size or in its place. */
-static void put_parameters(bytes_t *o, uint8_t soft, const item_t *item, uint8_t in_place)
+/* Where a label stands in a map's key order: a negative one is last. */
+static uint8_t key_of(const item_t *i)
 {
-    static const uint8_t soft_failure[2] = { 0x0du, 0xf5u };   /* 13: true */
+    if (i->b[0] < 0x18u) { return i->b[0]; }
+    return i->b[0] == 0x18u ? i->b[1] : 0xFFu;
+}
+
+/* The profile's four parameters, with soft failure set or not, and `item`,
+ * when there is one, at its place in the key order. None of `parameters` comes
+ * before the digest (3), and soft failure as the item is written once. */
+static void put_parameters(bytes_t *o, uint8_t soft, const item_t *item)
+{
+    static const uint8_t soft_failure[2] = { SOFT_FAILURE, 0xf5u };   /* 13: true */
     uint8_t              members = 4u;
 
+    if (item != NULL && key_of(item) == SOFT_FAILURE) {
+        soft = 1u;
+        item = NULL;
+    }
     if (soft != 0u) { members++; }
-    if (item != NULL && in_place == 0u) { members++; }
+    if (item != NULL) { members++; }
     put1(o, (uint8_t)(0xA0u | members));
     put(o, &SUIT_MANIFEST[PARAM_IDS], PARAM_IDS_LEN);
+    if (item != NULL && key_of(item) < SOFT_FAILURE) { put(o, item->b, item->n); }
     if (soft != 0u) { put(o, soft_failure, sizeof soft_failure); }
-    if (item != NULL) { put(o, item->b, item->n); }
-    if (item == NULL || in_place == 0u) { put(o, &SUIT_MANIFEST[PARAM_SIZE], PARAM_SIZE_LEN); }
+    put(o, &SUIT_MANIFEST[PARAM_SIZE], PARAM_SIZE_LEN);
+    if (item != NULL && key_of(item) > SOFT_FAILURE) { put(o, item->b, item->n); }
 }
 
 /* env: SUIT_ENVELOPE with `seq` as its shared sequence and, when there is one,
@@ -681,7 +702,7 @@ static void test_the_built_manifest_is_the_vectors_and_reads(void)
 
     put1(&seq, 0x82u);
     put1(&seq, 0x14u);
-    put_parameters(&seq, 0u, NULL, 0u);
+    put_parameters(&seq, 0u, NULL);
     TEST_ASSERT_EQUAL_UINT16(sizeof SUIT_ENVELOPE, build_env(&seq, 0u, NULL));
     TEST_ASSERT_EQUAL_MEMORY(SUIT_MANIFEST, &env[122], sizeof SUIT_MANIFEST);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_suit_read(env, sizeof SUIT_ENVELOPE, &m));
@@ -700,39 +721,51 @@ static void test_an_unsupported_command_in_the_shared_sequence_is_refused(void)
             /* After override-parameters. */
             put1(&after, 0x84u);
             put1(&after, 0x14u);
-            put_parameters(&after, soft, NULL, 0u);
+            put_parameters(&after, soft, NULL);
             put(&after, c->b, c->n);
             assert_unsupported(c->what, build_env(&after, 0u, NULL));
 
-            /* In its place. */
+            /* Its label in place of override-parameters', before the same map. */
             put1(&alone, 0x82u);
             put(&alone, c->b, c->label);
-            put_parameters(&alone, soft, NULL, 0u);
+            put_parameters(&alone, soft, NULL);
             assert_unsupported(c->what, build_env(&alone, 0u, NULL));
         }
     }
 }
 
+/* Beside the four the profile has, and its label in place of the size's,
+ * before the size's value. */
 static void test_an_unsupported_parameter_in_the_shared_sequence_is_refused(void)
 {
-    uint8_t i, soft, in_place;
+    uint8_t i, soft;
 
     for (i = 0u; i < COUNT(parameters); i++) {
-        for (soft = 0u; soft < 2u; soft++) {
-            for (in_place = 0u; in_place < 2u; in_place++) {
-                bytes_t seq = { { 0u }, 0u };
+        const item_t *p     = &parameters[i];
+        bytes_t       label = { { 0u }, 0u };
 
-                put1(&seq, 0x82u);
-                put1(&seq, 0x14u);
-                put_parameters(&seq, soft, &parameters[i], in_place);
-                assert_unsupported(parameters[i].what, build_env(&seq, 0u, NULL));
-            }
+        for (soft = 0u; soft < 2u; soft++) {
+            bytes_t seq = { { 0u }, 0u };
+
+            put1(&seq, 0x82u);
+            put1(&seq, 0x14u);
+            put_parameters(&seq, soft, p);
+            assert_unsupported(p->what, build_env(&seq, 0u, NULL));
         }
+
+        put1(&label, 0x82u);
+        put1(&label, 0x14u);
+        put1(&label, 0xA4u);
+        put(&label, &SUIT_MANIFEST[PARAM_IDS], PARAM_IDS_LEN);
+        put(&label, p->b, p->label);
+        put(&label, &SUIT_MANIFEST[PARAM_SIZE + 1u], PARAM_SIZE_LEN - 1u);
+        assert_unsupported(p->what, build_env(&label, 0u, NULL));
     }
 }
 
 /* The image profile has no command sequence but the shared one: a manifest
- * that carries another is refused, whatever the sequence holds. */
+ * that carries another is refused, whatever the sequence holds: first the
+ * sequence the reader accepts as the shared one, then each refused command. */
 static void test_a_command_sequence_the_image_profile_lacks_is_refused(void)
 {
     static const struct { uint8_t key; const char *what; } members[] = {
@@ -741,16 +774,18 @@ static void test_a_command_sequence_the_image_profile_lacks_is_refused(void)
     };
     static const uint8_t soft_failure[5] = { 0x84u, 0x14u, 0xa1u, 0x0du, 0xf5u };
     uint8_t              i, k, soft;
+    bytes_t              shared = { { 0u }, 0u };
+
+    put1(&shared, 0x82u);
+    put1(&shared, 0x14u);
+    put_parameters(&shared, 0u, NULL);
 
     for (k = 0u; k < COUNT(members); k++) {
+        assert_unsupported(members[k].what, build_env(&shared, members[k].key, &shared));
         for (i = 0u; i < COUNT(commands); i++) {
             for (soft = 0u; soft < 2u; soft++) {
-                bytes_t shared = { { 0u }, 0u };
-                bytes_t seq    = { { 0u }, 0u };
+                bytes_t seq = { { 0u }, 0u };
 
-                put1(&shared, 0x82u);
-                put1(&shared, 0x14u);
-                put_parameters(&shared, 0u, NULL, 0u);
                 if (soft != 0u) {
                     put(&seq, soft_failure, sizeof soft_failure);
                 } else {
