@@ -77,6 +77,20 @@ func TestProvWritePubKeyReportsASlotThatReadsBackOtherwise(t *testing.T) {
 	require.Contains(t, rb.Error(), "slot 2 reads back")
 }
 
+// The reply to X is the slot too, so an X that was not taken ends the write
+// there: no Y is sent beside it.
+func TestProvWritePubKeySendsNoYAfterAnXThatReadsBackOtherwise(t *testing.T) {
+	key := testPubKey()
+	l := &slotLink{corrupt: func(b []byte) { b[0] ^= 0x01 }}
+	err := New(l).ProvWritePubKey(context.Background(), SlotSecureBootKey, key)
+	var rb *ReadBackError
+	require.True(t, errors.As(err, &rb), "got %v", err)
+	require.Equal(t, [][]byte{append([]byte{SlotSecureBootKey, 0}, key[:32]...)}, l.reqs)
+	require.Equal(t, SlotSecureBootKey, rb.Slot)
+	require.Equal(t, key[:32], rb.Want)
+	require.Equal(t, append([]byte{0x10 ^ 0x01}, key[1:32]...), rb.Got)
+}
+
 func TestProvWritePubKeyRefusesAKeyNotSixtyFourBytes(t *testing.T) {
 	for _, n := range []int{0, 32, 63, 65} {
 		l := &slotLink{}
