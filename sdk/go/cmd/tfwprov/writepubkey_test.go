@@ -145,6 +145,9 @@ func TestWritePubKeyFailsOnAReadBackThatDiffers(t *testing.T) {
 	if !errors.As(err, &rb) || rb.Slot != tfw.SlotImageSigning {
 		t.Fatalf("err = %v, want a *tfw.ReadBackError for slot %d", err, tfw.SlotImageSigning)
 	}
+	if strings.Contains(err.Error(), slotUnknown) {
+		t.Fatalf("err = %q, calls the content it names unknown", err)
+	}
 }
 
 func TestWritePubKeyReportsTheElementsRefusal(t *testing.T) {
@@ -160,6 +163,94 @@ func TestWritePubKeyReportsTheElementsRefusal(t *testing.T) {
 	if n := len(e.commands()); n != 1 {
 		t.Fatalf("%d requests after a refused X, want 1", n)
 	}
+}
+
+// BAD_STATE and PROTECTED_REGION prove that the half they answer was not
+// written, and no more: an X accepted before a Y that was not stays in the
+// slot. After any other failure the key, or its X, can be in the slot.
+func TestWritePubKeySaysWhatAFailedWriteLeaves(t *testing.T) {
+	key := mustHex(t, p256GeneratorHex)
+	for _, tc := range []struct {
+		status tfw.Status
+		want   string
+	}{
+		{tfw.StatusErrBadState, halfNotWritten},
+		{tfw.StatusErrProtectedRegion, halfNotWritten},
+		{tfw.StatusErrCrypto, slotUnknown},
+		{tfw.StatusErrUnsupported, slotUnknown},
+	} {
+		for nth, half := range map[int]string{1: "X", 2: "Y"} {
+			t.Run(tc.status.String()+" on "+half, func(t *testing.T) {
+				old := bytes.Repeat([]byte{0xA5}, 64)
+				e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: nth, refuseStatus: tc.status}
+				copy(e.slot[:], old)
+				err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+				if !errors.Is(err, tc.status) || !strings.Contains(err.Error(), "slot 15: "+tc.want) {
+					t.Fatalf("err = %v, want %v wrapped and %q of slot 15", err, tc.status, tc.want)
+				}
+				want := old
+				if nth == 2 {
+					want = append(append([]byte(nil), key[:32]...), old[32:]...)
+				}
+				if !bytes.Equal(e.slot[:], want) {
+					t.Fatalf("slot = %x, want %x", e.slot, want)
+				}
+			})
+		}
+	}
+}
+
+// UNSUPPORTED is also the element's execution error, so the part's own answer to
+// PROV_INFO picks the explanation. The write's status stays reachable in each.
+// The eFuse-UDS part is TestWritePubKeyOnAUDSPartNamesTheTier's.
+func TestWritePubKeyExplainsUnsupportedByTheTier(t *testing.T) {
+	key := mustHex(t, p256GeneratorHex)
+	refusing := func(nth int) *element {
+		return &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: nth, refuseStatus: tfw.StatusErrUnsupported}
+	}
+	for name, nth := range map[string]int{"an element, on X": 1, "an element, on Y": 2} {
+		t.Run(name, func(t *testing.T) {
+			e := refusing(nth)
+			err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+			if !errors.Is(err, tfw.StatusErrUnsupported) ||
+				!strings.Contains(err.Error(), "the secure element's slot 15: "+slotUnknown) {
+				t.Fatalf("err = %v, want UNSUPPORTED from the element and slot 15's content unknown", err)
+			}
+			if strings.Contains(err.Error(), "eFuse") {
+				t.Fatalf("err = %v, names an eFuse on an element part", err)
+			}
+			if got := e.commands(); len(got) != nth+1 || got[nth] != tfw.CmdProvInfo {
+				t.Fatalf("commands = %v, want %d writes, then ProvInfo", got, nth)
+			}
+		})
+	}
+	t.Run("a part whose tier cannot be read", func(t *testing.T) {
+		e := refusing(1)
+		e.infoStatus = tfw.StatusErrNACK
+		err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+		if !errors.Is(err, tfw.StatusErrUnsupported) || !errors.Is(err, tfw.StatusErrNACK) {
+			t.Fatalf("err = %v, want both UNSUPPORTED and the PROV_INFO error", err)
+		}
+		if !strings.Contains(err.Error(), "slot 15: "+slotUnknown) ||
+			!strings.Contains(err.Error(), "tier could not be read") || strings.Contains(err.Error(), "eFuse") {
+			t.Fatalf("err = %v, want slot 15 and an unread tier, with no eFuse named", err)
+		}
+	})
+	// Older firmware passes the element's execution error through PROV_INFO too.
+	t.Run("an element that answers UNSUPPORTED to both", func(t *testing.T) {
+		e := refusing(1)
+		e.infoStatus = tfw.StatusErrUnsupported
+		err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+		if !errors.Is(err, tfw.StatusErrUnsupported) {
+			t.Fatalf("err = %v, want UNSUPPORTED wrapped", err)
+		}
+		for _, w := range []string{"slot 15", "either this part's UDS is an eFuse key", "or it is a secure element",
+			slotUnknown} {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("err = %q, missing %q", err, w)
+			}
+		}
+	})
 }
 
 func TestRunWritePubKeyRefusesBeforeOpeningThePort(t *testing.T) {

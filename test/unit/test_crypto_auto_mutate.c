@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for src/crypto/auto/provider.c (#163): the probe's three
  * checks, the sleep on both of its exits, the tier check after the element's

@@ -373,7 +373,7 @@ static void test_the_configs_maximum_fits_the_payload_and_one_more_is_refused(vo
 /* The board's own request, as the console sends it (console_pins.c's channel
  * and pads from board_profile.h): LPUART7 on GPIO_IO36 and GPIO_IO37, the SM's
  * pin ids 40 then 41, one config each, the mux (type 192) at ALT2, and each
- * message's CRC-32 at shm+0x0C (owner ruling 1243, #474). */
+ * message's CRC-32 at shm+0x0C (#474). */
 static void test_the_board_routes_gpio_io36_37_at_alt2(void)
 {
     uint32_t k;

@@ -16,7 +16,7 @@ import (
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/peer"
 )
 
-// The PULSE row on a QEMU MPS2 board (docs/cortex-m/README.md): the image is
+// The PULSE row on a QEMU MPS2 board (docs/cortex-m/engineering.md): the image is
 // the base row's built with PULSE=1, so PULSE_IN and PULSE_CAPTURE run the
 // Cortex-M port's SysTick timer (src/hal/cortex-m/hal_pulse.c).
 //

@@ -33,10 +33,10 @@
  * tfw_uccs_encode, same errors (TFW_ERR_RANGE, TFW_ERR_TOO_LONG).
  *
  * dsd is copied verbatim, never re-hashed here, and nothing is kept between
- * calls: the caller takes it fresh, per the owner (Tenant Agent 20:40Z, item
- * 388 c): "issue 283: take the digest at each attestation certificate request,
- * and the template may grow as long as it carries a version." The request is
- * ATTEST_CERT, the one that mints the certificate.
+ * calls: the caller takes it fresh at each ATTEST_CERT, the request that mints
+ * the certificate, so the certificate carries the record as it stands at that
+ * request (#283). The template may grow as long as it carries a version, which
+ * eat_profile's URI ends in.
  */
 tfw_status_t tfw_uccs_encode_v2(tfw_writer_t *w,
                                 const uint8_t *nonce, uint8_t nonce_len,

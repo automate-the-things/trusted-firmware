@@ -1,0 +1,3 @@
+### Fixed
+
+- **`tfwctl` names `pin` and the signature flags where it left them out, and the private-key test of `sdk/go` reads each build by itself (#1715).** The usage text lists `pin` among the commands a device answers over Ethernet, and the error for a wrong `ota-activate` argument names `--sig` and `--sig-file`. `TestUsageNamesEveryDispatchedVerb` no longer takes a word of a description for an entry. `TestSDKHoldsNoPrivateKey` checks the files of each platform and build tag apart, so a declaration under one tag does not hide a `crypto/ecdh` value under another; it knows the private-key names of `crypto/mldsa` and `crypto/hpke`, and does not report a variable that shadows an import.

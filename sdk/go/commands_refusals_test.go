@@ -168,7 +168,7 @@ func TestDeviceRequestRefusals(t *testing.T) {
 	require.True(t, errors.As(err, &pe), "error %v is not a PayloadSizeError", err)
 	require.Zero(t, link.rx.Len())
 
-	// A cancelled context ends the wait before any reply is read.
+	// A cancelled context is refused with its own error.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = New(&cannedLink{}).Ping(ctx, nil)

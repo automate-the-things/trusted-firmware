@@ -8,11 +8,25 @@
 MAKEFLAGS += --no-builtin-rules
 SHELL := /bin/bash
 
-# APP_REFERENCE (hw-test, hw-enroll; mk/go.mk) comes from a provisioning record and is data. make
-# exports a command-line variable to every $(shell) and recipe, and exporting a recursive one
-# expands it, so a $(shell ...) inside it would run at the first $(shell) below. Pinned to its
-# literal text here, before any $(shell), it is never expanded.
+# APP_REFERENCE, DEVICEID and CRI_DIGEST (hw-test, hw-enroll; mk/go.mk) come from a provisioning
+# record and are data. make exports a command-line variable to every $(shell) and recipe, and
+# exporting a recursive one expands it, so a $(shell ...) inside it would run at the first $(shell)
+# below. Pinned to its literal text here, before any $(shell), it is never expanded.
 override APP_REFERENCE := $(value APP_REFERENCE)
+override DEVICEID := $(value DEVICEID)
+override CRI_DIGEST := $(value CRI_DIGEST)
+override TFW_HW_APP_REFERENCE := $(value TFW_HW_APP_REFERENCE)
+override TFW_HW_DEVICEID := $(value TFW_HW_DEVICEID)
+override TFW_HW_CRI_DIGEST := $(value TFW_HW_CRI_DIGEST)
+
+# BOOT_PUBKEY (boot-provision-uds; mk/boot.mk) is a file name, and data the same way. Exported: the
+# recipe reads it from its environment, never as part of its own text.
+override BOOT_PUBKEY := $(value BOOT_PUBKEY)
+export BOOT_PUBKEY
+# BENCH_KEY and BENCH_PUBKEY (mk/boot-bench.mk) and TMPDIR, where that file puts the image with the
+# UDS in it, are paths and data the same way. One that is not given stays unset, for its default.
+# One that is given is exported by name: make exports a command-line variable, but not one an override has set again.
+$(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR,$(if $(filter undefined,$(origin $(v))),,$(eval override $(v) := $$(value $(v)))$(eval export $(v))))
 
 # VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
 # same way: one from the command line or the environment is pinned to its literal text here,
@@ -106,6 +120,34 @@ clean:
 	@[ ! -d $(BUILD_DIR) ] || find $(BUILD_DIR) -mindepth 1 -maxdepth 1 ! -path $(BUILD_DIR)/docker ! -path $(BUILD_DIR)/records -exec rm -rf {} +
 	@rm -rf coverage
 	@echo "cleaned"
+
+# The scaffold's names for targets this repository names otherwise.
+## all: build every image and binary (make build); nothing is flashed
+all: build
+
+## fmt: rewrite the Go sources of every module with gofmt and list what changed; the C sources are left alone
+fmt:
+	$(call require-tools,gofmt)
+	@gofmt -l -w $(GO_MODULES) $(XKMS_DIR)
+
+## vet: gofmt check and go vet on the Go modules go-vet covers; sdk-lint vets sdk/go
+vet: go-vet
+
+## gosec: gosec on the Go modules go-gosec covers; xkms-security scans xkms/
+gosec: go-gosec
+
+## bench: measure one board's image under simavr and enforce its budget (bench-run); BOARD= picks it
+bench: bench-run
+
+# One after another, in a sub-make each: coverage starts with clean-host. All three run whatever
+# fails, so every figure is printed; each target's own floor decides the exit status.
+## coverage-report: print the coverage figures of the C sources, sdk/go and xkms/
+coverage-report:
+	@fail=0; for t in coverage sdk-coverage xkms-coverage; do \
+	  echo "--- $$t"; $(MAKE) --no-print-directory $$t || fail=1; \
+	done; exit $$fail
+
+.PHONY: all fmt vet gosec bench coverage-report
 
 ## verify-vendor: check every vendored dependency against its recorded hash
 verify-vendor:

@@ -118,7 +118,7 @@
  * definition here because two programs must agree on it.
  */
 /* The layout version of the external store's records: the MARK, the
- * authorization and the mode byte after it (docs/public-surfaces.md). The
+ * authorization and the mode byte after it (docs/public-surface-stability/). The
  * records carry no version byte, and adding one would move bytes tfw-boot
  * already in the field reads; the magic is the version slot instead. Every
  * MARK with TFW_STAGE_MARK_MAGIC is this version, 1, the layout here; a later
@@ -207,7 +207,7 @@ typedef struct {
  *                              of "tfw-opsess-v1" || operator_pubkey under
  *                              the eFuse UDS, from the HMAC peripheral, so a
  *                              key rewritten in flash is not the operator's
- *                              (docs/multi-arch/esp32-p4-design.md 2.5).
+ *                              (docs/esp32-p4/architecture.md 2.5).
  *                              Zero, and never read, on every other tier.
  *   164    26  reserved
  *   190     2  crc16           over bytes [0, 190)
@@ -245,12 +245,12 @@ typedef struct {
 #define TFW_BOOT_EE_BLOCK_LEN 192u
 /* The end of the bootloader's EEPROM, the wire's EEPROMReservedEnd: the block
  * above, then on the ATmega2560 the swap journal (0x0E0-0x0E9) and the signed
- * confirm request (0x0EA-0x134), all below it (#125, owner item 149 (a)).
+ * confirm request (0x0EA-0x134), all below it (#125).
  * EEPROM_WRITE refuses [TFW_BOOT_EE_BASE, TFW_BOOT_EE_LEN) on every board.
  * Grew from 0x0C0, the block's own end, when the confirm request took its
  * signature (#231). After it: network block [0x140,0x160) on every image;
- * application config from 0x160 (include/tfw/eth.h, include/tfw/app.h, #640,
- * owner ruling 1234). */
+ * application config from 0x160 (include/tfw/eth.h, include/tfw/app.h,
+ * #640). */
 #define TFW_BOOT_EE_LEN       0x140u
 
 #define TFW_BOOT_EE_O_MAGIC           0u
@@ -277,6 +277,12 @@ typedef struct {
 #define TFW_BOOT_SERIAL_LEN          16u
 #define TFW_BOOT_OPERATOR_PUBKEY_LEN 64u
 #define TFW_BOOT_OPERATOR_BIND_LEN   32u
+
+/* What the tag is taken over, before the key: one label for the image that
+ * writes it (src/caps/provision_uds.c) and the one that checks it
+ * (src/hal/esp32/crypto_hmac_p256.c). */
+#define TFW_BOOT_OPERATOR_BIND_LABEL     "tfw-opsess-v1"
+#define TFW_BOOT_OPERATOR_BIND_LABEL_LEN (sizeof TFW_BOOT_OPERATOR_BIND_LABEL - 1u)
 
 /* boot_state: what the last attempt to run an application achieved.
  *
@@ -320,7 +326,7 @@ typedef struct {
  * it clears the record (the magic to 0xFF) whenever it ends a trial, either way. */
 /* The layout version of the boot records the application leaves for tfw-boot:
  * this confirm request, the update-session request and the ESP32 activate
- * authorization below (docs/public-surfaces.md). Like the store's MARK
+ * authorization below (docs/public-surface-stability/). Like the store's MARK
  * (TFW_STAGE_MARK_VERSION), they carry no version byte and their magic is the
  * version slot: a record with today's magic is version 1, the layouts here,
  * and a later layout takes a new magic and a new number. No byte moves.
@@ -582,7 +588,7 @@ _Static_assert(TFW_OTA_PAGE_MAX != 0u && (TFW_OTA_PAGE_MAX & (TFW_OTA_PAGE_MAX -
 #define TFW_BOOT_AUTH_O_SIG   8u
 #define TFW_BOOT_AUTH_LEN     72u
 
-/* OTA_CONFIRM's request on ESP32 (#618, owner q316 b): the TFW_BOOT_CONFIRM_*
+/* OTA_CONFIRM's request on ESP32 (#618): the TFW_BOOT_CONFIRM_*
  * record above, at this offset in the tfw_auth partition, after the activate
  * record and in the same 4 KB sector. The application writes it on the trial;
  * layer 0 reads it at the reset after the trial boot, verifies it with the

@@ -35,7 +35,7 @@
  *
  *   cm_image <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <outdir> <staged.bin>
  *
- * The store row's run (docs/cortex-m/README.md, the OTA cycle) names a fifth
+ * The store row's run (docs/cortex-m/engineering.md, the OTA cycle) names a fifth
  * file: the application the cycle stages. It goes into <outdir> as staged.bin,
  * in the layout OTA stages and boot/boot_stage.c's take() reads -- the image,
  * erased padding to whole pages, the trailer last -- signed at version 2 by
@@ -46,13 +46,24 @@
  *
  *   cm_image <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <outdir> <staged.bin> ab
  *
- * The A/B row's run (docs/cortex-m/README.md, two slots) stages the image it
+ * The A/B row's run (docs/cortex-m/engineering.md, two slots) stages the image it
  * runs, so each staged copy carries a short tag after the image's last byte
  * and its measurement differs from app.bin's. staged.bin and activate.sig are
  * as above at version 2, with confirm.sig its OTA_CONFIRM authorization (#231);
  * below-floor.bin, below-floor.sig and below-floor-confirm.sig are the same at
  * version 1, the downgrade tfw-boot refuses once a confirmed 2 raised the
  * floor.
+ *
+ *   cm_image verify <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <partsdir> [<addrs.env>]
+ *
+ * The check of a silicon board's set (make cm-dk-verify), which signs nothing:
+ * boot.bin, app.bin and platform.bin in <partsdir>, as split from the packed
+ * HEX, against the build they were made from. Every byte of the three is held:
+ * tfw-boot is the build's outside its two slots; the application slot is the
+ * build's image, erased padding and a trailer for this board that verifies
+ * under tfw-boot's key; the platform block parses and pins that key's hash;
+ * and addrs.env carries the addresses and the DeviceID of tfw-boot's UDS.
+ * Without <addrs.env> the set is the unprovisioned one, its UDS slot erased.
  */
 
 #include <stdint.h>
@@ -67,9 +78,11 @@
 #include "boot_platform.h"
 #include "boot_verify.h"
 #include "sha256.h"
+#include "../sha256_span.h"
 #include "deviceid_p256.h"
 
 #define UDS_LEN 32u
+#define ENV_MAX 384u   /* addrs.env's text */
 
 /* Not a serial: the pattern boot_harness.c's platform block carries. */
 static const uint8_t TEST_DEVICE_SERIAL[TFW_BOOT_SERIAL_LEN] = {
@@ -82,6 +95,7 @@ static size_t   boot_len;
 static uint8_t  app[TFW_BOOT_APP_SIZE];
 static uint32_t app_len;
 static uint8_t  image[TFW_BOOT_APP_SIZE];
+static uint8_t  part[TFW_BOOT_REGION_SIZE];   /* verify: the set's tfw-boot */
 
 /* ES256, the soft row's (boot/verify/verify_p256_soft.c): boot_cose.c names it
  * in the activate Sig_structure's protected header. */
@@ -162,8 +176,8 @@ static uint32_t slot_addr(const char *nm_path, const char *name, size_t len)
         }
     }
     (void)fclose(f);
-    die("tfw-boot.elf has no slot to provision", name);
-    return 0u;
+    fprintf(stderr, "cm_image: %s has no slot %s to provision\n", nm_path, name);
+    exit(2);
 }
 
 /* An erased slot is the proof the address is right: the build leaves both
@@ -181,21 +195,6 @@ static void patch_slot(const char *nm_path, const char *name,
         }
     }
     memcpy(&boot[off], bytes, len);
-}
-
-static void sha256_span(const uint8_t *p, uint32_t n, uint8_t out[32])
-{
-    tfw_sha256_t ctx;
-    uint32_t     off = 0u;
-
-    tfw_sha256_init(&ctx);
-    while (off < n) {
-        uint32_t left = n - off;
-        uint16_t take = left > 32768uL ? (uint16_t)32768u : (uint16_t)left;
-        tfw_sha256_update(&ctx, &p[off], take);
-        off += take;
-    }
-    tfw_sha256_final(&ctx, out);
 }
 
 /* The signature covers the trailer's prefix, version and length included,
@@ -294,19 +293,143 @@ static void stage_image(const uint8_t priv[32], const char *path, const char *ou
     write_file(outdir, confirm_name, sig, sizeof sig);
 }
 
+/* addrs.env's text: where each file loads, and the point the firmware's ATTEST
+ * must verify under: the soft root's DeviceID, from the UDS in tfw-boot's slot,
+ * by the firmware's own code. */
+static void addrs_env(const uint8_t uds[UDS_LEN], char env[ENV_MAX])
+{
+    uint8_t  seed[32], deviceid[64];
+    size_t   n;
+    unsigned i;
+
+    tfw_hmac_sha256(uds, (uint8_t)UDS_LEN, (const uint8_t *)TFW_DEVICEID_LABEL,
+                    TFW_DEVICEID_LABEL_LEN, seed);
+    tfw_deviceid_p256_public(seed, deviceid);
+    memset(seed, 0, sizeof seed);
+
+    n = (size_t)snprintf(env, ENV_MAX, "BOOT_AT=0x%08lx\nAPP_AT=0x%08lx\nPLATFORM_AT=0x%08lx\nDEVICEID=",
+                         (unsigned long)TFW_BOOT_START, (unsigned long)TFW_CM_LOAD_APP_AT,
+                         (unsigned long)(TFW_CM_LOAD_PLATFORM_AT + TFW_BOOT_EE_BASE));
+    for (i = 0u; i < sizeof deviceid; i++) {
+        n += (size_t)snprintf(&env[n], ENV_MAX - n, "%02x", deviceid[i]);
+    }
+    (void)snprintf(&env[n], ENV_MAX - n, "\n");
+}
+
+/* The set's part `name`, which must be `len` bytes. */
+static void read_part(const char *dir, const char *name, uint8_t *buf, size_t len)
+{
+    char path[4096];
+
+    if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) {
+        die("path too long", name);
+    }
+    if (read_file(path, buf, len) != len) {
+        die("shorter than the part it is for", path);
+    }
+}
+
+/* The slot: the build's image, erased to the trailer, and a trailer tfw-boot
+ * accepts on this board under `pub`. */
+static void verify_app(const uint8_t pub[64])
+{
+    const uint8_t     *raw = &image[TFW_BOOT_TRAILER_ADDR - TFW_BOOT_APP_BASE];
+    tfw_boot_trailer_t tr;
+    uint8_t            digest[32];
+    uint32_t           i;
+
+    if (memcmp(image, app, app_len) != 0) {
+        die("REFUSED: the application is not the build's", NULL);
+    }
+    for (i = app_len; i < TFW_BOOT_TRAILER_ADDR - TFW_BOOT_APP_BASE; i++) {
+        if (image[i] != 0xFFu) {
+            die("REFUSED: the slot is not erased between the application and its trailer", NULL);
+        }
+    }
+    if (tfw_boot_trailer_parse(raw, &tr) != TFW_OK) {
+        die("REFUSED: the application has no trailer tfw-boot reads", NULL);
+    }
+    if (tfw_boot_binding_permit(&tr, (uint8_t)TFW_BOARD_ID) != TFW_OK) {
+        die("REFUSED: the trailer is not for this board", NULL);
+    }
+    sha256_span(image, app_len, digest);
+    if (tr.image_len != app_len || memcmp(tr.measurement, digest, sizeof digest) != 0) {
+        die("REFUSED: the trailer does not measure the application", NULL);
+    }
+    tfw_sha256(raw, TFW_BOOT_TR_SIGNED_LEN, digest);
+    if (!uECC_verify(pub, digest, sizeof digest, tr.signature, uECC_secp256r1())) {
+        die("REFUSED: the application's signature does not verify under tfw-boot's key", NULL);
+    }
+}
+
+static void verify_platform(const uint8_t *ee, const uint8_t pub[64])
+{
+    tfw_boot_platform_t plat;
+    uint8_t             hash[32];
+
+    if (tfw_boot_platform_parse(ee, &plat) != TFW_OK) {
+        die("REFUSED: tfw-boot does not read the platform block", NULL);
+    }
+    tfw_sha256(pub, 64u, hash);
+    if (memcmp(plat.pubkey_hash, hash, sizeof hash) != 0) {
+        die("REFUSED: the platform block does not pin tfw-boot's key", NULL);
+    }
+}
+
+static void verify_set(const char *boot_path, const char *nm_path, const char *app_path,
+                       const char *dir, const char *env_path)
+{
+    uint8_t ee[TFW_BOOT_EE_BLOCK_LEN];
+    char    want[ENV_MAX], got[ENV_MAX];
+    size_t  key, uds, n;
+
+    boot_len = read_file(boot_path, boot, sizeof boot);
+    app_len  = (uint32_t)read_file(app_path, app, sizeof app);
+    if (app_len == 0u || app_len > TFW_BOOT_MAX_IMAGE_LEN) {
+        die("the application does not fit before its trailer", app_path);
+    }
+    read_part(dir, "boot.bin", part, boot_len);
+    read_part(dir, "app.bin", image, sizeof image);
+    read_part(dir, "platform.bin", ee, sizeof ee);
+
+    /* The build with the set's slots in it is the set's tfw-boot. The UDS of
+     * an unprovisioned set is left out, so its slot must be the build's. */
+    key = slot_addr(nm_path, "tfw_boot_p256_key", 64u) - TFW_BOOT_START;
+    uds = slot_addr(nm_path, "uds_slot", UDS_LEN) - TFW_BOOT_START;
+    memcpy(&boot[key], &part[key], 64u);
+    if (env_path != NULL) {
+        memcpy(&boot[uds], &part[uds], UDS_LEN);
+    }
+    if (memcmp(boot, part, boot_len) != 0) {
+        die("REFUSED: tfw-boot is not the build's outside its slots", NULL);
+    }
+    verify_platform(ee, &part[key]);
+    verify_app(&part[key]);
+
+    if (env_path != NULL) {
+        addrs_env(&part[uds], want);
+        n = read_file(env_path, (uint8_t *)got, sizeof got);
+        if (n != strlen(want) || memcmp(got, want, n) != 0) {
+            die("REFUSED: not the addresses and the DeviceID of this set", env_path);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     uint8_t             priv[32], pub[64], other_priv[32], other_pub[64];
     uint8_t             op_priv[32], op_pub[64], uds[UDS_LEN];
-    uint8_t             seed[32], deviceid[64];
     uint8_t             ee[TFW_BOOT_EE_BLOCK_LEN];
     tfw_boot_platform_t plat;
-    char                env[384];
-    size_t              n;
-    unsigned            i;
+    char                env[ENV_MAX];
 
+    if ((argc == 6 || argc == 7) && strcmp(argv[1], "verify") == 0) {
+        verify_set(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : NULL);
+        return 0;
+    }
     if (!(argc == 5 || argc == 6 || (argc == 7 && strcmp(argv[6], "ab") == 0))) {
-        die("usage", "cm_image <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <outdir> [<staged.bin> [ab]]");
+        die("usage", "cm_image <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <outdir> [<staged.bin> [ab]], or "
+                     "cm_image verify <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <partsdir> [<addrs.env>]");
     }
     boot_len = read_file(argv[1], boot, sizeof boot);
     app_len  = (uint32_t)read_file(argv[3], app, sizeof app);
@@ -361,20 +484,7 @@ int main(int argc, char **argv)
     tfw_boot_platform_serialise(&plat, ee);
     write_file(argv[4], "platform.bin", ee, sizeof ee);
 
-    /* The point the firmware's ATTEST must verify under: the soft root's
-     * DeviceID, from the UDS patched above, by the firmware's own code. */
-    tfw_hmac_sha256(uds, (uint8_t)UDS_LEN, (const uint8_t *)TFW_DEVICEID_LABEL,
-                    TFW_DEVICEID_LABEL_LEN, seed);
-    tfw_deviceid_p256_public(seed, deviceid);
-    memset(seed, 0, sizeof seed);
-
-    n = (size_t)snprintf(env, sizeof env, "BOOT_AT=0x%08lx\nAPP_AT=0x%08lx\nPLATFORM_AT=0x%08lx\nDEVICEID=",
-                         (unsigned long)TFW_BOOT_START, (unsigned long)TFW_CM_LOAD_APP_AT,
-                         (unsigned long)(TFW_CM_LOAD_PLATFORM_AT + TFW_BOOT_EE_BASE));
-    for (i = 0u; i < sizeof deviceid; i++) {
-        n += (size_t)snprintf(&env[n], sizeof env - n, "%02x", deviceid[i]);
-    }
-    (void)snprintf(&env[n], sizeof env - n, "\n");
+    addrs_env(uds, env);
     write_file(argv[4], "addrs.env", (const uint8_t *)env, strlen(env));
     return 0;
 }

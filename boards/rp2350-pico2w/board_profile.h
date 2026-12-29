@@ -9,8 +9,8 @@
  * CYW43439, and the board's LED is the radio's, not a GPIO, so the table has
  * no LED pin.
  *
- * The owner lifted the AVR gate (#7) for the RP2350 (ruling 697), so the
- * default image carries PWM (one header GPIO per slice, board.c), the
+ * The default image carries the port's peripherals: PWM (one header GPIO
+ * per slice, board.c), the
  * converter (GPIO26-28, ADC0-2), the tone and the flash EEPROM
  * (TFW_CM_PERIPH, PERIPH ?= 1 in profile.mk) and I2C0 (TFW_CM_I2C, I2C ?= 1).
  * PERIPH=0 and I2C=0 build the image without them, GPIO only with both.
@@ -22,6 +22,7 @@
 
 #define TFW_BOARD_NAME "rp2350-pico2w"
 #define TFW_BOARD_ID   0x44u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Du  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_PIN_COUNT  24u
 #define TFW_PORT_COUNT 1u      /* SIO's one bank, bit n GPIOn */
@@ -62,7 +63,8 @@
 #define TFW_TONE_PIN   5u          /* GP7 */
 
 /* The soft root: the UDS in tfw-boot's region, the CDI handed over in SRAM,
- * HMAC evidence (src/crypto/soft/). The OTP root is the owner's to rule on. */
+ * ES256 evidence with the P-256 DeviceID (src/crypto/soft/). The part's OTP
+ * is not read (docs/boards/rp2350-pico2w.md, R3). */
 #define TFW_FEATURE_ATTEST 1
 
 /* clk_sys and clk_peri, both the 12 MHz crystal undivided

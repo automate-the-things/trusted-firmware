@@ -710,7 +710,13 @@ class OpteePrebuilt(unittest.TestCase):
         self.assertRegex(stack, r"upload-artifact@.*\n\s+with:\n\s+name: optee-qemu\n")
         # A failed leg can be re-run alone for 30 days (GitHub's re-run window): the artifact outlives it.
         self.assertGreaterEqual(int(re.search(r"optee-qemu\.tar\n\s+retention-days: (\d+)", stack).group(1)), 30)
-        self.assertRegex(legs, r"download-artifact@.*\n\s+with:\n\s+name: optee-qemu\n")
+        # ci-template v1.86.3: one retry of a failed download. No registry holds
+        # the build, so a failed retry fails the leg.
+        loads = [s for s in re.split(r"(?m)^(?=      - )", legs) if "download-artifact@" in s]
+        self.assertEqual(len(loads), 2)
+        for s in loads:
+            self.assertRegex(s, r"(?m)^        with:\n\s+name: optee-qemu$")
+        self.assertEqual(["continue-on-error" in s for s in loads], [True, False])
         self.assertIn('"make optee-qemu-unpack OPTEE_CACHE=/var/cache/tfw-optee '
                       'OPTEE_PREBUILT=optee-qemu.tar && make $OPTEE_TARGETS', legs)
         self.assertIsNone(re.search(r"make optee-qemu(?![-\w])", legs), "a leg runs optee-qemu")

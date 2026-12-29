@@ -700,7 +700,7 @@ static void test_a_failed_auth_read_is_internal(void)
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_auth_read(rec));
 }
 
-/* ---- OTA_CONFIRM's request and the trial settle (owner q316 b) ---------- */
+/* ---- OTA_CONFIRM's request and the trial settle ------------------------- */
 
 static void test_confirm_read_takes_its_record_after_the_activate_one(void)
 {
@@ -1363,8 +1363,8 @@ static void test_reset_resets(void)
 
 #if TFW_L0_FUSE_FLOOR
 /* Layer 0's fuse floor (tfw_l0_fuse_floor_read, unchanged) over the host
- * eFuse simulation tier (test/mock/esp32/efuse_sim.c, #618 slice 11, owner
- * ruling 1881): no fuse on any board is burned to prove it. */
+ * eFuse simulation tier (test/mock/esp32/efuse_sim.c, #618 slice 11):
+ * no fuse on any board is burned to prove it. */
 static void test_the_fuse_floor_is_the_simulated_secure_version(void)
 {
     uint32_t fuse = 99u;
@@ -1382,46 +1382,45 @@ static void test_the_fuse_floor_advances_and_never_goes_back(void)
 
     add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN); /* erased: soft floor 0 */
     TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(4u));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
-    TEST_ASSERT_EQUAL_UINT32(4u, floor);
-    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_check(3u, floor));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_check(4u, floor));
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(3u, 9u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_secure_version_check(4u, 9u));
     /* A lower secure version burns nothing: the floor stays. */
     TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(2u));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
-    TEST_ASSERT_EQUAL_UINT32(4u, floor);
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(3u, 9u));
     /* The fuse advances one bit more: so does the floor. */
     TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(5u));
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(4u, 9u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_secure_version_check(5u, 9u));
+    /* A confirmed release raises the software record; layer 0 burns no fuse,
+     * and the fuse has not moved the record. */
     TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
-    TEST_ASSERT_EQUAL_UINT32(5u, floor);
-    /* A confirmed release raises the software record; layer 0 burns no fuse. */
+    TEST_ASSERT_EQUAL_UINT32(0u, floor);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 6u));
     TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
     TEST_ASSERT_EQUAL_UINT32(6u, floor);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_fuse_floor_read(&fuse));
     TEST_ASSERT_EQUAL_UINT32(5u, fuse);
-    /* Erasing the record does not take it below the fuse: the fuses outlive the flash. */
+    /* Erasing the record leaves the fuse's floor: the fuses outlive the flash. */
     memset(&flash.bytes[FLOOR_OFF], 0xFF, 2u * FLOOR_SPAN);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
-    TEST_ASSERT_EQUAL_UINT32(5u, floor);
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(4u, 9u));
 }
 
 static void test_a_refused_fuse_burn_leaves_the_floor(void)
 {
-    uint32_t floor = 0;
+    uint32_t fuse = 0;
 
-    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
     TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(2u));
     TEST_ASSERT_EQUAL_INT(ESP_OK, efuse_sim_write_disable(EFUSE_SIM_WR_DIS_SECURE_VERSION));
     TEST_ASSERT_EQUAL_INT(ESP_ERR_EFUSE, esp_efuse_update_secure_version(3u));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
-    TEST_ASSERT_EQUAL_UINT32(2u, floor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_fuse_floor_read(&fuse));
+    TEST_ASSERT_EQUAL_UINT32(2u, fuse);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_secure_version_check(2u, 9u));
     /* A fresh part burned to the field's top: one more is refused. */
     efuse_sim_reset();
     TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(EFUSE_SIM_SECURE_VERSION_BITS));
     TEST_ASSERT_EQUAL_INT(ESP_ERR_EFUSE_CNT_IS_FULL, esp_efuse_write_field_cnt(ESP_EFUSE_SECURE_VERSION, 1));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
-    TEST_ASSERT_EQUAL_UINT32(EFUSE_SIM_SECURE_VERSION_BITS, floor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_fuse_floor_read(&fuse));
+    TEST_ASSERT_EQUAL_UINT32(EFUSE_SIM_SECURE_VERSION_BITS, fuse);
 }
 #endif
 

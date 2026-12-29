@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "tfw/boot.h"
 #include "tfw/status.h"
 
 /* 1 when the part already holds a UDS key, else 0. */
@@ -33,5 +34,16 @@ tfw_status_t tfw_prov_uds_burn(const uint8_t uds[32]);
 /* HMAC-SHA256 of msg under the burned UDS, computed by the part.
  * TFW_ERR_CRYPTO when the part refuses. */
 tfw_status_t tfw_prov_uds_hmac(const uint8_t *msg, size_t len, uint8_t out[32]);
+
+/* Write the platform block back, all TFW_BOOT_EE_BLOCK_LEN bytes of it. Only
+ * tfw_prov_uds_bind_operator() calls it, and only a PROVISION=1 image has it. */
+tfw_status_t tfw_prov_uds_store_block(const uint8_t block[TFW_BOOT_EE_BLOCK_LEN]);
+
+/* provision_uds.c's own, for the part's start: when the part has a UDS and its
+ * platform block is valid and holds an operator key without that key's tag,
+ * writes the tag (TFW_BOOT_EE_O_OPERATOR_BIND) and the block's new CRC, every
+ * other byte unchanged. TFW_OK when it wrote, and when there was nothing to
+ * bind; else the status of the read, the HMAC or the write that failed. */
+tfw_status_t tfw_prov_uds_bind_operator(void);
 
 #endif /* TFW_PROVISION_UDS_H */

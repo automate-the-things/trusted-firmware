@@ -3,7 +3,7 @@
 /*
  * The version-3 UCCS claims set (#1555), through a 16-bit bounded cursor
  * (writer16.h, ADR decision 4: the set outgrows tfw_writer_t's 255 bytes): the
- * layout of the claims-layout ADR (owner ruling 2040). Every key is a
+ * layout of the claims-layout ADR. Every key is a
  * registered one: oemid 258 and hwmodel 259 (RFC 9711 sections 4.2.3 and
  * 4.2.4), measurements 273 (section 4.2.16), and in the CoSWID the RFC 9393
  * items uccs.c names. Core-deterministic CBOR as uccs.c: definite lengths,
@@ -82,7 +82,7 @@ _Static_assert(TFW_UCCS_V3_OEMID_PEN >= 256u && TFW_UCCS_V3_OEMID_PEN < 65536u,
                "oemid is a 3-byte CBOR uint in the decision 4 table");
 _Static_assert(V3_HEAD_LEN == TFW_UCCS_V3_OFF_UEID + TFW_UCCS_UEID_LEN,
                "version 3 moved the UEID the possession CSR reads");
-_Static_assert(V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN == 75u,
+_Static_assert(V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN == 70u,
                "TFW_UCCS_V3_LEN's claims before measurements disagree with the encoder");
 _Static_assert(3u + 1u + 1u + sizeof SUBMOD_A6 + TFW_HSM_DSD_LEN == TFW_UCCS_V3_SUBMODS_LEN,
                "TFW_UCCS_V3_SUBMODS_LEN disagrees with the encoder");
@@ -219,7 +219,7 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 
     if (p->dsd != NULL) {
         /* submods = { "a6": Detached-Submodule-Digest }, copied as handed
-         * over: the caller takes it fresh per call (owner, item 388 c). */
+         * over: the caller takes it fresh per call. */
         head(w, MT_UINT, CLAIM_SUBMODS);
         head(w, MT_MAP, 1u);
         str_pgm(w, MT_TSTR, SUBMOD_A6, (uint8_t)sizeof SUBMOD_A6);

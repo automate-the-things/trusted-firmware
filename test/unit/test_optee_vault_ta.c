@@ -5,8 +5,8 @@
  * literal of optee/ta/include/tfw_vault_ta.h against the hand-written vectors
  * of optee/testdata/vault_vectors.h and the GP headers' own names, so a
  * renumbered id, a changed layout or a moved status fails here before a client
- * (go-enclave #549) sees it. Then the access rules (owner decision, ruling
- * 1876, item 491) on optee/vault/tfw_vault_core.c, which the TA wraps: public
+ * (go-enclave #549) sees it. Then the access rules on
+ * optee/vault/tfw_vault_core.c, which the TA wraps: public
  * login refused, another client's items invisible, handles random, the
  * maintenance set only for the maintenance identity. Then the TA,
  * optee/vault/tfw_vault_ta.c, through the TEE Client API and the host's TEE of
@@ -148,7 +148,7 @@ static void test_the_status_codes_are_the_vectors_and_the_gp_values(void)
     TEST_ASSERT_EQUAL_HEX32(TEE_ERROR_SHORT_BUFFER, TFW_VAULT_TA_SHORT_BUFFER);
 }
 
-/* The access rules (owner decision, ruling 1876, item 491), on the core. */
+/* The access rules, on the core. */
 
 #define HS TFW_VAULT_TA_HANDLE_SIZE
 

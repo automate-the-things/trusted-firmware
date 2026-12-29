@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
@@ -245,6 +246,106 @@ func TestWriteRecordReportsWhereItCannotWrite(t *testing.T) {
 	}
 }
 
+// replaceSync puts fn in place of syncFile for one test.
+func replaceSync(t *testing.T, fn func(*os.File) error) {
+	t.Helper()
+	old := syncFile
+	syncFile = fn
+	t.Cleanup(func() { syncFile = old })
+}
+
+// TestWriteRecordSyncsTheFileThenTheDirectory: the whole record is synced
+// while path still holds the old one, then the directory once it holds the
+// new one.
+func TestWriteRecordSyncsTheFileThenTheDirectory(t *testing.T) {
+	path := recordPath(t)
+	writeFile(t, path, "old")
+	r := &provRecord{UEID: ueidOf(testSerial(t, testSerialHex))}
+	const want = "{\n  \"ueid\": \"AQABAgMEBQYHCAkKCwwNDg8\"\n}\n"
+	var steps []string
+	replaceSync(t, func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.IsDir() {
+			if f.Name() != filepath.Dir(path) {
+				t.Errorf("synced directory %s, want %s", f.Name(), filepath.Dir(path))
+			}
+			if got := readFile(t, path); got != want {
+				t.Errorf("the record at the directory's sync is %q, want %q", got, want)
+			}
+			steps = append(steps, "directory")
+			return f.Sync()
+		}
+		if got := readFile(t, f.Name()); got != want {
+			t.Errorf("synced file holds %q, want %q", got, want)
+		}
+		if got := readFile(t, path); got != "old" {
+			t.Errorf("the record was replaced before its sync: %q", got)
+		}
+		steps = append(steps, "file")
+		return f.Sync()
+	})
+	if err := writeRecord(path, r); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(steps, ", "); got != "file, directory" {
+		t.Fatalf("synced %q, want the file, then the directory", got)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != 0o600 {
+		t.Fatalf("record mode %o, want 600", got)
+	}
+}
+
+// TestWriteRecordReportsAFailedSync: a sync that fails is an error, and only a
+// directory on a file system that cannot sync one is let pass.
+func TestWriteRecordReportsAFailedSync(t *testing.T) {
+	r := &provRecord{UEID: ueidOf(testSerial(t, testSerialHex))}
+	for _, tc := range []struct {
+		name     string
+		dir      bool // the sync that fails is the directory's
+		fail     error
+		wantErr  bool
+		replaced bool
+	}{
+		{"the file's", false, syscall.EIO, true, false},
+		{"the file's, EINVAL", false, syscall.EINVAL, true, false},
+		{"the directory's", true, syscall.EIO, true, true},
+		{"the directory's, EINVAL", true, syscall.EINVAL, false, true},
+		{"the directory's, unsupported", true, errors.ErrUnsupported, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := recordPath(t)
+			writeFile(t, path, "old")
+			replaceSync(t, func(f *os.File) error {
+				st, err := f.Stat()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.IsDir() == tc.dir {
+					return tc.fail
+				}
+				return nil
+			})
+			err := writeRecord(path, r)
+			if tc.wantErr != errors.Is(err, tc.fail) || (!tc.wantErr && err != nil) {
+				t.Fatalf("writeRecord: %v, want an error: %v", err, tc.wantErr)
+			}
+			if replaced := readFile(t, path) != "old"; replaced != tc.replaced {
+				t.Errorf("record replaced: %v, want %v", replaced, tc.replaced)
+			}
+			if left, _ := os.ReadDir(filepath.Dir(path)); len(left) != 1 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
 func TestRunBakeStartsTheRecordBeforeTheImage(t *testing.T) {
 	dir := t.TempDir()
 	out, path := filepath.Join(dir, "device.eep"), filepath.Join(dir, "device.json")
@@ -302,6 +403,28 @@ func TestCommitRecordedLeavesTheRecordWhenTheCommitFails(t *testing.T) {
 	}
 	if readFile(t, path) != before {
 		t.Fatal("a failed commit changed the record")
+	}
+}
+
+// The interrupted run's point never reaches the record: the run that locks the
+// data zone joins its own.
+func TestCommitRecordedAfterAnInterruptedCommitRecordsTheSecondPoint(t *testing.T) {
+	path := bakedRecord(t)
+	before := readFile(t, path)
+	e := &element{refuseCmd: tfw.CmdProvSeedUDS, refuseNth: 1, refuseStatus: tfw.StatusErrBusy,
+		genkeys: [][]byte{mustHex(t, p256DoubleHex), mustHex(t, p256GeneratorHex)}}
+	dev := startElement(t, e)
+	if err := commitRecorded(context.Background(), dev, testTemplate(), &tfw.ElementInfo{}, path); !errors.Is(err, tfw.StatusErrBusy) {
+		t.Fatalf("the interrupted commit: err = %v, want the seed's status", err)
+	}
+	if got := readFile(t, path); got != before {
+		t.Fatalf("the interrupted commit changed the record to\n%s", got)
+	}
+	if err := commitRecorded(context.Background(), dev, testTemplate(), &tfw.ElementInfo{ConfigLocked: true}, path); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != goldenRecord {
+		t.Fatalf("record after the second commit =\n%s\nwant the second point:\n%s", got, goldenRecord)
 	}
 }
 

@@ -40,6 +40,10 @@ void app_main(void)
     (void)main();
 }
 
+/* Only prov_bind.c, which a PROVISION=1 image links, has work here. */
+__attribute__((weak))
+void tfw_esp_prov_start(void) {}
+
 /* A board's own bring-up -- holding a co-processor in reset, say -- happens
  * here, first, before any capability can drive a pin. */
 tfw_status_t tfw_hal_init(void)
@@ -48,6 +52,7 @@ tfw_status_t tfw_hal_init(void)
 
     if (st == TFW_OK) {
         tfw_esp_selfcheck();
+        tfw_esp_prov_start();
     }
     return st;
 }

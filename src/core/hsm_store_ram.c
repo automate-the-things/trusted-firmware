@@ -2,7 +2,7 @@
 /*
  * The record's store in RAM. It survives nothing: a reset or a power loss
  * empties it, which is the record's whole weakness until architecture.md
- * question 12 names a store that survives (m7-design.md slice 11b).
+ * question 12 names a store that survives (engineering.md slice 11b).
  */
 
 #include <string.h>

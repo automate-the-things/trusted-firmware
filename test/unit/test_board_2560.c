@@ -310,13 +310,13 @@ static void test_every_pin_has_a_digital_port(void)
     }
 }
 
-/* #30: the Mega's element image is the one that carries ATTEST_CSR -- the only
- * part with the flash for it -- and CAPS bit 15 says so. Compiled with the
+/* #30: the Mega's element image carries ATTEST_CSR, as the ATmega328P's does,
+ * and CAPS bit 15 says so. Compiled with the
  * element tier's own flags (`make board-sweep`); config.h alone would say 0. */
 static void test_the_element_image_carries_attest_csr(void)
 {
     TEST_ASSERT_EQUAL_MESSAGE(1, TFW_FEATURE_ALIAS_CERT, "the template ATTEST_CSR reads");
-    TEST_ASSERT_EQUAL_MESSAGE(1, TFW_FEATURE_ATTEST_CSR, "the one part enrolled at ACME finalize");
+    TEST_ASSERT_EQUAL_MESSAGE(1, TFW_FEATURE_ATTEST_CSR, "the possession signature ACME finalize needs");
     TEST_ASSERT_EQUAL_HEX32(1uL << 15, TFW_FEATURE_BITMAP & (1uL << 15));
 }
 
@@ -348,11 +348,20 @@ static void test_the_click_element_does_not_collide_with_the_ethernet_shield(voi
     }
 }
 
+/* The number a host names and the port bit the HAL drives are one pin. */
+static void test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits(void)
+{
+    expect_pin(TFW_SPI_PIN_MOSI, TFW_ADDR_PINB, TFW_SPI_BIT_MOSI);
+    expect_pin(TFW_SPI_PIN_SCK,  TFW_ADDR_PINB, TFW_SPI_BIT_SCK);
+    expect_pin(TFW_SPI_PIN_SS,   TFW_ADDR_PINB, TFW_SPI_BIT_SS);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_click_element_is_on_the_twi_pins_at_0x36);
     RUN_TEST(test_the_click_element_does_not_collide_with_the_ethernet_shield);
+    RUN_TEST(test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits);
     RUN_TEST(test_digital_0_through_5_zigzag_across_ports_e_and_g);
     RUN_TEST(test_digital_6_through_9_map_to_port_h);
     RUN_TEST(test_digital_10_through_13_map_to_the_high_half_of_port_b);

@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * The record's store (docs/hsm-self-defence/m7-design.md slice 11a).
+ * The record's store (docs/hsm-self-defence/engineering.md slice 11a).
  *
  * Substituted at link time, never through a vtable: an image links exactly
  * one implementation. Today that is hsm_store_ram.c, which survives nothing.
- * The store that survives reset is architecture.md question 12 (m7-design.md
+ * The store that survives reset is architecture.md question 12 (architecture.md
  * O4), and lands as another file beside it (slice 11b).
  *
  * The record puts an entry before the head that counts it, so a store that

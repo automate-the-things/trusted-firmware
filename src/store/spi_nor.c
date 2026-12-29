@@ -32,6 +32,7 @@
 #include <string.h>
 #include "tfw/board.h"
 #include "tfw/hal.h"
+#include "../caps/bus.h"
 #include "../core/ota_store.h"
 
 #define NOR_READ       0x03u
@@ -61,14 +62,20 @@ static void bus(void)
 }
 
 /* Level before direction, so the pin never drives low on the way. */
-static tfw_status_t deselect(tfw_pin_t pin, tfw_pinref_t *out)
+static void park(const tfw_pinref_t *pin)
 {
-    if (tfw_board_pin(pin, out) != TFW_OK) {
-        return TFW_ERR_UNSUPPORTED;
+    (void)tfw_hal_gpio_write(pin, 1u);
+    (void)tfw_hal_gpio_mode(pin, TFW_PIN_OUTPUT);
+}
+
+/* Parks another chip's select, on a board that has the pin. */
+static void deselect(tfw_pin_t pin)
+{
+    tfw_pinref_t other;
+
+    if (tfw_board_pin(pin, &other) == TFW_OK) {
+        park(&other);
     }
-    (void)tfw_hal_gpio_write(out, 1u);
-    (void)tfw_hal_gpio_mode(out, TFW_PIN_OUTPUT);
-    return TFW_OK;
 }
 
 static void head(uint8_t *b, uint8_t op, uint32_t addr)
@@ -162,12 +169,23 @@ static tfw_status_t program(uint32_t addr, const uint8_t *src, uint8_t len)
 
 tfw_status_t tfw_store_init(void)
 {
-    tfw_pinref_t other;
+    tfw_status_t st;
 
-    /* The WIZnet and the SD card answer whenever their selects float low. */
-    (void)deselect(TFW_ETH_CS_PIN, &other);
-    (void)deselect(TFW_ETH_SD_CS_PIN, &other);
-    return deselect(TFW_OTA_STORE_CS_PIN, &cs);
+    /* Before the bus is taken: a store no pin selects needs no bus. */
+    if (tfw_board_pin(TFW_OTA_STORE_CS_PIN, &cs) != TFW_OK) {
+        return TFW_ERR_UNSUPPORTED;
+    }
+    /* The bus before a select is driven, SPI's own SS among them: a pin
+     * something else holds is left as it is. */
+    st = tfw_bus_spi_take();
+    if (st == TFW_OK) {
+        /* The WIZnet and the SD card answer whenever their selects float
+         * low. */
+        deselect(TFW_ETH_CS_PIN);
+        deselect(TFW_ETH_SD_CS_PIN);
+        park(&cs);
+    }
+    return st;
 }
 
 tfw_status_t tfw_store_probe(void)

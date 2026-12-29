@@ -57,12 +57,16 @@ awaited, never a hang. What was read before a failure is already printed.
 Exit 1 and a reason on stderr on any failure.
 """
 
-import json
+import os
 import re
 import socket
 import struct
 import sys
 import time
+
+# python3 -I leaves the script's own directory off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from qmp_pty import Failed, monitor
 
 COMMANDS = (
     "info registers",
@@ -97,50 +101,10 @@ STB_LOCAL = 0
 SYM_MAX = 256
 
 
-class Failed(Exception):
-    pass
-
-
 def dump(path, bound, extra, out):
     """Print each command and its answer to out; raise Failed on a failure."""
     deadline = time.monotonic() + bound
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        s.settimeout(bound)
-        s.connect(path)
-    except OSError as e:
-        s.close()
-        raise Failed(f"connecting to {path}: {e}")
-    with s, s.makefile("rwb") as stream:
-
-        def receive(what):
-            # Every QMP message is one line of JSON; events may arrive between
-            # a command and its answer and are passed over.
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise Failed(f"no {what} within {bound:g} s")
-                s.settimeout(left)
-                try:
-                    line = stream.readline()
-                except OSError as e:
-                    raise Failed(f"waiting for {what}: {e}")
-                if not line:
-                    raise Failed(f"QEMU closed the monitor before {what}")
-                msg = json.loads(line)
-                if "event" in msg:
-                    continue
-                if "error" in msg:
-                    raise Failed(f"{what}: {msg['error'].get('desc', msg['error'])}")
-                return msg
-
-        def execute(cmd, arguments=None):
-            req = {"execute": cmd}
-            if arguments is not None:
-                req["arguments"] = arguments
-            stream.write(json.dumps(req).encode() + b"\n")
-            stream.flush()
-            return receive(f"the answer to {cmd}")["return"]
+    with monitor(path, deadline, bound) as execute:
 
         def hmp(line):
             text = execute("human-monitor-command", {"command-line": line})
@@ -149,9 +113,6 @@ def dump(path, bound, extra, out):
             out.flush()
             return text
 
-        if "QMP" not in receive("the QMP greeting"):
-            raise Failed(f"{path} is not a QMP monitor")
-        execute("qmp_capabilities")
         regs = ""
         for line in COMMANDS:
             text = hmp(line)

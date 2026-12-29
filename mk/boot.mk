@@ -76,7 +76,7 @@ BOOT_OTA_SRCS := boot/recovery/recovery_ota.c boot/boot_ota.c boot/boot_session.
 BOOT_OTA_DEFS :=
 else
 # The Cortex-M halt names its refusal in an EVENT frame, so it takes the framer; the AVR halt has no room for it and stops mute.
-BOOT_OTA_SRCS := $(BOOT_HAL_DIR)/recovery_halt.c $(if $(filter cortex-m,$(ARCH)),src/proto/frame.c)
+BOOT_OTA_SRCS := $(BOOT_HAL_DIR)/recovery_halt.c boot/recovery/session_none.c $(if $(filter cortex-m,$(ARCH)),src/proto/frame.c)
 BOOT_OTA_DEFS :=
 endif
 
@@ -413,7 +413,7 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+# The golden signed images (docs/public-surface-stability/) the policy suite verifies.
 $(BOOT_TEST_DIR)/test_boot_policy: \
     BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
 
@@ -536,7 +536,7 @@ BOOT_TEST_STM32H5_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/stm32h573i-dk
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_h5_hal_soc
 $(BOOT_TEST_DIR)/test_h5_hal_soc: src/hal/cortex-m/stm32h5/test/test_h5_hal_soc.c \
         src/hal/cortex-m/stm32h5/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) -Iboot/hal/cortex-m/rp2350/test -Isrc/hal/cortex-m/stm32h5 \
+	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/stm32h5 \
 	   -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The RP2350's sector read-modify-write (row rp2350): the arithmetic every tfw-boot flash write goes through, over a RAM flash the test supplies in place of rp_flash_rom.c's boot ROM calls.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_flash
@@ -544,7 +544,7 @@ $(BOOT_TEST_DIR)/test_boot_rp2350_flash: boot/hal/cortex-m/rp2350/test/test_boot
         boot/hal/cortex-m/rp2350/rp_flash.c boot/hal/cortex-m/rp2350/boot_flash.c \
         src/core/secure_zero.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# The MCXN947's flash writes (row mcxn947), boot/hal/cortex-m/mcxn94x/mcxn_flash.c, over a model of the boot ROM's flash driver in place of the ROM's: the test is the driver, so boot_flash.c, which finds the ROM's, is not here.
+# The MCXN947's flash writes (row mcxn947), boot/hal/cortex-m/mcxn94x/mcxn_flash.c, over a model of the boot ROM's flash driver in place of the ROM's: the test is the driver, so boot_flash.c, which finds the ROM's, is not here: mk/host.mk's test_mcxn_boot_flash has it.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_flash $(BOOT_TEST_DIR)/test_mcxn_uart
 $(BOOT_TEST_DIR)/test_mcxn_flash: boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c \
         boot/hal/cortex-m/mcxn94x/mcxn_flash.c src/core/secure_zero.c \
@@ -555,13 +555,13 @@ $(BOOT_TEST_DIR)/test_mcxn_uart: boot/hal/cortex-m/mcxn94x/test/test_mcxn_uart.c
         boot/hal/cortex-m/mcxn94x/mcxn_uart.c src/hal/cortex-m/mcxn94x/lpuart_baud.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Iboot/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# boot_uart.c itself under the FRDM-MCXN947's profile, which names the link's port and pins: the RP2350's test cm_regs.h comes ahead of the real one, so every SYSCON and PORT access lands in the test's register model, and the test stands in for mcxn_uart.c.
+# boot_uart.c itself under the FRDM-MCXN947's profile, which names the link's port and pins: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of the real one, so every SYSCON and PORT access lands in the test's register model, and the test stands in for mcxn_uart.c.
 BOOT_TEST_MCXN_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/frdm-mcxn947,\
                           $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_boot_uart
 $(BOOT_TEST_DIR)/test_mcxn_boot_uart: boot/hal/cortex-m/mcxn94x/test/test_mcxn_boot_uart.c \
         boot/hal/cortex-m/mcxn94x/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -Iboot/hal/cortex-m/rp2350/test -Iboot/hal/cortex-m/mcxn94x \
+	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/mcxn94x \
 	  -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The enclave tier's DICE layer 0 (#426 slice 5), boot_els.c on the shared ELS driver over slice 3's register model: test/model's cm_regs.h sends every ELS and clock access to the test.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_els_boot
@@ -584,27 +584,27 @@ RP2350_BOOT_TEST_DIR := boot/hal/cortex-m/rp2350/test
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_uart
 $(BOOT_TEST_DIR)/test_boot_rp2350_uart: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_uart.c \
         boot/hal/cortex-m/rp2350/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # Its sector erase and program through the boot ROM, the same way: rp_flash_rom.c whole, over the test's ROM table model in place of rp_rom_lookup.c and its interrupt mask in place of cm_regs.h's.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_rom
 $(BOOT_TEST_DIR)/test_boot_rp2350_rom: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_rom.c \
         boot/hal/cortex-m/rp2350/rp_flash_rom.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The SoC half both images link, src/hal/cortex-m/rp2350/hal_soc.c: the clock bring-up, the watchdog and the reset cause over the same register model.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_rp2350_hal_soc
 $(BOOT_TEST_DIR)/test_rp2350_hal_soc: $(RP2350_BOOT_TEST_DIR)/test_rp2350_hal_soc.c \
         src/hal/cortex-m/rp2350/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m \
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m \
 	  -Isrc/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: its own cm_regs.h in boot/hal/cortex-m/mps2/test/comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
+# Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
 BOOT_TEST_MPS2_AN505_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-an505,\
                                 $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_mps2_uart
 $(BOOT_TEST_DIR)/test_boot_mps2_uart: $(MPS2_BOOT_TEST_DIR)/test_boot_mps2_uart.c \
         boot/hal/cortex-m/mps2/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_MPS2_AN505_CFLAGS) -I$(MPS2_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_MPS2_AN505_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # Tfw-boot's STM32H5 UART, the RP2350's way, under the STM32H573I-DK's profile, over the register file test_stm32h5_uart uses: test/model/cortex-m/ comes ahead of src/hal/cortex-m/ so its cm_regs.h, under -DTFW_CM_MODEL_REGFILE, sends every TFW_CM_REG to regfile_model.c.
 BOOT_TEST_H5_CFLAGS = -DTFW_CM_MODEL_REGFILE -Itest/model/cortex-m -Isrc/hal/cortex-m \
@@ -642,13 +642,13 @@ $(BOOT_TEST_DIR)/test_boot_nrf54l_rram: $(NRF54L_BOOT_TEST_DIR)/test_boot_nrf54l
 	@$(HOST_CC) $(BOOT_TEST_NRF54L_CFLAGS) $(EXTRA_CFLAGS) -o $@ \
 	  $(filter-out %/boot_rram.c %.h,$^) $(EXTRA_LDFLAGS)
 
-# The MCXN947's early clock and WWDT0, src/hal/cortex-m/mcxn94x/hal_soc.c, which both images link, the RP2350's way under the FRDM-MCXN947's profile: the RP2350's test cm_regs.h comes ahead of the real one, so every SYSCON, SCG and WWDT access lands in the test's register model and the interrupt mask is the test's; the test stands in for soc_reset.c.
+# The MCXN947's early clock and WWDT0, src/hal/cortex-m/mcxn94x/hal_soc.c, which both images link, the RP2350's way under the FRDM-MCXN947's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of the real one, so every SYSCON, SCG and WWDT access lands in the test's register model and the interrupt mask is the test's; the test stands in for soc_reset.c.
 MCXN_SOC_TEST_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/frdm-mcxn947,\
                          $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_hal_soc
 $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_soc.c \
         src/hal/cortex-m/mcxn94x/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(MCXN_SOC_TEST_CFLAGS) -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mcxn94x \
+	@$(HOST_CC) $(MCXN_SOC_TEST_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mcxn94x \
 	  -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
@@ -741,15 +741,15 @@ $(BOOT_TEST_DIR)/test_boot_ota_store_avr_mutate_2560: test/unit/boot/test_boot_o
         boot/hal/avr/boot_ota_store_avr.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) -Itest/mock/avr_regs $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# recovery_halt.c alone: cli and power-down over test/mock/avr_regs.
+# recovery_halt.c with the no-op session of its row: cli and power-down over test/mock/avr_regs.
 $(BOOT_TEST_DIR)/test_boot_recovery_halt_avr_mutate: test/unit/boot/test_boot_recovery_halt_avr_mutate.c \
-        boot/hal/avr/recovery_halt.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+        boot/hal/avr/recovery_halt.c boot/recovery/session_none.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Itest/mock/avr_regs $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# boot/hal/cortex-m/recovery_halt.c alone, with the framer it sends its EVENT through, under the MPS2 AN505's profile.
+# boot/hal/cortex-m/recovery_halt.c with the no-op session of its row and the framer it sends its EVENT through, under the MPS2 AN505's profile.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_cm_recovery_halt
 $(BOOT_TEST_DIR)/test_boot_cm_recovery_halt: boot/hal/cortex-m/test/test_boot_cm_recovery_halt.c \
-        boot/hal/cortex-m/recovery_halt.c src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
+        boot/hal/cortex-m/recovery_halt.c boot/recovery/session_none.c src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) -Iboot -Itest/model/cortex-m -Itest/model -Isrc/hal/cortex-m -Isrc/proto \
 	   $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-an505,$(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS))) \
@@ -895,13 +895,16 @@ $(BOOT_TEST_DIR)/test_boot_store_mutate: test/unit/boot/test_boot_store_mutate.c
 BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/boot_cose.c \
                         test/model/spi_nor_model.c test/mock/boot_verify_mock.c $(BOOT_LOGIC_SRCS)
 
-# The golden boot-record dumps (docs/public-surfaces.md) the store and request
+# The golden boot-record dumps (docs/public-surface-stability/) the store and request
 # suites read.
 $(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
 $(BOOT_TEST_DIR)/test_boot_swap: \
     BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
 $(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
     L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+# The recorded platform blocks of past releases (docs/public-surface-stability/engineering.md).
+$(BOOT_TEST_DIR)/test_boot_platform: \
+    BOOT_TEST_CFLAGS += -DEEPROM_GOLDEN_DIR='"$(CURDIR)/test/data/eeprom"'
 
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -954,17 +957,17 @@ $(BOOT_TEST_MPS2_BINS): $(BOOT_TEST_DIR)/test_boot_slots_mps2-%: test/unit/boot/
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(call BOOT_TEST_MPS2_CFLAGS,mps2-$*) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The factory copy of the A/B rows, on host memory mapped at mps2-an505's addresses; tfw_cm_dsb comes through the rp2350 test cm_regs.h.
+# The factory copy of the A/B rows, on host memory mapped at mps2-an505's addresses; tfw_cm_dsb comes through the stand-in cm_regs.h beside the test.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_cm_boot_factory
 # host-test runs it too, through boot-soc-host-test: the rule above expanded its prerequisites when it was read, so the binary joins them here; the verdict reads BOOT_SOC_HOST_TEST_BINS when it runs and so checks its exit status.
 BOOT_SOC_HOST_TEST_BINS += $(BOOT_TEST_DIR)/test_cm_boot_factory
 boot-soc-host-test: $(BOOT_TEST_DIR)/test_cm_boot_factory $(BOOT_TEST_DIR)/test_cm_boot_factory.run
 $(BOOT_TEST_DIR)/test_cm_boot_factory: boot/hal/cortex-m/test/test_cm_boot_factory.c \
         boot/hal/cortex-m/boot_factory.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) -I$(RP2350_BOOT_TEST_DIR) $(call BOOT_TEST_MPS2_CFLAGS,mps2-an505) $(EXTRA_CFLAGS) \
+	@$(HOST_CC) -I$(CM_BOOT_TEST_DIR) $(call BOOT_TEST_MPS2_CFLAGS,mps2-an505) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The SoC file both MPS2 images link, src/hal/cortex-m/mps2/hal_soc.c, the RP2350 UART's way: its test's cm_regs.h comes ahead of src/hal/cortex-m, so every TFW_CM_REG lands in the test's access log.
+# The SoC file both MPS2 images link, src/hal/cortex-m/mps2/hal_soc.c, the RP2350 UART's way: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG lands in the test's access log.
 MPS2_SOC_TEST_DIR := src/hal/cortex-m/mps2/test
 BOOT_TEST_MPS2_SOC_BINS := $(BOOT_TEST_DIR)/test_mps2_soc_wdog-an505 $(BOOT_TEST_DIR)/test_mps2_soc_wdog-an500
 BOOT_TEST_BINS += $(BOOT_TEST_MPS2_SOC_BINS)
@@ -977,7 +980,7 @@ MPS2_I2C_BASE_an505 := 0x4020C000u
 MPS2_I2C_BASE_an500 := 0x40029000u
 MPS2_FPGAIO_BASE_an505 := 0x40302000u
 MPS2_FPGAIO_BASE_an500 := 0x40028000u
-BOOT_TEST_MPS2_SOC_CFLAGS = -I$(RP2350_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mps2 -Isrc/hal/cortex-m \
+BOOT_TEST_MPS2_SOC_CFLAGS = -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/mps2 -Isrc/hal/cortex-m \
                             $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-$(1),\
                               $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS))) \
                             -DTEST_WDOG_BASE=$(MPS2_WDOG_BASE_$(1)) -DTEST_SPI_BASE=$(MPS2_SPI_BASE_$(1)) \
@@ -1208,7 +1211,16 @@ BOOT_ROW  := $(BOARD):$(BOOT_TIER):$(BOOT_MEASURE):$(BOOT_SIG):$(BOOT_OTA):$(BOO
 BOOT_FITS := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # A literal comma, which $(if) would otherwise read as its argument separator.
 BOOT_COMMA := ,
-BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds,$(MAKECMDGOALS)))
+# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs lock bits make lock-check can read, or its UDS could never be shown to be locked: LB1 and LB2 at bits 0 and 1, where the part has them, so that no BOOT_LOCK_PROGRAMMED from a command line turns ARCH_LOCK_OPEN's guard to other bits.
+ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
+ifeq ($(filter $(BOARD):soft:%,$(BOOT_SUPPORTED)),)
+$(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPORTED (mk/boot.mk), so no tfw-boot of its own holds a UDS in flash$(if $(BOOT_FITS),. Its rows are: $(BOOT_FITS)). See docs/device-provisioning/user.md)
+endif
+ifeq ($(and $(filter 0:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter 1:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),)
+$(error boot-provision-uds: REFUSED. boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board (0:LB1 and 1:LB2, their bits in every AVR lock byte), so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
+endif
+endif
+BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
 ifneq ($(BOOT_GATED_GOAL),)
 # One update path per image: tfw-boot opens a session over the UART or installs what the application staged in the external store, never both.
 ifeq ($(BOOT_OTA)$(BOOT_STORE),11)
@@ -1248,21 +1260,106 @@ bootloader-candidate:
 
 .PHONY: bootloader-candidate
 
-ifneq ($(filter boot-flash boot-flash-uds,$(MAKECMDGOALS)),)
+BOOT_FLASH_GOAL := $(firstword $(filter boot-flash boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
+ifneq ($(BOOT_FLASH_GOAL),)
 ifeq ($(ARCH),avr)
 ifeq ($(and $(BOOT_EESAVE_FUSE),$(BOOT_EESAVE_BIT)),)
-$(error $(firstword $(filter boot-flash boot-flash-uds,$(MAKECMDGOALS))): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT, so boot-flash cannot check that the chip erase keeps the EEPROM)
+$(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT, so boot-flash cannot check that the chip erase keeps the EEPROM)
 endif
 endif
 endif
+# The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. Refused whatever the goal is, since an application's own target can have boot-flash as a prerequisite. The rule pins them against an app.mk that sets either for one target.
+ifneq ($(filter-out file undefined,$(origin BOOT_EESAVE_FUSE) $(origin BOOT_EESAVE_BIT)),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
+endif
+BOOT_EESAVE_GOALS := boot-flash boot-flash-uds boot-provision-uds board-restore
+# By another name first: in the rule, the variable's own name is already the value app.mk gave the target. override, or a command line that sets these names would win.
+override BOOT_EESAVE_PROFILE_FUSE := $(BOOT_EESAVE_FUSE)
+override BOOT_EESAVE_PROFILE_BIT  := $(BOOT_EESAVE_BIT)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_FUSE := $(BOOT_EESAVE_PROFILE_FUSE)
+$(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 
 # On AVR the recipe reads EESAVE before the chip erase and refuses an erase that would take the EEPROM; see ARCH_BOOT_FLASH in mk/arch/$(ARCH).mk.
 boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
-# BOOT_FLASH_HEX is the image it writes: the build's, unless mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
+# BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
+# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked.
+BOOT_FLASH_ISP ?=
+ifneq ($(BOOT_FLASH_ISP),)
+boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
+endif
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(ARCH_BOOT_FLASH)
+
+# BOOT_PUBKEY is the image-signing public key boot-provision-uds puts in the release tfw-boot: a PEM PUBLIC KEY. The Makefile takes its name as data.
+ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
+ifneq ($(BOOT_TIER):$(BOOT_SIG),soft:p256-soft)
+$(error boot-provision-uds: BOOT_TIER=$(BOOT_TIER) BOOT_SIG=$(BOOT_SIG) has no UDS and key slots in flash; the soft root is BOOT_TIER=soft BOOT_SIG=p256-soft)
+endif
+ifneq ($(words $(BOOT_PUBKEY)),1)
+$(error boot-provision-uds: REFUSED. BOOT_PUBKEY="$(BOOT_PUBKEY)" is not one path without spaces: name the PEM PUBLIC KEY that verifies this board's images)
+endif
+endif
+
+# $(call BOOT_SHQ,<text>): <text> as one single-quoted shell word.
+BOOT_SHQ = '$(subst ','\'',$(1))'
+# What is left once the UDS is on the part, with the programmer that wrote it, so lock-check reads the same part. This makefile writes no lock bit.
+BOOT_LOCK_NAMES = $(foreach pair,$(BOOT_LOCK_PROGRAMMED),$(lastword $(subst :, ,$(pair))))
+BOOT_UDS_LAST_STEP = \
+  printf '  Last, once the signed application is on it: program the lock bits %s by hand (docs/device-provisioning/user.md, step 9), then make lock-check BOARD=%s ISP_PROG=%q ISP_PORT=%q\n' \
+    '$(BOOT_LOCK_NAMES)' '$(BOARD)' $(call BOOT_SHQ,$(ISP_PROG)) $(call BOOT_SHQ,$(ISP_PORT))
+
+# The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
+BOOT_ISP_LOCAL = \
+  if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
+    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
+  fi
+
+# BOOT_PUBKEY's 64 bytes against the bench key's, in $$tmp/bench.pub. The bench key's private half is on a bench, so a part that trusts it is not a released part.
+BOOT_NOT_BENCH = \
+  cmp -s "$$tmp/pub" "$$tmp/bench.pub"; \
+  case $$? in \
+    1) ;; \
+    0) echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is the bench key's public half, development only; nothing was flashed" >&2; exit 1;; \
+    *) echo "$@: could not compare BOOT_PUBKEY=$$BOOT_PUBKEY with the bench key; nothing was flashed" >&2; exit 1;; esac
+
+# The EESAVE fuse, read back once the UDS is on the part: BOOT_EEPROM_RESTORE=1 flashes a part without it, and the next chip erase would take that part's EEPROM.
+BOOT_EESAVE_HELD = \
+  fuse=$$($(ARCH_ISP) -q -q -U $(BOOT_EESAVE_FUSE):r:-:h) || fuse=""; \
+  case "$$fuse" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
+    *) echo "$@: NOT PROVISIONED: could not read $(BOOT_EESAVE_FUSE) back: avrdude printed '$$fuse'" >&2; exit 1;; esac; \
+  if [ $$(( (fuse >> $(BOOT_EESAVE_BIT)) & 1 )) -ne 0 ]; then \
+    echo "$@: REFUSED, and NOT PROVISIONED. tfw-boot is on the part and EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse)." >&2; \
+    echo "  A released part keeps its EEPROM through a chip erase. Program EESAVE, then run make $@ again:" >&2; \
+    echo "    $(ARCH_ISP) -U $(BOOT_EESAVE_FUSE):w:$$(printf '0x%02x' $$(( fuse & ~(1 << $(BOOT_EESAVE_BIT)) & 0xff ))):m" >&2; \
+    exit 1; \
+  fi
+
+# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is.
+## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
+boot-provision-uds: $(BOOT_TARGET).elf
+	@set -o pipefail; $(BOOT_ISP_LOCAL); \
+	 if [ ! -f "$$BENCH_PUBKEY" ]; then \
+	   echo "$@: REFUSED. BENCH_PUBKEY names no file (\"$$BENCH_PUBKEY\"): it is the bench key's public half in PEM, which BOOT_PUBKEY must not be." >&2; \
+	   echo "  On the bench: openssl pkey -in <the bench key> -pubout -out <file>. Nothing was drawn or written" >&2; exit 1; \
+	 fi; \
+	 $(BOOT_UDS_TMP); \
+	 if [ "$$(tr -d '\r' < "$$BOOT_PUBKEY" | grep -e '-----BEGIN')" != '-----BEGIN PUBLIC KEY-----' ]; then \
+	   echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is not one PEM PUBLIC KEY; a private key is never read here" >&2; exit 1; \
+	 fi; \
+	 $(call P256_PUB,-pubin < "$$BOOT_PUBKEY",BOOT_PUBKEY=$$BOOT_PUBKEY is not a P-256 public key in PEM,"$$tmp/pub"); \
+	 $(call P256_PUB,-pubin < "$$BENCH_PUBKEY",BENCH_PUBKEY=$$BENCH_PUBKEY is not a P-256 public key in PEM,"$$tmp/bench.pub"); \
+	 $(BOOT_NOT_BENCH); \
+	 if [ -e "$$BENCH_KEY" ]; then $(call BENCH_KEY_PUB,"$$tmp/bench.pub"); $(BOOT_NOT_BENCH); fi; \
+	 $(ARCH_LOCK_OPEN); \
+	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
+	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
+	 $(BOOT_EESAVE_HELD); \
+	 echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
+	 $(BOOT_UDS_LAST_STEP)
+
+.PHONY: boot-provision-uds
 
 ## lock-check: read the lock bits back over ISP; refuse unless they lock the UDS
 ifneq ($(filter lock-check,$(MAKECMDGOALS)),)
@@ -1347,6 +1444,8 @@ integration-test-boot-1:
 	@$(MAKE) --no-print-directory integration-test-boot-upgrade
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net CRYPTO=soft
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 ETH_CHIP=w5500 BOOT_HARNESS_MODE=net CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-gate CRYPTO=auto
 	@$(MAKE) --no-print-directory boot-harness-run \
@@ -1492,7 +1591,7 @@ boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 # The store row's running image as each release recorded it (make boot-release-image), in
 # test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
 # image from the host and activates it, and this image comes up on trial from the store and the
-# EEPROM the earlier one left, is confirmed and settles (docs/public-surfaces.md).
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surface-stability/).
 BOOT_RELEASE_IMAGES_DIR := test/data/release-images
 BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
 integration-test-boot-upgrade:
@@ -1503,14 +1602,29 @@ integration-test-boot-upgrade:
 	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
 	 done
 
-## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+## boot-release-image: record a release's store-row running image for integration-test-boot-upgrade (RELEASE=<tag>)
+# RELEASE names the file. A recorded image is never replaced: both targets refuse, before
+# anything is built, a file that exists, and a name integration-test-boot-upgrade would not
+# read (v*, no "/").
+RELEASE ?= v$(VERSION)
+ifneq ($(filter boot-release-image boot-release-image-run,$(MAKECMDGOALS)),)
+ifneq ($(words $(RELEASE)),1)
+$(error boot-release-image: RELEASE="$(RELEASE)" is not one release tag. Pass RELEASE=<tag>)
+endif
+ifneq ($(filter-out v%,$(RELEASE))$(findstring /,$(RELEASE)),)
+$(error boot-release-image: RELEASE=$(RELEASE) must start with v and hold no /: integration-test-boot-upgrade reads v*-<board>-store.bin. Pass RELEASE=<tag>)
+endif
+BOOT_RELEASE_IMAGE := $(BOOT_RELEASE_IMAGES_DIR)/$(RELEASE)-$(if $(filter boot-release-image,$(MAKECMDGOALS)),$(BOOT_INT_BOARD),$(BOARD))-store.bin
+ifneq ($(wildcard $(BOOT_RELEASE_IMAGE)),)
+$(error boot-release-image: $(BOOT_RELEASE_IMAGE) exists, and a recorded release image is never replaced. Pass RELEASE=<tag> to record another release)
+endif
+endif
 boot-release-image:
 	@$(MAKE) --no-print-directory boot-release-image-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
 boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
-	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
-	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image $(BOOT_RELEASE_IMAGE)
 
 .PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 

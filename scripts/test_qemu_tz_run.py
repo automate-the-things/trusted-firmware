@@ -7,8 +7,10 @@ mk/arch/cortex-m-targets.mk's cortex-m-qemu-tz-run calls the script with
 QEMU: it records its argv, appends a fixed UART log to the -serial file: path
 (appends, so a log the script left in place would show),
 starts a `sleep 30` and writes its pid to the -pidfile path, as -daemonize
-would. Every log carries a SecureFault line, so the script's wait ends at
-once. No QEMU.
+would. The script's wait ends at once where the log carries a whole
+SecureFault line; STUB_LATE holds text the stub appends a second later. No
+QEMU. TestTarget reads the dry run of the make target CI runs, with a recorder
+as its sub-make, so it needs no Cortex-M toolchain.
 """
 
 import os
@@ -48,10 +50,19 @@ while [ $# -gt 0 ]; do
     shift
 done
 cat "$STUB_UART" >> "$serial"
+if [ -n "$STUB_LATE" ]; then
+    (sleep 1; printf '%s\\r\\n' "$STUB_LATE" >> "$serial") > /dev/null 2>&1 < /dev/null &
+fi
 sleep 30 > /dev/null 2>&1 < /dev/null &
 echo $! >> "$STUB_DIR/pids"
 echo $! > "$pidfile"
 exit 0
+"""
+
+# Stands in for $(MAKE): records its arguments, and fails on the goal MAKE_FAIL.
+MAKE_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$MAKE_LOG"
+case " $* " in *" $MAKE_FAIL "*) exit 1;; esac
 """
 
 
@@ -84,14 +95,14 @@ class TestRun(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def run_script(self, lines, args=ARGS, lf=()):
-        """Runs the script on a UART log of lines, each CRLF-terminated but
-        those whose index is in lf, which end in LF alone."""
+    def run_script(self, lines, args=ARGS, part="", late=""):
+        """Runs the script on a UART log of lines, each ended with CRLF as the
+        images end them, then part with no line end; late and its CRLF follow
+        a second later."""
         with open(self.uart, "w", newline="") as f:
-            for i, line in enumerate(lines):
-                f.write(line + ("\n" if i in lf else "\r\n"))
+            f.write("".join(line + "\r\n" for line in lines) + part)
         env = dict(os.environ, QEMU=self.qemu, STUB_DIR=self.dir,
-                   STUB_UART=self.uart)
+                   STUB_UART=self.uart, STUB_LATE=late)
         return subprocess.run(["bash", SCRIPT, self.dir, *args], env=env,
                               capture_output=True, text=True, timeout=30)
 
@@ -145,8 +156,21 @@ class TestRun(unittest.TestCase):
                          "the non-secure image read secure SRAM")
 
     def test_an_unexpected_fault_line_fails(self):
-        lines = green() + ["tz: ns: unexpected fault"]
-        self.assertFails(self.run_script(lines, lf=(5,)), "an unexpected fault")
+        for line in ("tz: s: fault", "tz: ns: fault"):
+            with self.subTest(line=line):
+                self.assertFails(self.run_script(green() + [line]),
+                                 "an unexpected fault")
+
+    def test_a_report_written_in_two_parts_is_waited_for(self):
+        for cut in (len("tz: s: SecureFault"), len(FAULT) - 4):
+            with self.subTest(part=FAULT[:cut]):
+                got = self.run_script(green()[:-1], part=FAULT[:cut],
+                                      late=FAULT[cut:])
+                self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+
+    def test_a_report_that_never_ends_its_line_fails(self):
+        self.assertFails(self.run_script(green()[:-1], part=FAULT),
+                         "the SecureFault line has no line end")
 
     def test_a_report_without_auviol_fails(self):
         lines = green()[:4] + ["tz: s: SecureFault SFSR=0x00000040 SFAR=0x30000000"]
@@ -156,6 +180,43 @@ class TestRun(unittest.TestCase):
         lines = green()[:4] + ["tz: s: SecureFault SFSR=0x00000048 SFAR=0x30000004"]
         self.assertFails(self.run_script(lines),
                          "SFAR 0x30000004 is not the secure SRAM read at 0x30000000")
+
+
+class TestTarget(unittest.TestCase):
+    def dry_run(self, fail="none"):
+        """The exit status of `make -n integration-test-cortex-m`, and the
+        sub-makes it starts, which make starts under -n too."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, log = os.path.join(tmp, "make"), os.path.join(tmp, "log")
+            with open(stub, "w") as f:
+                f.write(MAKE_STUB)
+            os.chmod(stub, 0o755)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+            env.update(MAKE_LOG=log, MAKE_FAIL=fail)
+            got = subprocess.run(
+                ["make", "-n", "--no-print-directory", "-C", REPO,
+                 "integration-test-cortex-m", f"MAKE={stub}"],
+                env=env, capture_output=True, text=True, timeout=60)
+            self.assertTrue(os.path.exists(log), got.stdout + got.stderr)
+            with open(log) as f:
+                calls = [line.replace("--no-print-directory ", "")
+                         for line in f.read().splitlines()]
+        return got.returncode, calls
+
+    def test_the_cortex_m_target_builds_and_runs_the_tz_split(self):
+        status, calls = self.dry_run()
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [
+            "integration-test-cortex-m-mps2-an505",
+            "integration-test-cortex-m-mps2-an500",
+            "tz-firmware BOARD=nucleo-h563zi",
+            "integration-test-cortex-m-tz",
+        ])
+        for goal in ("tz-firmware", "integration-test-cortex-m-tz"):
+            with self.subTest(fail=goal):
+                status, _ = self.dry_run(fail=goal)
+                self.assertNotEqual(status, 0)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* Seeded mutation test for the command dispatcher's payload decoding.
  *
  * tfw_dispatch is the first parser past the frame decoder: every handler in
@@ -68,12 +70,13 @@ static const seed_t seeds[] = {
 
 /* Commands that cannot answer TFW_OK against the mock whatever the payload:
  * the pulse pair wait for an edge the mock pin never makes, ATTEST needs a
- * provisioned identity and ATTEST_CERT an asymmetric key this build lacks;
+ * provisioned identity, ATTEST_CERT an asymmetric key this build lacks and
+ * ATTEST_CSR a provisioned DeviceID and a certificate minted for its nonce;
  * APP_CMD a running application, and nothing here starts one.
  * Their decoding is still reached -- each must still get past the arity check. */
 static const uint8_t never_ok_on_the_mock[] = {
     TFW_CMD_PULSE_IN, TFW_CMD_PULSE_CAPTURE, TFW_CMD_ATTEST, TFW_CMD_ATTEST_CERT,
-    TFW_CMD_APP_CMD,
+    TFW_CMD_ATTEST_CSR, TFW_CMD_APP_CMD,
 };
 
 typedef struct {
@@ -104,6 +107,18 @@ static void dump(const uint8_t *p, unsigned n)
     printf("\n");
 }
 
+/* Stop the PWM an earlier payload left on a pin SPI needs. */
+static void pwm_off(uint8_t pin)
+{
+    const uint8_t off[2] = { pin, 0u };
+    tfw_reader_t  r;
+    tfw_writer_t  w;
+
+    tfw_reader_init(&r, off, (uint8_t)sizeof off);
+    tfw_writer_init(&w, NULL, 0u);
+    (void)tfw_dispatch(TFW_CMD_PWM_WRITE, &r, &w);
+}
+
 /* One request, in exactly-sized heap buffers, under the contract every call
  * must keep whatever the bytes were. */
 static tfw_status_t feed(uint8_t cmd, const uint8_t *payload, unsigned n)
@@ -123,6 +138,10 @@ static tfw_status_t feed(uint8_t cmd, const uint8_t *payload, unsigned n)
         tfw_reader_init(&r, timer_seed, (uint8_t)sizeof timer_seed);
         tfw_writer_init(&w, out, (uint8_t)TFW_MAX_PAYLOAD);
         TEST_ASSERT_EQUAL(TFW_OK, tfw_dispatch(TFW_CMD_TIMER_SET, &r, &w));
+    }
+    if (cmd == TFW_CMD_SPI_XFER || cmd == TFW_CMD_SPI_CONFIG) {
+        pwm_off(TFW_SPI_PIN_SS);
+        pwm_off(TFW_SPI_PIN_MOSI);
     }
     tfw_reader_init(&r, in, (uint8_t)n);
     tfw_writer_init(&w, out, (uint8_t)TFW_MAX_PAYLOAD);

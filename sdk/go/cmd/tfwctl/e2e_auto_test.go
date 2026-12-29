@@ -54,7 +54,7 @@ func TestE2EAutoWithNoElementRunsTheSoftTier(t *testing.T) {
 }
 
 // caps reports the commands compiled into the image, not the ones the running
-// tier can serve (CA m507, option B). The auto image compiles the element's
+// tier can serve. The auto image compiles the element's
 // auth session, so the soft tier lists it, and the dispatcher refuses it there.
 func TestE2EAutoWithNoElementReportsTheCompiledBitmapAndRefusesAuth(t *testing.T) {
 	d := startAuto(t, "--no-element")
@@ -93,7 +93,7 @@ func TestE2EAutoWithNoElementReportsNoFloorForAnElementBoot(t *testing.T) {
 var softBoot = []string{"--no-element", "--boot-tier", "soft"}
 
 // With no element and a soft tfw-boot, the default image attests on the soft
-// root (owner ruling 2026-10-17, #130): ES256 under the P-256 DeviceID, never
+// root: ES256 under the P-256 DeviceID, never
 // the element's key nor an HMAC under the CDI.
 func TestE2EAutoWithNoElementAttestsOnTheSoftRoot(t *testing.T) {
 	// The soft root's P-256 DeviceID comes from the seed tfw-boot derives from
@@ -144,14 +144,13 @@ func TestE2EAutoWithNoElementEveryCapabilityAnswers(t *testing.T) {
 	}{
 		{"ping", []string{"hello"}, true},
 		{"sys", nil, true},
-		{"mode", []string{"13", "out"}, true},
-		{"write", []string{"13", "1"}, true},
+		{"mode", []string{"7", "out"}, true},
+		{"write", []string{"7", "1"}, true},
 		{"read", []string{"12"}, true},
-		{"timer", []string{"13", "1", "5s"}, true},
-		{"timer-cancel", []string{"13"}, true},
+		{"timer", []string{"7", "1", "5s"}, true},
+		{"timer-cancel", []string{"7"}, true},
 		{"analog", []string{"14"}, true},
 		{"pwm", []string{"3", "128"}, true},
-		{"tone", []string{"11", "1000"}, true},
 		{"notone", []string{"11"}, true},
 		{"eeprom-write", []string{"0x200", "deadbeef"}, true},
 		{"eeprom-read", []string{"0x200", "4"}, true},
@@ -160,6 +159,8 @@ func TestE2EAutoWithNoElementEveryCapabilityAnswers(t *testing.T) {
 		{"spi", []string{"10", "0102"}, true},
 		// The soft root has no UDS here: a status, not an unknown command.
 		{"attest", []string{hex.EncodeToString(attestNonce(0x01))}, false},
+		// The tone pin is MOSI, and the image's store holds the bus.
+		{"tone", []string{"11", "1000"}, false},
 		{"pulse-in", []string{"2", "1", "10ms"}, false},
 		{"i2c", []string{"0x20", "01", "2"}, false},
 		{"1wire-reset", []string{"4"}, false},

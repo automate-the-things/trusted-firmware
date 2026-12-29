@@ -310,7 +310,7 @@ func TestFirmwareBlankElementRefusesToAttest(t *testing.T) {
 }
 
 func TestE2EElementImageWithNoElementRunsAndIsNotProvisioned(t *testing.T) {
-	// The ATmega328P is element-only (owner ruling 2026-10-17, m522): its
+	// The ATmega328P is element-only: its
 	// image with no element answering at init has no root, no soft fallback.
 	// It still answers, and ATTEST says not provisioned.
 	d := tfw.New(simproc.Start(t, simproc.Element, "--no-element"), tfw.WithTimeout(5*time.Second))
@@ -354,7 +354,8 @@ func TestFirmwareSoftwareTierStillCannotIssueACertificate(t *testing.T) {
 	// entry for it (docs/dice-attestation/engineering.md, "Error semantics"). A
 	// CRYPTO=auto image that fell back to the soft root links it and reports it
 	// in caps, and the soft root refuses it, having no identity without a UDS
-	// from tfw-boot (#7). Which of the two this device is, its caps say.
+	// from tfw-boot (#7); so does mps2-an505's soft image, which links it too
+	// (#283). Which of the two this device is, its caps say.
 	d := startPeer(t, simproc.Software).serial
 	want := tfw.StatusErrUnknownCmd
 	if cliCaps(t, d).Has(tfw.FeatureAliasCert) {

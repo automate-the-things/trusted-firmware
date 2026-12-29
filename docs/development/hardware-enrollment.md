@@ -29,13 +29,18 @@ cd xkms && TFWSIM_DIR=$PWD/../build/host go test -tags codec_json ./e2e/
 
 ## Which board, which tier
 
-Only the element tier enrolls through ACME. The evidence has to be signed by a
-provisioned DeviceID key that the device cannot export.
+The element tier enrolls by default: a DeviceID key that the device cannot
+export signs the evidence. A soft root enrolls only when the run sets
+`SOFT_ROOT=1` (see the variables below). It needs an image that links the alias
+certificate and `ATTEST_CSR`, as the Mega's default `CRYPTO=auto` does and
+`CRYPTO=soft` does not, and a UDS handed over by `tfw-boot`; without one the
+device answers `NOT_PROVISIONED`.
 
 | Board | Element | Can enrol |
 |---|---|---|
 | Arduino Mega 2560 | ATECC608C on the MIKROE-6774 Click board (build name `CRYPTO=atecc608a`) | yes, once the preconditions below are met |
-| Arduino Nano (ATmega328P) | the same | no. Its profile sets `TFW_FEATURE_ATTEST_CSR 0` (`boards/atmega328p/board_profile.h`), so its image answers no `ATTEST_CSR`; it also needs the ISP programmer below |
+| Arduino Mega 2560 | none: the soft root of the default `CRYPTO=auto` image | yes, with `SOFT_ROOT=1`; no board run is recorded |
+| Arduino Nano (ATmega328P) | the same | yes, once the preconditions below are met: its image answers `ATTEST_CSR` (`boards/atmega328p/board_profile.h`), and `size-check` fails any build whose deepest stack path does not fit. It also needs the ISP programmer below. No Nano has enrolled on hardware yet |
 
 The dev-complete criterion is both boards enrolling and
 attesting **over Ethernet** against the go-trusted-platform test control
@@ -46,7 +51,7 @@ below).
 
 | Precondition | Why |
 |---|---|
-| ATECC608C on a MIKROE-6774, wired to the board | the element tier |
+| ATECC608C on a MIKROE-6774, wired to the board | the element tier; a `SOFT_ROOT=1` run needs none |
 | An ISP programmer | `tfw-boot`, which measures the image into the DICE handoff, is written over ISP (`make boot-flash`). The fuses and the platform block are ISP too (`docs/device-provisioning/user.md`). The Nano has no other route |
 | A route from the operator's host to the development network | the test control plane, and the Ethernet boards |
 | A signed production image: trailer v1 for the board id, signed with the image key the element holds | `tfw-boot` boots nothing else (`docs/secure-boot/user.md`, "Install the application under tfw-boot"). `make firmware` writes no trailer, and this tree holds no signing key: `make image-seal` builds the tool that emits the bytes to sign and lays out the signed trailer. The key is go-xkms's |
@@ -182,7 +187,7 @@ with no local anchor it refuses the version-2 claims set
 | Variable | Meaning |
 |---|---|
 | `DEVICE` | required. The board. Its form picks the transport: a `host:port` is TCP, the address this host listens on; anything else is a serial port |
-| `DEVICEID` | the 64-byte X‖Y DeviceID key, in hex. Required with the in-process server; with `ACME_DIRECTORY`, required for a version-2 device (the local anchor, above) and optional for version 1 |
+| `DEVICEID` | the 64-byte X‖Y DeviceID key, in hex: 128 digits, without the `04` prefix of an uncompressed point. Any other value is refused before the run. Required with the in-process server; with `ACME_DIRECTORY`, required for a version-2 device (the local anchor, above) and optional for version 1 |
 | `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |
@@ -200,6 +205,25 @@ run. None of these is a skip.
 
 Take the control plane's address and the board's addresses from the bench,
 never from this tree. `make releasability` refuses them.
+
+## A TF-M board
+
+`make hw-test HW_TFM=1` enrols a board that runs our firmware as TF-M's
+non-secure image, and takes `DEVICEID` and `APP_REFERENCE` as above. It
+refuses to start without either. The wire rows that image answers run first:
+the capability and identity rows, and with `CRI_DIGEST=<hex>` the two that
+check the request's signature over that digest. `HW_TEST_RUN` names others
+([which rows run on a board](testing.md#which-rows-run-on-a-board)).
+
+There the DeviceID key signs the
+alias certificate and the evidence, and the certificate's subject is another
+key, the per-boot alias key. go-xkms admits a raw DeviceID key only for a
+certificate that carries it, so the harness registers a certificate for the key
+instead: it checks that `DEVICEID` signed the board's alias certificate, then
+issues the DeviceID certificate under a root made for the run, as a
+provisioning CA would. A board of another key is refused
+(`xkms/e2e/endorsed_enroll_test.go`, which also runs the flow without a board).
+`make hw-enroll` does not do this and does not enrol a TF-M board.
 
 ## The run record
 

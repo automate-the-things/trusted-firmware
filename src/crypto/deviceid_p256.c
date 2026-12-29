@@ -7,7 +7,7 @@
  * HMAC-peripheral eFuse key (src/hal/esp32/crypto_hmac_p256.c) and, once that
  * row signs with P-256, the AVR soft root (docs/SPEC.md row dice-attestation).
  * L1: a second root links this file; it does not grow its own. The design is
- * docs/multi-arch/esp32-p4-design.md section 2.1, option (a).
+ * docs/esp32-p4/architecture.md section 2.1, option (a).
  *
  *   seed    HMAC-SHA256(UDS, "tfw-deviceid-v1"), computed by the root.
  *   scalar  the seed itself if uECC_compute_public_key accepts it; else
@@ -47,15 +47,6 @@
 #include "sha256.h"
 #include "../core/secure_zero.h"
 #include "deviceid_p256.h"
-
-/* micro-ecc v1.2 defines this, "for testing", without declaring it in uECC.h.
- * It is ECDSA with the caller's k, big-endian, which RFC 6979 needs. */
-int uECC_sign_with_k(const uint8_t *private_key, const uint8_t *message_hash,
-                     unsigned hash_size, const uint8_t *k, uint8_t *signature,
-                     uECC_Curve curve);
-
-/* patches/0002 in src/third_party/micro-ecc: the ladder's per-step hook. */
-void uECC_set_yield(void (*yield_function)(void));
 
 /* No-op unless a build defines it (deviceid_p256.h). */
 __attribute__((weak)) void tfw_sign_yield(void) {}

@@ -5,7 +5,8 @@
  *
  * As there, no address is written here: mk/arch/cortex-m.mk passes every one
  * from the board's profile.mk (boards/frdm-imx95-m7/profile.mk holds the TCM
- * map, at the M7's addresses, and the addresses the A55 side sees it at). The
+ * map, at the M7's addresses; the A55's addresses are in
+ * docs/imx95/engineering.md section 9.1, Memory map). The
  * code region is the ITCM and .data, .bss, the stack and the handoff block are
  * the DTCM; a loader writes both, so the layout for flash in image.ld, with
  * .data's initial values after the code, holds here as well.

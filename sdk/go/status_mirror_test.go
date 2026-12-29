@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package tfw
 
 import (
@@ -47,14 +50,15 @@ var statusMirror = []struct {
 }
 
 // statusEnumMembers returns the names of the members of the tfw_status_t
-// enum in src, in header order.
+// enum in src, in header order, with or without a value.
 func statusEnumMembers(src []byte) []string {
 	body := regexp.MustCompile(`(?s)typedef enum \{(.*?)\}\s*tfw_status_t;`).FindSubmatch(src)
 	if body == nil {
 		return nil
 	}
+	code := regexp.MustCompile(`(?s)/\*.*?\*/|//[^\n]*`).ReplaceAll(body[1], nil)
 	var names []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*(TFW_\w+)\s*=`).FindAllSubmatch(body[1], -1) {
+	for _, m := range regexp.MustCompile(`(?:^|,)\s*(\w+)`).FindAllSubmatch(code, -1) {
 		names = append(names, string(m[1]))
 	}
 	return names

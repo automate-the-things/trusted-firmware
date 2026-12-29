@@ -330,6 +330,18 @@ void test_no_handoff_reports_no_floor(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, tfw_otactl_floor(&plat, &floor));
 }
 
+/* An element-tier boot that found no element enforces the platform block's
+ * floor (boot/boot_store.c, tfw_boot_floor_load), so that one is reported. */
+void test_an_element_boot_with_no_element_reports_the_eeprom_floor(void)
+{
+    uint32_t floor = 0u;
+
+    tfw_model_provision();
+    boot_on((uint8_t)TFW_CRYPTO_NONE);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_otactl_floor(&plat, &floor));
+    TEST_ASSERT_EQUAL_UINT32(7u, floor);
+}
+
 /* A boot on a tier this image has no floor for: the floor in force cannot be
  * named, so none is reported -- neither the EEPROM copy nor the counter. */
 void test_a_boot_on_a_tier_with_no_floor_reports_none(void)
@@ -337,7 +349,7 @@ void test_a_boot_on_a_tier_with_no_floor_reports_none(void)
     uint32_t floor = 0xA5A5A5A5u;
 
     tfw_model_provision();
-    boot_on((uint8_t)TFW_CRYPTO_NONE);
+    boot_on((uint8_t)TFW_CRYPTO_TPM2);
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_otactl_floor(&plat, &floor));
     TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, floor);
 }
@@ -402,6 +414,7 @@ int main(void)
     RUN_TEST(test_an_element_boot_whose_probe_failed_reports_the_element_counter);
     RUN_TEST(test_a_soft_boot_reports_the_eeprom_floor);
     RUN_TEST(test_an_element_boot_with_an_unreadable_counter_fails);
+    RUN_TEST(test_an_element_boot_with_no_element_reports_the_eeprom_floor);
     RUN_TEST(test_a_boot_on_a_tier_with_no_floor_reports_none);
     RUN_TEST(test_no_handoff_reports_no_floor);
     RUN_TEST(test_no_element_runs_the_soft_root);

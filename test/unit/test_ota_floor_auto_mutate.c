@@ -1,11 +1,14 @@
 /*
- * CRYPTO=auto's floor dispatch (src/core/ota_floor_auto.c, #163) alone: the
- * handoff's tier and both renamed floors are this suite's, so every tier byte
- * and the absent handoff can be put in front of the dispatch.
+ * The floor dispatch of an image for either tfw-boot
+ * (src/core/ota_floor_auto.c, #163 and #618) alone: the handoff's tier and
+ * both renamed floors are this suite's, so every tier byte and the absent
+ * handoff can be put in front of the dispatch.
  *
  * The oracle is the dispatch's rule: the tier tfw-boot handed off picks the
- * floor, the element's for SECURE_ELEMENT and the EEPROM's for SOFTWARE, with
- * the caller's platform and floor passed through and the chosen floor's status
+ * floor, the element's for SECURE_ELEMENT and the EEPROM's for SOFTWARE and
+ * for NONE, an element boot with no element, where tfw-boot enforces the
+ * EEPROM's too (boot/boot_store.c, tfw_boot_floor_load). The caller's
+ * platform and floor are passed through and the chosen floor's status is
  * returned; no handoff is BAD_STATE and any other tier a crypto error, and
  * neither consults a floor.
  */
@@ -78,7 +81,8 @@ static void test_every_tier_byte_picks_its_floor(void)
             TEST_ASSERT_EQUAL(TFW_OK, st);
             TEST_ASSERT_EQUAL_UINT(1u, element_calls);
             TEST_ASSERT_EQUAL_UINT(0u, soft_calls);
-        } else if (t == (uint16_t)TFW_CRYPTO_SOFTWARE) {
+        } else if (t == (uint16_t)TFW_CRYPTO_SOFTWARE
+                   || t == (uint16_t)TFW_CRYPTO_NONE) {
             TEST_ASSERT_EQUAL(TFW_OK, st);
             TEST_ASSERT_EQUAL_UINT(0u, element_calls);
             TEST_ASSERT_EQUAL_UINT(1u, soft_calls);

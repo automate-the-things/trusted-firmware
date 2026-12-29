@@ -275,13 +275,22 @@ static void test_free_ram_is_the_internal_heap(void)
     TEST_ASSERT_EQUAL_HEX32(MALLOC_CAP_INTERNAL, heap_caps);
 }
 
+/* prov_bind.c's, which takes the place of hal_sys.c's empty one. */
+static unsigned prov_starts;
+
+void tfw_esp_prov_start(void) { prov_starts++; }
+
 static void test_init_is_the_boards(void)
 {
+    prov_starts = 0u;
     board_st = TFW_ERR_UNSUPPORTED;
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_init());
+    TEST_ASSERT_EQUAL_UINT(0u, prov_starts);
     board_st = TFW_OK;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_init());
     TEST_ASSERT_EQUAL_UINT(2u, board_inits);
+    /* The provisioning image's work runs once at each start of a good board. */
+    TEST_ASSERT_EQUAL_UINT(1u, prov_starts);
 }
 
 static void test_the_tick_irq_and_watchdog_are_the_platforms(void)

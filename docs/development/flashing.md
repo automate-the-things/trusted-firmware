@@ -1,6 +1,6 @@
 # Flashing
 
-> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Nothing here runs in CI. CI touches no hardware and no USB device at all.
@@ -70,9 +70,11 @@ after a flash succeeds without a manual pause. This is a property of the SDK's
 itself.
 
 The ~2 s default assumes a bootloader that runs briefly and jumps, which the
-stock Arduino bootloader does. **An `tfw-boot` image built with
+stock Arduino bootloader does. **A `tfw-boot` image built with
 `BOOT_MEASURE=atecc608a` does not**: it measures the application through the
-element at up to 36 ms per 64-byte block, so bringing up anything but a small
+element, one SHA command per 64-byte block. Each costs about 7 ms on the
+100 kHz bus, plus the element's execution time, for which the driver allows
+36 ms (`TFW_ATECC_T_SHA`). So bringing up anything but a small
 image on that configuration needs `tfwctl -boot-wait <longer>`, sized to the
 image just flashed, or the first `PING` will still be sent before the
 application has started.

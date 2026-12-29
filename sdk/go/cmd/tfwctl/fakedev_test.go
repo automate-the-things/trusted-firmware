@@ -110,6 +110,9 @@ type benchDevice struct {
 	features   uint32 // CAPS feature bits when not zero; every bit otherwise
 	refuse     map[tfw.Cmd]tfw.Status
 	cert       []byte // ATTEST_CERT's certificate; nil serves benchAliasCert
+	// eeprom, when set, holds what EEPROM_WRITE writes and serves it to
+	// EEPROM_READ, so a netcfg set reads back; nil answers every read 0xDEAD.
+	eeprom *eepromDevice
 }
 
 // benchAliasCert is what benchDevice serves for ATTEST_CERT: a certificate whose
@@ -118,11 +121,22 @@ type benchDevice struct {
 // print as app_evidence.
 var benchAliasCert = aliasCertWith([]byte(vectors.AppEvWithUccs))
 
+// aliasCertWith is a certificate of a one-key device, issued by its subject.
 func aliasCertWith(uccs []byte) []byte {
+	key := newP256Key()
+	return aliasCertFor(uccs, &key.PublicKey, key)
+}
+
+func newP256Key() *ecdsa.PrivateKey {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		panic(err)
 	}
+	return key
+}
+
+// aliasCertFor is a certificate for subject carrying uccs, signed by issuer.
+func aliasCertFor(uccs []byte, subject *ecdsa.PublicKey, issuer *ecdsa.PrivateKey) []byte {
 	val, err := asn1.Marshal(struct{ UCCS []byte }{uccs})
 	if err != nil {
 		panic(err)
@@ -136,7 +150,7 @@ func aliasCertWith(uccs []byte) []byte {
 			{Id: asn1.ObjectIdentifier{2, 23, 133, 5, 4, 6}, Critical: true, Value: val},
 		},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, subject, issuer)
 	if err != nil {
 		panic(err)
 	}
@@ -148,6 +162,9 @@ func fill(n int, b byte) []byte { return bytes.Repeat([]byte{b}, n) }
 func (b *benchDevice) answer(f tfw.Frame) (tfw.Status, []byte) {
 	if st, ok := b.refuse[f.Cmd()]; ok {
 		return st, nil
+	}
+	if b.eeprom != nil && (f.Cmd() == tfw.CmdEEPROMRead || f.Cmd() == tfw.CmdEEPROMWrite) {
+		return b.eeprom.answer(f)
 	}
 	p := f.Payload
 	switch f.Cmd() {
@@ -234,6 +251,9 @@ func (b *benchDevice) answer(f tfw.Frame) (tfw.Status, []byte) {
 		return tfw.StatusOK, fill(tfw.AuthNonceLen, 0x11)
 	case tfw.CmdOTAStatus:
 		return tfw.StatusOK, binary.LittleEndian.AppendUint32([]byte{byte(tfw.OTAComplete)}, 4096)
+	case tfw.CmdHSMHeartbeat, tfw.CmdHSMReport, tfw.CmdHSMVerdict, tfw.CmdHSMSelect, tfw.CmdHSMLoad, tfw.CmdHSMRecordRead:
+		// hsm_test.go's bench: a fixed state, and two records.
+		return (&hsmBench{sent: map[tfw.Cmd][]byte{}}).answer(f)
 	case tfw.CmdOTAInfo:
 		i := []byte{2, 0, tfw.SlotTrial, 7, 0, 0, 0, 4, 3, 0, 0, 0}
 		return tfw.StatusOK, append(i, fill(32, 0xAB)...)

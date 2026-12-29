@@ -110,9 +110,11 @@ them something that reference can name: a SHA-256 of your configuration, say,
 or of the state you report. Keep the value current in `run` and only copy it
 out here; the call happens inside a host command and has 10 ms.
 
-Return `TFW_OK` only when `out` holds the bytes. Anything else, and the claim
-carries the firmware hash instead, never zeros and never half of what you
-wrote. The test example returns `0xE0..0xFF`; read them back with
+Return `TFW_OK` only when `out` holds the bytes. After anything else the claim
+never carries half of what you wrote: it carries the firmware hash instead, or,
+in an `ALIAS_UCCS_V3=1` image, the `app` layer is 32 zero bytes, which match no
+reference.
+The test example returns `0xE0..0xFF`; read them back with
 `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`.
 
 ## Build it
@@ -135,11 +137,13 @@ application against the mock HAL. It speaks the wire protocol on stdin and
 stdout, so the Go SDK and its tests talk to it as to a device. The second
 builds the Mega's image under `build/atmega2560/`, in a directory named for its
 tier and options that carries `-app-heartbeat`, and fails if the image is over
-the board's budget. The ATmega328P has no soft tier, and its element image has
-no room for an application ([engineering](engineering.md)).
+the board's budget. The ATmega328P has no soft tier. Its element image has room
+for a small application, but not together with Ethernet (`ETH=1`): the test
+example fails the size check there ([engineering](engineering.md)).
 
 Include only `tfw/*.h`. The build gives your files no path into the
-firmware's `src/`, so an internal header fails to compile. That is on purpose:
+firmware's `src/`, so an internal header fails to compile, the HAL's own
+headers among them: `tfw/hal.h` brings the types it needs. That is on purpose:
 the public headers are the interface that stays stable across firmware
 versions.
 
@@ -173,9 +177,10 @@ write the region. Do not store secrets there.
 ## Update it
 
 Declare the update path you rely on in `ota_slots`. A board serves 1 image
-slot where tfw-boot serves the update (`TFW_OTA_SLOTS` in
-`include/tfw/config.h`), 2 on the ESP32 boards (ESP-IDF's ota_0 and ota_1),
-and 0 on a board with neither. `TFW_APP_OTA_SINGLE` needs one,
+slot where tfw-boot replaces the image in place, 2 where it keeps the previous
+image and swaps back to it (`TFW_OTA_SLOTS` in `include/tfw/config.h`: the
+ATmega2560, and an MPS2 board built with `BOOT_AB=1`) and on the ESP32 boards
+(ESP-IDF's ota_0 and ota_1), and 0 on a board with neither. `TFW_APP_OTA_SINGLE` needs one,
 `TFW_APP_OTA_AB` needs two. On a board that serves fewer, your application
 refuses to start rather than run without its rollback.
 

@@ -365,7 +365,7 @@ static void test_a_refusal_that_persists_is_returned_with_the_output_zeroed(void
     TEST_ASSERT_TRUE(all_zero(sig, sizeof sig));
 }
 
-/* A blinding RNG that fails once and then recovers (Codex on #1599, #1607):
+/* A blinding RNG that fails once and then recovers:
  * micro-ecc refuses the first attempt, the retry takes the same scalar, and
  * the DeviceID is still the pinned point, under which a signature made from
  * the original seed verifies. A retry that hashed the scalar again would

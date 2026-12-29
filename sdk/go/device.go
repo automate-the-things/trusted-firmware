@@ -55,8 +55,7 @@ const (
 // CryptoTier says which category of root of trust holds the device's key.
 // The host learns this from CAPS before trusting anything the device says.
 // The values name categories, not a ranking: a higher number is not a
-// stronger claim. They extend and never renumber (ADR #15 question 5, owner
-// question 323).
+// stronger claim. They extend and never renumber.
 type CryptoTier uint8
 
 // The crypto tiers, numbered as TFW_CRYPTO_* in include/tfw/types.h.
@@ -587,8 +586,8 @@ func (d *Device) awaitBoot(bound time.Duration) {
 // exactly the same reason, so this is deliberately redundant for that
 // conn rather than the only place it happens.
 //
-// This replaced a fixed time window that discarded anything read within it,
-// tried first and reverted: there is no window size that is both long
+// A purge, not a fixed time window that discards anything read within it:
+// there is no window size that is both long
 // enough to reliably catch backlog (which can take a few milliseconds to
 // become readable, not only the ~0.3ms measured directly at open) and short
 // enough to never catch a GENUINE event, because how fast a genuine one can
@@ -656,8 +655,13 @@ func (d *Device) nextSeq() Seq {
 	return d.seq
 }
 
-// Do sends one command and returns its response frame.
+// Do sends one command and returns its response frame. When ctx is already
+// done it sends nothing and returns ctx's error; a command sent before ctx is
+// done may still be carried out.
 func (d *Device) Do(ctx context.Context, cmd Cmd, payload []byte) (Frame, error) {
+	if err := ctx.Err(); err != nil {
+		return Frame{}, err
+	}
 	seq := d.nextSeq()
 	req, err := EncodeRequest(seq, cmd, payload)
 	if err != nil {

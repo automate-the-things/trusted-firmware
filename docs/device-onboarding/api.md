@@ -1,6 +1,6 @@
 # Device onboarding — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 >
 > Decision status: DRAFT; this repository's side is on main. Issue: #53 · SPEC
@@ -55,7 +55,7 @@ The claims that tie it to the record are:
 |---|---|---|---|
 | `nonce` | 10 | the 32-byte `b`, `SHA-256(keyAuthorization)` | the ACME challenge (go-xkms) |
 | `ueid` | 256 | `0x01` ‖ the 16-byte serial | the record's `ueid` |
-| `measurements` | 273 | one CoSWID evidence tag: the 32 bytes a running application's `tfw_app_evidence` hook supplies, or the firmware hash `tfw-boot` verified where none does (T5 in [architecture.md](architecture.md#this-repositorys-own-open-items)) | the device profile (go-trusted-platform) |
+| `measurements` | 273 | one CoSWID evidence tag. Versions 1 and 2: the 32 bytes a running application's `tfw_app_evidence` hook supplies, or the firmware hash `tfw-boot` verified where none does. Version 3 (`ALIAS_UCCS_V3=1`): a file per layer, `fw` and, where an application is linked, `app` (T5 in [architecture.md](architecture.md#this-repositorys-own-open-items)) | the device profile (go-trusted-platform) |
 
 The chain is the self-signed alias certificate alone: issuer
 `CN=tfw DeviceID`, signed by the DeviceID key. What anchors it is the record,
@@ -69,10 +69,11 @@ with claims-set version 1, `TFWV_CSR_CRI_LEN`),
 with the UEID as an RFC 4043 ([`rfc4043.txt`](../reference/rfc4043.txt)) `permanentIdentifier` in the subjectAltName and the
 same UCCS claims set
 ([dice-attestation API](../dice-attestation/api.md#attest_csr--0x64)). `CAPS` bit 15
-(`FeatureAttestCSR`) reports it. `mk/firmware.mk` builds it on the element tier
-and on the architecture tiers unless the board profile sets
-`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega328P and ATmega32U4 profiles do; among
-the AVR boards only the ATmega2560 carries it. It is checked from Go by
+(`FeatureAttestCSR`) reports it. `mk/firmware.mk` builds it on the element
+tier, on `auto` and on the architecture tiers unless the board profile sets
+`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega32U4 and i.MX 95 M7 profiles do; among
+the AVR boards the ATmega2560 and the ATmega328P carry it
+([every tier](architecture.md#wire-commands)). It is checked from Go by
 `TestFirmwareAttestCSR*` in `sdk/go/cmd/tfwctl/e2e_attestcsr_test.go`.
 
 ## How go-xkms reaches them

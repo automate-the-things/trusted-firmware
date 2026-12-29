@@ -47,10 +47,10 @@ static void bytes(const char *name, const uint8_t *b, unsigned n)
 /* The SHA-256 of the CertificationRequestInfo the partition signs for
  * b = 00 01 .. 1f, the b the wire suite pins its CSR digest over
  * (TFW_HW_CRI_DIGEST, sdk/go/cmd/tfwctl/e2e_peer_test.go). csr.c lays it out
- * from the DeviceID key, the UEID and the firmware hash, read here from the
- * frame the core signed, at the TrustZone tier the development inputs give.
- * The core's own ATTEST_CSR signature must verify over it under the DeviceID
- * key, so a digest the core would not sign is never written. */
+ * from the alias key, the UEID and the firmware hash, the last two read here
+ * from the frame the core signed, at the TrustZone tier the development
+ * inputs give. The core's own ATTEST_CSR signature must verify over it under
+ * the alias key, so a digest the core would not sign is never written. */
 static int cri_digest(const uint8_t pub[64], const uint8_t frame[TFW_ATTEST_LEN],
                       uint8_t out[TFW_SHA256_LEN])
 {
@@ -81,6 +81,7 @@ static int cri_digest(const uint8_t pub[64], const uint8_t frame[TFW_ATTEST_LEN]
 int main(void)
 {
     uint8_t pub[64];
+    uint8_t alias[64];
     uint8_t challenge[TFW_ATTEST_NONCE_LEN];
     uint8_t frame[TFW_ATTEST_LEN];
     uint8_t digest[TFW_SHA256_LEN];
@@ -101,7 +102,7 @@ int main(void)
     printf("#define TFW_DICE_SMOKE_ATTEST_HEAD_LEN %uu\n", HEAD_LEN);
     bytes("TFW_DICE_SMOKE_ATTEST_HEAD", frame, HEAD_LEN);
     printf("#define TFW_DICE_SMOKE_ATTEST_ALG 0x%02xu\n", frame[ALG_OFF]);
-    if (cri_digest(pub, frame, digest) != 0) {
+    if (tfw_dice_core_alias_pub(alias) != TFW_OK || cri_digest(alias, frame, digest) != 0) {
         tfw_dice_core_clear();
         return 1;
     }

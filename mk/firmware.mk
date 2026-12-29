@@ -33,8 +33,19 @@ SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "secti
 
 include mk/arch/$(ARCH).mk
 
+# These choose what an image links and where, and the board's profile.mk or its architecture sets them. One that neither sets would be taken from the caller's environment with no message, so it is refused here, after both and before the first use below. A file's own value has the origin "file", and a command-line one (OTA_MANIFEST=0) keeps "command line" in a sub-make: neither is refused.
+BOARD_FACTS     := ARCH_OTA_SRCS BOARD_OTA_GATE_SRCS BOARD_REFUSED_TIERS BOOT_SECTION OTA_MANIFEST
+BOARD_FACTS_ENV := $(strip $(foreach v,$(BOARD_FACTS),$(if $(filter environment,$(origin $(v))),$(v))))
+ifneq ($(BOARD_FACTS_ENV),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. $(BOARD_FACTS_ENV) came from the environment, and boards/$(BOARD)/profile.mk or mk/arch/$(ARCH).mk sets what a board links; unset it)
+endif
+# make exports a name it found in the environment with the value a file gave it, so this board's would reach the sub-make of another (firmware-matrix-list), which would refuse it and drop that board's rows. A command-line value still goes down, in MAKEFLAGS.
+unexport $(BOARD_FACTS)
+
 # Where this architecture's register-level code lives.
 HAL_DIR := src/hal/$(ARCH)
+# What an application gets of it: the architecture's hal_types.h and no other header.
+APP_HAL_DIR := $(HAL_DIR)/app
 
 # An architecture that spans more than one family of parts keeps its core in HAL_DIR and each SoC's peripherals in a directory under it, named by the profile's SOC (src/hal/cortex-m/mps2/).
 HAL_SOC_DIR := $(if $(SOC),$(HAL_DIR)/$(SOC))
@@ -47,10 +58,11 @@ profile_says = $(shell grep -Eq '^[[:space:]]*#[[:space:]]*define[[:space:]]+$(1
 # A board whose profile turns a feature on only for a named row (mps2-an505's I2C=1) lists it in BOARD_FEATURES_ON from profile.mk, beside the -D that board_profile.h tests; its #else still says 0, which the grep would read.
 feature_off  = $(if $(filter $(1),$(BOARD_FEATURES_ON)),,$(call profile_says,TFW_FEATURE_$(1),0))
 
-TONE_SRCS := $(if $(call feature_off,TONE),,src/caps/tone.c $(call hal_src,hal_tone.c))
+# sched.c asks tone.c and pwm.c which pins they drive, so the row without the feature links its stand-in.
+TONE_SRCS := $(if $(call feature_off,TONE),src/caps/tone_none.c,src/caps/tone.c $(call hal_src,hal_tone.c))
 
 # PWM.
-PWM_SRCS := $(if $(call feature_off,PWM),,src/caps/pwm.c $(call hal_src,hal_pwm.c))
+PWM_SRCS := $(if $(call feature_off,PWM),src/caps/pwm_none.c,src/caps/pwm.c $(call hal_src,hal_pwm.c))
 
 # EEPROM and pulse measurement, each its own command family over its own HAL entry points.
 STORAGE_SRCS := $(if $(call feature_off,EEPROM),,src/caps/storage.c)
@@ -200,7 +212,8 @@ CRYPTO_SRCS := src/crypto/sha256.c src/crypto/soft/provider.c src/crypto/soft/ud
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
 # MEASURE_SOFT_CSR=1 is a measurement, never a row: it links the alias builder and ATTEST_CSR into a soft image only to read what they cost on the ATmega2560's budget (MEASURE_SOFT_CSR_BOARD above).
-ifeq ($(MEASURE_SOFT_CSR),1)
+# A board that names ALIAS_CERT in BOARD_FEATURES_ON links both in every soft image it builds (#283, mps2-an505).
+ifneq ($(filter 1,$(MEASURE_SOFT_CSR))$(filter ALIAS_CERT,$(BOARD_FEATURES_ON)),)
 ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
 endif
@@ -269,7 +282,12 @@ endif
 else ifneq ($(filter $(CRYPTO),$(ARCH_CRYPTO_TIERS)),)
 # A tier the architecture provides, because its provider drives that architecture's own key hardware, the ESP32's HMAC peripheral, say.
 CRYPTO_SRCS := $(ARCH_CRYPTO_SRCS_$(CRYPTO))
-# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/multi-arch/esp32-p4-design.md 2.1).
+# ARCH_PROV_BACKEND_<tier> := none, in the profile: a tier with nothing to provision, so no jig image.
+PROV_BACKEND := $(ARCH_PROV_BACKEND_$(CRYPTO))
+ifeq ($(PROV_BACKEND)$(PROVISION),none1)
+$(error PROVISION=1 has no backend on CRYPTO=$(CRYPTO) -- the $(BOARD) profile names none for it)
+endif
+# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/esp32-p4/architecture.md 2.1), unless the board's profile says no.
 ifeq ($(call feature_off,ALIAS_CERT),1)
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
@@ -317,7 +335,7 @@ endif
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
 ifeq ($(OTA_MANIFEST),1)
-$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the manifest check stays off the ATmega328P and ATmega32U4 (owner queue 176, option (a)); the image is left to tfw-boot's signature. See docs/ota/README.md)
+$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the manifest check stays off the ATmega328P and ATmega32U4 (owner queue 176, option (a)); the image is left to tfw-boot's signature. See docs/ota/engineering.md)
 endif
 endif
 ifneq ($(filter $(CRYPTO)$(OTA_MANIFEST),atecc608a1 auto1),)
@@ -362,7 +380,7 @@ STAGE_DEFS :=
 endif
 # The output path says so only where the choice is not ETH's default, so every image that existed before keeps its path; an ARCH_OTA_SRCS image always stages.
 STAGE_SUFFIX := $(if $(ARCH_OTA_SRCS),,$(if $(filter 1,$(OTA_STAGE)),$(if $(filter 1,$(ETH)),,-stage),$(if $(and $(filter 1,$(ETH)),$(OTA_STORE)),-nostage,)))
-# The application's micro-ecc optimisation level (#55), apart from the boot's (mk/boot.mk UECC_OPT, which stays 0 to fit the 2560's 8 KB boot section): the application's flash has room for level 2, which takes the soft root's ATTEST_CERT mint on the 2560 from 794 s to seconds (docs/ethernet-transport/test-matrix.md).
+# The application's micro-ecc optimisation level (#55), apart from the boot's (mk/boot.mk UECC_OPT, which stays 0 to fit the 2560's 8 KB boot section): the application's flash has room for level 2, which takes the soft root's ATTEST_CERT mint on the 2560 from 794 s to seconds (docs/ethernet-transport/engineering.md).
 # mk/boot.mk sets UECC_OPT ?= 0 after this file is included: until then an unset UECC_OPT is that 0.
 FW_UECC_OPT_BOARD   := $(if $(filter atmega2560,$(BOARD)),2,0)
 FW_UECC_OPT_DEFAULT := $(if $(filter atmega2560,$(BOARD)),2,$(or $(UECC_OPT),0))
@@ -375,9 +393,10 @@ ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(S
 
 # Likewise -ab, only on a board where two slots are a choice (BOOT_AB_OPTIONAL in profile.mk, the MPS2 boards); the 2560 always has two and keeps its paths.
 AB_SUFFIX := $(if $(BOOT_AB_OPTIONAL),$(if $(filter 1,$(BOOT_AB)),-ab))
-# And a bus a board turns on only for a named row (BOARD_FEATURES_ON in profile.mk: the MPS2 boards' soft:I2C=1 and soft:SPI=1), as -i2c and -spi.
-ROW_FEATURE_SUFFIX := $(if $(strip $(BOARD_FEATURES_ON)),-$(subst $() ,-,$(shell printf '%s' \
-                      '$(strip $(BOARD_FEATURES_ON))' | tr A-Z a-z)))
+# And a bus a board turns on only for a named row (BOARD_FEATURES_ON in profile.mk: the MPS2 boards' soft:I2C=1 and soft:SPI=1), as -i2c and -spi. ALIAS_CERT is no row's: its board's every soft image has it, so it names no directory.
+ROW_FEATURES       := $(filter-out ALIAS_CERT,$(BOARD_FEATURES_ON))
+ROW_FEATURE_SUFFIX := $(if $(ROW_FEATURES),-$(subst $() ,-,$(shell printf '%s' \
+                      '$(ROW_FEATURES)' | tr A-Z a-z)))
 
 # Every make variable that changes the image's objects names the directory, and only where it differs from its default, so every default image keeps its path.
 # The alias claims set's version 3 (#1555), below, is a path component of its
@@ -389,8 +408,13 @@ FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
 # spells (demo-uecc0), so in a version 3 variant the application is the last
 # component: everything after its -app- is its name, and every build option
 # is named before it (review #1659). A version 1 variant keeps its path.
+# A version 3 variant names the security-event record too (-hsm): the claims set
+# with the record and the one without are two images of one board and tier. The
+# engine that keeps the record is linked on CRYPTO=soft alone (HSM_SRCS below), so
+# HSM=1 on another tier names nothing.
+FW_HSM_SUFFIX := $(if $(filter 1soft,$(HSM)$(CRYPTO)),-hsm)
 FW_VARIANT_POST := $(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
-FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
+FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_HSM_SUFFIX)$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
 FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
 # Version 3's build-written headers (below) and the name its tag-id is drawn
@@ -410,6 +434,9 @@ FW_ROW_SUFFIX := $(if $(filter command environment override,$(foreach v,$(FW_ROW
 # The toolchain binaries and the flags that name a machine, an optimisation policy and a link placement are the architecture's (mk/arch/$(ARCH).mk).
 FW_INCLUDES := -Iinclude -Isrc -Isrc/proto -Isrc/crypto -Iboot -I$(HAL_DIR) -I$(BOARD_DIR)
 
+# The board's update path has two slots where tfw-boot runs two (tfw/config.h's default is one); the firmware and an application both count them.
+OTA_SLOT_DEFS := $(if $(filter 1,$(BOOT_AB)),-DTFW_OTA_SLOTS=2u)
+
 # The reproducibility flags are not optional.
 FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
              -Wall -Wextra -Werror -Wconversion -Wshadow \
@@ -417,7 +444,7 @@ FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
              -ffile-prefix-map=$(CURDIR)=. \
              $(FW_INCLUDES) \
              -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
-             $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(BOARD_DEFS) $(ETH_MAC_DEFS)
+             $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(BOARD_DEFS) $(ETH_MAC_DEFS) $(OTA_SLOT_DEFS)
 
 # The CDI handoff block's placement is the architecture's: see ARCH_FW_PLACEMENT_LDFLAGS, which is empty on a board with no RAM_END.
 FW_LDFLAGS := $(strip $(ARCH_LDFLAGS) $(ARCH_FW_PLACEMENT_LDFLAGS))
@@ -441,10 +468,19 @@ IDENTITY_SRCS += src/core/ota_trial.c
 else
 IDENTITY_SRCS += src/core/ota_trial_none.c
 endif
-# OTA_INFO, OTA_CONFIRM and OTA_ACTIVATE, by file selection: only where tfw-boot runs the trial (BOOT_AB) and the image stages into the store, the block ACTIVATE verifies.
-ifeq ($(BOOT_AB)$(OTA_STAGE),11)
-OTACTL_SRCS := src/core/ota_ctl.c boot/boot_trial.c boot/boot_image.c \
-               $(if $(filter atecc608a,$(CRYPTO)),src/core/ota_floor_atecc.c,$(if $(filter auto,$(CRYPTO)),src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c src/core/ota_floor_auto.c,src/core/ota_floor_eeprom.c))
+# OTA_INFO, OTA_AUTH and OTA_CONFIRM, by file selection: on every image whose tfw-boot runs the trial (BOOT_AB), whether the application stages the update or tfw-boot's own session installs it. OTA_ACTIVATE is the stager's (STAGE_SRCS above).
+ifeq ($(BOOT_AB),1)
+OTACTL_SRCS := src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c
+# The floor OTA_INFO reports is the one tfw-boot enforces, and this build does not know which tfw-boot is on the part: BOOT_TIER is the bootloader's, and a CRYPTO=soft image runs under an element boot. Where either can be there, the image links both floors and ota_floor_auto.c picks by the tier in tfw-boot's handoff, whatever CRYPTO is; a board with no element tier has the platform block's floor alone.
+ifneq ($(filter atecc608a auto,$(BOARD_TIERS) $(CRYPTO)),)
+OTACTL_SRCS += src/core/ota_floor_auto.c src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c \
+               src/crypto/atecc608a/atecc.c $(call hal_src,hal_bus.c)
+# Both define tfw_otactl_floor. Patterns, so that the benchmark's objects (mk/bench.mk) are renamed too; the same names as FLOOR_RENAME's for CRYPTO=auto below.
+%/src/core/ota_floor_atecc.o:  FW_CFLAGS += -Dtfw_otactl_floor=tfw_otactl_floor_element
+%/src/core/ota_floor_eeprom.o: FW_CFLAGS += -Dtfw_otactl_floor=tfw_otactl_floor_soft
+else
+OTACTL_SRCS += src/core/ota_floor_eeprom.c
+endif
 FW_CFLAGS   += -DTFW_FEATURE_OTA_CTL=1
 else
 OTACTL_SRCS :=
@@ -479,10 +515,11 @@ FW_CFLAGS += $(HSM_DEFS)
 # The alias claims set's version, by file (#283): an image that keeps the
 # security-event record links alias_tmpl_v2.c, whose claims set carries the
 # record's digest, and names its numbers' header to alias_tmpl.h; every other
-# image keeps version 1 and the default in tfw/config.h. No board links both
-# (HSM needs CRYPTO=soft, which links no alias builder); the one build that
-# reaches this rule is the ATmega2560 measurement, MEASURE_SOFT_CSR=1 HSM=1.
-ifneq ($(HSM_DEFS),)
+# image keeps version 1 and the default in tfw/config.h. ALIAS_UCCS_V3=1
+# (below) takes version 3 in place of either. HSM needs CRYPTO=soft,
+# so two builds reach this rule: a board that names ALIAS_CERT (above), and the
+# ATmega2560 measurement, MEASURE_SOFT_CSR=1 HSM=1.
+ifneq ($(if $(filter 1,$(ALIAS_UCCS_V3)),,$(HSM_DEFS)),)
 ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
@@ -496,12 +533,16 @@ endif
 # builder is alias_tmpl_v3.c. The layer set is the image's (ADR decision 2): an
 # image with an application (APP_NAME, mk/app.mk) carries "fw" and "app" and
 # names alias_tmpl_v3_app.h, every other image "fw" alone and alias_tmpl_v3.h.
-# Version 3 does not carry the record's digest, so an image that keeps the
-# record stays on version 2. Selection applies where the certificate is minted:
+# An image that keeps the security-event record (HSM=1) carries its digest too:
+# it names the same header's _hsm counterpart and links src/core/hsm_digest.c.
+# Selection applies where the certificate is minted:
 # an image whose alias builder is not this makefile's version-1 one (TF-M's
-# secure partition, src/tz/tfm/CMakeLists.txt; ESP-IDF's component build,
-# whose sealer measures a sealed binary and not a HEX) or that links none is
-# refused, never quietly left on version 1.
+# secure partition, src/tz/tfm/CMakeLists.txt) or that links none is
+# refused, never quietly left on version 1. ESP-IDF's component takes the
+# sources and the template header chosen here (make esp32-build,
+# mk/arch/esp32-targets.mk); the headers, the tag-id and the reference are
+# that build's own, since layer 0 measures a sealed binary and not a HEX.
+ALIAS_V3_TMPL_H = alias_tmpl_v3$(if $(APP_NAME),_app)$(if $(HSM_DEFS),_hsm).h
 ifeq ($(ALIAS_UCCS_V3),1)
 # The version's characters are the Makefile's check, on every build (review
 # #1645 round 3); it reaches the generator through the environment
@@ -527,23 +568,18 @@ endif
 ifeq ($(TFM_NS),1)
 $(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
 endif
-ifeq ($(ARCH),esp32)
-$(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
-endif
-ifneq ($(HSM_DEFS),)
-$(error ALIAS_UCCS_V3=1: an image that keeps the security-event record (HSM=1) carries version 2's claims set)
-endif
 ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 $(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
 endif
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
-              src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
-FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"' \
+              src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c \
+              $(if $(HSM_DEFS),src/core/hsm_digest.c)
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(ALIAS_V3_TMPL_H)"' \
              -I$(ALIAS_V3_ID_DIR)
 # The software version's length and the DER length forms it decides are in a
 # header the build writes from VERSION and the layer set alone
 # (scripts/ref_coswid.py --layout-header, alias_v3_layout.h), which
-# alias_tmpl_v3.h and alias_tmpl_v3_app.h include, so alias.c, csr.c and
+# alias_tmpl_v3.h and its counterparts include, so alias.c, csr.c and
 # dispatch.c see them. No layout number depends on the tag-id, a fixed 16
 # bytes. The tag-id and the version's bytes are in a second header
 # (--id-header, alias_v3_id.h) that alias_tmpl_v3.c alone includes (review
@@ -706,7 +742,7 @@ $(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@mkdir -p $(dir $@)
 	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
-	   $(if $(APP_NAME),--app)
+	   $(if $(APP_NAME),--app) $(if $(HSM_DEFS),--hsm)
 endif
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
@@ -789,6 +825,8 @@ $(patsubst %.c,$(FW_DIR)/%.o,$(CRYPTO_SRCS)): FW_CFLAGS += -Dtfw_crypto_tier=tfw
 endif
 # The STM32H5 provider turns the HASH, RNG and PKA clocks on through the SoC's RCC, named in the SoC's soc_regs.h, which it includes by its own name.
 $(FW_DIR)/src/crypto/stm32h5/provider.o: FW_CFLAGS += -I$(HAL_DIR)/stm32h5
+# The i.MX 95 enclave provider includes the SoC's enclave message layer, ele_mu.h, by its own name.
+$(FW_DIR)/src/crypto/ele/provider.o: FW_CFLAGS += -I$(HAL_DIR)/imx95
 # The RP2350's flash EEPROM includes tfw-boot's flash helper by its own name, as the boot's files do: a path through hal/reads to lint-arch-leak as ESP-IDF.
 $(FW_DIR)/src/hal/cortex-m/rp2350/hal_eeprom.o: FW_CFLAGS += -Iboot/hal/cortex-m/rp2350
 # The MCXN947's ELS provider reads tfw-boot's boot_els.h, which includes the SoC's ELS driver header, els.h, by its own name, as tfw-boot's build reaches it.
@@ -867,6 +905,10 @@ endef
 # review #1659 round 14): an @FILE and the file of each option that reads one
 # (--add-section and --update-section NAME=FILE, FILE after the first "=";
 # --strip-symbols=FILE and its kin; either as --opt=VALUE or --opt VALUE).
+# The words are WORDS' after objcopy's own name, past a launcher and its "--",
+# and the argument of an option that reads no file is no option (review #1682);
+# behind a wrapper of another name, whose words cannot be told from objcopy's,
+# each word's file that exists is digested too (review #1705).
 # A word that is no option (the program, a launcher, an operand), the file an
 # option writes (--dump-section) and a value that is no file are never
 # digested, so neither an executable path nor an earlier output is an input.
@@ -937,8 +979,8 @@ endif
 APP_FW_OBJS := $(patsubst %.c,$(FW_DIR)/app/%.o,$(APP_SRCS))
 APP_FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) $(APP_WARN_CFLAGS) \
                  -ffile-prefix-map=$(CURDIR)=. $(APP_PREFIX_MAP) \
-                 -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) \
-                 -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
+                 -Iinclude -I$(APP_HAL_DIR) -I$(BOARD_DIR) \
+                 -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(OTA_SLOT_DEFS) \
                  $(APP_CFLAGS)
 
 # mk/app.mk's selection stamp: the ELF depends on it, so changing APP_COMMANDS
@@ -984,6 +1026,13 @@ FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 # digest of the objcopy executable too (review #1661), so one replaced in
 # place at the same path converts it again.
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
+# The conversion's command as this make's stamp expanded it, in the HEX's own
+# context (a target-specific FW_HEX_FLAGS of the HEX reaches its prerequisite):
+# the stamp's recipe, which every make that reads the HEX runs, records it, so
+# provenance-one (mk/release.mk) names it without expanding the flags in its
+# own context (review #1705).
+FW_HEX_SEEN :=
+FW_HEX_TEXT  = $(or $(FW_HEX_SEEN),$(ARCH_OBJCOPY) $(FW_HEX_FLAGS))
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): STAMP_SPECS = FW_LDFLAGS TFM_NS_LIBS
@@ -994,6 +1043,7 @@ $(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
 $(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(ARCH_OBJCOPY)
 $(FW_HEX_FLAGS_STAMP): STAMP_FILES = ARCH_OBJCOPY FW_HEX_FLAGS
 $(FW_HEX_FLAGS_STAMP): FORCE
+	@$(eval FW_HEX_SEEN := $$(ARCH_OBJCOPY) $$(FW_HEX_FLAGS)):
 	$(FLAGS_STAMP)
 else
 # Outside the image directory's lock (review #1645 round 5), an object or a
@@ -1065,6 +1115,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
+	   $(if $(HSM_DEFS),--hsm) \
 	   --input-root obj=$(FW_DIR) --input-root toolchain="$$tcroot" \
 	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
@@ -1074,9 +1125,26 @@ endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 FW_HEX_FLAGS := -O ihex -R .eeprom
+# The conversion binds its pair (review #1705): the ELF is copied, the copy is
+# hashed and converted, and $(FW_HEX_PAIR) holds one line, the SHA-256 of that
+# ELF, of the HEX it gave and of the conversion's command (FW_HEX_TEXT).
+# provenance-one holds its snapshot to it and never converts again, so the
+# flags are expanded and run once, here: a second run would write a
+# --dump-section file again. The old record is removed before the HEX is
+# replaced and the new one renamed last, so a run cut between them leaves a HEX
+# with no record, which the next make converts again.
+FW_HEX_PAIR := $(TARGET).pair
 ifeq ($(ALIAS_V3_OUTER),)
-$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP)
-	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
+$(TARGET).hex: export TFW_HEX_TEXT = $(FW_HEX_TEXT)
+$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP) $(if $(wildcard $(FW_HEX_PAIR)),,FORCE)
+	@set -e -o pipefail; t=$$(mktemp -d "$@.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
+	 cp -- $< "$$t/$(<F)"; \
+	 e=$$(sha256sum < "$$t/$(<F)"); \
+	 $(ARCH_OBJCOPY) $(FW_HEX_FLAGS) "$$t/$(<F)" "$$t/$(@F)"; \
+	 h=$$(sha256sum < "$$t/$(@F)"); \
+	 c=$$(printf '%s\n' "$$TFW_HEX_TEXT" | sha256sum); \
+	 printf '%s %s %s\n' "$${e%% *}" "$${h%% *}" "$${c%% *}" > "$$t/pair"; \
+	 rm -f -- $(FW_HEX_PAIR); mv -fT -- "$$t/$(@F)" $@; mv -fT -- "$$t/pair" $(FW_HEX_PAIR)
 endif
 
 ## firmware-matrix: build EVERY board and crypto tier, as CI does
@@ -1093,7 +1161,7 @@ board-tiers:
 
 ## feature-defs: print the -D feature flags the BOARD/CRYPTO image compiles with (used by board-sweep)
 feature-defs:
-	@echo $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(HSM_DEFS)
+	@echo $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(HSM_DEFS) $(OTA_SLOT_DEFS)
 
 ## firmware-dir: print the directory `firmware` builds BOARD's image in, for the flags given (used by scripts/test_build_dirs.py)
 firmware-dir:
@@ -1119,7 +1187,7 @@ board-ota-store:
 stage-srcs:
 	@echo $(STAGE_SRCS)
 
-## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check)
+## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check and platform-bake-no-link-check)
 provision-backend:
 	@echo $(or $(PROV_BACKEND),yes)
 
@@ -1215,6 +1283,11 @@ ifeq ($(ALIAS_V3_OUTER),)
 # and tfw-boot measures, gap and padding included. The ELF's text + data is
 # held to it too, so a section the conversion drops still counts; the figure
 # printed is the larger of the two.
+# On a board whose profile.mk sets STACK_CHECK=1 (AVR, which has no stack
+# guard: an overflow overwrites static data unseen), scripts/avr-stack-depth.py
+# also reads the ELF's deepest stack path, the deepest interrupt added, and
+# fails the check when the stack between __stack and the end of static data
+# leaves fewer than STACK_MIN_LEFT bytes beside it.
 # SIZE_CHECK_RUN is the check as one shell command: size-check runs it, and
 # the Cortex-M flash recipe runs it too (mk/arch/cortex-m.mk's cm_write_held,
 # review #1686), with $(1) a file in that recipe's own directory: fwhash.py
@@ -1237,6 +1310,7 @@ SIZE_CHECK_RUN = set -o pipefail; \
  fail=0; \
  if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
  if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
+ $(if $(filter 1,$(STACK_CHECK)),python3 -B scripts/avr-stack-depth.py --min-left $(STACK_MIN_LEFT) $(TARGET).elf || fail=1;) \
  exit $$fail
 size-check: $(TARGET).elf $(TARGET).hex
 	@$(call SIZE_CHECK_RUN,)

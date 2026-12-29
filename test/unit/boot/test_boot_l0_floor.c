@@ -312,6 +312,19 @@ static void test_a_step_past_the_limit_is_refused(void)
 	TEST_ASSERT_EQUAL_HEX32(SENTINEL, next);
 }
 
+/* The secure version ESP-IDF burns into the eFuse never passes the version the
+ * signed trailer names; below it is the usual case, a release that closes no
+ * security hole. */
+static void test_a_secure_version_above_the_image_version_is_refused(void)
+{
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(6, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION,
+	                      tfw_l0_secure_version_check(0xFFFFFFFFu, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(5, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(1, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(1, 0xFFFFFFFFu));
+}
+
 #if !TFW_L0_FUSE_FLOOR
 /*
  * This build defines no tfw_l0_fuse_floor_read, so any fuse reference in the
@@ -320,36 +333,23 @@ static void test_a_step_past_the_limit_is_refused(void)
  */
 static void test_the_flag_off_build_has_no_fuse_path(void)
 {
-	uint32_t out = SENTINEL;
-
 	TEST_ASSERT_EQUAL_UINT32(0, TFW_L0_FUSE_FLOOR);
-	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_in_force(5, &out));
-	TEST_ASSERT_EQUAL_UINT32(5, out);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(0, 5));
 }
 #else
 static void test_the_fuse_floor_is_held_with_the_soft_floor(void)
 {
-	uint32_t out = SENTINEL;
-
-	fuse_val = 9;
-	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_in_force(5, &out));
-	TEST_ASSERT_EQUAL_UINT32(9, out);
-	TEST_ASSERT_EQUAL_UINT(1, fuse_reads);
-
 	fuse_val = 3;
-	out = SENTINEL;
-	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_in_force(5, &out));
-	TEST_ASSERT_EQUAL_UINT32(5, out);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(2, 5));
+	TEST_ASSERT_EQUAL_UINT(1, fuse_reads);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(3, 5));
 	TEST_ASSERT_EQUAL_UINT(2, fuse_reads);
 }
 
 static void test_a_failed_fuse_read_fails_closed(void)
 {
-	uint32_t out = SENTINEL;
-
 	fuse_st = TFW_ERR_INTERNAL;
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_l0_floor_in_force(5, &out));
-	TEST_ASSERT_EQUAL_HEX32(SENTINEL, out);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_l0_secure_version_check(5, 5));
 	TEST_ASSERT_EQUAL_UINT(1, fuse_reads);
 }
 #endif
@@ -596,13 +596,25 @@ static void test_a_commit_that_reads_back_wrong_is_refused(void)
 }
 
 #if TFW_L0_FUSE_FLOOR
-static void test_the_fuse_floor_wins_when_higher(void)
+/* The record holds image_version, the eFuse secure_version: neither floor
+ * stands in for the other, whichever is the higher. */
+static void test_each_floor_is_held_against_its_own_number(void)
 {
-	put(0, 3);
-	fuse_val = 7;
+	put(0, 7);
+	fuse_val = 3;
 	TEST_ASSERT_EQUAL_UINT32(7, floor_now());
-	fuse_val = 2;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_floor_check(6, floor_now()));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(7, floor_now()));
+	TEST_ASSERT_EQUAL_UINT(0, fuse_reads);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(3, 7));
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(2, 7));
+
+	put(0, 3);
+	fuse_val = 5;
 	TEST_ASSERT_EQUAL_UINT32(3, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(4, floor_now()));
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_secure_version_check(4, 6));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_secure_version_check(5, 6));
 }
 #endif
 
@@ -642,12 +654,13 @@ int main(void)
 	RUN_TEST(test_a_later_commit_torn_keeps_the_higher_copy);
 	RUN_TEST(test_both_copies_damaged_refuse_a_commit);
 	RUN_TEST(test_a_commit_that_reads_back_wrong_is_refused);
+	RUN_TEST(test_a_secure_version_above_the_image_version_is_refused);
 #if !TFW_L0_FUSE_FLOOR
 	RUN_TEST(test_the_flag_off_build_has_no_fuse_path);
 #else
 	RUN_TEST(test_the_fuse_floor_is_held_with_the_soft_floor);
 	RUN_TEST(test_a_failed_fuse_read_fails_closed);
-	RUN_TEST(test_the_fuse_floor_wins_when_higher);
+	RUN_TEST(test_each_floor_is_held_against_its_own_number);
 #endif
 	return UNITY_END();
 }

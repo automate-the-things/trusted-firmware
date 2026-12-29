@@ -1,6 +1,6 @@
 # DICE attestation — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 See `architecture.md` for design and boundaries; not restated here.
@@ -25,13 +25,13 @@ Symmetric Identity Based Device Attestation*.
 | UCCS evidence carrying the nonce, in the alias certificate | met (element) | `src/caps/alias.c`, `src/caps/uccs.c` | `test/unit/test_alias.c`, `test/unit/test_uccs.c`, `testdata/uccs_vectors.h`, `sdk/go/cmd/tfwctl/e2e_dice_test.go` | Attest Arch §6.1.4 (`tcg-dice-UCCS-evidence`, 2.23.133.5.4.6) |
 | The CoSWID claim 273 fields | met | `src/caps/uccs.c` | `test/unit/test_uccs.c`, `testdata/uccs_vectors.h` | Attest Arch §6.1.4 (the evidence it carries); the tag is RFC 9393's |
 | The `ATTEST` frame: nonce inside the signed span, layout as `api.md` | met | `src/caps/attest.c` | `test/unit/test_attest.c`; `test/unit/test_dice_evidence.c` pins all 164 bytes of a soft-root frame | Sym ID |
-| The device-templated PKCS#10 for ACME finalize, with no signing oracle | met on the 2560 element image | `src/caps/csr.c` | `test/unit/test_csr.c`, `TFWV_CSR_CRI` in `testdata/vectors.h` | — (RFC 2986) |
+| The device-templated PKCS#10 for ACME finalize, with no signing oracle | met on every image that carries `ATTEST_CSR` (Configuration, below) | `src/caps/csr.c` | `test/unit/test_csr.c`, `TFWV_CSR_CRI` in `testdata/vectors.h` | — (RFC 2986) |
 | `CRYPTO=auto` on the 2560: the element when one answers, else the soft root | met | `src/crypto/auto/provider.c`, `boards/atmega2560/profile.mk` | `test/unit/test_crypto_auto.c`, `sdk/go/cmd/tfwctl/e2e_auto_test.go`, `xkms/e2e/soft_enroll_test.go` | — |
 | Behind a stock bootloader `ATTEST` says not provisioned | met | `src/crypto/soft/uds_flash.c` | `test/unit/test_uds_flash.c`, `test/unit/test_attest.c` | — |
-| The evidence names the root that signed it, in `AlgID`: `0x10` (HMAC-SHA256) and `0x11` (ES256) the soft root, `0x01` (ES256) the element | met on every board: the soft HMAC identity is `0x10` from the provider; the 2560's soft root signs ES256 (`SOFT_ID=p256`) as the element does, so `ATTEST` writes `0x11` when the signing provider's tier is `TFW_CRYPTO_SOFTWARE`. The provider contract keeps `0x01`, so the alias certificate and CSR still sign `ecdsa-with-SHA256`. `AlgID` is outside the signed span (`api.md`) | `src/caps/attest.c` (`build`), `src/crypto/soft/provider.c`, `src/crypto/soft/id_hmac.c`, `src/crypto/atecc608a/provider.c` | `test/unit/test_attest_root.c` (every tier and algorithm pair against wire literals; the signed digest the same under either root, an independent literal), `test/unit/test_attest.c`, `test/unit/test_dice_evidence.c`, `sdk/go/softroot_tfwsim_test.go`, `sdk/go/cmd/tfwctl/e2e_dice_test.go` (the auto image with no element: `0x11`), `sdk/go/cmd/tfwctl/e2e_auto_test.go` (with the element: `0x01`) | Sym ID |
+| The evidence names the root that signed it, in `AlgID`: `0x10` (HMAC-SHA256) and `0x11` (ES256) the soft root, `0x01` (ES256) the element | met on every board that attests: the soft HMAC identity is `0x10` from the provider; the 2560's soft root signs ES256 (`SOFT_ID=p256`) as the element does, so `ATTEST` writes `0x11` when the signing provider's tier is `TFW_CRYPTO_SOFTWARE`. The provider contract keeps `0x01`, so the alias certificate and CSR still sign `ecdsa-with-SHA256`. `AlgID` is outside the signed span (`api.md`) | `src/caps/attest.c` (`build`), `src/crypto/soft/provider.c`, `src/crypto/soft/id_hmac.c`, `src/crypto/atecc608a/provider.c` | `test/unit/test_attest_root.c` (every tier and algorithm pair against wire literals; the signed digest the same under either root, an independent literal), `test/unit/test_attest.c`, `test/unit/test_dice_evidence.c`, `sdk/go/softroot_tfwsim_test.go`, `sdk/go/cmd/tfwctl/e2e_dice_test.go` (the auto image with no element: `0x11`), `sdk/go/cmd/tfwctl/e2e_auto_test.go` (with the element: `0x01`) | Sym ID |
 | The 328P only with an element: its default and only row is `CRYPTO=atecc608a`, `CRYPTO=soft` is refused at build time | met | `boards/atmega328p/profile.mk` (`CRYPTO ?= atecc608a`, `BOARD_TIERS`, `BOARD_REFUSED_TIERS`), `mk/firmware.mk` (the `$(error ...)`) | `scripts/test_board_rows.py` | — |
 | With no element answering, the 328P image stays functional and `ATTEST` says not provisioned | met | `src/crypto/atecc608a/provider.c` (`tfw_crypto_sign`: `TFW_ERR_NOT_PROVISIONED` when absent at init) | `test/unit/test_atecc.c`, `sdk/go/cmd/tfwctl/e2e_dice_test.go` (`--no-element`), `test/integration/simavr/harness.c` | — |
-| P-256 DeviceID on every board, soft root included, no RSA (#48) | met on the 2560's soft root (`SOFT_ID=p256`, the `mk/firmware.mk` default: it signs ES256 with the DeviceID whose seed tfw-boot derives and hands over in handoff v4, #173) and on the ESP32-P4 (`src/hal/esp32/crypto_hmac_p256.c`); unmet on the ATmega328P and ATmega32U4, whose profiles keep `SOFT_ID=hmac` | `src/crypto/soft/id_p256.c`, `src/crypto/deviceid_p256.c`; `boot/tier/cdi_soft.c` (`tfw_boot_cdi_device_seed`), `boot/boot_main.c` | `test/unit/test_soft_id_p256.c` (the pinned point and ES256 signature, independent of the CDI, the seed and scalar zeroed), `test/unit/test_deviceid_p256.c`; `test/unit/boot/test_boot_hand_over_clear.c` (the seed cleared), `test/unit/boot/test_boot_hand_over_erased.c` (the zero seed of an erased slot); `xkms/e2e/soft_enroll_test.go` (the soft DeviceID enrolled through device-attest-01) | — (ES256: RFC 6979, SEC 2) |
+| P-256 DeviceID on every board, soft root included, no RSA (#48) | met on the 2560's soft root (`SOFT_ID=p256`, the `mk/firmware.mk` default: it signs ES256 with the DeviceID whose seed tfw-boot derives and hands over in handoff v4, #173) and on the ESP32-P4 (`src/hal/esp32/crypto_hmac_p256.c`); met on the ATmega328P, which builds only the element tier; unmet on the ATmega32U4's soft image (`SOFT_ID=hmac`) and on the ATtiny85, which has no DeviceID | `src/crypto/soft/id_p256.c`, `src/crypto/deviceid_p256.c`; `boot/tier/cdi_soft.c` (`tfw_boot_cdi_device_seed`), `boot/boot_main.c` | `test/unit/test_soft_id_p256.c` (the pinned point and ES256 signature, independent of the CDI, the seed and scalar zeroed), `test/unit/test_deviceid_p256.c`; `test/unit/boot/test_boot_hand_over_clear.c` (the seed cleared), `test/unit/boot/test_boot_hand_over_erased.c` (the zero seed of an erased slot); `xkms/e2e/soft_enroll_test.go` (the soft DeviceID enrolled through device-attest-01) | — (ES256: RFC 6979, SEC 2) |
 | The chain carries the root type (go-xkms) | met (#48): the alias certificate's `DiceTcbInfo` carries `vendorInfo` [8] after `flags` [7], holding the bytes go-xkms's `RootTypeVendorInfo` returns: the software root-type OID under the soft root (which also sets `notSecure`, #213), the hardware OID only on the named hardware tiers (secure element, TPM 2.0, TrustZone, SoC enclave; `TFW_CRYPTO_NONE` and an unknown tier take the software value). go-xkms reads the root type only from a chain verified to a trusted DICE root (the endorsed DeviceID path), so `xkms/e2e/root_type_test.go` (`TestAliasCertificateRootTypeThroughDiceVerify`) verifies a firmware-emitted alias certificate through `dice.Verify` with the DeviceID as the trusted root and requires `RootTypeHardware` on the element tier and `RootTypeSoftware` under the soft root; the same chain unanchored reports `RootTypeUnreported`, as the raw-key soft-root e2e records. The tier is also stated in `CAPS` (software tier, ES256 alone) and in the `ATTEST` frame's AlgID (`0x11`) | `src/caps/alias_tmpl_v1.c`, `src/caps/alias_tmpl_v2.c` | `test/unit/test_alias.c`, `test/unit/test_alias_v2.c`, `xkms/e2e/soft_enroll_test.go` (`TestSoftRootEnrollsThroughDeviceAttest01`, serial and Ethernet) | Attest Arch §6.1, an evidence extension; the encoding is go-xkms's |
 | `DiceTcbInfo` / `vendorInfo` fields | met: the alias certificate carries `DiceTcbInfo`, non-critical, its `flags` stating the root (#213) and its `vendorInfo` naming the root type (#48, go-xkms's `RootTypeVendorInfo` encoding) | `src/caps/alias.c` | `test/unit/test_alias.c`, `testdata/uccs_vectors.h`; `xkms/e2e/root_type_test.go` (go-xkms reads the vendorInfo as `RootTypeHardware` and `RootTypeSoftware` on a chain anchored at the DeviceID) | Attest Arch §6.1, `tcg-dice-TcbInfo` |
 
@@ -66,6 +66,8 @@ Symmetric Identity Based Device Attestation*.
 | `tfw_alias_cert(const tfw_alias_parts_t *, uint16_t off, uint8_t *out, uint8_t cap, uint16_t *total, uint8_t *got)` | emits one window of the certificate |
 | `tfw_alias_cmd` / `tfw_alias_reset_state` | dispatch handler for `ATTEST_CERT`; test seam |
 | `tfw_alias_measurement_for(const uint8_t *b, uint8_t out[32])` | the claim 273 bytes of the certificate last minted for nonce `b`, else `TFW_ERR_BAD_ARGC` |
+| `tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p)` | the layer values of the certificate last minted for nonce `b`, for the request's claims set |
+| `tfw_alias_hwmodel(tfw_crypto_tier_t tier, uint8_t out[TFW_ALIAS_HWMODEL_LEN])` | the version 3 claims set's `hwmodel` value for a tier |
 | `tfw_alias_sources(const tfw_alias_parts_t *, const uint8_t *own, uint8_t uccs[TFW_ALIAS_CLAIMS_LEN], const uint8_t *src[])` | encodes the claims set and fills the source slots (`TFW_ALIAS_SRC_*`) both templates' steps read from |
 | `tfw_csr_cri_digest(const tfw_alias_parts_t *, uint8_t out[32])` | SHA-256 over the CertificationRequestInfo; `p->nonce` is `b`, `p->sig` unread |
 | `tfw_csr_cri(const tfw_alias_parts_t *, uint16_t off, uint8_t *out, uint8_t cap, uint16_t *total, uint8_t *got)` | emits one window of the CRI, with `tfw_alias_cert`'s contract; the command never sends it, so this is the seam the vectors pin |
@@ -185,7 +187,7 @@ mirror of the CSR vectors; `TFWV_CSR_CRI` and `TFWV_CSR_CRI_DIGEST` stay in
 | `TFW_ERR_RANGE` | page past the end; `tfw_uccs_encode`'s nonce-width check | value outside the permitted interval |
 | `TFW_ERR_NOT_PROVISIONED` | `tfw_crypto_sign`/`pubkey` on a present-but-unseeded element, or the soft tier with no CDI (a refused or empty handoff) | identity has not been provisioned yet |
 | `TFW_ERR_CRYPTO` | `tfw_crypto_random` on `TFW_CRYPTO_NONE`, or an element that will not wake | the crypto provider failed the operation |
-| `TFW_ERR_UNSUPPORTED` | every other provider op on `TFW_CRYPTO_NONE` (sha256, hmac, sign, pubkey, counter, both verifies); `ATTEST_CERT`/`ATTEST_CSR` compiled in under a provider with no asymmetric key (a host test build; no shipped soft or none image carries them); an algorithm mismatch in `mint()` or `tfw_csr_cmd` | this root of trust cannot do it |
+| `TFW_ERR_UNSUPPORTED` | every other provider op on `TFW_CRYPTO_NONE` (sha256, hmac, sign, pubkey, counter, both verifies); `ATTEST_CERT`/`ATTEST_CSR` compiled in under a provider with no asymmetric key (a host test build; no board's image pairs them); an algorithm mismatch in `mint()` or `tfw_csr_cmd` | this root of trust cannot do it |
 | `TFW_ERR_UNKNOWN_CMD` | `ATTEST`/`ATTEST_CERT`/`ATTEST_CSR` on a build with the feature off | no table entry for this command id |
 | `TFW_ERR_INTERNAL` | `tfw_alias_sources` if the claims set did not encode to `TFW_UCCS_LEN` | a condition the firmware believes impossible |
 | `TFW_ERR_TOO_LONG` | `tfw_uccs_encode` overflow | request/response exceeded a bound |
@@ -204,27 +206,30 @@ it; the second says the command does not exist in this build at all.
 | `TFW_FEATURE_PROVISION` | 0 | gates `PROV_GENKEY`/`PROV_SEED_UDS`/`PROV_LOCK`/etc.; a jig-only image |
 | `CRYPTO=` | the board profile's tier; `soft` only when the profile names none (the 328P's is `atecc608a`) | link-time provider selection: `none`, `soft`, `atecc608a`, `auto` or `optiga`, plus the arch's `ARCH_CRYPTO_TIERS` (`mk/firmware.mk`) |
 
-`TFW_FEATURE_ALIAS_CERT` is off on `boards/attiny85` and
-`boards/atmega32u4` (`board_profile.h` in each) — the ATtiny85 has no
+`TFW_FEATURE_ALIAS_CERT` is off on `boards/attiny85`,
+`boards/atmega32u4` and `boards/frdm-imx95-m7` (`board_profile.h` in each) — the ATtiny85 has no
 asymmetric tier at all, and the ATmega32U4's DFU-bootloader flash budget does
 not fit the certificate builder alongside everything else. `ATTEST` still
-works on both; only `ATTEST_CERT` is absent.
+works on the ATmega32U4; the ATtiny85 does not attest (`TFW_FEATURE_ATTEST`
+0).
 
-`TFW_FEATURE_ATTEST_CSR` follows `ALIAS_CERT` and so is absent on both too. Two
-profiles also turn it off by name; a part without it is excluded from ACME enrolment:
+`TFW_FEATURE_ATTEST_CSR` follows `ALIAS_CERT` and so is absent on all three.
+The ATmega32U4's profile also turns it off by name, so it stays off even if
+the certificate builder ever fits; a part without it is excluded from ACME
+enrolment.
 
-- **ATmega32U4** — so it stays off even if the certificate builder ever fits.
-- **ATmega328P** — its element image with the command exceeded the former
-  16 384-byte budget; the budget is now 28 672 bytes (`boards/atmega328p/profile.mk`,
-  `FLASH_BUDGET`), and the command stays off. The alias certificate stays on
-  there; only the possession signature is out.
-
-So **of the AVR boards, only the ATmega2560's `atecc608a` and `auto` images
-carry `ATTEST_CSR`**, and only they can prove possession of the DeviceID key
-at ACME finalize. On the other AVR boards 0x64 answers `TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is
-clear. `make board-sweep` compiles each board's descriptor test with its
-element tier's own feature flags (`make feature-defs`) and pins this per board;
-`test_dispatch` pins the unknown-command answer on the 328P build.
+So **of the AVR boards, the ATmega2560's `atecc608a` and `auto` images and the
+ATmega328P's `atecc608a` image carry `ATTEST_CSR`**, and only they can prove
+possession of the DeviceID key at ACME finalize. The 328P's profile ties the
+command to `TFW_FEATURE_ALIAS_CERT`, so the soft tfwsim, which takes the
+certificate out, leaves it out too. On the other AVR boards 0x64 answers
+`TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is clear. `make board-sweep` compiles
+each board's descriptor test with its element tier's own feature flags
+(`make feature-defs`) and pins this per board; `test_dispatch` pins, on the
+328P host build, that the command is known, that CAPS bit 15 is set, and that
+the host's unprovisioned soft DeviceID refuses it with
+`TFW_ERR_NOT_PROVISIONED`. No Nano has yet
+run it on hardware.
 
 ## Test strategy
 

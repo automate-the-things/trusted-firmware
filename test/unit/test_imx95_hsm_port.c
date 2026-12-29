@@ -2,10 +2,10 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The i.MX 95 port's A1 and A2 (src/hal/cortex-m/imx95/hsm_port.c;
- * docs/hsm-self-defence/m7-design.md section 7, slice 5) against the register
+ * docs/hsm-self-defence/engineering.md, slice 5) against the register
  * model's MU and shared memory: the SCMI bytes each action leaves there, the
  * statuses it reports, and the board's own port, whose ids are all zero until
- * docs/multi-arch/imx95-design.md question 21, answering unsupported with
+ * docs/imx95/architecture.md question 21, answering unsupported with
  * nothing sent. The ids below are test ids, not the board's.
  *
  * Slice 6 adds A4 and S3 against the model's enclave MU: each key deleted
@@ -586,8 +586,8 @@ static void test_the_boards_port_is_unsupported_and_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
-/* A4 on the board answers unsupported until go-xkms defines the seam (the
- * owner's answer to #50 plan question 5, ruling 1873, item 459): the profile
+/* A4 on the board answers unsupported until go-xkms defines the seam
+ * (#50 plan question 5): the profile
  * names no store, nonce, key or delete command, and the wipe sends nothing,
  * no session opened. The test_a4_* cases drive the driver with test ids. */
 static void test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store(void)

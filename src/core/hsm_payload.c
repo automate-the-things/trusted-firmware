@@ -136,7 +136,7 @@ static tfw_status_t bytes(tfw_suit_cur_t *c, uint16_t max, uint8_t *out, uint8_t
         st = TFW_ERR_RANGE;
     }
     if (st == TFW_OK) {
-        memcpy(out, c->p, v);
+        memcpy(out, c->p, (size_t)v); /* v <= max, 16 bits */
         c->p += v;
         c->n  = (uint16_t)(c->n - v);
         *n    = (uint8_t)v;

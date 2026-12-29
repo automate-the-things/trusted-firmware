@@ -90,13 +90,20 @@ func TestPeerBoardSPISelectIsAFreePin(t *testing.T) {
 // a port that does not answer fails the scenario; neither is a skip.
 func startFirmware(t *testing.T, opts ...tfw.Option) *tfw.Device {
 	t.Helper()
+	return startFirmwareImage(t, simproc.Software, opts...)
+}
+
+// startFirmwareImage is startFirmware with the simulator image named. A board
+// runs what it was flashed with.
+func startFirmwareImage(t *testing.T, sim simproc.Binary, opts ...tfw.Option) *tfw.Device {
+	t.Helper()
 	// WithTimeout first so a caller's own option, if any, wins.
 	base := []tfw.Option{tfw.WithTimeout(5 * time.Second)}
 	if !firmwareResets(t) {
 		// No reset, so no BOOT to wait for (peer.Target.Resets).
 		base = append(base, tfw.WithBootWait(0))
 	}
-	return tfw.New(peer.Start(t, simproc.Software), append(base, opts...)...)
+	return tfw.New(peer.Start(t, sim), append(base, opts...)...)
 }
 
 // cliTier is the crypto tier the device's caps verb names.
@@ -570,7 +577,7 @@ func sysRow(t testing.TB, dev *tfw.Device, causes []tfw.ResetCause, resets bool)
 	}
 	// The counters are sticky: an image whose connect does not reset it (a
 	// TCP peer) still holds what an earlier row, such as
-	// TestFirmwarePingAfterAMalformedBurst, put there (Codex P1 on #565), so
+	// TestFirmwarePingAfterAMalformedBurst, put there, so
 	// clean traffic must leave them where they were.
 	var pong pingJSON
 	for i := 0; i < 20; i++ {
@@ -766,7 +773,7 @@ func TestFirmwareEEPROM(t *testing.T) {
 	cliRefused(t, dev, "eeprom-write", strconv.Itoa(tfw.EEPROMReservedEnd-1), "0102030405060708")
 
 	// And the user area still works. The bytes it overwrites go back when the
-	// test ends, so a run on a board leaves the board on its record (m655).
+	// test ends, so a run on a board leaves the board on its record.
 	var got, old struct {
 		Hex string `json:"hex"`
 	}
@@ -905,7 +912,9 @@ func TestFirmwareTone(t *testing.T) {
 	if tonePinHeld(target.Hardware(), board) {
 		t.Skipf("%s: the image holds pin %d; TestFirmwareToneRefusesTheShieldsPin covers it", board, b.tonePin)
 	}
-	dev := startFirmware(t)
+	// The 328P's tone pin is MOSI, which the default simulator's store holds;
+	// the image without the stager leaves it free.
+	dev := startFirmwareImage(t, simproc.OTABoot)
 	requireFeature(t, dev, tfw.FeatureTone)
 	pin := strconv.Itoa(int(b.tonePin))
 
@@ -947,8 +956,8 @@ func TestFirmwareToneRefusesTheShieldsPin(t *testing.T) {
 	board, b := firmwareBoard(t)
 	target, err := peer.FromEnv()
 	require.NoError(t, err)
-	// The simulator (a 328P) and the P4 leave the tone pin free, and a run
-	// named by HW_TEST_RUN skips the row selector, so the row asks the image.
+	// The simulator TestFirmwareTone starts and the P4 leave the tone pin free,
+	// and a run named by HW_TEST_RUN skips the row selector, so the row asks the image.
 	if !tonePinHeld(target.Hardware(), board) {
 		t.Skipf("%s: the image leaves pin %d free; TestFirmwareTone covers it", board, b.tonePin)
 	}

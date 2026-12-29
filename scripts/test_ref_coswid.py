@@ -364,7 +364,7 @@ class Reference(unittest.TestCase):
         # and the SEQUENCE OF 82 under "fw" and "app" (the pinned vectors).
         forms, lens = ref_coswid.der_forms(5, False)
         self.assertEqual({k: 1 for k in ref_coswid.DER_HEADS}, forms)
-        self.assertEqual((175, 230, 233), (lens["CLAIMS"], lens["EXTS_SEQ"], lens["EXTS_TAG"]))
+        self.assertEqual((170, 225, 228), (lens["CLAIMS"], lens["EXTS_SEQ"], lens["EXTS_TAG"]))
         forms, _ = ref_coswid.der_forms(5, True)
         self.assertEqual((1, 1, 1, 1, 2, 2), tuple(forms[k] for k in ref_coswid.DER_HEADS))
         # Each head is 82 exactly when its length passes 255, and each length
@@ -384,16 +384,26 @@ class Reference(unittest.TestCase):
                 self.assertEqual(lens["EXTS_SEQ"] + 2 + forms["EXTS_SEQ"], lens["EXTS_TAG"])
         # Only where the software root's one extra byte would change the
         # form of [3] or the SEQUENCE OF.
-        self.assertEqual([(False, 26), (False, 29)], refused)
+        self.assertEqual([(False, 31), (False, 34)], refused)
         # The longest version makes the longest set, which two template steps
         # still copy.
-        self.assertEqual(472, ref_coswid.der_forms(255, True)[1]["CLAIMS"])
+        self.assertEqual(467, ref_coswid.der_forms(255, True)[1]["CLAIMS"])
         header = ref_coswid.layout_header("v" * 60, False)
         self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", header)
         self.assertIn("#define TFW_ALIAS_V3_SW_VERSION_LEN 60u", header)
         self.assertNotIn("_APP_F_", header)
         both = ref_coswid.layout_header("v" * 60, False, both_sets=True)
         self.assertIn("#define TFW_ALIAS_V3_APP_F_EXTS_TAG 2", both)
+        # The security-event record's digest: 43 bytes more, and the longest
+        # set still fits the template's two copy steps (510).
+        forms, lens = ref_coswid.der_forms(5, False, has_hsm=True)
+        self.assertEqual((213, (1, 1, 1, 1, 2, 2)),
+                         (lens["CLAIMS"], tuple(forms[k] for k in ref_coswid.DER_HEADS)))
+        forms, lens = ref_coswid.der_forms(5, True, has_hsm=True)
+        self.assertEqual((258, {2}), (lens["CLAIMS"], set(forms.values())))
+        self.assertEqual(510, ref_coswid.der_forms(255, True, has_hsm=True)[1]["CLAIMS"])
+        self.assertIn("#define TFW_ALIAS_V3_APP_HSM_F_CLAIMS 2",
+                      ref_coswid.layout_header(VERSION, True, has_hsm=True))
 
     def test_the_layout_header_never_carries_the_tag_id(self):
         # Review #1645 decision (a): alias.c, csr.c and dispatch.c take the
@@ -415,7 +425,7 @@ class Reference(unittest.TestCase):
             self.assertIn("#define TFW_ALIAS_V3_APP_F_EXTS_TAG", text)
             os.remove(lay)
             # A version whose forms the template cannot carry writes nothing.
-            self.assertEqual(2, ref_coswid.main(["--layout-header", lay, "--version", "v" * 26]))
+            self.assertEqual(2, ref_coswid.main(["--layout-header", lay, "--version", "v" * 31]))
             self.assertFalse(os.path.exists(lay))
             self.assertEqual(2, ref_coswid.main(["--layout-header", lay]))
 
@@ -547,6 +557,37 @@ class Reference(unittest.TestCase):
                              sorted(os.listdir(d)), "a refused write left a file")
             with open(target, "rb") as f:
                 self.assertEqual(want, f.read())
+
+    def test_the_esp_idf_options_are_taken_only_where_they_mean_something(self):
+        # An option the command would ignore is an answer drawn over less than
+        # its caller named, so each is refused outside its own form.
+        with tempfile.TemporaryDirectory() as d:
+            hdr, out = os.path.join(d, "id.h"), os.path.join(d, "ref.coswid")
+            made = ["--id-header", hdr, "--tag-name", "n", "--version", VERSION]
+            fw = "fw=" + DIGEST.hex()
+            for args in (made + ["--esp-idf-build", d],
+                         made + ["--sdkconfig", hdr],
+                         made + ["--input-tree", d],
+                         made + ["--sealed-image", hdr],
+                         ["--tag-name", "n", "--version", VERSION, "--sealed-image", hdr,
+                          "--out", out],
+                         ["--tag-name", "n", "--version", VERSION, "--layer", fw,
+                          "--esp-idf-build", d, "--out", out]):
+                with self.subTest(args=[a for a in args if a.startswith("--")]), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(2, ref_coswid.main(args))
+                    self.assertRegex(err.getvalue(), "^ref_coswid: ")
+            self.assertEqual([], os.listdir(d))
+
+    def test_a_text_keeps_no_root(self):
+        # The innermost root names a path, and a path that only begins with a
+        # root's letters is not under it.
+        roots = [("top", "/r"), ("in", "/r/in")]
+        got = ref_coswid.pathless("-I/r/in/a -I/r/b -I/r2/c", roots)
+        self.assertIn("in/a", got)
+        self.assertIn("top/b", got)
+        self.assertIn("/r2/c", got)
+        self.assertNotIn("/r/", got)
 
 
 if __name__ == "__main__":

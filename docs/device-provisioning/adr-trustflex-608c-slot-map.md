@@ -1,6 +1,6 @@
 # ADR: the element tier on the shipped ATECC608C-TFLXTLS
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > Decision status: PROPOSED. Scope: trusted-firmware, #7. An owner decision. Nothing here changes code, vectors, SPEC or row status.
 

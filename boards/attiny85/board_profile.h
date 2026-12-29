@@ -36,6 +36,7 @@
 
 #define TFW_BOARD_NAME "attiny85"
 #define TFW_BOARD_ID   0x04u   /* 0x01 328P, 0x02 2560, 0x03 32U4 */
+#define TFW_HWMODEL_BOARD 0x0004u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /*
  * Pin numbering: PB0..PB5 are logical pins 0..5, and there is nothing else.

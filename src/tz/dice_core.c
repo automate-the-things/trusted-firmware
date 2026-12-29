@@ -18,6 +18,7 @@
 #include "dice_core.h"
 #include "../caps/alias.h"
 #include "../caps/csr.h"
+#include "../core/le32.h"
 #include "../crypto/deviceid_p256.h"  /* TFW_DEVICEID_LABEL only: no code */
 #include "tfw/protocol.h"
 
@@ -225,12 +226,6 @@ tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
 #define ATT_OFF_ALG       73u
 #define ATT_OFF_SIG       74u
 
-static void put_u32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v);       p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-
 tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
                                   uint32_t boot, uint32_t uptime_ms,
                                   uint8_t out[TFW_ATTEST_LEN])
@@ -250,8 +245,8 @@ tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
     memcpy(&frame[ATT_OFF_NONCE], nonce, TFW_ATTEST_NONCE_LEN);
     memcpy(&frame[ATT_OFF_DEVICE_ID], s_ueid, TFW_ATTEST_ID_LEN);
     memcpy(&frame[ATT_OFF_FW_HASH], s_fw_hash, sizeof s_fw_hash);
-    put_u32(&frame[ATT_OFF_BOOTCOUNT], boot);
-    put_u32(&frame[ATT_OFF_UPTIME], uptime_ms);
+    tfw_put_le32(&frame[ATT_OFF_BOOTCOUNT], boot);
+    tfw_put_le32(&frame[ATT_OFF_UPTIME], uptime_ms);
     if (s_crypto->sha256(frame, (uint16_t)ATT_OFF_ALG, digest) != TFW_OK ||
         s_crypto->p256_sign(TFW_DICE_KEY_DEVICEID, digest, &frame[ATT_OFF_SIG]) != TFW_OK) {
         return refused();
@@ -279,14 +274,15 @@ tfw_status_t tfw_dice_core_csr(const uint8_t nonce[TFW_DICE_NONCE_LEN],
     if (!s_ready) {
         return TFW_ERR_NOT_PROVISIONED;
     }
-    if (s_crypto->p256_public(TFW_DICE_KEY_DEVICEID, pub) != TFW_OK) {
+    if (s_crypto->p256_public(TFW_DICE_KEY_ALIAS, pub) != TFW_OK) {
         return refused();
     }
     /* csr.c's CertificationRequestInfo: the subject key is the key that
-     * signs it, the DeviceID key; the 273 claim is the firmware hash the
-     * alias certificate carries for the same nonce. Emitted whole here and
-     * hashed through the provider, so the DeviceID key signs only bytes
-     * the core laid out. */
+     * signs it, the alias key the certificate for the same nonce names; the
+     * 273 claim is the firmware hash that certificate carries. Emitted
+     * whole here and hashed through the provider. The DeviceID key has no
+     * part in it: the ATTEST frame and the alias certificate are all it
+     * signs. */
     p.nonce   = nonce;
     p.ueid    = s_ueid;
     p.fw_hash = s_fw_hash;
@@ -307,7 +303,7 @@ tfw_status_t tfw_dice_core_csr(const uint8_t nonce[TFW_DICE_NONCE_LEN],
         off = (uint16_t)(off + got);
     } while (off < total);
     if (s_crypto->sha256(cri, total, digest) != TFW_OK ||
-        s_crypto->p256_sign(TFW_DICE_KEY_DEVICEID, digest, s) != TFW_OK) {
+        s_crypto->p256_sign(TFW_DICE_KEY_ALIAS, digest, s) != TFW_OK) {
         return refused();
     }
     memcpy(sig, s, sizeof s);

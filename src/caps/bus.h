@@ -3,15 +3,32 @@
 #ifndef TFW_CAPS_BUS_H
 #define TFW_CAPS_BUS_H
 #include "tfw/status.h"
+#include "tfw/types.h"
 #include "../core/reader.h"
 #include "../core/writer.h"
 
-/* Applies the boot defaults to whichever of I2C/SPI this build has -- called
- * once from main.c. Exactly one of this and bus_none.c's stub is linked, so
+/* Applies the I2C boot default, and leaves SPI off -- called once from
+ * main.c. Exactly one of this and bus_none.c's stub is linked, so
  * main.c can call it unconditionally regardless of TFW_FEATURE_I2C/SPI/ONEWIRE:
  * see the BUS_SRCS selection in mk/firmware.mk, the same shape CRYPTO_SRCS uses for
  * the crypto tier. */
 void        tfw_bus_init(void);
+
+/* Takes MOSI, SCK and SS for SPI until reset, and switches SPI on with
+ * config.h's TFW_SPI_DEFAULT_*. A driver on the bus calls it at its start,
+ * before it drives any pin, and sets its own mode and clock before each of its
+ * transactions; SPI_XFER sets the host's again before its own.
+ * TFW_ERR_BUSY, with no pin taken and SPI still off, while a timed hold, PWM
+ * or a tone is on one of the three. TFW_OK, and nothing changes, once they are
+ * taken, by a driver, SPI_CONFIG or SPI_XFER.
+ *
+ * bus_none.c's stub answers TFW_OK: with no SPI command in the image, a driver
+ * has the bus to itself. */
+tfw_status_t tfw_bus_spi_take(void);
+
+/* 1 while SPI holds the pin. A command that drives a pin is refused on it
+ * (tfw_gpio_resolve). Any pin number may be asked about. The stub answers 0. */
+uint8_t     tfw_bus_spi_holds(tfw_pin_t pin);
 
 /* Non-zero when `addr` belongs to a driver linked into this build, which
  * I2C_XFER then refuses as it does the element's. The OPTIGA Trust M transport
