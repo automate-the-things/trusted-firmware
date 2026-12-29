@@ -264,6 +264,19 @@ class NsNeeds(unittest.TestCase):
                 self.assert_refused(need, "not a form this script knows",
                                     change)
 
+    def test_a_directive_without_its_pair_is_refused_with_its_file(self):
+        pinmux = "void pinmux_init_cfg(void)"
+        for line in ("#else", "#elif defined(X)", "#endif", "#if defined(X)"):
+            with self.subTest(line):
+                got = self.run_script(
+                    ["eth"], (TARGET, pinmux, line + "\n" + pinmux))
+                self.assertEqual(got.returncode, 1, got.stderr)
+                self.assertTrue(got.stderr.startswith("tfm-ns-needs.py: "),
+                                got.stderr)
+                self.assertIn("target_cfg.c: not a form this script knows",
+                              got.stderr)
+                self.assertEqual(got.stdout, "")
+
     def test_what_it_cannot_answer_is_refused_before_the_source_is_read(self):
         for needs, platform, why in (
                 (["pb1"], PLATFORM, "pb1: not a need this script knows"),

@@ -102,6 +102,8 @@ class Source:
             elif "loader" not in blocks:
                 lines.append(line)
                 self.conditional += ["other" in blocks] * len(line)
+        if blocks:
+            raise unknown("an #if without its #endif in " + self.name)
         bodies = "".join("\n%s;" % body for _, body in macros)
         self.text = "".join(lines) + bodies
         self.conditional += [True] * len(bodies)
@@ -109,12 +111,13 @@ class Source:
         self.redefined = {name for name, body in macros
                           if "".join(body.split()) != DEFINED.get(name)}
 
-    @staticmethod
-    def _enter(blocks, directive, kind):
+    def _enter(self, blocks, directive, kind):
         """Follow a directive: what each open #if block now holds."""
         if kind in ("if", "ifdef", "ifndef"):
             loader = LOADER.fullmatch(directive)
             blocks.append("loader" if loader else "other")
+        elif kind and not blocks:
+            raise unknown("an #%s without its #if in %s" % (kind, self.name))
         elif kind == "else" and blocks[-1] == "loader":
             blocks[-1] = "live"
         elif kind == "elif":
@@ -355,6 +358,8 @@ def main():
         platform = Platform(target, PLATFORMS[args.platform])
     except OSError as e:
         die("%s: %s" % (e.filename, e.strerror))
+    except Refused as why:
+        die(str(why))
     for need in args.needs:
         try:
             table[need](platform)
