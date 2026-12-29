@@ -138,7 +138,8 @@ class HeaderDeps(unittest.TestCase):
         self.check_all(("integration/atmega2560/harness",
                         "integration/atmega2560/uECC.o",
                         "integration/atmega2560/boot_harness",
-                        "bench/p256-stages-uecc2/p256_stages_harness"), "BOARD=atmega2560")
+                        "bench/p256-stages-uecc2/p256_stages_harness",
+                        "bench/uecc-avr-vectors/uecc_vectors_harness"), "BOARD=atmega2560")
 
     def test_the_cortex_m_signers(self):
         self.check_all(("integration/mps2-an500/qemu/cm_image",

@@ -1573,6 +1573,7 @@ endif
 $(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+-include $(UECC_VECTORS_DIR)/uecc_vectors_harness.d
 uecc-avr-vectors-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 uecc-avr-vectors-exec
 uecc-avr-vectors-exec: $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf) \
