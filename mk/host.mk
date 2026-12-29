@@ -1808,15 +1808,19 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
                                   $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The stager over the PSA Firmware Update API, against a fake of TF-M's service
-# (#1692), with the real install gate and the soft tier's verify.
+# and one of its storage (#1692), with the real install gate and the soft tier's
+# verify, for a security counter as large as TF-M's default store holds.
 $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
+                              src/tz/ota_fwu_record.c \
                               boot/boot_image.c src/core/ota_auth.c \
                               src/core/ota_gate_trailer.c src/core/suit.c boot/boot_cose.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
-                              test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
+                              test/mock/psa_fwu_fake.c test/mock/psa_its_fake.c \
+                              boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FWU_COUNTER_MAX=511u -Itools/suit-emit \
+	    $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The update record over a fake of PSA Internal Trusted Storage (#1692).
 $(HOST_DIR)/test_ota_fwu_record: test/unit/test_ota_fwu_record.c src/tz/ota_fwu_record.c test/mock/psa_its_fake.c \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)

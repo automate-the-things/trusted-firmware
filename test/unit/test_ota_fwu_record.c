@@ -23,8 +23,8 @@
 #define AT_INSTALLED 2u
 #define AT_EARLIER   38u
 
-static uint8_t             raw[LEN + 1u];
-static tfw_fwu_record_t    rec;
+static uint8_t          raw[LEN + 1u];
+static tfw_fwu_record_t rec;
 
 static void put_image(uint8_t *p, uint32_t version, uint8_t fill)
 {
@@ -175,7 +175,7 @@ static void test_a_record_of_another_length_or_format_is_removed(void)
     assert_none_stored();
     compose(TFW_FWU_REFUSED + 1u, INSTALLED, EARLIER);
     psa_its_fake_put(raw, LEN);
-    TEST_ASSERT_EQUAL_HEX8(TFW_OK, settle(PSA_FWU_READY, INSTALLED));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, settle(PSA_FWU_READY, EARLIER));
     assert_none_stored();
 }
 

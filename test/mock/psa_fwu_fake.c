@@ -22,9 +22,14 @@
 #define ALIGN   (1u << PSA_FWU_LOG2_WRITE_ALIGN)
 #define ERASED  0xFFu
 #define PADDING 0x00u
+/* The version in an MCUboot header: major, minor, revision little endian. */
+#define AT_VERSION 20u
 
 static uint8_t      state;
 static psa_status_t error;
+/* The active image's version, and that of the one a revert brings back. */
+static uint32_t     active;
+static uint32_t     previous;
 static uint8_t      staging[PSA_FWU_FAKE_MAX_SIZE];
 static size_t       staged_len;
 static unsigned     calls[PSA_FWU_FAKE_CALLS];
@@ -38,8 +43,10 @@ static void erase(void)
 
 void psa_fwu_fake_reset(void)
 {
-    state = PSA_FWU_READY;
-    error = PSA_SUCCESS;
+    state    = PSA_FWU_READY;
+    error    = PSA_SUCCESS;
+    active   = 0u;
+    previous = 0u;
     erase();
     memset(calls, 0, sizeof calls);
     memset(failure, 0, sizeof failure);
@@ -53,6 +60,29 @@ void psa_fwu_fake_set_state(uint8_t s)
 uint8_t psa_fwu_fake_state(void)
 {
     return state;
+}
+
+void psa_fwu_fake_set_version(uint32_t number)
+{
+    active = number;
+}
+
+void psa_fwu_fake_reboot(uint8_t starts)
+{
+    const uint8_t *v = &staging[AT_VERSION];
+
+    if (state == PSA_FWU_STAGED && starts != 0u) {
+        previous = active;
+        active   = ((uint32_t)v[0] << 24) | ((uint32_t)v[1] << 16) | ((uint32_t)v[3] << 8) | v[2];
+        state    = PSA_FWU_TRIAL;
+    } else {
+        if (state == PSA_FWU_TRIAL) {
+            active = previous;
+        }
+        state = PSA_FWU_READY;
+    }
+    error = PSA_SUCCESS;
+    erase();
 }
 
 void psa_fwu_fake_fail(psa_fwu_fake_call_t call, psa_status_t status)
@@ -111,6 +141,9 @@ psa_status_t psa_fwu_query(psa_fwu_component_t component, psa_fwu_component_info
         info->state    = state;
         info->error    = error;
         info->max_size = PSA_FWU_FAKE_MAX_SIZE;
+        info->version.major = (uint8_t)(active >> 24);
+        info->version.minor = (uint8_t)(active >> 16);
+        info->version.patch = (uint16_t)active;
     }
     return st;
 }

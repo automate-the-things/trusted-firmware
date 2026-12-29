@@ -3,7 +3,8 @@
 /*
  * The stager over the PSA Firmware Update API (src/tz/ota_fwu_psa.c, #1692)
  * against the fake service (test/mock/psa_fwu_fake.c), which holds the
- * specification's state machine and the bytes written.
+ * specification's state machine and the bytes written, and the fake storage
+ * (test/mock/psa_its_fake.c), which holds the update record over a reset.
  *
  * The oracle is the command mapping of the row: BEGIN empties the component
  * and starts it, DATA writes what lies before the tail window and nothing of
@@ -11,7 +12,9 @@
  * and writes the image's rest and nothing of the envelope, the padding or the
  * trailer, ACTIVATE installs only what an authorization, the trailer's
  * signature and the manifest all name, and a session that fails leaves the
- * component READY. The stream is composed here as the row lays it out, its trailer by
+ * component READY. After a reset INFO tells what became of the install, and
+ * CONFIRM ends a trial, over an authorization for the image that runs. The
+ * stream is composed here as the row lays it out, its trailer by
  * tfw_boot_trailer_serialise and its image from the MCUboot layout that
  * src/tz/mcuboot_image.h cites.
  *
@@ -35,13 +38,17 @@
 #include "ota_auth.h"
 #include "ota_ctl.h"
 #include "ota_stage.h"
+#include "ota_trial.h"
 #include "psa_fwu_fake.h"
+#include "psa_its_fake.h"
 #include "sha256.h"
 #include "suit.h"
 #include "uECC.h"
 #include "emit.h"
+#include "update_request.h"
 #include "../../src/tz/mcuboot_image.h"
 #include "../../src/tz/ota_fwu_psa.h"
+#include "../../src/tz/ota_fwu_record.h"
 
 #define PAGE         256u
 /* An image whose length is off the write alignment, and whose rest at OTA_END
@@ -50,8 +57,10 @@
 #define ALIGN        (1u << PSA_FWU_LOG2_WRITE_ALIGN)
 /* A frame's bytes, off the write alignment too. */
 #define FRAME        59u
-/* The image's version, and so its security counter. */
+/* The image's version, and so its security counter; and that of the image that
+ * runs when a test starts. */
 #define VERSION      7u
+#define RUNNING      5u
 /* Its protected TLV area, the counter alone, and the other, a hash alone. */
 #define PROT_LEN     (2u * TFW_MCUBOOT_TLV_LEN + 4u)
 #define TLV_LEN      (2u * TFW_MCUBOOT_TLV_LEN + 32u)
@@ -65,13 +74,11 @@ uint8_t tfw_dispatch_last(void) { return last; }
 uint8_t tfw_dispatch_last_ok(void) { return last_ok; }
 
 /* What the image that links the adapter gives it: the hash, over the
- * project's own SHA-256, and the floor. Each fails while its status is set. */
+ * project's own SHA-256. Each call fails while its status is set. */
 static tfw_sha256_t hash;
 static tfw_status_t hash_begin_st;
 static tfw_status_t hash_add_st;
 static tfw_status_t hash_end_st;
-static uint32_t     floor_version;
-static tfw_status_t floor_st;
 
 tfw_status_t tfw_fwu_hash_begin(void)
 {
@@ -89,12 +96,6 @@ tfw_status_t tfw_fwu_hash_end(uint8_t out[TFW_BOOT_MEASURE_LEN])
 {
     tfw_sha256_final(&hash, out);
     return hash_end_st;
-}
-
-tfw_status_t tfw_fwu_floor(uint32_t *out)
-{
-    *out = floor_version;
-    return floor_st;
 }
 
 /* And the crypto: the image key's verify through the soft tier's P-256. */
@@ -138,6 +139,8 @@ static const uint8_t CLASS[TFW_SUIT_ID_LEN]  = TFW_SUIT_CLASS_ID;
 static uint8_t            stream[PSA_FWU_FAKE_MAX_SIZE];
 static uint32_t           stream_len;
 static tfw_boot_trailer_t trailer;
+/* The version compose() gives the image, in all its places. */
+static uint32_t           version;
 
 /* The trailer at the stream's end, signed as it now stands. */
 static void seal(void)
@@ -155,6 +158,17 @@ static void put_tlv(uint32_t at, uint16_t type, uint32_t len)
     tfw_boot_wr_u16(&stream[at + 2u], (uint16_t)len);
 }
 
+/* The version in the image's header: number as major, minor and revision. */
+static void put_header_version(uint32_t number, uint32_t build)
+{
+    uint8_t *p = &stream[TFW_MCUBOOT_HDR_VERSION];
+
+    p[0] = (uint8_t)(number >> 24);
+    p[1] = (uint8_t)(number >> 16);
+    tfw_boot_wr_u16(&p[2], (uint16_t)number);
+    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_BUILD], build);
+}
+
 /* An MCUboot image of len bytes at the stream's start. */
 static void compose_image(uint32_t len)
 {
@@ -168,11 +182,10 @@ static void compose_image(uint32_t len)
     tfw_boot_wr_u16(&stream[TFW_MCUBOOT_HDR_SIZE], TFW_MCUBOOT_HDR_LEN);
     tfw_boot_wr_u16(&stream[TFW_MCUBOOT_HDR_PROT_SIZE], PROT_LEN);
     tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_IMG_SIZE], prot_at - TFW_MCUBOOT_HDR_LEN);
-    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_VERSION], (uint32_t)VERSION << 16);
-    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_BUILD], 0u);
+    put_header_version(version, 0u);
     put_tlv(prot_at, TFW_MCUBOOT_TLV_PROT_MAGIC, PROT_LEN);
     put_tlv(prot_at + TFW_MCUBOOT_TLV_LEN, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
-    tfw_boot_wr_u32(&stream[prot_at + 2u * TFW_MCUBOOT_TLV_LEN], VERSION);
+    tfw_boot_wr_u32(&stream[prot_at + 2u * TFW_MCUBOOT_TLV_LEN], version);
     put_tlv(tlv_at, TFW_MCUBOOT_TLV_MAGIC, TLV_LEN);
     put_tlv(tlv_at + TFW_MCUBOOT_TLV_LEN, TLV_HASH, 32u);
 }
@@ -190,7 +203,7 @@ static uint32_t put_envelope(uint32_t image_len, const uint8_t class_id[TFW_SUIT
     size_t  n;
 
     tfw_sha256(stream, (uint16_t)image_len, digest);
-    mn = tfw_suit_emit_manifest(man, sizeof man, digest, image_len, VERSION, VENDOR, class_id);
+    mn = tfw_suit_emit_manifest(man, sizeof man, digest, image_len, version, VENDOR, class_id);
     tn = tfw_suit_emit_tbs(tbs, sizeof tbs, man, mn);
     TEST_ASSERT_NOT_EQUAL(0u, mn);
     TEST_ASSERT_NOT_EQUAL(0u, tn);
@@ -214,14 +227,16 @@ static void compose(uint32_t image_len, uint32_t trailer_image_len)
     used += put_envelope(image_len, CLASS);
     stream_len = (used + PAGE - 1u) / PAGE * PAGE;
     memset(&trailer, 0, sizeof trailer);
-    trailer.image_version = VERSION;
+    trailer.image_version = version;
     trailer.image_len     = trailer_image_len;
     trailer.board_id      = (uint8_t)TFW_BOARD_ID;
     tfw_sha256(stream, (uint16_t)trailer_image_len, trailer.measurement);
     seal();
 }
 
-static uint8_t      reply[8];
+/* OTA_INFO's, the longest. */
+#define INFO_LEN 44u
+static uint8_t      reply[INFO_LEN];
 static tfw_writer_t reply_w;
 
 static tfw_status_t run(tfw_status_t (*cmd)(tfw_reader_t *, tfw_writer_t *),
@@ -309,16 +324,17 @@ static void assert_failed(tfw_status_t st, tfw_status_t got)
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, 1u));
 }
 
-/* A new boot over an empty component and no floor, and the whole stream of an
- * image. */
+/* A new boot of the image RUNNING, with an empty component and no record, and
+ * the whole stream of an image. */
 static void fresh(void)
 {
     psa_fwu_fake_reset();
+    psa_fwu_fake_set_version(RUNNING);
+    psa_its_fake_reset();
     hash_begin_st = TFW_OK;
     hash_add_st   = TFW_OK;
     hash_end_st   = TFW_OK;
-    floor_version = 0u;
-    floor_st      = TFW_OK;
+    version       = VERSION;
     last          = 0u;
     last_ok       = 0u;
     /* ota_auth.c holds nothing after a reset. */
@@ -360,12 +376,12 @@ static void stage(void)
 static uint8_t auth[TFW_OTA_AUTH_SIG_LEN];
 
 /* The image key's authorization to install one image in one mode. */
-static void sign_activate(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t version,
+static void sign_activate(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t v,
                           uint8_t mode)
 {
     uint8_t tbs[TFW_BOOT_COSE_ACTIVATE_MAX];
 
-    sign(tbs, tfw_boot_cose_activate(tbs, measurement, version, mode), auth);
+    sign(tbs, tfw_boot_cose_activate(tbs, measurement, v, mode), auth);
 }
 
 static void send_auth(void)
@@ -405,6 +421,99 @@ static void assert_activate_refuses(tfw_status_t want)
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
     TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
     fresh();
+}
+
+/* The stream of an image of version v. */
+static void compose_version(uint32_t v)
+{
+    version = v;
+    compose(IMAGE_LEN, IMAGE_LEN);
+}
+
+/* An image of version v staged, and its install answered with want. */
+static void install(uint32_t v, tfw_status_t want)
+{
+    compose_version(v);
+    stage();
+    sign_activate(trailer.measurement, v, 0u);
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(want, activate(0u));
+}
+
+/* A reset, at which MCUboot starts a staged image or refuses it. */
+static void reset(uint8_t starts)
+{
+    psa_fwu_fake_reboot(starts);
+    (void)tfw_ota_auth_take();
+    tfw_ota_auth_settle();
+    last    = 0u;
+    last_ok = 0u;
+    tfw_stage_init();
+}
+
+/* An image of version VERSION on its trial, over the image RUNNING. */
+static void start_trial(void)
+{
+    install(VERSION, TFW_OK);
+    reset(1u);
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_TRIAL, psa_fwu_fake_state());
+}
+
+static void sign_confirm(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t v)
+{
+    uint8_t tbs[TFW_BOOT_COSE_CONFIRM_MAX];
+
+    sign(tbs, tfw_boot_cose_confirm(tbs, measurement, v), auth);
+}
+
+static tfw_status_t confirm(void)
+{
+    tfw_status_t st = run(tfw_otactl_cmd_confirm, NULL, 0u);
+
+    last    = TFW_CMD_OTA_CONFIRM;
+    last_ok = st == TFW_OK;
+    return st;
+}
+
+/* The authorized confirm of the image the stream holds. */
+static tfw_status_t confirm_running(void)
+{
+    sign_confirm(trailer.measurement, version);
+    send_auth();
+    return confirm();
+}
+
+static tfw_status_t info(uint8_t slot)
+{
+    return run(tfw_otactl_cmd_info, &slot, 1u);
+}
+
+/* OTA_INFO's whole reply; no measurement is 32 zero bytes. */
+static void assert_info(uint8_t slot, uint8_t flags, uint32_t floor, uint8_t state, uint32_t v,
+                        const uint8_t *measurement)
+{
+    uint8_t want[INFO_LEN];
+
+    memset(want, 0, sizeof want);
+    want[0] = 2u;
+    want[2] = flags;
+    put_u32(&want[3], floor);
+    want[7] = state;
+    put_u32(&want[8], v);
+    if (measurement != NULL) {
+        memcpy(&want[12], measurement, TFW_BOOT_MEASURE_LEN);
+    }
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, info(slot));
+    TEST_ASSERT_EQUAL_UINT8(sizeof want, tfw_writer_len(&reply_w));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, reply, sizeof want);
+}
+
+static void assert_floor(uint32_t want)
+{
+    uint32_t floor = ~want;
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_fwu_floor(&floor));
+    TEST_ASSERT_EQUAL_HEX32(want, floor);
 }
 
 void setUp(void)
@@ -568,6 +677,8 @@ static void test_begin_with_a_failed_query_keeps_the_upload(void)
     psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
     assert_status(TFW_STAGE_RECEIVING, FRAME);
+    /* It was not asked, so the failure is still set. */
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_SUCCESS);
     send(FRAME, stream_len);
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
     assert_staged(IMAGE_LEN);
@@ -680,7 +791,7 @@ static void test_end_writes_the_image_part_of_the_tail_and_finishes(void)
 static void test_end_accepts_a_trailer_that_describes_the_image(void)
 {
     /* At the floor, the header in more than one frame. */
-    floor_version = VERSION;
+    psa_fwu_fake_set_version(VERSION);
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, data(0u, 0u, 9u));
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, data(9u, 9u, 9u));
@@ -705,11 +816,8 @@ static void test_end_refuses_another_boards_trailer(void)
 
 static void test_end_refuses_a_version_below_the_floor(void)
 {
-    floor_version = VERSION + 1u;
+    psa_fwu_fake_set_version(VERSION + 1u);
     assert_end_refuses(TFW_ERR_PROTECTED_REGION);
-    /* A floor that cannot be read is not a floor of 0. */
-    floor_st = TFW_ERR_INTERNAL;
-    assert_end_refuses(TFW_ERR_INTERNAL);
 }
 
 static void test_end_refuses_a_measurement_that_is_not_the_images(void)
@@ -932,10 +1040,8 @@ static void test_activate_refuses_an_authorization_for_another_image_or_mode(voi
         TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
     }
 
-    /* Its own mode does not help the one for mode 1, which has no reset yet. */
+    /* There is no mode 2, whatever is authorized. */
     sign_activate(trailer.measurement, VERSION, 1u);
-    send_auth();
-    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_UNSUPPORTED, activate(1u));
     send_auth();
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, activate(2u));
     assert_still_staged();
@@ -1006,7 +1112,7 @@ static void test_activate_holds_the_image_to_the_floor(void)
 
     /* Raised since OTA_END. */
     stage();
-    floor_version = VERSION + 1u;
+    psa_fwu_fake_set_version(VERSION + 1u);
     send_auth();
     assert_failed(TFW_ERR_PROTECTED_REGION, activate(0u));
     TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
@@ -1014,9 +1120,9 @@ static void test_activate_holds_the_image_to_the_floor(void)
     /* One that cannot be read is not 0. */
     fresh();
     stage();
-    floor_st = TFW_ERR_BUSY;
     send_auth();
-    assert_failed(TFW_ERR_BUSY, activate(0u));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, activate(0u));
     TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
 }
 
@@ -1038,7 +1144,7 @@ static void test_a_reset_before_activate_drops_the_candidate(void)
     sign_activate(trailer.measurement, VERSION, 0u);
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_stage_authorize(auth, 0u));
 
-    tfw_stage_init();
+    reset(1u);
     TEST_ASSERT_EQUAL_UINT8(PSA_FWU_READY, psa_fwu_fake_state());
     assert_status(TFW_STAGE_IDLE, 0u);
     assert_staged(0u);
@@ -1054,8 +1160,511 @@ static void test_a_reset_before_activate_drops_the_candidate(void)
     TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
 
     /* After the reset that installs it, no retry is answered. */
-    tfw_stage_init();
+    reset(1u);
     TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+}
+
+static void test_the_floor_is_the_running_images_number(void)
+{
+    /* Every byte of it, with no record. */
+    psa_fwu_fake_set_version(0x12345678ul);
+    assert_floor(0x12345678ul);
+    assert_info(0u, 0u, 0x12345678ul, TFW_BOOT_STATE_GOOD, 0x12345678ul, NULL);
+
+    /* What the record says of another image does not count. */
+    fresh();
+    start_trial();
+    psa_fwu_fake_set_version(VERSION + 2u);
+    psa_fwu_fake_set_state(PSA_FWU_READY);
+    tfw_stage_init();
+    assert_floor(VERSION + 2u);
+    assert_info(0u, 0u, VERSION + 2u, TFW_BOOT_STATE_GOOD, VERSION + 2u, NULL);
+}
+
+static void test_the_floor_in_a_trial_is_the_earlier_images(void)
+{
+    start_trial();
+    assert_floor(RUNNING);
+    assert_info(0u, 0x04u, RUNNING, TFW_BOOT_STATE_TRIAL, VERSION, trailer.measurement);
+    /* An install that waits for its reset raises none either. */
+    fresh();
+    install(VERSION, TFW_OK);
+    assert_floor(RUNNING);
+}
+
+static void test_the_floor_moves_at_confirm(void)
+{
+    start_trial();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    assert_floor(VERSION);
+    assert_info(0u, 0u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, trailer.measurement);
+    reset(1u);
+    assert_floor(VERSION);
+
+    /* The image before it no longer goes in. */
+    compose_version(RUNNING);
+    upload();
+    assert_failed(TFW_ERR_PROTECTED_REGION, end());
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+}
+
+static void test_a_floor_that_cannot_be_read_is_an_error(void)
+{
+    uint32_t floor;
+
+    /* The running image's number. */
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, tfw_fwu_floor(&floor));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, info(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&reply_w));
+    upload();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, end());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+
+    /* The record, at the start and at each command that needs it. */
+    fresh();
+    start_trial();
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    tfw_stage_init();
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, tfw_fwu_floor(&floor));
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, info(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&reply_w));
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, confirm_running());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_ACCEPT));
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    /* It is read when it can be. */
+    assert_floor(RUNNING);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+
+    fresh();
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    tfw_stage_init();
+    upload();
+    psa_its_fake_fail(PSA_ITS_FAKE_GET, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, end());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+}
+
+static void test_end_accepts_a_version_equal_to_the_floor(void)
+{
+    psa_fwu_fake_set_version(VERSION);
+    stage();
+    assert_status(TFW_STAGE_COMPLETE, stream_len);
+    assert_staged(IMAGE_LEN);
+}
+
+static void test_end_refuses_a_header_version_that_is_not_the_one_number(void)
+{
+    static const struct {
+        uint32_t number;
+        uint32_t build;
+    } header[] = { { VERSION + 1u, 0u },
+                   { 0x00010000ul + VERSION, 0u },
+                   { 0x01000000ul + VERSION, 0u },
+                   { VERSION, 1u } };
+
+    for (size_t i = 0u; i < sizeof header / sizeof header[0]; i++) {
+        put_header_version(header[i].number, header[i].build);
+        tfw_sha256(stream, IMAGE_LEN, trailer.measurement);
+        seal();
+        assert_end_refuses(TFW_ERR_PROTECTED_REGION);
+    }
+}
+
+static void test_end_refuses_a_step_past_the_limit(void)
+{
+    compose_version(RUNNING + TFW_BOOT_FLOOR_MAX_STEP + 1u);
+    assert_end_refuses(TFW_ERR_RANGE);
+    compose_version(RUNNING + TFW_BOOT_FLOOR_MAX_STEP);
+    stage();
+}
+
+static void test_end_refuses_a_version_the_counter_cannot_hold(void)
+{
+    psa_fwu_fake_set_version(TFW_FWU_COUNTER_MAX);
+    compose_version(TFW_FWU_COUNTER_MAX + 1u);
+    assert_end_refuses(TFW_ERR_RANGE);
+    psa_fwu_fake_set_version(TFW_FWU_COUNTER_MAX - 1u);
+    compose_version(TFW_FWU_COUNTER_MAX);
+    stage();
+}
+
+/* The stored record's phase, or 0 with none stored. */
+static uint8_t stored_phase(void)
+{
+    size_t         len;
+    const uint8_t *p = psa_its_fake_object(&len);
+
+    return p == NULL ? 0u : p[1];
+}
+
+static void test_activate_writes_the_record_before_the_install(void)
+{
+    size_t         len;
+    const uint8_t *p;
+
+    /* The install and the removal of its record both fail, so what was stored
+     * when psa_fwu_install was called is still there. */
+    compose_version(VERSION);
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_INSTALL, PSA_ERROR_INVALID_SIGNATURE);
+    psa_its_fake_fail(PSA_ITS_FAKE_REMOVE, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    p = psa_its_fake_object(&len);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_INSTALLED, p[1]);
+    TEST_ASSERT_EQUAL_UINT32(VERSION, tfw_boot_rd_u32(&p[2]));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(trailer.measurement, &p[6], TFW_BOOT_MEASURE_LEN);
+    TEST_ASSERT_EQUAL_UINT32(RUNNING, tfw_boot_rd_u32(&p[38]));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0u, &p[42], TFW_BOOT_MEASURE_LEN);
+
+    /* Nothing of an image the gate refuses. */
+    fresh();
+    stream[stream_len - TFW_BOOT_TRAILER_LEN + TFW_BOOT_TR_SIGNATURE] ^= 0x01u;
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    assert_failed(TFW_ERR_CRYPTO, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_its_fake_calls(PSA_ITS_FAKE_SET));
+}
+
+static void test_activate_installs_nothing_when_the_record_fails(void)
+{
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    psa_its_fake_fail(PSA_ITS_FAKE_SET, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_NONE, stored_phase());
+    assert_info(0u, 0u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+    /* It is no pending install. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, activate(0u));
+
+    /* The report of the update before it stands. */
+    fresh();
+    start_trial();
+    reset(1u);
+    stage();
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    psa_its_fake_fail(PSA_ITS_FAKE_SET, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, activate(0u));
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_FELL_BACK, stored_phase());
+    assert_info(0u, 0x01u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+}
+
+static void test_a_refused_install_puts_the_record_back(void)
+{
+    uint8_t        before[PSA_ITS_FAKE_MAX];
+    uint8_t        measurement[TFW_BOOT_MEASURE_LEN];
+    size_t         len;
+    size_t         got;
+    const uint8_t *p;
+
+    /* None. */
+    psa_fwu_fake_fail(PSA_FWU_FAKE_INSTALL, PSA_ERROR_INVALID_SIGNATURE);
+    install(VERSION, TFW_ERR_CRYPTO);
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_NONE, stored_phase());
+
+    /* A fallback's, which the host still reads. */
+    fresh();
+    start_trial();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    memcpy(measurement, trailer.measurement, sizeof measurement);
+    install(VERSION + 1u, TFW_OK);
+    reset(1u);
+    reset(1u);
+    p = psa_its_fake_object(&len);
+    TEST_ASSERT_NOT_NULL(p);
+    memcpy(before, p, len);
+    psa_fwu_fake_fail(PSA_FWU_FAKE_INSTALL, PSA_ERROR_INVALID_SIGNATURE);
+    install(VERSION + 2u, TFW_ERR_CRYPTO);
+    p = psa_its_fake_object(&got);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_UINT(len, got);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(before, p, len);
+    assert_info(0u, 0x01u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, measurement);
+}
+
+static void test_activate_takes_mode_1(void)
+{
+    stage();
+    sign_activate(trailer.measurement, VERSION, 1u);
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(1u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_STAGED, psa_fwu_fake_state());
+    /* The reset after the reply is the client's. */
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_REQUEST_REBOOT));
+
+    /* A retry has the pending mode. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(1u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    fresh();
+    install(VERSION, TFW_OK);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, activate(1u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+}
+
+static void test_a_trial_state_at_init_is_a_trial(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    install(VERSION, TFW_OK);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    reset(1u);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+    assert_status(TFW_STAGE_IDLE, 0u);
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_TRIAL, stored_phase());
+    assert_info(0u, 0x04u, RUNNING, TFW_BOOT_STATE_TRIAL, VERSION, trailer.measurement);
+    /* A service that is silent says no trial. */
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+
+    /* The number the image before it had, too. */
+    fresh();
+    install(RUNNING, TFW_OK);
+    reset(1u);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+    assert_info(0u, 0x04u, RUNNING, TFW_BOOT_STATE_TRIAL, RUNNING, trailer.measurement);
+}
+
+/* A trial of the image v that no OTA_ACTIVATE installed. */
+static void assert_not_ours(uint32_t v)
+{
+    psa_fwu_fake_set_version(v);
+    psa_fwu_fake_set_state(PSA_FWU_TRIAL);
+    tfw_stage_init();
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    assert_info(0u, 0u, v, TFW_BOOT_STATE_GOOD, v, NULL);
+    sign_confirm(trailer.measurement, v);
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, confirm());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_ACCEPT));
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_NONE, stored_phase());
+}
+
+static void test_a_trial_the_record_does_not_name_is_not_ours(void)
+{
+    assert_not_ours(VERSION);
+    fresh();
+    install(VERSION, TFW_OK);
+    assert_not_ours(VERSION - 1u);
+}
+
+static void test_confirm_accepts_and_cleans(void)
+{
+    start_trial();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&reply_w));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_ACCEPT));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_CLEAN));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_READY, psa_fwu_fake_state());
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_CONFIRMED, stored_phase());
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    for (unsigned i = 0u; i < 2u; i++) {
+        assert_info(0u, 0u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, trailer.measurement);
+        reset(1u);
+    }
+
+    /* The trial is over once the image is accepted, whatever fails after: the
+     * clean, which the next BEGIN makes good, and the record's last phase,
+     * which the next start does. */
+    fresh();
+    start_trial();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_CLEAN, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_UPDATED, psa_fwu_fake_state());
+    assert_info(0u, 0u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, trailer.measurement);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+
+    /* The accept fails: the trial goes on, and a second confirm ends it. The
+     * write of the last phase fails there. */
+    fresh();
+    start_trial();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_ACCEPT, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, confirm_running());
+    assert_info(0u, 0x04u, RUNNING, TFW_BOOT_STATE_TRIAL, VERSION, trailer.measurement);
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_CONFIRMING, stored_phase());
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_CONFIRMED, stored_phase());
+
+    /* A reset right after the accept, before that phase is written. */
+    fresh();
+    start_trial();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_ACCEPT, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, confirm_running());
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_fwu_accept());
+    /* The service says that no trial is on, whatever the record says. */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    assert_floor(VERSION);
+    reset(1u);
+    assert_info(0u, 0u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, trailer.measurement);
+
+    /* No accept without the record of it. */
+    fresh();
+    start_trial();
+    psa_its_fake_fail(PSA_ITS_FAKE_SET, PSA_ERROR_STORAGE_FAILURE);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_INTERNAL, confirm_running());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_ACCEPT));
+    assert_info(0u, 0x04u, RUNNING, TFW_BOOT_STATE_TRIAL, VERSION, trailer.measurement);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+}
+
+static void test_confirm_needs_authorization_and_a_trial(void)
+{
+    uint8_t other[TFW_BOOT_MEASURE_LEN];
+
+    /* No trial: before an install, and before its reset. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, confirm_running());
+    install(VERSION, TFW_OK);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, confirm_running());
+    reset(1u);
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, confirm());
+    memcpy(other, trailer.measurement, sizeof other);
+    other[TFW_BOOT_MEASURE_LEN - 1u] ^= 0x01u;
+    for (unsigned i = 0u; i < 4u; i++) {
+        switch (i) {
+        case 0u: sign_confirm(other, VERSION);                         break;
+        case 1u: sign_confirm(trailer.measurement, RUNNING);           break;
+        case 2u: sign_activate(trailer.measurement, VERSION, 0u);      break;
+        default: /* another key's */
+            priv[0] ^= 0x01u;
+            sign_confirm(trailer.measurement, VERSION);
+            priv[0] ^= 0x01u;
+            break;
+        }
+        send_auth();
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_CRYPTO, confirm());
+        /* It is used up. */
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_AUTH_REQUIRED, confirm());
+    }
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_ACCEPT));
+    TEST_ASSERT_EQUAL_UINT8(TFW_FWU_TRIAL, stored_phase());
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+
+    /* And none after it is over. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, confirm_running());
+}
+
+static void test_a_reverted_trial_reports_fell_back(void)
+{
+    uint8_t measurement[TFW_BOOT_MEASURE_LEN];
+
+    start_trial();
+    reset(1u);
+    assert_info(0u, 0x01u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+
+    /* Back to an image an OTA_ACTIVATE installed, whose measurement is known. */
+    fresh();
+    start_trial();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    memcpy(measurement, trailer.measurement, sizeof measurement);
+    install(VERSION + 1u, TFW_OK);
+    assert_info(0u, 0u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, measurement);
+    reset(1u);
+    assert_info(0u, 0x04u, VERSION, TFW_BOOT_STATE_TRIAL, VERSION + 1u, trailer.measurement);
+    reset(1u);
+    assert_info(0u, 0x01u, VERSION, TFW_BOOT_STATE_GOOD, VERSION, measurement);
+}
+
+static void test_a_refused_image_reports_refused(void)
+{
+    install(VERSION, TFW_OK);
+    reset(0u);
+    assert_info(0u, 0x03u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+}
+
+static void test_the_report_stays_until_the_next_activate(void)
+{
+    for (uint8_t starts = 0u; starts <= 1u; starts++) {
+        const uint8_t flags = starts != 0u ? 0x01u : 0x03u;
+
+        fresh();
+        install(VERSION, TFW_OK);
+        reset(starts);
+        reset(starts);
+        for (unsigned i = 0u; i < 3u; i++) {
+            assert_info(0u, flags, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+            reset(1u);
+        }
+        /* Over an upload too, one that END refuses and one it takes. */
+        compose_version(RUNNING - 1u);
+        upload();
+        assert_failed(TFW_ERR_PROTECTED_REGION, end());
+        assert_info(0u, flags, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+        compose_version(VERSION);
+        stage();
+        assert_info(0u, flags, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+        sign_activate(trailer.measurement, VERSION, 0u);
+        send_auth();
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+        assert_info(0u, 0u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+    }
+}
+
+static void test_info_reports_floor_version_measurement_and_flags(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(2u, tfw_update_slots());
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, info(2u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&reply_w));
+
+    /* The staged image's slot follows OTA_STATUS, and names an image once it is
+     * whole. */
+    assert_info(0u, 0u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+    assert_info(1u, 0u, RUNNING, TFW_STAGE_IDLE, 0u, NULL);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    send(0u, stream_len);
+    assert_info(1u, 0u, RUNNING, TFW_STAGE_RECEIVING, 0u, NULL);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_info(1u, 0u, RUNNING, TFW_STAGE_COMPLETE, VERSION, trailer.measurement);
+    assert_info(0u, 0u, RUNNING, TFW_BOOT_STATE_GOOD, RUNNING, NULL);
+    sign_activate(trailer.measurement, VERSION, 0u);
+    send_auth();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, activate(0u));
+    assert_info(1u, 0u, RUNNING, TFW_STAGE_COMPLETE, VERSION, trailer.measurement);
+
+    /* The flags and the floor are the device's, in either slot's reply. */
+    reset(1u);
+    assert_info(0u, 0x04u, RUNNING, TFW_BOOT_STATE_TRIAL, VERSION, trailer.measurement);
+    assert_info(1u, 0x04u, RUNNING, TFW_STAGE_IDLE, 0u, NULL);
+
+    /* A session that failed. */
+    fresh();
+    compose_version(RUNNING - 1u);
+    upload();
+    assert_failed(TFW_ERR_PROTECTED_REGION, end());
+    assert_info(1u, 0u, RUNNING, TFW_STAGE_FAILED, 0u, NULL);
+}
+
+static void test_begin_is_refused_during_a_trial(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_stage_install_pending());
+    install(VERSION, TFW_OK);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_stage_install_pending());
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    reset(1u);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_stage_install_pending());
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_TRIAL, psa_fwu_fake_state());
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, confirm_running());
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
 }
 
 int main(void)
@@ -1090,5 +1699,26 @@ int main(void)
     RUN_TEST(test_activate_holds_the_image_to_the_floor);
     RUN_TEST(test_activate_reports_an_install_the_service_refused);
     RUN_TEST(test_a_reset_before_activate_drops_the_candidate);
+    RUN_TEST(test_the_floor_is_the_running_images_number);
+    RUN_TEST(test_the_floor_in_a_trial_is_the_earlier_images);
+    RUN_TEST(test_the_floor_moves_at_confirm);
+    RUN_TEST(test_a_floor_that_cannot_be_read_is_an_error);
+    RUN_TEST(test_end_accepts_a_version_equal_to_the_floor);
+    RUN_TEST(test_end_refuses_a_header_version_that_is_not_the_one_number);
+    RUN_TEST(test_end_refuses_a_step_past_the_limit);
+    RUN_TEST(test_end_refuses_a_version_the_counter_cannot_hold);
+    RUN_TEST(test_activate_writes_the_record_before_the_install);
+    RUN_TEST(test_activate_installs_nothing_when_the_record_fails);
+    RUN_TEST(test_a_refused_install_puts_the_record_back);
+    RUN_TEST(test_activate_takes_mode_1);
+    RUN_TEST(test_a_trial_state_at_init_is_a_trial);
+    RUN_TEST(test_a_trial_the_record_does_not_name_is_not_ours);
+    RUN_TEST(test_confirm_accepts_and_cleans);
+    RUN_TEST(test_confirm_needs_authorization_and_a_trial);
+    RUN_TEST(test_a_reverted_trial_reports_fell_back);
+    RUN_TEST(test_a_refused_image_reports_refused);
+    RUN_TEST(test_the_report_stays_until_the_next_activate);
+    RUN_TEST(test_info_reports_floor_version_measurement_and_flags);
+    RUN_TEST(test_begin_is_refused_during_a_trial);
     return UNITY_END();
 }
