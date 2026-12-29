@@ -312,7 +312,7 @@ cases, and an older host already decodes both. No existing vector moves.
 7. #233: the ATmega328P's element image has no session, so B does not gate its
    network block. Decided: accepted, for the reason of question 5: whoever
    holds the serial port of that board can already drive its pins and reset it.
-   The board has the flash for a session and not the RAM (1 022 of 1 024 bytes
+   The board has the flash for a session and not the RAM (1 024 of 1 024 bytes
    of static data with Ethernet, [engineering.md](engineering.md#flash-and-ram)). A redirected device gives
    its new peer nothing reusable: the evidence carries the verifier's nonce,
    and an image still needs `OTA_AUTH` and its signature. E, the lock bit,
