@@ -6,6 +6,9 @@
  * suite uses (test/model/cortex-m/regfile_model.c): every word zero until
  * written, as the part's registers reset. The suite sits beside the SoC's
  * sources because it names the SoC's registers (lint-arch-leak).
+ *
+ * mk/boot.mk builds it a second time under the NUCLEO-H563ZI's profile, as
+ * test_boot_h5_uart_usart3, which runs the case of the board's console alone.
  */
 /* sigaction and setitimer. */
 #define _GNU_SOURCE
@@ -545,9 +548,119 @@ static void test_tx_waits_for_txe_before_it_stores(void)
     TEST_ASSERT_EQUAL_HEX32(0xA5u, TFW_H5_USART_TDR);
 }
 
-int main(void)
+/* Each register the calls under test look up, in order, with the value it
+ * holds once they go on to the next one; lookups of one register in a row
+ * are one step. The linker's --wrap puts this in front of the model. */
+struct step {
+    uintptr_t at;
+    uint32_t  val;
+};
+#define STEPS_MAX 32u
+static struct step steps[STEPS_MAX];
+static unsigned steps_used;
+static int logging;
+
+volatile uint32_t *__real_tfw_cm_model_reg(uintptr_t addr);
+volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr);
+
+static void close_step(void)
 {
-    UNITY_BEGIN();
+    if (steps_used > 0u) {
+        steps[steps_used - 1u].val = regfile_model_peek(steps[steps_used - 1u].at);
+    }
+}
+
+volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr)
+{
+    if (logging && (steps_used == 0u || steps[steps_used - 1u].at != addr)) {
+        close_step();
+        TEST_ASSERT_TRUE_MESSAGE(steps_used < STEPS_MAX, "step log full");
+        steps[steps_used++].at = addr;
+    }
+    return __real_tfw_cm_model_reg(addr);
+}
+
+static void log_steps(void)
+{
+    steps_used = 0u;
+    logging = 1;
+}
+
+static void expect_steps(const struct step *want, unsigned n)
+{
+    unsigned i;
+
+    logging = 0;
+    close_step();
+    TEST_ASSERT_EQUAL_UINT(n, steps_used);
+    for (i = 0u; i < n; i++) {
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE((uint32_t)want[i].at, (uint32_t)steps[i].at, "register");
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(want[i].val, steps[i].val, "value");
+    }
+}
+#define EXPECT_STEPS(want) expect_steps((want), (unsigned)(sizeof(want) / sizeof((want)[0])))
+
+/* A board's console by literal, none of it from soc_console.h: the USART, its
+ * clock enable, its pins' bank and what the two pins' fields hold. */
+struct console {
+    uintptr_t usart, enr, gpio;
+    uint32_t  en, bank_en, afrh, moder_af, moder_analog;
+};
+
+/* USART1 on PA9 and PA10: APB2ENR bit 14, GPIOAEN. */
+static const struct console dk_console = {
+    0x40013800u, 0x44020CA4u, 0x42020000u, 0x4000u, 0x1u, 0x770u, 0x280000u, 0x3C0000u,
+};
+/* USART3 on PD8 and PD9: APB1LENR bit 18, GPIODEN. */
+static const struct console nucleo_console = {
+    0x40004800u, 0x44020C9Cu, 0x42020C00u, 0x40000u, 0x8u, 0x77u, 0xA0000u, 0xF0000u,
+};
+
+/* tfw-boot drives the USART and the pins of the board it is built for, the
+ * same writes in the same order on both boards. */
+static void test_the_boot_uart_is_the_boards_console(void)
+{
+    const struct console *c = (TFW_BOARD_ID == 0x47u) ? &nucleo_console : &dk_console;
+    const uintptr_t ahb2enr = 0x44020C8Cu, moder = c->gpio, afrh = c->gpio + 0x24u;
+    const uintptr_t cr1 = c->usart, brr = c->usart + 0x0Cu, isr = c->usart + 0x1Cu;
+    const uintptr_t icr = c->usart + 0x20u, rdr = c->usart + 0x24u, tdr = c->usart + 0x28u;
+    const struct step init[] = {
+        {ahb2enr, c->bank_en}, {c->enr, c->en}, {afrh, c->afrh}, {moder, c->moder_af},
+        {cr1, 0u}, {brr, 0x22Cu}, {cr1, 0xDu},
+    };
+    const struct step rx[] = {{isr, 0x28u}, {icr, 0x8u}, {rdr, 0x3Cu}};
+    const struct step tx[] = {{cr1, 0xDu}, {isr, 0xC0u}, {tdr, 0xA5u}};
+    const struct step off[] = {
+        {cr1, 0xDu}, {isr, 0xC0u}, {cr1, 0u}, {brr, 0u}, {icr, 0x8u},
+        {moder, c->moder_analog}, {afrh, 0u}, {c->enr, 0u}, {ahb2enr, 0u},
+    };
+    uint8_t b = 0u;
+
+    log_steps();
+    tfw_boot_uart_init(115200u);
+    EXPECT_STEPS(init);
+
+    regfile_model_poke(isr, 0x28u);     /* RXNE and ORE */
+    regfile_model_poke(rdr, 0x3Cu);
+    log_steps();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_boot_uart_rx(&b));
+    EXPECT_STEPS(rx);
+    TEST_ASSERT_EQUAL_HEX8(0x3Cu, b);
+
+    regfile_model_poke(isr, 0xC0u);     /* TXE and TC */
+    log_steps();
+    tfw_boot_uart_tx(0xA5u);
+    EXPECT_STEPS(tx);
+
+    regfile_model_poke(icr, 0u);
+    log_steps();
+    tfw_cm_boot_uart_off();
+    EXPECT_STEPS(off);
+}
+
+/* The STM32H573I-DK's cases, written on USART1's and PA9/PA10's own names. */
+static void run_the_usart1_cases(void)
+{
     RUN_TEST(test_a_zero_divisor_writes_nothing);
     RUN_TEST(test_a_baud_too_fast_for_the_divisor_writes_nothing);
     RUN_TEST(test_init_sets_cr1_and_brr);
@@ -578,5 +691,14 @@ int main(void)
     RUN_TEST(test_init_at_a_baud_too_slow_for_the_clock_leaves_off_nothing_to_undo);
     RUN_TEST(test_off_waits_for_tc_before_it_turns_the_usart_off);
     RUN_TEST(test_tx_waits_for_txe_before_it_stores);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_the_boot_uart_is_the_boards_console);
+    if (TFW_BOARD_ID == 0x43u) {
+        run_the_usart1_cases();
+    }
     return UNITY_END();
 }

@@ -624,7 +624,14 @@ BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_uart
 $(BOOT_TEST_DIR)/test_boot_h5_uart: $(H5_BOOT_TEST_DIR)/test_boot_h5_uart.c \
         boot/hal/cortex-m/stm32h5/boot_uart.c test/model/cortex-m/regfile_model.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_H5_CFLAGS) $(EXTRA_CFLAGS) -Wl,--wrap=tfw_cm_model_reg -o $@ $^ $(EXTRA_LDFLAGS)
+# The same UART on the NUCLEO-H563ZI's profile, whose console is USART3 (src/hal/cortex-m/stm32h5/soc_console.h).
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_uart_usart3
+$(BOOT_TEST_DIR)/test_boot_h5_uart_usart3: $(H5_BOOT_TEST_DIR)/test_boot_h5_uart.c \
+        boot/hal/cortex-m/stm32h5/boot_uart.c test/model/cortex-m/regfile_model.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(subst -Iboards/stm32h573i-dk,-Iboards/nucleo-h563zi,$(BOOT_TEST_H5_CFLAGS)) $(EXTRA_CFLAGS) \
+	  -Wl,--wrap=tfw_cm_model_reg -o $@ $^ $(EXTRA_LDFLAGS)
 # Its flash entry points, boot_flash.c, which the test includes itself after pointing NSSR's offset at its poll-counting model; the driver, h5_flash.c, is the test's stand-in, so the address handed to it is what is checked.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
 $(BOOT_TEST_DIR)/test_boot_h5_flash_entry: $(H5_BOOT_TEST_DIR)/test_boot_h5_flash_entry.c \
@@ -666,7 +673,8 @@ BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DI
                            $(BOOT_TEST_DIR)/test_boot_nrf54l_uart $(BOOT_TEST_DIR)/test_boot_nrf54l_rram \
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
-                           $(BOOT_TEST_DIR)/test_boot_h5_uart $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
+                           $(BOOT_TEST_DIR)/test_boot_h5_uart $(BOOT_TEST_DIR)/test_boot_h5_uart_usart3 \
+                           $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
 .PHONY: boot-soc-host-test
 boot-soc-host-test: $(BOOT_SOC_HOST_TEST_BINS) $(addsuffix .run,$(BOOT_SOC_HOST_TEST_BINS))
 	@$(call test-verdict,$(BOOT_SOC_HOST_TEST_BINS))
