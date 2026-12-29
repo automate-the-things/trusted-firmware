@@ -283,6 +283,25 @@ func TestRunWritePubKeyRefusesBeforeOpeningThePort(t *testing.T) {
 	}
 }
 
+// The port does not exist, so an error that is not ErrNotExist came before the
+// port was opened, and nothing was sent.
+func TestRunWritePubKeyTakesThePublicKeySlotsAlone(t *testing.T) {
+	good := writeKeyFile(t, mustHex(t, p256GeneratorHex))
+	port := filepath.Join(t.TempDir(), "no-such-port")
+	for slot := -1; slot <= 16; slot++ {
+		err := runWritePubKey([]string{"write-pubkey", "slot"}, []string{port}, good, slot, 115200, time.Second)
+		if slot == int(tfw.SlotImageSigning) || slot == int(tfw.SlotSecureBootKey) {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("slot %d: err = %v, want the port opened", slot, err)
+			}
+			continue
+		}
+		if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "requires --slot 2 (image signing) or --slot 15") {
+			t.Errorf("slot %d: err = %v, want the slot refused before the port is opened", slot, err)
+		}
+	}
+}
+
 func TestMainWritePubKeyRefusesAnotherModeAndExits1(t *testing.T) {
 	key := writeKeyFile(t, mustHex(t, p256GeneratorHex))
 	code, first := runMain(t, "--write-pubkey", key, "--slot", "15", "--verify", "port")

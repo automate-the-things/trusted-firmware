@@ -150,7 +150,7 @@ BOOT_UDS_FLASH = \
   $(ARCH_OBJCOPY) -O ihex -R .eeprom "$$tmp/tfw-boot.elf" "$$tmp/tfw-boot.hex" || exit 1; \
   sum=$$(sha256sum "$$tmp/tfw-boot.hex" | cut -d' ' -f1); \
   echo "$@: $(2) with a fresh UDS, image SHA-256 $$sum; the UDS is not kept"; \
-  if ! { { $(BOOT_SUBMAKE) --no-print-directory boot-flash BOOT_FLASH_HEX="$$hexdir/tfw-boot.hex" $(if $(filter boot-provision-uds,$@),BOOT_FLASH_ISP=$(call BOOT_SHQ,$(subst $$,$$$$,$(ARCH_ISP)))) 2>&1 >&9 9>&- | \
+  if ! { { $(if $(filter boot-provision-uds,$@),BOOT_FLASH_ISP_FROM=$@) $(BOOT_SUBMAKE) --no-print-directory boot-flash BOOT_FLASH_HEX="$$hexdir/tfw-boot.hex" $(if $(filter boot-provision-uds,$@),BOOT_FLASH_ISP=$(call BOOT_SHQ,$(subst $$,$$$$,$(ARCH_ISP)))) 2>&1 >&9 9>&- | \
            $(BOOT_UDS_HIDE) >&2; } 9>&1 | $(BOOT_UDS_HIDE); }; then \
     echo "$@: FAILED. The image and its UDS are deleted, nothing kept; what boot-flash" >&2; \
     echo "  says to run again, run as make $@ with the same variables" >&2; \

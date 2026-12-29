@@ -340,9 +340,11 @@ The part must be running a provisioning image (`PROVISION=1`) of the
    tfwprov --dry-run <port>
    ```
 
-   The first line must read `tier      eFuse UDS, no secure element`. The plan
-   says whether the part holds a UDS. If it does, stop: see "If the part is
-   already provisioned" below.
+   The first line must read
+   `tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED`.
+   If the part has a secure element, stop: its provisioning image is too old,
+   and this task is not for it. The plan says whether the part holds a UDS. If
+   it does, stop: see "If the part is already provisioned" below.
 
 2. **Commit, on a spare part first.** This burns an eFuse key block. **It
    cannot be undone, and the part takes no second UDS.**
