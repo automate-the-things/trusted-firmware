@@ -1,6 +1,6 @@
 # Ethernet transport — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The decisions and their reasons are in
@@ -9,7 +9,7 @@ describes the shape they produce.
 
 In this folder: [`api.md`](api.md), [`user.md`](user.md),
 [`cli.md`](cli.md) (`tfwctl netcfg set|get` and the `tcp://` device address),
-[`engineering.md`](engineering.md) and [`test-matrix.md`](test-matrix.md).
+and [`engineering.md`](engineering.md).
 
 ## Ownership boundary
 

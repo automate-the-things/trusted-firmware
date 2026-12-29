@@ -85,7 +85,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses()
 
     def test_an_unregistered_c_test_is_a_miss_without_ran(self):
-        # Finding 1: the definition alone was enough.
+        # The definition alone is not enough.
         self.define_bus_test(UNREGISTERED_BUS_TEST)
         out = self.assertMiss("test_an_spi_transfer_is_full_duplex")
         self.assertIn("no runner registers it", out)
@@ -112,7 +112,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses(ran=[self.ran("test_bus", "test/unit/test_bus.c:7:test_something_else:PASS\n")])
 
     def test_a_harness_main_that_no_longer_calls_the_test_is_a_miss(self):
-        # Finding 2: any definition outside the host sources passed.
+        # A definition outside the host sources is not enough either.
         self.write("test/integration/simavr/boot_harness.c", HARNESS % "")
         self.cite("test_downgrade_refuses")
         self.assertMiss("test_downgrade_refuses")
@@ -156,10 +156,10 @@ class TestFixtureTree(unittest.TestCase):
         self.assertIn("no host-test run of that file passed it", msg)
 
     def test_a_suite_that_ran_no_test_fails_the_check(self):
-        # Round 1 finding 2: test_w5100 and test_w5500 both build
-        # test_w5x00.c; had both exited before their registrations, no
-        # result named the source, no binary matched its stem, and the
-        # RUN_TEST text was the evidence.
+        # test_w5100 and test_w5500 both build test_w5x00.c. If both exit
+        # before their registrations, no result names the source and no
+        # binary matches its stem, so the RUN_TEST text would be the only
+        # evidence.
         self.write("test/unit/test_w5x00.c", "static void test_a_socket_opens(void)\n{\n}\n"
                                              "int main(void) { RUN_TEST(test_a_socket_opens); }\n")
         self.cite("test_a_socket_opens")
@@ -183,7 +183,7 @@ class TestFixtureTree(unittest.TestCase):
                         ran=[self.ran("test_bus", "test/unit/test_bus.c:2:test_other_case:PASS\n")])
 
     def test_a_nested_suite_listed_by_make_is_read(self):
-        # Finding 3: only the top-level directory was scanned.
+        # A suite outside the top-level test directory counts as well.
         self.write("boot/test/test_boot_rp2350_uart.c",
                    "static void test_init_releases_uart0(void)\n{\n}\n"
                    "int main(void) { RUN_TEST(test_init_releases_uart0); }\n")
@@ -196,7 +196,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertIn("no host-test run of that file passed it", out)
 
     def test_a_pass_of_another_boards_same_named_test_does_not_count(self):
-        # Finding 4: passed.add(name) dropped the source path.
+        # A PASS belongs to its source path, not to the test's name alone.
         self.write("test/unit/test_mcxn94x_eeprom.c", EEPROM % "")
         self.write("test/unit/test_rp2350_eeprom.c", EEPROM % EEPROM_RUN)
         self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before="`test/unit/test_mcxn94x_eeprom.c`: ")
@@ -216,12 +216,12 @@ class TestFixtureTree(unittest.TestCase):
         self.cite("test_a_second_write_keeps_the_rest_of_the_sector")
         self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector")
 
-    # --- round 1 review of #1592
+    # --- the cited file, and what its main runs
 
     MCXN_CITE = "`test/unit/test_mcxn94x_eeprom.c`: "
 
     def test_a_cited_boards_removed_test_is_not_redirected_to_another_board(self):
-        # Finding 1: with the MCXN947 definition gone, the citation fell
+        # With the MCXN947 definition gone, the citation must not fall
         # back to the RP2350 one and its PASS.
         self.write("test/unit/test_mcxn94x_eeprom.c", "int main(void) { UNITY_BEGIN(); return UNITY_END(); }\n")
         self.write("test/unit/test_rp2350_eeprom.c", EEPROM % EEPROM_RUN)
@@ -248,7 +248,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses()
 
     def test_a_registration_no_main_reaches_is_a_miss(self):
-        # Finding 3: RUN_TEST anywhere in the file counted.
+        # A RUN_TEST counts only in a function main reaches.
         unused = ("static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n"
                   "static void run_bus_cases(void)\n{\n    RUN_TEST(test_an_spi_transfer_is_full_duplex);\n}\n"
                   "int main(void)\n{\n    UNITY_BEGIN();\n%s    return UNITY_END();\n}\n")
@@ -274,7 +274,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertMiss("test_a_board_boots")
 
     def test_a_call_inside_a_string_literal_is_not_a_call(self):
-        # Finding 4: a diagnostic's text supplied the call.
+        # A diagnostic's text is no call.
         self.write("test/integration/simavr/boot_harness.c",
                    HARNESS % '    fprintf(stderr, "test_downgrade_refuses(boot, app) failed\\n");\n')
         self.cite("test_downgrade_refuses")
@@ -294,7 +294,7 @@ class TestFixtureTree(unittest.TestCase):
         self.cite("test_a_shared_case", before="`%s`: " % cite)
 
     def test_a_header_test_needs_a_runner_that_includes_that_header(self):
-        # Finding 5: any runner, or one including a same-named header, counted.
+        # A runner that includes a same-named header is not that runner.
         self.boards_cases("boards/b/cases.h")
         self.assertMiss("test_a_shared_case")
         ran = [self.ran("test_cases", "boards/a/test_cases.c:2:test_a_shared_case:PASS\n"),
@@ -310,11 +310,11 @@ class TestFixtureTree(unittest.TestCase):
         self.cite("test_a_shared_case")
         self.assertMiss("test_a_shared_case")
 
-    # --- round 2 review of #1592
+    # --- lists, helpers, split suites, headers and result files
 
     def test_every_test_of_a_list_keeps_the_lists_file(self):
-        # Finding 1: only the first test of `file.c`: `a`, `b` kept the file,
-        # so the second fell back to another board's definition.
+        # In `file.c`: `a`, `b` the file is the second test's too, so `b`
+        # must not fall back to another board's definition.
         self.write("boot/mcxn/test/test_mcxn_flash.c",
                    "static void test_a_write_programs_one_sector(void)\n{\n}\n"
                    "int main(void) { RUN_TEST(test_a_write_programs_one_sector); }\n")
@@ -327,8 +327,8 @@ class TestFixtureTree(unittest.TestCase):
         self.assertIn("names boot/mcxn/test/test_mcxn_flash.c, which does not define it", out)
 
     def test_a_cited_file_that_no_longer_exists_is_a_miss(self):
-        # Finding 2: a deleted suite dropped out of the citation, which then
-        # took the RP2350 definition and its PASS.
+        # A deleted suite stays in the citation, which must not take the
+        # RP2350 definition and its PASS.
         self.write("test/unit/test_rp2350_eeprom.c", EEPROM % EEPROM_RUN)
         self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before=self.MCXN_CITE)
         out = self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector")
@@ -338,7 +338,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector", ran=[rp])
 
     def test_a_helper_whose_address_is_taken_but_never_called_is_a_miss(self):
-        # Finding 3: every name in main's body was followed.
+        # A name in main's body is followed only where main calls it.
         helper = ("static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n"
                   "static void run_bus_cases(void)\n{\n    RUN_TEST(test_an_spi_transfer_is_full_duplex);\n}\n"
                   "int main(void)\n{\n    void (*cases)(void) = run_bus_cases;\n%s    return 0;\n}\n")
@@ -348,8 +348,8 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses()
 
     def test_a_split_suite_needs_a_pass_of_its_test_from_its_main(self):
-        # Finding 4: Unity names main.c, the binary is test_bus, so cases.c
-        # was no host source and its IGNORE passed on registration alone.
+        # Unity names main.c and the binary is test_bus, but cases.c is a
+        # host source all the same: its IGNORE must not pass on registration.
         self.write("test/unit/bus/cases.c", "static void test_a_bus_case(void)\n{\n}\n"
                                             "void run_cases(void)\n{\n    RUN_TEST(test_a_bus_case);\n}\n")
         self.write("test/unit/bus/main.c", "void run_cases(void);\n"
@@ -362,7 +362,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses(ran=[self.ran("test_bus", "test/unit/bus/main.c:2:test_a_bus_case:PASS\n")])
 
     def test_an_include_two_boards_tie_for_is_no_evidence(self):
-        # Finding 5: `cases.h` resolved to both boards' headers.
+        # `cases.h` could be either board's header, so it is neither's.
         for board in ("a", "b"):
             self.write("boards/%s/cases.h" % board, "static void test_a_shared_case(void)\n{\n}\n")
         self.write("test/shared/test_cases.c", '#include "cases.h"\nint main(void) { RUN_TEST(test_a_shared_case); }\n')
@@ -372,7 +372,7 @@ class TestFixtureTree(unittest.TestCase):
                         ran=[self.ran("test_cases", "test/shared/test_cases.c:2:test_a_shared_case:PASS\n")])
 
     def test_a_static_namesakes_registration_does_not_run_an_external_test(self):
-        # Finding 6: any file's RUN_TEST of the name ran a non-static test.
+        # test_two.c's RUN_TEST runs its own static, not test_one.c's test.
         self.write("test/unit/test_one.c", "void test_a_common_name(void)\n{\n}\n")
         self.write("test/unit/test_two.c", "static void test_a_common_name(void)\n{\n}\n"
                                            "int main(void) { RUN_TEST(test_a_common_name); }\n")
@@ -383,7 +383,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses()
 
     def test_unity_results_with_names_outside_the_citation_pattern_are_read(self):
-        # Finding 7: a suite of emit_alias_cert-style names "ran no test".
+        # A suite of emit_alias_cert-style names has run its tests too.
         self.define_bus_test()
         bus = self.ran("test_bus", "test/unit/test_bus.c:7:test_an_spi_transfer_is_full_duplex:PASS\n")
         certs = self.ran("test_certs", "test/unit/test_certs.c:3:emit_alias_cert:PASS\n"
@@ -391,18 +391,18 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses(ran=[bus, certs])
 
     def test_a_registration_with_a_line_argument_is_accepted(self):
-        # Finding 6.
+        # RUN_TEST may take the line number as a second argument.
         self.define_bus_test(BUS_TEST.replace("full_duplex);", "full_duplex, 12);"))
         self.assertPasses()
 
     def test_a_registration_without_a_definition_is_a_miss(self):
-        # Finding 6.
+        # The RUN_TEST text names a test that no source defines.
         self.write("test/unit/test_bus.c", "int main(void) { RUN_TEST(test_never_written); }\n")
         self.cite("test_never_written")
         self.assertMiss("test_never_written")
 
     def test_a_stale_unlisted_result_file_is_not_read(self):
-        # Finding 5: a retired binary's PASS satisfied the citation.
+        # A retired binary's PASS is no evidence.
         self.define_bus_test()
         self.ran("test_bus", "test/unit/test_bus.c:7:test_an_spi_transfer_is_full_duplex:PASS\n")
         listed = self.ran("test_crc", "test/unit/test_crc.c:7:test_crc_works:PASS\n")
@@ -413,7 +413,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=[listed])
 
     def test_a_missing_listed_result_file_fails(self):
-        # Finding 5: an empty or unreadable directory left every C source exempt.
+        # A missing result must not leave the C sources exempt.
         self.define_bus_test()
         rc, _ = self.run_check(ran=["build/host/test_bus.out"])
         self.assertEqual(1, rc)
@@ -474,7 +474,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses()
 
     def test_a_make_comment_or_assignment_is_not_a_target(self):
-        # Finding 6: any word of a makefile resolved a name.
+        # Not every word of a makefile resolves a name.
         self.write("mk/boot.mk", "# test_signed_image_boots runs under simavr\nX := test_only_assigned\n")
         self.cite("test_signed_image_boots")
         self.assertMiss("test_signed_image_boots")
@@ -482,7 +482,7 @@ class TestFixtureTree(unittest.TestCase):
         self.assertMiss("test_only_assigned")
 
     def test_a_make_word_does_not_exempt_a_c_test_from_running(self):
-        # Finding 6: a make word skipped the run requirement of a C test.
+        # A word in a makefile does not stand in for the C test's run.
         self.define_bus_test(UNREGISTERED_BUS_TEST)
         self.write("mk/host.mk", "bus: build/host/test_bus\n\t@echo test_an_spi_transfer_is_full_duplex\n")
         self.assertMiss("test_an_spi_transfer_is_full_duplex")
@@ -511,13 +511,13 @@ class TestFixtureTree(unittest.TestCase):
             self.assertEqual(2, dcc.main(["--nope"]))
 
 
-    # --- review of #1592 at 0eaf48ac (#1602)
+    # --- what the build lists, includes and compiles
 
     HOST_MK = "$(HOST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c | $(HOST_DIR)\n"
 
     def test_a_host_suite_dropped_from_host_test_is_a_miss(self):
-        # Finding 1: with the binary gone from the list and so from the
-        # results, the registration alone passed.
+        # With the binary gone from the list and so from the results, the
+        # registration alone must not pass.
         self.write("test/unit/test_mcxn94x_eeprom.c", EEPROM % EEPROM_RUN)
         self.write("mk/host.mk", self.HOST_MK)
         self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before=self.MCXN_CITE)
@@ -533,8 +533,8 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses(ran=other)
 
     def test_a_named_header_that_lost_its_last_test_is_a_miss(self):
-        # Finding 2: the emptied header left test_sources() and a
-        # namesake in another board's header satisfied the citation.
+        # The emptied header holds no test, and a namesake in another
+        # board's header must not satisfy the citation.
         self.boards_cases("boards/b/cases.h")
         self.write("boards/b/test_cases_b.c", '#include "cases.h"\nint main(void) { return 0; }\n')
         self.write("boards/b/cases.h", "/* no test left */\n")
@@ -544,8 +544,8 @@ class TestFixtureTree(unittest.TestCase):
                         ran=[self.ran("test_cases", "boards/a/test_cases.c:2:test_a_shared_case:PASS\n")])
 
     def test_a_nearer_header_is_not_the_one_the_build_includes(self):
-        # Finding 3: the longest common directory picked board A's header
-        # for a runner whose -I may name board B's.
+        # The longest common directory would pick board A's header for a
+        # runner whose -I may name board B's.
         for board in ("a", "b"):
             self.write("boards/%s/include/cases.h" % board, "static void test_a_shared_case(void)\n{\n}\n")
         self.write("boards/a/tests/test_cases.c", '#include "cases.h"\nint main(void) { RUN_TEST(test_a_shared_case); }\n')
@@ -555,7 +555,7 @@ class TestFixtureTree(unittest.TestCase):
                         ran=[self.ran("test_cases", "boards/a/tests/test_cases.c:2:test_a_shared_case:PASS\n")])
 
     def test_a_harness_call_under_a_constant_false_condition_is_a_miss(self):
-        # Finding 4: only the exact `#if 0` was recognised.
+        # `#if 0` is not the only spelling of a false condition.
         other = [self.ran("test_bus", "test/unit/test_bus.c:7:test_something_else:PASS\n")]
         self.cite("test_downgrade_refuses")
         for cond in ("(0)", "!1", "0 && 1", "( 0 )", "0x0", "1 - 1", "0UL"):
@@ -577,7 +577,7 @@ class TestFixtureTree(unittest.TestCase):
             "    return UNITY_END();\n}\n")
 
     def test_a_registration_through_a_wrapping_macro_is_accepted(self):
-        # Finding 5: RUN_CASE(test_x) runs test_x, but neither RUN_TEST(
+        # RUN_CASE(test_x) runs test_x, but neither RUN_TEST(
         # nor test_x( appears in main.
         self.define_bus_test(self.WRAP % "RUN_CASE")
         self.assertPasses()

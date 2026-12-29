@@ -179,8 +179,8 @@ static tfw_status_t c_sign(tfw_dice_key_t key, const uint8_t digest[32], uint8_t
     /* The signing rule (ADR #15): a DeviceID signature is only ever over the
      * provider's hash, just taken, of bytes the core laid out: the SHA-256 of
      * the bytes sha256 was given must be the digest signed, and those bytes
-     * must be the structure the operation in flight builds (the alias TBS,
-     * the ATTEST frame or the CRI), never a digest the caller passed. */
+     * must be the structure the operation in flight builds (the alias TBS or
+     * the ATTEST frame), never a digest the caller passed. */
     if (key == TFW_DICE_KEY_DEVICEID) {
         uint8_t h[32];
 
@@ -601,25 +601,6 @@ static void test_attest_refusals_clear_and_write_nothing(void)
     refuse_and_check(run_attest, OP_SIGN, 1u);
 }
 
-/* The signature the soft tier's ATTEST_CSR answers for NONCE: ATTEST_CERT
- * mints for it first, as the host does, so csr.c has its 273 claim. */
-static void soft_csr(uint8_t sig[64])
-{
-    uint8_t      out[TFW_MAX_PAYLOAD];
-    tfw_reader_t r;
-    tfw_writer_t w;
-
-    tfw_alias_reset_state();
-    tfw_reader_init(&r, NONCE, TFW_ALIAS_NONCE_LEN);
-    tfw_writer_init(&w, out, (uint8_t)sizeof out);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_cmd(&r, &w));
-    tfw_reader_init(&r, NONCE, TFW_ALIAS_NONCE_LEN);
-    tfw_writer_init(&w, out, (uint8_t)sizeof out);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cmd(&r, &w));
-    TEST_ASSERT_EQUAL_UINT8(64u, tfw_writer_len(&w));
-    memcpy(sig, out, 64u);
-}
-
 /* The CertificationRequestInfo csr.c emits for NONCE with subject pub. */
 static uint16_t reference_cri(const uint8_t *nonce, const uint8_t pub[64], uint8_t *buf,
                               uint16_t cap)
@@ -636,19 +617,35 @@ static uint16_t reference_cri(const uint8_t *nonce, const uint8_t pub[64], uint8
     return total;
 }
 
-static void test_soft_csr_is_the_soft_tier_signature_by_deviceid(void)
+/* The request is the alias certificate's key asking for that key: its subject
+ * is the certificate's, and the same key signs it. The DeviceID key, that
+ * certificate's issuer, signs none of it. */
+static void test_soft_csr_is_the_alias_keys_own_request(void)
 {
-    uint8_t  sig[64], ref[64], cri[TFW_CSR_CRI_LEN], digest[32];
+    uint8_t  sig[64], ref[64], alias[64], seed[32], cert[640];
+    uint8_t  cri[TFW_CSR_CRI_LEN], digest[32];
     uint16_t n;
 
     TEST_ASSERT_EQUAL(TFW_OK, init_with(&tfw_dice_crypto_soft));
+    seed_ref(CDI, TFW_DICE_ALIAS_LABEL, TFW_DICE_ALIAS_LABEL_LEN, seed);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_public(seed, alias));
+    n = core_cert(cert, sizeof cert, 255u);
+    TEST_ASSERT_TRUE(contains(cert, n, alias, 64u));
+
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_csr(NONCE, sig));
-    soft_csr(ref);
-    /* Deterministic ES256 over the same CertificationRequestInfo. */
+    n = reference_cri(NONCE, alias, cri, sizeof cri);
+    TEST_ASSERT_TRUE(contains(cri, n, alias, 64u));
+    tfw_sha256(cri, n, digest);
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(alias, digest, 32u, sig, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL_INT(0, uECC_verify(SEED_PUB, digest, 32u, sig, uECC_secp256r1()));
+    /* Deterministic ES256, so the answer is these 64 bytes and no others. */
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(seed, digest, ref));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, sig, 64);
+
+    /* Nor is it a request that names the DeviceID key as its subject. */
     n = reference_cri(NONCE, SEED_PUB, cri, sizeof cri);
     tfw_sha256(cri, n, digest);
-    TEST_ASSERT_EQUAL_INT(1, uECC_verify(SEED_PUB, digest, 32u, sig, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL_INT(0, uECC_verify(SEED_PUB, digest, 32u, sig, uECC_secp256r1()));
 }
 
 static void test_csr_signs_the_providers_hash_of_the_cri(void)
@@ -664,14 +661,14 @@ static void test_csr_signs_the_providers_hash_of_the_cri(void)
     TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_SHA]);
     TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_SIGN]);
     TEST_ASSERT_EQUAL_UINT(0u, s_calls[OP_DERIVE]);
-    /* The subject is the provider's (marked) DeviceID point, the digest the
+    /* The subject is the provider's (marked) alias point, the digest the
      * provider's (marked) hash, the answer the provider's signature. */
-    for (uint8_t i = 0u; i < 64u; i++) { pub[i] = (uint8_t)(SEED_PUB[i] ^ 0x5Au); }
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_pub(pub));
     n = reference_cri(NONCE, pub, cri, sizeof cri);
     tfw_sha256(cri, n, digest);
     for (uint8_t i = 0u; i < 32u; i++) { digest[i] ^= 0xFFu; }
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(digest, s_signed[TFW_DICE_KEY_DEVICEID], 32);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(s_sig_out[TFW_DICE_KEY_DEVICEID], sig, 64);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(digest, s_signed[TFW_DICE_KEY_ALIAS], 32);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(s_sig_out[TFW_DICE_KEY_ALIAS], sig, 64);
 }
 
 static tfw_status_t run_csr(uint8_t *out) { return tfw_dice_core_csr(NONCE, out); }
@@ -745,17 +742,6 @@ static uint16_t want_frame(uint8_t *buf)
     return ATTEST_SIGNED_LEN;
 }
 
-static uint16_t want_cri(uint8_t *buf)
-{
-    uint8_t  pub[64];
-    uint16_t n;
-
-    TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_public(TFW_DICE_KEY_DEVICEID, pub));
-    n = reference_cri(DIGEST, pub, buf, 512u);
-    TEST_ASSERT_TRUE(contains(buf, n, UEID, sizeof UEID));
-    return n;
-}
-
 /* Every tfw_dice_core_* in dice_core.h; a new one joins this list. The
  * caller's bytes are DIGEST wherever the operation takes any. */
 static const core_op_t OPS[] = {
@@ -766,7 +752,8 @@ static const core_op_t OPS[] = {
     { "alias_sign",   run_sign,          0u, NULL       },
     { "alias_cert",   run_cert_chosen,   1u, want_tbs   },
     { "attest",       run_attest_chosen, 1u, want_frame },
-    { "csr",          run_csr_chosen,    1u, want_cri   },
+    /* The certification request is the alias key's. */
+    { "csr",          run_csr_chosen,    0u, NULL       },
     { "clear",        run_clear,         0u, NULL       },
 };
 
@@ -846,7 +833,7 @@ int main(void)
     RUN_TEST(test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid);
     RUN_TEST(test_attest_names_the_tier_and_signs_the_providers_hash);
     RUN_TEST(test_attest_refusals_clear_and_write_nothing);
-    RUN_TEST(test_soft_csr_is_the_soft_tier_signature_by_deviceid);
+    RUN_TEST(test_soft_csr_is_the_alias_keys_own_request);
     RUN_TEST(test_csr_signs_the_providers_hash_of_the_cri);
     RUN_TEST(test_csr_refusals_clear_and_write_nothing);
     RUN_TEST(test_no_operation_signs_caller_chosen_bytes_with_deviceid);

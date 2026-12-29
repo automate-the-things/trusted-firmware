@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * The version-3 claims set (#1555), the layout of the claims-layout ADR
- * (owner ruling 2040): eat_nonce, ueid, oemid (PEN 29377, uint), hwmodel and
+ * The version-3 claims set (#1555), the layout of the claims-layout ADR:
+ * eat_nonce, ueid, oemid (PEN 29377, uint), hwmodel and
  * measurements (273) with one CoSWID and one file-entry per layer, and submods
  * (266) with the HSM's Detached Submodule Digest on an HSM image. Pins the
  * fw, fw+app and fw+app+HSM vectors byte for byte, and checks that versions 1 and 2, built
@@ -14,6 +14,7 @@
 #include "uccs_v2.h"
 #include "uccs_v3.h"
 #include "uccs_vectors.h"
+#include "tfw/boot.h"
 #include "tfw/protocol.h"
 #include "hsm_digest.h"
 #include "hsm_record.h"
@@ -34,8 +35,8 @@ static const uint8_t V3_HSM[]  = TFWV_UCCS_V3_FW_APP_HSM;
 /* Offsets from the ADR's decision 4 table: map 1, nonce 35, ueid 21. */
 #define OFF_OEMID    57u
 #define OFF_HWMODEL  63u
-#define OFF_MEAS     75u
-#define OFF_TAG_ID   88u   /* measurements 10, CoSWID map head, key, bstr head */
+#define OFF_MEAS     70u
+#define OFF_TAG_ID   83u   /* measurements 10, CoSWID map head, key, bstr head */
 /* The image's lengths, its layer set and its version. */
 #define LEN_FW       ((uint16_t)TFW_UCCS_V3_LEN(0u, 0u, TFWV_UCCS_V3_SWVER_LEN))
 #define LEN_FW_APP   ((uint16_t)TFW_UCCS_V3_LEN(1u, 0u, TFWV_UCCS_V3_SWVER_LEN))
@@ -92,7 +93,7 @@ static void test_v3_fw_app_is_the_bytes_the_vector_pins(void)
 static void test_v3_oemid_is_pen_29377_and_hwmodel_the_callers(void)
 {
     static const uint8_t oemid[] = { 0x19, 0x01, 0x02, 0x19, 0x72, 0xC1 };
-    static const uint8_t hwm[]   = { 0x19, 0x01, 0x03, 0x48 };
+    static const uint8_t hwm[]   = { 0x19, 0x01, 0x03, 0x43 };   /* bstr of 3 */
 
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, NULL));
     TEST_ASSERT_EQUAL_HEX8(0xA5u, buf[0]);
@@ -220,7 +221,7 @@ static void test_writer16_crosses_byte_255(void)
 }
 
 /* A set longer than 255 bytes encodes whole through the v3 path: fw+app with
- * a 50-byte version is 266 bytes. Its exact length takes it; one byte short
+ * a 50-byte version is 261 bytes. Its exact length takes it; one byte short
  * is TFW_ERR_TOO_LONG. */
 static void test_v3_encodes_a_set_past_byte_255(void)
 {
@@ -230,25 +231,25 @@ static void test_v3_encodes_a_set_past_byte_255(void)
 
     p.sw_version     = ver;
     p.sw_version_len = (uint8_t)sizeof ver;
-    TEST_ASSERT_EQUAL_UINT(266u, TFW_UCCS_V3_LEN(1u, 0u, 50u));
-    TEST_ASSERT_EQUAL_UINT(266u, tfw_uccs_v3_len(&p));
+    TEST_ASSERT_EQUAL_UINT(261u, TFW_UCCS_V3_LEN(1u, 0u, 50u));
+    TEST_ASSERT_EQUAL_UINT(261u, tfw_uccs_v3_len(&p));
 
-    tfw_writer16_init(&w16, buf, 266u);
+    tfw_writer16_init(&w16, buf, 261u);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
-    TEST_ASSERT_EQUAL_UINT(266u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_UINT(261u, tfw_writer16_len(&w16));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[0], &buf[0], OFF_MEAS + 8u);
     TEST_ASSERT_EQUAL_HEX8(0x58u, buf[OFF_MEAS + 8u]);
-    TEST_ASSERT_EQUAL_HEX8(266u - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8(261u - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[OFF_MEAS + 10u], &buf[OFF_MEAS + 10u],
                                  TFWV_UCCS_V3_FW_APP_LEN - OFF_MEAS - 10u - 5u - 2u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x32", &buf[266u - 53u], 3u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &buf[266u - 50u], sizeof ver);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x32", &buf[261u - 53u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &buf[261u - 50u], sizeof ver);
 
     memset(buf, 0xCC, sizeof buf);
-    tfw_writer16_init(&w16, buf, 265u);
+    tfw_writer16_init(&w16, buf, 260u);
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
     TEST_ASSERT_FALSE(tfw_writer16_ok(&w16));
-    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[265]);   /* nothing past the cap */
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[260]);   /* nothing past the cap */
 }
 
 /* The CoSWID's own length crosses byte 255 (#1641): fw+app with a 124-byte
@@ -271,12 +272,12 @@ static void test_v3_coswid_head_crosses_byte_255(void)
     memset(big, 0xCC, sizeof big);
     tfw_writer16_init(&w16, big, (uint16_t)sizeof big);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
-    TEST_ASSERT_EQUAL_UINT(340u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_UINT(335u, tfw_writer16_len(&w16));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[0], &big[0], OFF_MEAS + 8u);
     TEST_ASSERT_EQUAL_HEX8_ARRAY("\x58\xFF", &big[OFF_MEAS + 8u], 2u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x7C", &big[340u - 127u], 3u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &big[340u - 124u], 124u);
-    TEST_ASSERT_EQUAL_HEX8(0xCCu, big[340]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x7C", &big[335u - 127u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &big[335u - 124u], 124u);
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, big[335]);
 
     p.sw_version_len = 125u;
     TEST_ASSERT_EQUAL_UINT(256u, TFW_UCCS_V3_COSWID_LEN(1u, 125u));
@@ -284,16 +285,16 @@ static void test_v3_coswid_head_crosses_byte_255(void)
     memset(big, 0xCC, sizeof big);
     tfw_writer16_init(&w16, big, (uint16_t)sizeof big);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
-    TEST_ASSERT_EQUAL_UINT(342u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_UINT(337u, tfw_writer16_len(&w16));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[0], &big[0], OFF_MEAS + 8u);
     TEST_ASSERT_EQUAL_HEX8_ARRAY("\x59\x01\x00", &big[OFF_MEAS + 8u], 3u);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[OFF_MEAS + 10u], &big[OFF_MEAS + 11u],
                                  TFWV_UCCS_V3_FW_APP_LEN - OFF_MEAS - 10u - 5u - 2u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x7D", &big[342u - 128u], 3u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &big[342u - 125u], 125u);
-    TEST_ASSERT_EQUAL_HEX8(0xCCu, big[342]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x7D", &big[337u - 128u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &big[337u - 125u], 125u);
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, big[337]);
 
-    tfw_writer16_init(&w16, big, 341u);
+    tfw_writer16_init(&w16, big, 336u);
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
 }
 
@@ -337,7 +338,7 @@ static void test_a_wrong_nonce_width_is_refused(void)
 
 /* An image with an HSM: submods (266) = {"a6": DSD} between hwmodel and
  * measurements, the DSD tfw_hsm_claims_dsd takes from the record, as version
- * 2 carries it. 263 bytes, so the 16-bit writer carries it whole. */
+ * 2 carries it. 258 bytes, so the 16-bit writer carries it whole. */
 static void test_v3_hsm_is_the_bytes_the_vector_pins(void)
 {
     uint8_t        dsd[TFW_HSM_DSD_LEN];
@@ -395,6 +396,54 @@ static void test_v3_hsm_binds_the_record_after_an_event(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
 }
 
+/* A stage never measures itself, so an image names "boot" only where something
+ * that ran before the boot stage handed its hash over. The hand-off block has
+ * no such field: these are all of its bytes, and the one measurement is the
+ * application image's, "fw". A field added to the block fails the sum below,
+ * and "boot" in a layer set fails the walk. */
+static void test_no_layer_set_names_boot_without_a_hand_over(void)
+{
+    static const uint8_t handoff[][2] = {   /* offset, width */
+        { TFW_BOOT_HO_MAGIC, 4u },        { TFW_BOOT_HO_VERSION, 1u },
+        { TFW_BOOT_HO_TIER, 1u },         { TFW_BOOT_HO_FLAGS, 2u },
+        { TFW_BOOT_HO_CDI, 32u },         { TFW_BOOT_HO_MEASUREMENT, TFW_BOOT_MEASURE_LEN },
+        { TFW_BOOT_HO_IMAGE_VER, 4u },    { TFW_BOOT_HO_RESET_CAUSE, 1u },
+        { TFW_BOOT_HO_RESERVED0, 1u },    { TFW_BOOT_HO_CRC, 2u },
+        { TFW_BOOT_HO_DEVICE_SEED, TFW_BOOT_SEED_LEN },
+    };
+    static const uint8_t dsd[TFW_HSM_DSD_LEN] = { 0 };
+    unsigned             at = 0u;
+
+    for (unsigned i = 0u; i < sizeof handoff / sizeof handoff[0]; i++) {
+        TEST_ASSERT_EQUAL_UINT(at, handoff[i][0]);
+        at += handoff[i][1];
+    }
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(TFW_BOOT_HANDOFF_LEN, at, "a new hand-off field: is it the boot stage's hash?");
+
+    for (unsigned set = 0u; set < 3u; set++) {   /* fw, fw+app, fw+app+HSM */
+        tfw_uccs_v3_t p = parts(set == 0u ? NULL : APPHASH);
+        unsigned      layers = 1u;
+
+        p.dsd = set == 2u ? dsd : NULL;
+        tfw_writer16_init(&w, buf, sizeof buf);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+        /* The evidence's file item: one bare file-entry, or an array of them. */
+        at = OFF_MEAS + (set == 2u ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 10u + 38u;
+        if ((buf[at] & 0xE0u) == 0x80u) {
+            layers = buf[at++] & 0x1Fu;
+        }
+        for (; layers > 0u; layers--) {
+            at += 40u;   /* {7: [1, h'32 bytes'], 24: and then the fs-name */
+            TEST_ASSERT_EQUAL_HEX8(0x60u, buf[at] & 0xE0u);
+            unsigned n = buf[at++] & 0x1Fu;
+            TEST_ASSERT_FALSE_MESSAGE(n == 4u && memcmp(&buf[at], "boot", 4u) == 0,
+                                      "\"boot\" is a layer and nothing hands its hash over");
+            at += n;
+        }
+        TEST_ASSERT_EQUAL_HEX8(0x0Cu, buf[at]);   /* every layer read: tag-version is next */
+    }
+}
+
 static void test_v1_is_unchanged(void)
 {
     uint8_t      one[TFW_UCCS_LEN];
@@ -437,6 +486,7 @@ int main(void)
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v3_hsm_is_the_bytes_the_vector_pins);
     RUN_TEST(test_v3_hsm_binds_the_record_after_an_event);
+    RUN_TEST(test_no_layer_set_names_boot_without_a_hand_over);
     RUN_TEST(test_v1_is_unchanged);
     RUN_TEST(test_v2_is_unchanged);
     return UNITY_END();

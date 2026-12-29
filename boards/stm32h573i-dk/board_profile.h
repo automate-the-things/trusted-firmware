@@ -18,6 +18,7 @@
 
 #define TFW_BOARD_NAME "stm32h573i-dk"
 #define TFW_BOARD_ID   0x43u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Eu  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_PIN_COUNT  13u
 #define TFW_PORT_COUNT 5u      /* GPIOF, GPIOI (LEDs), GPIOH (D5/D6), GPIOA, GPIOB */
@@ -123,8 +124,8 @@ _Static_assert(TFW_APP_REGION_SIZE <= TFW_H5_TFM_NS_CODE_SIZE,
  * does not run from: the H5 reads one bank while it erases or programs the
  * other, so the application keeps fetching from bank 1 through the erase and
  * SysTick's interrupt keeps counting time. A sector in bank 1 would stall
- * every fetch for the erase, and the ticks of the stall would be lost (Codex
- * P1 on #394). The sector is TFW_H5_FLASH_SECTOR (stm32h5xx_hal_flash_ex.h's
+ * every fetch for the erase, and the ticks of the stall would be lost.
+ * The sector is TFW_H5_FLASH_SECTOR (stm32h5xx_hal_flash_ex.h's
  * FLASH_SECTOR_SIZE, src/hal/cortex-m/stm32h5/soc_regs.h). No slot, budget or
  * record of profile.mk reaches it: the application slot ends at 0x08028000,
  * and the linker script (mk/arch/cortex-m/stm32h5.ld) places nothing outside

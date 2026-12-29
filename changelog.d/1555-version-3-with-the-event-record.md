@@ -1,0 +1,3 @@
+### Added
+
+- **Version 3 of the claims set carries the security-event record's digest** (row `manifest-device-layers`, #1555 slice 5): `ALIAS_UCCS_V3=1` builds with `HSM=1`. The alias mint takes the record's Detached Submodule Digest once per certificate and writes it as submods `"a6"` beside the `"fw"` and `"app"` layers, and `tfw.SecurityEventDigest` reads it from the certificate. A record that cannot be read refuses the mint. Without `ALIAS_UCCS_V3=1` an `HSM=1` image keeps version 2, byte for byte. New vectors pin both certificates (`TFWV_ALIAS_V3_FW_HSM_CERT`, `TFWV_ALIAS_V3_FW_APP_HSM_CERT`).

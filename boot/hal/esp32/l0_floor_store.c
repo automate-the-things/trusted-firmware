@@ -24,12 +24,8 @@ static tfw_status_t stored_floor(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_F
 tfw_status_t tfw_l0_floor_now(uint32_t *floor)
 {
 	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
-	uint32_t soft = 0;
-	tfw_status_t st = stored_floor(a, b, &soft);
 
-	if (st != TFW_OK)
-		return st;
-	return tfw_l0_floor_in_force(soft, floor);
+	return stored_floor(a, b, floor);
 }
 
 /*

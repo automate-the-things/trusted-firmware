@@ -11,6 +11,11 @@
 #ifndef TFW_TEST_UTIL_DELAY_H
 #define TFW_TEST_UTIL_DELAY_H
 
+/* A default clock for a suite built without one, as avr-libc's header has. */
+#ifndef F_CPU
+#define F_CPU 16000000UL
+#endif
+
 void tfw_avr_delay_us(double us);
 
 #define _delay_us(us) tfw_avr_delay_us(us)

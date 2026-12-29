@@ -9,7 +9,7 @@
  * trailer every boot and stays the authority; this is a gate before activation
  * that adds the class-id binding and an independently encoded copy of the
  * trailer's facts. ESP32 layer 0 runs it every boot, after the trailer
- * (boot/hal/esp32/l0_gate.c; docs/multi-arch/esp32-p4-design.md section 2.2).
+ * (boot/hal/esp32/l0_gate.c; docs/esp32-p4/architecture.md section 2.2).
  *
  * Which boards link it is decided by the object list, never by a conditional
  * here: a board whose profile.mk sets OTA_MANIFEST := 1 on CRYPTO=atecc608a
@@ -31,8 +31,8 @@
  *                                              14: uint32 } ] } } })
  *
  * The manifest digest covers the bstr-wrapped manifest, header included; the
- * signature covers the COSE Sig_structure whose payload is the bstr-wrapped
- * manifest digest. Nothing in the manifest is read until both hold.
+ * signature covers the COSE Sig_structure whose payload is the [-16, bstr(32)]
+ * array, not wrapped again. Nothing in the manifest is read until both hold.
  */
 #ifndef TFW_CORE_SUIT_H
 #define TFW_CORE_SUIT_H
@@ -75,7 +75,7 @@ typedef struct {
 tfw_status_t tfw_suit_read(const uint8_t *env, uint16_t len, tfw_suit_manifest_t *out);
 
 /* The same reader for an envelope whose payload is integrated
- * (draft-ietf-suit-manifest-37 §5.5, §7.5), verified under `key` and never
+ * (draft-ietf-suit-manifest-38 §5.5, §7.5), verified under `key` and never
  * the board's image key: the policy set and the script of
  * docs/hsm-self-defence/adr-response-policy-format.md D1, D3. In
  * src/core/suit_integrated.c, which no image reader links. Accepted, in this

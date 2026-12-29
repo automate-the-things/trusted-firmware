@@ -25,7 +25,7 @@ const (
 	qemuSPILED    = "0"
 )
 
-// The SPI row on a QEMU MPS2 board (docs/cortex-m/README.md): the image is the
+// The SPI row on a QEMU MPS2 board (docs/cortex-m/engineering.md): the image is the
 // base row's built with SPI=1, so SPI_XFER reaches the shield 0 PL022 through
 // tfwctl's spi verb.
 //

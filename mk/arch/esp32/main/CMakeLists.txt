@@ -13,6 +13,8 @@
 #   TFW_SRCS       the image's sources, absolute
 #   TFW_BOARD_DIR  boards/<board>, for board_profile.h
 #   TFW_DEFS       the feature -D flags FW_CFLAGS carries (mk/firmware.mk)
+#   TFW_ALIAS_V3_DIR  the directory of a version-3 image's two generated headers
+#                  (ALIAS_UCCS_V3=1), absolute; not given for any other image
 #   TFW_APP_SRCS   an application's sources (APP_DIR, mk/app.mk), absolute; may be empty
 #   TFW_APP_CFLAGS mk/firmware.mk's APP_FW_CFLAGS less its relative -I and board header
 
@@ -67,6 +69,9 @@ idf_component_register(
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     TFW_BOARD_HEADER="board_profile.h" ${TFW_DEFS})
+if(TFW_ALIAS_V3_DIR)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${TFW_ALIAS_V3_DIR}")
+endif()
 
 # The project's warning set, as -Werror. -Wconversion only on the portable
 # sources: ESP-IDF's own inline headers do not compile clean under it, and the
@@ -87,13 +92,13 @@ foreach(src ${TFW_SRCS})
 endforeach()
 
 # An application, its own object library: compiled with its own flags against
-# include/, the HAL and the board only -- not the component's include path,
+# include/, the HAL's hal_types.h (src/hal/esp32/app) and the board only -- not the component's include path,
 # which has src/ in it -- and its objects linked into the component, so the
 # runner's calls resolve to its hooks.
 if(TFW_APP_SRCS)
     add_library(tfw_app OBJECT ${TFW_APP_SRCS})
     target_include_directories(tfw_app PRIVATE
-        "${TFW_ROOT}/include" "${TFW_ROOT}/src/hal/esp32" "${TFW_BOARD_DIR}")
+        "${TFW_ROOT}/include" "${TFW_ROOT}/src/hal/esp32/app" "${TFW_BOARD_DIR}")
     target_compile_definitions(tfw_app PRIVATE TFW_BOARD_HEADER="board_profile.h")
     target_compile_options(tfw_app PRIVATE ${TFW_APP_CFLAGS})
     target_sources(${COMPONENT_LIB} PRIVATE $<TARGET_OBJECTS:tfw_app>)

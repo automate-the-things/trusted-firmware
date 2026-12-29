@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package main
 
 import (
@@ -154,6 +157,27 @@ func TestTfwprovNeverSendsAnEEPROMWrite(t *testing.T) {
 			t.Errorf("%s: frames %v, want ProvInfo first", r.name, seen)
 		}
 		requireNoEEPROMWrite(t, r.name, writes, seen)
+	}
+
+	// The eFuse-UDS tier's modes, each on every state of the part.
+	parts := map[string]func(*udsPart){
+		"empty":       func(*udsPart) {},
+		"provisioned": func(p *udsPart) { p.burned = true },
+		"failed burn": func(p *udsPart) { p.burn = &udsBurn{reply: udsReply{status: tfw.StatusErrCrypto}} },
+		"lost reply":  func(p *udsPart) { p.burn = &udsBurn{took: true, reply: udsReply{silent: true}} },
+	}
+	for _, mode := range []string{"--dry-run", "--verify", "--commit"} {
+		for state, set := range parts {
+			p := newUDSPart(t)
+			set(p)
+			_ = provision(context.Background(), p.device(), nil, mode, "")
+			name := mode + " on a UDS part, " + state
+			seen := p.commands()
+			if len(seen) < 2 || seen[0] != tfw.CmdProvInfo {
+				t.Errorf("%s: frames %v, want ProvInfo first and a step after it", name, seen)
+			}
+			requireNoEEPROMWrite(t, name, writes, seen)
+		}
 	}
 }
 

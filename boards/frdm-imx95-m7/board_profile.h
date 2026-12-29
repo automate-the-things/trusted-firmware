@@ -7,11 +7,11 @@
  * Processor Reference Manual"), which this project does not hold: a SoC fact
  * here or in src/hal/cortex-m/imx95/ with no citation where it is stated is
  * TO CONFIRM against it (docs/plans/1440.md slice 9 lists them). The board
- * read (docs/multi-arch/imx95-design.md section 9.4.1) confirmed the GPIO1 to
+ * read (docs/imx95/engineering.md section 9.4.1) confirmed the GPIO1 to
  * GPIO5 and TPM bases; the SCMI channel below cites its sources.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
- * GPIO_IO36/37 at ALT2 (owner ruling 1243, #474; PR #449 bench record
+ * GPIO_IO36/37 at ALT2 (#474; PR #449 bench record
  * section 14). The pins are four RGPIO
  * lines, GPIO2_IO00 to GPIO2_IO03 (board.c): two GPIO pins and the two that
  * carry the TPM's PWM channels. Pulse timing and attestation (the soft root)
@@ -21,13 +21,14 @@
  * M7, so the HAL muxes nothing: a pin the configuration did not give the M7
  * does not move.
  *
- * The board id is PROVISIONAL (boards/frdm-imx95-m7/profile.mk).
+ * The board id is 0x41 (docs/boards/board-id-registry.md).
  */
 #ifndef TFW_BOARD_FRDM_IMX95_M7_H
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
-#define TFW_BOARD_ID   0x41u   /* confirmed, owner ruling 1881 TF-1 */
+#define TFW_BOARD_ID   0x41u   /* confirmed, docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x0007u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* No tfw-boot (AHAB alone, docs/plans/1440.md slice 8): OTA_ACTIVATE's manifest
  * check runs the M7's own install-time gate on the kept staged trailer
@@ -91,8 +92,8 @@
 #define TFW_FEATURE_PWM     0
 #endif
 /* Tone on a GPT compare interrupt toggling pin 1 (src/hal/cortex-m/imx95/
- * hal_tone.c), off by default: the timer's base is TO CONFIRM (imx95-design.md
- * question 17) and the soft:TONE=1 row builds it. */
+ * hal_tone.c), off by default: the timer's base is TO CONFIRM (docs/imx95/
+ * architecture.md question 17) and the soft:TONE=1 row builds it. */
 #if defined(TFW_CM_TONE)
 #define TFW_FEATURE_TONE    1
 #define TFW_TONE_PIN        1u   /* GPIO2_IO01 */
@@ -114,9 +115,18 @@
 #define TFW_FEATURE_SPI     0
 #define TFW_FEATURE_ONEWIRE 0
 
-/* The soft root, as on mps2-an505, until the EdgeLock enclave tier: the UDS
- * in tfw-boot's region, the CDI handed over in the DTCM. */
+/* The soft root, as on mps2-an505, or the EdgeLock enclave (CRYPTO=ele). This
+ * board has no tfw-boot, so no UDS or CDI is supplied. */
 #define TFW_FEATURE_ATTEST 1
+/* No alias certificate and no CSR on either tier. The builder names the
+ * tier's public key, and the enclave provider has none to give: with
+ * TFW_IMX95_ELE_MU_BASE zero its init refuses. mk/firmware.mk reads these
+ * lines and links neither command. The #ifndef is for the host tests, which
+ * build on this header with the certificate on. */
+#ifndef TFW_FEATURE_ALIAS_CERT
+#define TFW_FEATURE_ALIAS_CERT 0
+#endif
+#define TFW_FEATURE_ATTEST_CSR 0
 
 /* The M7's core clock, which SysTick counts. The System Manager configuration
  * sets it; 800 MHz is the part's M7 maximum (NXP IMX95CEC, the i.MX 95 data
@@ -129,7 +139,7 @@
 
 /* The LPI2C instance the M7's I2C uses (src/hal/cortex-m/imx95/hal_bus.c).
  * Which one the System Manager gives the M7, and on which pins, is open
- * (docs/multi-arch/imx95-design.md questions 13 and 17), so the base is zero:
+ * (docs/imx95/architecture.md questions 13 and 17), so the base is zero:
  * unsupported, every I2C call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its functional clock root, which the divisor counts, is the 24 MHz
  * oscillator as the LPUART's (TO CONFIRM: the configuration sets the root). */
@@ -138,9 +148,9 @@
 
 /* The M7's TPM for PWM (src/hal/cortex-m/imx95/hal_pwm.c, tpm.h). The low-
  * power domain has two, tpm1 and tpm2 (Linux imx95.dtsi; tpm.h lists every
- * base, each confirmed by the board read, docs/multi-arch/imx95-design.md
+ * base, each confirmed by the board read, docs/imx95/engineering.md
  * section 9.4.1), and which one the System Manager gives the M7 is open
- * (docs/multi-arch/imx95-design.md question 17): zero, unsupported, until it
+ * (docs/imx95/architecture.md question 17): zero, unsupported, until it
  * is known; every PWM call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its clock root, the 24 MHz oscillator as LPUART7's, is TO
  * CONFIRM: the System Manager configuration sets it. No image overrides the
@@ -153,10 +163,11 @@
 /* Handing a PWM pad between the TPM and RGPIO. src/caps/pwm.c's duty 0 stops
  * the channel so that a later DIGITAL_WRITE drives the pin, which needs the
  * pad muxed back from its TPM channel to RGPIO; the System Manager owns the
- * pads' mux, and the M7's way to ask it (SCMI pin control) is not built. Until
- * it is, this is 0: no pin offers a PWM channel even with the TPM known, and
- * hal_pwm.c refuses every PWM call, so the pad never leaves RGPIO. Only the
- * board's descriptor test sets it, to check the pin mapping it will have. */
+ * pads' mux, and the M7's way to ask it (SCMI pin control) is used for the
+ * console pads only. Until it covers the PWM pads, this is 0: no pin offers a
+ * PWM channel even with the TPM known, and hal_pwm.c refuses every PWM call,
+ * so the pad never leaves RGPIO. Only the board's descriptor test sets it, to
+ * check the pin mapping it will have. */
 #ifndef TFW_IMX95_PWM_PAD_HANDOFF
 #define TFW_IMX95_PWM_PAD_HANDOFF 0
 #endif
@@ -185,7 +196,7 @@
 
 /* The M7 agent's SCMI channel to the System Manager and the domains the
  * tamper-response engine's A1 and A2 switch through it (src/hal/cortex-m/imx95/
- * hsm_port.c; docs/hsm-self-defence/m7-design.md section 7, slice 5). Every
+ * hsm_port.c; docs/hsm-self-defence/engineering.md, slice 5). Every
  * value is the System Manager configuration's.
  *
  * Sources (all public NXP):
@@ -204,10 +215,11 @@
  *   0x44610000 and is the M7's side, with the M33 (the SM) on side B; each
  *   MU's SRAM is 1 KB at base + 0x1000.
  * Every SMT message carries a CRC32 (check=crc32).
- * The domain ids below stay OPEN, docs/multi-arch/imx95-design.md question
- * 21 (and, for the PHYs' domain, hsm-self-defence architecture Q10).
- * Zero means unsupported: an action whose id is zero, or any action while the
- * channel is zero, answers TFW_ERR_UNSUPPORTED and sends nothing. */
+ * The agent's own ids are set below. The tamper-response engine's
+ * (TFW_IMX95_HSM_*) stay OPEN (for the PHYs' domain, hsm-self-defence
+ * architecture Q10), and there zero means unsupported: an action whose id is
+ * zero, or any action while the channel is zero, answers TFW_ERR_UNSUPPORTED
+ * and sends nothing. */
 #define TFW_IMX95_SCMI_MU_BASE   0x44610000uL   /* MU5_MUA, M7 side of SM mu=9 */
 #define TFW_IMX95_SCMI_SHM_BASE  0x44611000uL   /* MU5 SRAM, doorbell 0's area */
 #define TFW_IMX95_SCMI_SHM_LEN   0x80u          /* one SMT channel */
@@ -216,10 +228,23 @@
  * both ways (scmi_mu.h, tfw_scmi_crc32). */
 #define TFW_IMX95_SCMI_CRC       1u
 
+/* What the System Manager lets the M7's agent ask for. Source: trusted-imx95,
+ * system-manager/m7-scmi.txt at 0eb77123bc338cc0fea717b488ec5b45400c9f59, the
+ * SCMI permissions of agent 0, the Cortex-M7, in the configuration
+ * mx95frdm-pro. The M7 asks only for what that file lists. It lists no reset
+ * domain, so there is no reset id here. Agent 0 is an index, not "none". */
+#define TFW_IMX95_SCMI_AGENT         0u
+#define TFW_IMX95_SCMI_LPUART7_CLOCK 146u  /* DEV_SM_CLK_LPUART7: the console's clock */
+/* The logical machine the agent may act on ("lmm 2"). Not the M7's own number:
+ * the A55's device tree and Linux give that as 1 (docs/imx95/engineering.md,
+ * section 9.4.1). */
+#define TFW_IMX95_SCMI_LM            2u
+#define TFW_IMX95_SCMI_M7_POWER      17u   /* DEV_SM_PD_M7 */
+
 /* LPUART7's pads, which the SM owns: the M7 asks it, over the channel above,
  * to mux them before the console starts (console_pins.c). Port 2 of the
  * FRDM-IMX95-PRO is wired to GPIO_IO36 (TX) and GPIO_IO37 (RX), LPUART7 at
- * ALT2 (owner ruling 1243, #474; PR #449 bench record section 14: the vendor
+ * ALT2 (#474; PR #449 bench record section 14: the vendor
  * M7 demo's mux; imx-sm devices/MIMX95/drivers/fsl_iomuxc.h at 44f76dcb,
  * lines 328 and 331, IOMUXC_PAD_GPIO_IO36__LPUART7_TX and
  * IOMUXC_PAD_GPIO_IO37__LPUART7_RX). The SM's pin ids are 40 and 41: the id
@@ -268,7 +293,7 @@
  * nothing; while the delete's id or every key id is zero, A4 does the same.
  *
  * The M7's MU to the enclave, and its interrupt index in SESSION_OPEN: OPEN,
- * docs/multi-arch/imx95-design.md question 3. */
+ * docs/imx95/architecture.md question 3. */
 #ifndef TFW_IMX95_ELE_MU_BASE
 #define TFW_IMX95_ELE_MU_BASE    0x00000000uL
 #endif
@@ -278,9 +303,9 @@
 /* The key store A4 opens and the keys it deletes are go-xkms's (architecture
  * H18, question 19), and the enclave binds a store to the domain and MU that
  * created it (question 4), so the M7 may be refused it. A4 here is
- * unsupported until go-xkms defines the seam (the owner's answer to #50 plan
- * question 5, ruling 1873, item 459), and the key-group delete waits on an
- * NXP source for its request (RM00284 does not give it, A Q5). */
+ * unsupported until go-xkms defines the seam (#50 plan question 5), and the
+ * key-group delete waits on an NXP source for its request (RM00284 does not
+ * give it, A Q5). */
 #ifndef TFW_IMX95_HSM_KEY_STORE
 #define TFW_IMX95_HSM_KEY_STORE  0u             /* the store's id */
 #endif
@@ -390,7 +415,7 @@
 #endif
 
 /* The device attestation message (ele_mu.h struct tfw_ele_attest_layout;
- * m7-design.md slice 9): RM00284 section 3.12 gives the call, its nonce and
+ * engineering.md slice 9): RM00284 section 3.12 gives the call, its nonce and
  * the fields it reports, not the message's id or words, nor the report's
  * size and layout (architecture question 17). While the id is zero S3 asks
  * GET_INFO instead, as above. */
@@ -460,7 +485,7 @@
  * src/crypto/soft/verify_p256.c), uncompressed P-256 X || Y. ALL ZERO until
  * go-trusted-platform names the key and how it enters the build
  * (adr-response-policy-format.md D3 and question 11; docs/plans/50.md
- * question 2, its recommended answer, which the owner may overrule). The
+ * question 2, its recommended answer, not yet final). The
  * zero point is off the curve, so every load is refused and the default,
  * lockdown, stands. The test vectors' key (testdata/suit_vectors.h
  * SUIT_TENANT_PUB, whose private scalar is public) is never this board's:

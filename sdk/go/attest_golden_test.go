@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package tfw
 
 import (
@@ -15,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The ATTEST response is a public surface (row #1547, docs/public-surfaces.md):
+// The ATTEST response is a public surface (row #1547, docs/public-surface-stability/):
 // a verifier holding evidence from one release reads it with the SDK of the
 // next. testdata/attest/ keeps ATTEST responses recorded from tfwsim, each
 // file named with the release it was recorded at:

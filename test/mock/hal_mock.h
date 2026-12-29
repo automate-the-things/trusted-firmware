@@ -91,6 +91,14 @@ uint8_t *tfw_mock_handoff(void);
 uint8_t tfw_mock_pwm_duty(uint16_t duty_key);
 uint8_t tfw_mock_pwm_connected(uint16_t ctl_key, uint8_t bit);
 uint16_t tfw_mock_tone_hz(void);
+/* A connected compare unit drives its pin whatever the output latch holds.
+ * tfw_mock_pwm_pin names the pin a channel drives; the tone's is the one
+ * tfw_hal_tone_start was handed. While the channel is connected, or the tone
+ * sounds, tfw_mock_pin_level and tfw_hal_gpio_read answer the level
+ * tfw_mock_compare_level set (0 until then) and not the latch. A channel with
+ * no pin named drives none. tfw_mock_reset forgets both. */
+void tfw_mock_pwm_pin(uint16_t ctl_key, uint8_t bit, uint16_t port, uint8_t pin_bit);
+void tfw_mock_compare_level(uint16_t port, uint8_t pin_bit, uint8_t level);
 
 /* tone: while st is not TFW_OK, tfw_hal_tone_stop answers st and leaves the
  * tone sounding. The AVR HAL cannot fail; the ESP32's ledc_stop and an i.MX95
@@ -120,6 +128,11 @@ uint32_t tfw_mock_last_i2c_hz(void);
 uint8_t  tfw_mock_last_spi_mode(void);
 uint8_t  tfw_mock_last_spi_clkdiv(void);
 uint8_t  tfw_mock_last_spi_lsb(void);
+/* The SPI settings in force when the last tfw_mock_spi_xfer ran, 0xFF before
+ * the first: a setting put right after the transfer does not show here. */
+uint8_t  tfw_mock_xfer_spi_mode(void);
+uint8_t  tfw_mock_xfer_spi_clkdiv(void);
+uint8_t  tfw_mock_xfer_spi_lsb(void);
 
 /* buses: while st is not TFW_OK, every I2C, SPI and 1-Wire transfer answers st
  * and fills nothing -- a bus that timed out or a device that never answered.
@@ -140,6 +153,9 @@ void tfw_mock_gpio_io_fails(tfw_status_t st);
  * AVR HAL cannot fail either; the MCXN94x's ct_start can. tfw_mock_reset turns
  * it off again. */
 void tfw_mock_pwm_fails(tfw_status_t st);
+/* tfw_hal_pwm_write and tfw_hal_pwm_stop calls since tfw_mock_reset, refused
+ * ones included. */
+uint32_t tfw_mock_pwm_calls(void);
 
 /* system */
 void   tfw_mock_set_reset_cause(tfw_reset_cause_t c);

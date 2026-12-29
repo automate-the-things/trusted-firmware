@@ -26,6 +26,11 @@ func (t *template) blocks() []uint8 {
 	return out
 }
 
+// newKeyNote is what a commit does on a part whose config zone alone is locked.
+// tfwprov cannot tell whether an earlier run made a key or seeded the UDS.
+const newKeyNote = "a new DeviceID key replaces any key an unfinished run made; " +
+	"a point that run printed is no longer the part's"
+
 func plan(t *template, info *tfw.ElementInfo) {
 	fmt.Printf("\nplan (template %q) -- DRY RUN, nothing will be written\n\n", t.Name)
 	for _, b := range t.blocks() {
@@ -46,6 +51,7 @@ func plan(t *template, info *tfw.ElementInfo) {
 	case info.ConfigLocked:
 		fmt.Println("  NOTE: the config zone is already LOCKED. --commit will skip the config steps")
 		fmt.Println("        and start at the DeviceID key; the template's config blocks are not written.")
+		fmt.Println("        Once it runs, " + newKeyNote + ".")
 	}
 }
 
@@ -117,7 +123,7 @@ func runCommit(ctx context.Context, dev *tfw.Device, t *template, info *tfw.Elem
 			return nil, fmt.Errorf("lock config zone: %w", err)
 		}
 	} else {
-		fmt.Println("  config zone already locked; skipping the config steps")
+		fmt.Println("  config zone already locked; skipping the config steps; " + newKeyNote)
 	}
 
 	fmt.Println("  generating the DeviceID key inside the element")

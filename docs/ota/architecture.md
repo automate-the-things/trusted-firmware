@@ -1,10 +1,10 @@
 # OTA — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED where the ADR's decisions are ACCEPTED; PROPOSED
-where they are. Issue: #52. The SPEC row `ota` is `in progress`.
+where they are. Issue: #618. The SPEC row `ota` is `in progress`.
 
 Decisions, their reasons and the measured flash are in
 [adr-ota-image-format-and-trust.md](adr-ota-image-format-and-trust.md).
@@ -13,7 +13,9 @@ tests), [api.md](api.md) (the wire and `sdk/go`) and [user.md](user.md)
 (staging an image on a 2560).
 
 OTA replaces the whole image, firmware and application together, with a signed
-one, and never lowers its security version. Every board with a boot section
+one, and never lowers its security version. It is A/B where the flash holds
+two slots, and one internal slot with its backup in an external store where it
+does not. Every board with a boot section
 takes its image over the network (W5100 or W5500) and over serial. The new
 image boots once on trial. The control plane confirms it after attesting the
 device; if it does not, the device rolls back by itself, and recovery is another
@@ -38,9 +40,52 @@ device does with it.
 | Placing the verification key in the element's slot | go-xkms's provisioning seam row; `tfwprov` writes the slot on the bench | the bench write |
 | The permissions `ota.activate` and `ota.confirm` | qrdb (RBAC vocabulary), checked by go-trusted-platform | none: states the seam |
 
-This project keeps no registry, store, update server or private key. A gap in
-any of the other repos is reported against that repo, never worked around
-here.
+This project keeps no registry, store, update server or private key (CLAUDE.md
+L1, L2). A gap in any of the other repos is reported against that repo, never
+worked around here. The requirements on each repo are in the ADR, "Seams".
+
+### Seams
+
+| Owner | Seam | Issue |
+|---|---|---|
+| go-trusted-platform | `device-ota`: the device-facing endpoint delivers the image and sends `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` through `sdk/go`; control-plane confirm after attestation | to file |
+| go-xkms | `firmware-reference-values`: each image's signed CoRIM in the reference-values store, keyed by board id, application and security version; re-exported by go-quicbaas | to file |
+| go-quicbaas | each image and its signed SUIT envelope, keyed the same way, served through `sdk/go` | to file |
+| go-xkms | the image key and manifest signer, one per board id; signing the authorization; the provisioning row that places the verification key in the element | to file |
+| qrdb | `ota-permissions`: `ota.activate` and `ota.confirm`, tenant-scoped | to file |
+
+### Firmware and application together
+
+One image holds both. An application repository links one application into
+one image, with no dynamic loading (row `application-sdk`). That gives one
+trailer, one measurement, one security version, one floor and one trial. The
+version for people is the application descriptor's, which `APP_INFO` reports.
+The application's hooks are `tfw_app_before_update` before every installing
+reset and `tfw_app_after_update` on the trial boot (`include/tfw/app.h`).
+Neither confirms anything.
+
+## Standards
+
+Implemented precisely, nothing designed in their place (handbook
+`documentation.md` §9). Each is on file in [`../reference/`](../reference/README.md).
+
+| Part | Standard | On file |
+|---|---|---|
+| The manifest | SUIT manifest, the subset in ADR decision 3 | `draft-ietf-suit-manifest-38.txt` (pinned -38) |
+| The manifest's algorithms | `suit-sha256-es256-ecdh-a128ctr`, authentication half; on a hybrid board also the HSS/LMS signature of `suit-sha256-hsslms-a256kw-a256ctr` (ADR decision 3, "Signature class per board") | `draft-ietf-suit-mti-23.txt` (pinned -23) |
+| The manifest's and the authorization's signature | `COSE_Sign1`, detached payload; ES256; SHA-256 identifier | `rfc9052.txt`, `rfc9053.txt`, `rfc9054.txt` |
+| The manifest's encoding | CBOR | `rfc8949.txt` |
+| The image measurement | SHA-256 | `NIST.FIPS.180-4.pdf` |
+| The rollback counter | `suit-manifest-sequence-number` (§8.4.2), equal to the trailer's `image_version`, the one security version boot compares (ADR decision 5) | `draft-ietf-suit-manifest-38.txt` |
+| The measurement the control plane appraises before it confirms | TCG DICE, Layer 0 CDI over H(code) | listed, not copied (TCG licence) |
+
+No standard covers the image container of a raw AVR flash image, so trailer v1
+(ADR decision 2) is ours. Where a platform has a framework, the framework's own
+format is composed instead (ADR decision 11): MCUboot's on the Cortex-M33 under
+TF-M, ESP-IDF's app image on the ESP32-P4, AHAB's container on the i.MX 95 M7.
+The CoRIM is not ours: go-xkms encodes and signs it and appraises `FWHash`
+against it, and keeps it in its reference-values store, which go-quicbaas
+re-exports. The device never parses one.
 
 ## Data flow
 
@@ -59,7 +104,7 @@ build (reproducible) ──► image + trailer v1 TBS (48 B) + SUIT manifest TBS
                               ▼
 device ──(opens TCP or serial)──► go-trusted-platform device-facing endpoint
                               │ auth session (AUTH_CHALLENGE, AUTH_RESPONSE; serial
-                              │   only: element-tier activate/confirm over serial)
+                              │   only, then activate/confirm too, on AVR)
                               │ sdk/go upload helper: OTA_BEGIN, OTA_DATA…, OTA_END
                               │ OTA_ACTIVATE  (principal holds ota.activate)
                               ▼
@@ -82,6 +127,46 @@ device: CONFIRMED ──next reset──► floor advances
   after the device reports the new `FWHash`. A device running an image outside
   the store fails appraisal at its next attestation and is never confirmed.
 
+### The update sequence
+
+Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
+
+1. go-trusted-platform reads `APP_INFO` (`0x06`) and `OTA_INFO` (`0x6C`).
+2. It streams the sealed image with `OTA_BEGIN` (`0x68`, the total length),
+   `OTA_DATA` (`0x69`) and `OTA_END` (`0x6A`), polling `OTA_STATUS` (`0x6B`).
+   The stream is the image, a little-endian u16 length and the SUIT envelope,
+   then trailer v1. On AVR the application stages
+   it in the external store (#75); this leg also runs over TCP.
+3. It sends `OTA_AUTH` (`0x6F`), the row key's 64-byte ES256 signature over
+   the action, the measurement and the version, then `OTA_ACTIVATE` (`0x6D`).
+   On the ATmega2560's element tier the application checks the manifest there,
+   before it writes the authorization. The link this leg runs on:
+   - **An AVR image that links the operator session** (the ATmega2560 with its
+     element, and the ATmega32U4's element tier): serial only.
+     `OTA_ACTIVATE` and `OTA_CONFIRM` need the session, which opens on serial
+     alone, so over TCP they answer `TFW_ERR_AUTH_REQUIRED`
+     (`tfw_auth_gate` in `src/core/ota_activate.c`; `src/proto/link_eth.h`).
+   - **An AVR image without it** (the soft tier, and the ATmega328P, whose
+     profile turns the session off): serial or TCP. The 328P links no
+     `OTA_CONFIRM`, and no supported tfw-boot row of it installs a staged image.
+   - **The ESP32's TCP wire** admits every command ([api.md](api.md)), so the
+     leg runs there or on serial.
+
+   The `OTA_AUTH` holds only on the connection it
+   came on (`tfw_link_new_conn`), so the `OTA_ACTIVATE` it authorizes goes on
+   the same one.
+4. At the next reset tfw-boot checks the activate authorization, the trailer's
+   board id, the image signature and the floor, copies or swaps the image in,
+   arms the watchdog and boots it once on trial. The application calls
+   `tfw_app_after_update`.
+5. The control plane attests the device within the trial timeout
+   (`TFW_OTA_TRIAL_TIMEOUT_S`, 60 s on every board) and appraises `FWHash`
+   through go-quicbaas. If the appraisal passes it sends `OTA_AUTH` and
+   `OTA_CONFIRM` (`0x6E`). The application writes the confirm request,
+   `TFW_BOOT_CONFIRM_LEN` (75) bytes at EEPROM `0x0EA`–`0x134` on the 2560.
+6. At the next reset tfw-boot verifies the confirm request's signature (#231),
+   advances the floor to the image's version and settles `GOOD`.
+
 ## Arch classes
 
 | Class | Parts | Layout | Receives over | Who verifies | Floor |
@@ -89,9 +174,9 @@ device: CONFIRMED ──next reset──► floor advances
 | AVR, no boot section | ATtiny85 | none: no secure boot, no OTA (proposed exemption) | — | nobody | none |
 | AVR, 4 KB boot section | ATmega328P, ATmega32U4 | one internal slot; the staged image and a backup of the running one in an external SPI store | network and serial, in the application | the application gates; `tfw-boot` verifies, copies and evaluates | the element's monotonic counter |
 | AVR, 8 KB boot section | ATmega2560 | A/B by swap-move; network images staged in an external SPI store | network and serial in the application; serial in `tfw-boot` too | as above, plus the manifest in the application | as above |
-| Cortex-M33 under TF-M ([trust-model ADR](../cortex-m/adr-trust-model-vs-tf-m.md) (b1)) | STM32H5, nRF54L15, MCXN947, RP2350 | MCUboot's primary and secondary slots, written through PSA Firmware Update | the non-secure application | MCUboot (BL2) | MCUboot's per-image security counter |
+| Cortex-M33 under TF-M ([trust-model ADR](../cortex-m/adr-trust-model-vs-tf-m.md) (b1)) | STM32H5, nRF54L15, MCXN947, RP2350 | MCUboot's primary and secondary slots, written through PSA Firmware Update | the non-secure application, which forwards each command to our update partition | our update partition before the install; MCUboot (BL2) at every boot | MCUboot's per-image security counter |
 | Cortex-M, `tfw-boot` port | an M33 under option (a); an M7 without an SoC root of trust | A/B: a hardware bank swap where the part has one, swap-move otherwise | the application | `tfw-boot` port | a counter in OTP or secure flash, per port ADR |
-| Composed vendor boot | ESP32-P4 (ESP-IDF) | ESP-IDF's `ota_0`/`ota_1` and `otadata` | the application | ESP-IDF secure boot v2, plus our trailer v1 (`board_id` `0x80`) | the eFuse secure version |
+| Composed vendor boot | ESP32-P4 (ESP-IDF) | ESP-IDF's `ota_0`/`ota_1` and `otadata` | the application | ESP-IDF secure boot v2, plus our trailer v1 (`board_id` `0x80`) | layer 0's record in the `tfw_floor` partition, raised by layer 0 at a verified confirm ([below](#where-the-anti-rollback-floor-lives)); the application reads the eFuse secure version only on a partition table without `tfw_floor`, which the board's own table has |
 | Platform image | i.MX 95 M7 | pending #15 | pending #15 | AHAB and the ELE | pending #15: the AHAB fuse version is per container set |
 
 **AVR stages outside the MCU.** On classic AVR only boot-section code can
@@ -108,8 +193,26 @@ network input.
 | Board | Boot | Application | Transports in the shipped image |
 |---|---|---|---|
 | ATmega2560 | serial session, swap-move, trial; or store read, swap-move, trial, with the confirm request. Each fits the 8 192-byte boot section; both together do not ("The 2560 with OTA and the store", below). `make bootloader-check` prints each row's size | `ETH=1`, stager, manifest reader: about 24 445 of 65 536 | both |
-| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #52. `make bootloader-check` prints the sizes | `ETH=1`, stager: about 19 267, and about 22 153 with the manifest reader | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
+| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. `make bootloader-check` prints the sizes | `ETH=1`, stager: about 19 267. No manifest reader: `mk/firmware.mk` refuses `OTA_MANIFEST=1` on this board | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
 | ATmega32U4 | verify only, the base row: 3 828 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 724 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); stager unmeasured | follow-up |
+
+### Slot layout per board class
+
+From each board's `profile.mk` (`FLASH_TOTAL`, `FLASH_BUDGET`), the boot
+rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
+
+| Board | Flash | Layout | State on main |
+|---|---|---|---|
+| ATtiny85 | 8 KB, no boot section | none: no secure boot, so no verified update | the one board without OTA (ADR open question 3) |
+| ATmega328P | 32 KB, 4 KB boot, 28 672 B application budget (the region below tfw-boot; the element tier builds `ETH=1` within it) | one internal slot; no boot-time rollback (option (a), [below](#the-328p-and-32u4-fallback-from-prev-52)): a failed trial ends in recovery and needs a reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: it overflows its 4096-byte boot section (`make bootloader-candidate`, [below](#the-328p-and-32u4-fallback-from-prev-52)) |
+| ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([below](#atmega2560-ab-by-swap-move)) |
+| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (it overflows its 4 096-byte boot section); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager does not fit the 14 336-byte budget ([engineering.md](engineering.md#the-32u4-measured)) |
+| ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
+| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started ([plan 1692](../plans/1692.md)) |
+| Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
+| Cortex-M on tfw-boot (mps2-an500) | per part | the store row and the A/B row (`BOOT_SUPPORTED`); no `BOOT_OTA=1` row | rows in `BOOT_SUPPORTED` |
+| STM32H573I-DK on tfw-boot | 2 MB | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
+| i.MX 95 M7 (frdm-imx95-m7) | 256 KiB ITCM | AHAB, pending #15 (ADR decision 12) | not started |
 
 ## Device state machine
 
@@ -127,7 +230,7 @@ renumbered (ADR). The bootloader owns the transitions marked
 | `STAGED` | every byte arrived; nothing verified | the application's gate → `VERIFIED` or `FAILED` |
 | `VERIFIED` | trailer, board id, floor, measurement, signature and, where verified, the manifest passed the gate | `OTA_ACTIVATE` → `PENDING` |
 | `PENDING` | to be tried at the next reset | boot: copy or swap, evaluate → `TRIAL`, or roll back → `FAILED` |
-| `TRIAL` | running once, not confirmed; the trial deadline and the watchdog are armed | `OTA_CONFIRM` → `CONFIRMED`; **any** reset → boot rolls back → `FAILED` |
+| `TRIAL` | running once, not confirmed; the trial deadline and the watchdog are armed | `OTA_CONFIRM` writes a signed confirm request; at the next reset the boot verifies it → `CONFIRMED`; a reset without a valid request → boot rolls back → `FAILED` |
 | `CONFIRMED` | confirmed by the control plane; the floor not yet advanced | boot, next reset: floor := version → `GOOD`; `OTA_BEGIN` is refused until then |
 | `GOOD` | the image the device boots | replaced when another image confirms |
 | `FAILED` | refused, or the trial ended unconfirmed; the failed measurement is not kept in the platform block | overwritten by the next `OTA_BEGIN` |
@@ -147,9 +250,10 @@ application: init OK, tfw_app_after_update OK ─► connect, attest, wait
              tfw_app_after_update refused ─► reset at once (a failed trial)
              init refused, or the descriptor failed its checks ─► reset at
              once (a failed trial; tfw_app_after_update is not asked)
-             ─OTA_CONFIRM─► CONFIRMED, signature recorded; the deadline
+             ─OTA_CONFIRM─► confirm request with its signature; the deadline
              still runs (deadline expired ─► reset, confirmed or not)
-boot:        TRIAL at reset ─► swap back, FAILED, flags: fell back
+boot:        TRIAL at reset, valid request ─► CONFIRMED
+             TRIAL at reset, no valid request ─► swap back, FAILED, flags: fell back
              CONFIRMED at reset ─► floor := version, GOOD, then anything PENDING
 ```
 
@@ -225,7 +329,7 @@ the image path's key and verifier (`boot/boot_swap.c`, `confirm_requested`).
   | Row | Boot flash | Fits | Time at the settling boot |
   |---|---|---|---|
   | 2560 soft base (UECC_OPT 0) | about 250 B: the Sig_structure prefix, the payload encoding, one SHA-256 and verify call, the signature read | no: the supported soft row, which links no OTA, is 8 064 / 8 192 (`mk/boot.mk`), 128 B short of it | one more P-256 verify, about 303 s more, so about 606 s at the activation boot and 303 s more at the confirm-settling boot; every other boot unchanged |
-  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row ([isp-route.md](../development/isp-route.md), 7832 B) | tens of ms |
+  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row ([secure-boot/cli.md](../secure-boot/cli.md#make-boot-flash--write-tfw-boot-to-the-board), 7 832 B) | tens of ms |
   | 328P and 32U4, 4 KB boot (trailer-only) | about 250 B | not established; the 328P has no soft row | as the 2560 at the same UECC_OPT |
 - **One trial.** The trial state is written before the jump, so any reset in
   it, whether the deadline, the watchdog, a crash or a power cut, rolls back.
@@ -319,6 +423,35 @@ one. The store `MARK` is cleared at fallback, so the failed
 image is never copied back in, and the failed measurement is not kept in the
 platform block.
 
+### When rollback happens
+
+ADR decision 9; the trial state machine above.
+
+- A reset in `TRIAL` without a confirm request whose signature verifies: the
+  watchdog, the per-board deadline, a crash, or a power cut.
+- `init` fails, or `tfw_app_after_update` refuses, during the trial. Either
+  ends the trial at once by the same reset.
+- An image refused after the swap: board id, signature or floor.
+
+A rolled-back image is never copied back in, and its `MARK` is cleared.
+Recovery is another OTA round. An activation signed for another measurement, or
+an image below the floor, is not taken, so nothing rolls back.
+
+### Where the anti-rollback floor lives
+
+ADR decision 5. It advances only at settle, never on a trial boot.
+
+| Tier | Counter |
+|---|---|
+| AVR element (ATECC608C), every shipped AVR board | the element's monotonic counter 0, `TFW_ATECC_COUNTER_BOOT` |
+| AVR soft | `rollback_floor`, 4 bytes at platform-block offset 40 (`0x028`–`0x02B`, `TFW_BOOT_EE_O_ROLLBACK_FLOOR`), inside tfw-boot's `[0x000, 0x140)` ([../secure-boot/api.md](../secure-boot/api.md#reserved-eeprom)); it holds against a replayed image, not against code on the device |
+| ESP32 (ESP32-P4 board, QEMU) | layer 0's software floor: a two-copy record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), written only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`); it holds against a remote downgrade, not against someone who can write the flash ([user.md](user.md#the-esp32-floor)). ESP-IDF's eFuse anti-rollback runs on the esp32c3 QEMU machine only (`ESP_ANTI_ROLLBACK_TARGETS`, `boards/esp32-qemu/profile.mk`), where `TFW_L0_FUSE_FLOOR` holds the fuse against the image's `secure_version` and the record against its `image_version` (`mk/arch/esp32-targets.mk`); the flag is off on every other target and both boards |
+| Cortex-M33 under TF-M | MCUboot's security counter in TF-M's non-volatile counters |
+
+No new EEPROM byte is needed. Every OTA record (`boot_state` at offset 48, the
+swap journal, the confirm request) is already inside `[0x000, 0x140)`
+(`TFW_BOOT_EE_LEN`, #125), and `0x135`–`0x13F` is spare.
+
 ### The manifest gate (#78)
 
 The application, never `tfw-boot`, reads the SUIT envelope and refuses to
@@ -339,13 +472,38 @@ profile does not list:
 
 It authenticates before it parses: the manifest digest over the bstr-wrapped
 manifest, then ES256 over the Sig_structure
-`["Signature1", h'A10126', h'', <the digest member>]`, verified by the element
+`["Signature1", h'A10126', h'', payload]`, verified by the element
 against the board id's one image key in slot 2, the key `tfw-boot` already
 uses (`tfw_crypto_verify_image`). No new crypto library. The gate writes
 `VERIFIED` when every check holds and `FAILED` otherwise. `OTA_ACTIVATE`
 runs the same checks again (`tfw_ota_manifest`, `src/core/ota_activate.c`)
 before it writes anything, so a refused manifest writes no `MARK` and no boot
-request. Existing status codes only:
+request.
+
+**The signed payload** is the contents of the authentication wrapper's first
+bstr: the CBOR encoding of the SUIT_Digest array `[-16, bstr32]`
+(draft-ietf-suit-manifest-38 §5.2, §8.3). The Sig_structure's own byte-string
+head is the only one around it, and the COSE object carries `nil` in its place.
+A signature over the array wrapped once more is refused
+(`test/unit/test_suit.c`: `test_a_signature_over_the_digest_array_reads`,
+`test_a_signature_over_a_wrapped_digest_array_is_refused`). `tools/suit-emit/`
+emits the same bytes (`test/unit/test_suit_emit.c`:
+`test_the_tbs_is_the_vectors`,
+`test_the_signed_payload_is_the_envelopes_digest_array`).
+
+**An unsupported command, condition or parameter is refused**, never skipped
+(§6.1), whether the draft defines it or not and whether
+`suit-parameter-soft-failure` is set or not. That holds in the shared sequence,
+in the `suit-install` of an integrated payload, and for a sequence the profile
+does not have, such as `suit-validate`
+(`test/unit/test_suit.c`: `test_an_unsupported_command_in_the_shared_sequence_is_refused`,
+`test_an_unsupported_parameter_in_the_shared_sequence_is_refused`,
+`test_a_command_sequence_the_image_profile_lacks_is_refused`;
+`test/unit/test_suit_integrated.c`: `test_an_unsupported_command_in_install_is_refused`,
+`test_an_unsupported_parameter_in_install_is_refused`,
+`test_a_validate_sequence_is_refused`).
+
+Existing status codes only:
 
 | Refused | Status |
 |---|---|
@@ -407,7 +565,9 @@ names an `OTA_STORE`. The 328P, 32U4 and 2560 name `spi_nor`. An image built wit
 - `OTA_END` needs every byte. It reads the trailer and checks the magic,
   version, board id and image length, then hashes the body and compares the
   hash with the trailer's measurement. A mismatch is `ERR_CRYPTO` and the
-  session is `FAILED`. A match writes the `MARK` record,
+  session is `FAILED`. A match writes nothing: `OTA_END` checks the image,
+  and `OTA_ACTIVATE` reads it back, checks it again and writes the `MARK`
+  record (`tfw_stage_activate` in `src/core/ota_stage.c`),
   `[magic 'TFSG'][total_len:4][measurement:32]`, with the magic programmed
   last, so a record cut short by a reset reads as no record.
 - These are the stager's checks only. Signature and version floor are
@@ -623,14 +783,20 @@ once in the secondary and once in the primary.
     answers `RESET(1)` with the existing `TFW_ERR_UNSUPPORTED`.
   - An application built `OTA_STAGE=0` links `update_request.c` and
     `ota_stage_none.c` and none of the store's files, so `RESET(1)` reaches
-    the session and the store's commands answer `TFW_ERR_UNKNOWN_CMD`.
+    the session and the store's commands answer `TFW_ERR_UNKNOWN_CMD`. It links
+    `ota_ctl.c` and `ota_auth.c` as the stage image does, so `OTA_INFO`,
+    `OTA_AUTH` and `OTA_CONFIRM` read and confirm the trial of an image the
+    session installed.
 
   `scripts/test_boot_onepath.py` pins the refusal and both object lists;
   `tfwsim` (the stage image) and `tfwsim-otaboot` (the image without the
   stager) answer each other's commands through `tfwctl`
   (`sdk/go/cmd/tfwctl/e2e_onepath_test.go`). The defaults do not pair: the
-  2560's default tfw-boot is the `BOOT_OTA=1` row and its default application
-  is the stage image, so build the two for the same path.
+  2560's default tfw-boot is the development-only soft row, which takes no
+  update (`BOOT_OTA=0 BOOT_STORE=0`), and its default application is the
+  stage image (`ETH ?= 1` makes `OTA_STAGE` 1). With `BOOT_TIER=atecc608a`,
+  `BOOT_OTA` defaults to 1, which does not pair with that application
+  either. Name the update path in both builds.
 
   **The store-copy boot and the trial.** What a `BOOT_STORE=1`
   boot does with a staged image. The tests are in
@@ -700,7 +866,7 @@ under simavr only on demand, outside CI (below).
   CI's image by `make bootloader-candidate BOOT_CANDIDATE=<row>`
   (`mk/boot.mk`), which builds the row without adding it and prints its size
   against the section, or ld's overflow. The 328P store row is therefore not in
-  `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #52. The 328P and 32U4 link `ota_trial_none.c` (below).
+  `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. The 328P and 32U4 link `ota_trial_none.c` (below).
   `test/integration/simavr/boot_harness.c`'s `prev` row (an unconfirmed trial
   restores `PREV`; a refused pending image restores it; a corrupt `PREV`
   halts; each `GOOD`, `FAILED`) runs only by hand, as
@@ -758,6 +924,7 @@ deadline on the emulated part, with no reset from the harness.
 |---|---|---|
 | `OTA_BEGIN`/`OTA_DATA`/`OTA_END` over TCP through the W5100 into the 2560's stager and store (`ETH=1`), then tfw-boot's copy and the trial | yes, `test_a_network_staged_image_runs_its_trial` (`boot_harness ... net`): the W5x00 model (`test/model/w5x00_model.c`) on the emulated SPI bus behind D10, beside the NOR part behind D8, and the harness the TCP peer through the model's peer calls; the W5100 only, the board's `ETH_CHIP` | `tfwsim`, `sdk/go/cmd/tfwctl/e2e_ota_test.go`, serial and TCP; the bench |
 | the host's `(*Device).StageImage` over the emulated UART into the 2560's stager and store (`OTA_STAGE=1`), then tfw-boot's copy and the trial | yes, `TestOTAStageThroughTfwBoot` against the harness's bridge mode (`boot_harness ... bridge`); the trial state is asserted by the harness, not over the wire | `TestOTAStageAgainstFirmware`, on `tfwsim` |
+| an image tfw-boot's own session writes over the emulated UART (`BOOT_OTA=1`, `OTA_STAGE=0`), its trial, then `OTA_AUTH` and `OTA_CONFIRM` on the wire, or no confirm | yes, on the `BOOT_OTA=1` row: `test_a_confirmed_serial_update_settles`, `test_an_unconfirmed_serial_update_swaps_back` | `test_ota_ctl_serial`; `tfwsim-otaboot`, `sdk/go/cmd/tfwctl/e2e_onepath_test.go` |
 | tfw-boot reads `MARK` and `STAGE`, checks, copies into the secondary, swaps in, arms `TRIAL`, the application boots | yes, `test_a_store_image_runs_its_trial_and_settles` | `test_boot_stage_2560`, `test_boot_swap` |
 | `CONFIRMED` at reset: the floor advances to the version, `GOOD`; the mark is not copied again | yes, same test; the harness leaves `OTA_CONFIRM`'s request record and resets; tfw-boot confirms, settles and clears it | `test_boot_trial`, `test_boot_swap` |
 | `OTA_ACTIVATE` and `OTA_CONFIRM` from the application | on the wire at `0x6D` and `0x6E` (decision 8), beside `OTA_INFO` at `0x6C` (`include/tfw/protocol.h`), `OTA_ACTIVATE` with `TFW_FEATURE_OTA_ACTIVATE` and the other two with `TFW_FEATURE_OTA_CTL` (`src/core/commands.def`); `OTA_INFO` serial only, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP too (`src/proto/link_eth.c`); `boot_harness.c` sends `OTA_ACTIVATE` over the emulated UART | `test_ota_stage`, `test_ota_single`; `tfwsim`, `sdk/go/cmd/tfwctl/e2e_ota_test.go` |
@@ -770,9 +937,10 @@ deadline on the emulated part, with no reset from the harness.
 The bench repeats the round with the W5x00, the NOR part and the element on a
 2560; it is the only place the network leg meets a real controller, a real
 network and the W5500.
-The application's refusal of the failed image at `OTA_ACTIVATE`
-(`tfw_boot_trial_activate`, `TFW_ERR_BAD_STATE`) is pinned by `test_boot_trial`;
-the command itself is on the wire at `0x6D`, on serial and over TCP.
+`tfw_boot_trial_activate` refuses the measurement that last failed its trial
+(`TFW_ERR_BAD_STATE`, pinned by `test_boot_trial`), but only the host tests
+reach it: the wire's `OTA_ACTIVATE` (`src/core/ota_activate.c`), at `0x6D` on
+serial and over TCP, does not check the failed measurement.
 
 Not covered: the 32U4 `PREV` restore on a board or under simavr in CI (above;
 the 328P has none, by option (a));
@@ -822,7 +990,7 @@ it followed a trial left unconfirmed, in the same block write that stores
 `FAILED` the bit is not reported. `test_boot_prev` pins both writes,
 `test_boot_settle` that the byte survives the block's CRC and a later store,
 and `test_ota_stage` the three answers. Two halves do not meet: among the AVR
-boards `OTA_INFO` is linked only into a `BOOT_AB` image with the stager
+boards `OTA_INFO` is linked only into a `BOOT_AB` image
 (`mk/firmware.mk`), the 2560's, whose swap-back does not set the bit, so there bit 1 stays clear after
 a refusal too; and a 328P or 32U4 image, whose tfw-boot writes it, serves no
 `OTA_INFO`. Until one of them moves, only `tfwsim` reports bit 1.
@@ -851,6 +1019,10 @@ the rest of the trial. Of the AVR boards only the 2560 (`BOOT_AB`) links
 - **The bootloader is the authority.** Nothing the application decided about an
   image survives into the boot decision except the slot states, and every image
   is evaluated again before it runs.
+- **Under TF-M the checks are the secure world's.** Our update partition holds the
+  image key and checks the authorization, the trailer and the manifest; it is the
+  only caller of TF-M's update service. MCUboot stays the root of trust and checks
+  its own signature and the security counter at every boot.
 - **The external store is outside the boundary.** The boot copies from it and
   then evaluates the internal copy; it never executes from it. A compromised
   application can corrupt `PREV`. On the 32U4 that leaves no runnable image, and
@@ -864,9 +1036,11 @@ the rest of the trial. Of the AVR boards only the 2560 (`BOOT_AB`) links
   element tier, whose monotonic counter holds against code on the device. A soft
   EEPROM floor would stop only a replayed old image arriving over the wire.
 - **Activation changes what runs.** `OTA_ACTIVATE` and `OTA_CONFIRM` need the
-  operator auth session on the element tier. That session opens only over
+  operator auth session on an image that links it: the element tier, except
+  the ATmega328P's (`TFW_FEATURE_AUTH_SESSION` 0), where `OTA_ACTIVATE` needs
+  the `OTA_AUTH` alone, on serial or TCP. On AVR that session opens only over
   serial (`AUTH_CHALLENGE` is not on the Ethernet allow-list,
-  `src/proto/link_eth.h`), so on an element-tier image activate and confirm
+  `src/proto/link_eth.h`), so on an AVR image with the session activate and confirm
   run over serial; over W5x00 Ethernet they answer `TFW_ERR_AUTH_REQUIRED`
   (`TestE2EOTAControlOverTCPNeedsASessionOfItsOwn`). On a soft-root image,
   `OTA_AUTH` then the control over one TCP connection is accepted. The
@@ -902,3 +1076,30 @@ the rest of the trial. Of the AVR boards only the 2560 (`BOOT_AB`) links
   measurement, firmware and application together.
 - **No rollout logic on the device.** The device does not decide when to
   update; it accepts or refuses what it is sent, and the control plane confirms.
+
+## Open questions for the owner
+
+Each is open in the docs named. This page only gathers them. The questions
+already decided are recorded in the ADR, "Still PROPOSED: open questions".
+
+1. How the 328P and the 32U4 take an update: the store row of neither fits its
+   boot section ([plan 618](../plans/618.md): slice 2 measures, slice 5 decides). With it, how the 32U4's
+   restore fits a 4 KB boot section (decided
+   for the 328P: option (a), no restore; [Limits and open items](#limits-and-open-items),
+   "The store on the 4 KB parts").
+2. Whether the soft tier gets a stored key to check the manifest. Decided: no
+   key of its own. The ATmega2560's soft row takes no update, and a Cortex-M
+   board on `tfw-boot` checks the manifest there, under the image key it already
+   links ([plan 1807](../plans/1807.md)). One key per board id signs both the
+   trailer and the manifest.
+3. The Cortex-M33 path. Every board of the class, the RP2350 included, takes
+   TF-M with MCUboot. Decided (ADR open question 9): PSA FWU is the device side
+   of `device-ota`, checked in our update partition; `tfw.ParseImage` does not
+   read MCUboot's header.
+4. Which releases advance a board's eFuse floor on the ESP32-P4. Decided: only
+   a release marked as closing a security hole, through `ESP_SECURE_VERSION`
+   (ADR decision 5); none before the first v1 production release candidate, no
+   fuse burn on any board before it, and a fuse simulation tier first. The
+   floor every release raises is the software record in `tfw_floor`
+   ([api.md](api.md), "ESP32"). Layer 0 and ESP-IDF's bootloader raise it,
+   after a confirmed trial only.

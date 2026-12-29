@@ -21,7 +21,7 @@ import (
 func TestMutateEveryKnownStatusReadsAsItsOwnName(t *testing.T) {
 	want := map[uint8]string{
 		0:  "ok",
-		1:  "frame CRC mismatch",
+		1:  "CRC error in the frame, a stored record or a secure element exchange",
 		2:  "framing error",
 		3:  "message too long",
 		4:  "unknown command",

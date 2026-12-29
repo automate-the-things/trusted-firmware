@@ -10,7 +10,7 @@
  * pin is also CTIMER0's PWM output. ADC1, the other timers, SPI and 1-Wire
  * are not driven by this port yet, so every other capability is off by file
  * selection. The EdgeLock subsystem is
- * not driven at all: the soft root is the board's only tier.
+ * driven only on CRYPTO=enclave; the board builds the soft and enclave tiers.
  *
  * The board id 0x46 is allocated in docs/boards/board-id-registry.md.
  */
@@ -19,6 +19,7 @@
 
 #define TFW_BOARD_NAME "frdm-mcxn947"
 #define TFW_BOARD_ID   0x46u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x0008u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_PIN_COUNT  9u
 #define TFW_PORT_COUNT 3u      /* GPIO0, GPIO1 and GPIO3, the banks the pins sit in */

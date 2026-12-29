@@ -586,7 +586,7 @@ static void test_r7_a_refused_envelope_leaves_the_previous_policy(void)
     TEST_ASSERT_EQUAL_UINT32(4u, h.refused);
 }
 
-/* R7, owner ruling 1234 ("every refusal counts"): each refusal tfw_hsm_load
+/* R7, every refusal counts: each refusal tfw_hsm_load
  * makes steps the counter by exactly one and leaves the policy as it was. */
 static void test_r7_every_load_refusal_counts_once(void)
 {
@@ -616,7 +616,7 @@ static void test_r7_every_load_refusal_counts_once(void)
     TEST_ASSERT_EQUAL_UINT32(before.refused + 1u, h.refused);
     unchanged_since(&before);
 
-    /* A script the set does not name (ruling 1234). */
+    /* A script the set does not name. */
     memcpy(&before, &h, sizeof before);
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, script(SUIT_SCRIPT_BODY, sizeof SUIT_SCRIPT_BODY));
     TEST_ASSERT_EQUAL_UINT32(before.refused + 1u, h.refused);
@@ -747,7 +747,7 @@ static void test_a_script_named_by_the_second_policy_alone_loads_and_is_kept(voi
 }
 
 /* load_script's TFW_ERR_NO_SLOT: a named, readable script past the last slot
- * is refused and counted (R7: the NO_SLOT refusal counts, owner ruling 1234),
+ * is refused and counted (R7: the NO_SLOT refusal counts),
  * and the scripts held, the set and the floor stay. */
 static void test_a_script_past_the_last_slot_is_refused_and_the_held_stay(void)
 {
@@ -768,7 +768,7 @@ static void test_a_script_past_the_last_slot_is_refused_and_the_held_stay(void)
     unchanged_since(&before);
 }
 
-/* R7, owner ruling 1234: a script the set does not name counts once whatever
+/* R7: a script the set does not name counts once whatever
  * the slots hold, and the scripts held stay. */
 static void test_r7_an_unnamed_script_counts_with_scripts_held(void)
 {

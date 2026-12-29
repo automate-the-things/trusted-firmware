@@ -41,8 +41,9 @@ def spans(mk_text):
     build: the rule esp32-build: to the last line of its recipe, the line
     before the next blank one; test: the ## esp32-qemu-test: help line to the
     line that says the last machine's target, esp32-qemu-test-esp32:, is
-    green; builds-esp32c3: the two esp32-build BOARD=esp32-qemu lines of
-    esp32-qemu-test-esp32c3:, consecutive, the second PROVISION=1;
+    green; builds-esp32c3: the three esp32-build BOARD=esp32-qemu lines
+    of esp32-qemu-test-esp32c3:, consecutive, the second PROVISION=1, the
+    third the operator session's;
     builds-esp32: the one of esp32-qemu-test-esp32:; description: the help
     line to the last comment line before the rule esp32-qemu-test:."""
     lines = mk_text.split("\n")
@@ -70,14 +71,15 @@ def spans(mk_text):
     where = [(i + 1, rule_of(i)) for i in builds]
     c3 = [i for i in builds if rule_of(i) == "esp32-qemu-test-esp32c3"]
     e32 = [i for i in builds if rule_of(i) == "esp32-qemu-test-esp32"]
-    if (len(builds) != 3 or len(c3) != 2 or c3[1] - c3[0] != 1
+    if (len(builds) != 4 or len(c3) != 3 or c3[2] - c3[0] != 2
             or len(e32) != 1
             or not all("ESP_TARGET=esp32c3" in lines[i] for i in c3)
             or "PROVISION=1" not in lines[c3[1]]
+            or "BOARD_FEATURES_ON=AUTH_SESSION" not in lines[c3[2]]
             or "ESP_TARGET=esp32 " not in lines[e32[0]] + " "):
-        raise ValueError("%s: esp32-build BOARD=esp32-qemu at %s, not two "
-                         "consecutive esp32c3 builds (the second PROVISION=1) "
-                         "in esp32-qemu-test-esp32c3 and one esp32 build in "
+        raise ValueError("%s: esp32-build BOARD=esp32-qemu at %s, not three "
+                         "consecutive esp32c3 builds (the second PROVISION=1, "
+                         "the third AUTH_SESSION) in esp32-qemu-test-esp32c3 and one esp32 build in "
                          "esp32-qemu-test-esp32" % (TARGETS_MK, where))
 
     rule = first(lambda s: s.startswith("esp32-qemu-test:"), t0)
@@ -86,7 +88,7 @@ def spans(mk_text):
     return {
         "build": (b0 + 1, b1 + 1),
         "test": (t0 + 1, t1 + 1),
-        "builds-esp32c3": (c3[0] + 1, c3[1] + 1),
+        "builds-esp32c3": (c3[0] + 1, c3[2] + 1),
         "builds-esp32": (e32[0] + 1, e32[0] + 1),
         "description": (t0 + 1, d1 + 1),
     }

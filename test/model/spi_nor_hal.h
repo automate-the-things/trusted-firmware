@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The host shim that puts test/model/spi_nor_model.c on the OTA store's select.
  * It counts the transfers it hands the part and can fail one of them, so a test

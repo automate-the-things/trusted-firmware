@@ -8,7 +8,10 @@ picotool, JLinkExe, pyocd, arm-none-eabi-objcopy) and put first on PATH. It
 logs every call to $FAKE_LOG, one line each, and models the part's memory in
 $FAKE_MEM: a write stores the file's bytes at its address, a read of the same
 address and length gives them back, any other read gives 0xFF bytes,
-FAKE_SHORT fewer than asked when that is set. It talks to no device.
+FAKE_SHORT fewer than asked when that is set. A write erases what it covers:
+every stored write that shares a byte with it is dropped first. A read at the
+address FAKE_CORRUPT names gives its first byte inverted, a part that reads
+back other than written. It talks to no device.
 """
 
 import json
@@ -27,7 +30,11 @@ def load_mem():
 def write(path, addr):
     mem = load_mem()
     with open(path, "rb") as f:
-        mem[str(int(addr, 0))] = f.read().hex()
+        data = f.read()
+    lo, hi = int(addr, 0), int(addr, 0) + len(data)
+    for key in [k for k, v in mem.items() if int(k) < hi and lo < int(k) + len(v) // 2]:
+        del mem[key]
+    mem[str(lo)] = data.hex()
     with open(os.environ["FAKE_MEM"], "w", encoding="utf-8") as f:
         json.dump(mem, f)
 
@@ -37,6 +44,9 @@ def read(addr, size, path):
     data = bytes.fromhex(load_mem().get(str(int(addr, 0)), ""))
     if len(data) != size:
         data = b"\xff" * (size - int(os.environ.get("FAKE_SHORT", "0")))
+    corrupt = os.environ.get("FAKE_CORRUPT")
+    if data and corrupt and int(corrupt, 0) == int(addr, 0):
+        data = bytes([data[0] ^ 0xFF]) + data[1:]
     with open(path, "wb") as f:
         f.write(data)
 

@@ -17,6 +17,7 @@
 /* 0x01 is the 328P. Board ids extend and are never renumbered, because an older
  * host must read an unknown id as unrecognised rather than as a board it knows. */
 #define TFW_BOARD_ID   0x02u
+#define TFW_HWMODEL_BOARD 0x0001u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* UUIDv5(TFW_SUIT_VENDOR_ID, "atmega2560"): the SUIT class id a manifest for
  * this board names (issue #78). dc97b9d0-38d6-58e0-bb18-98bb2414d131. */
@@ -292,11 +293,16 @@ _Static_assert(TFW_EEPROM_SIZE == (E2END + 1u), "EEPROM size");
 /* The SPI pins' bit positions within port B. The HAL must set their direction
  * before the peripheral works, and it cannot ask the pin table for them:
  * the SPI lines are the hardware's, not logical pins a host names.
- * PB2 MOSI, PB1 SCK, PB0 SS -- header pins 51, 52 and 53. NOT the 328P's
- * bits: PB3 here is MISO at pin 50. */
+ * PB2 MOSI, PB1 SCK, PB0 SS. NOT the 328P's bits: PB3 here is MISO at
+ * pin 50. */
 #define TFW_SPI_BIT_MOSI 2u
 #define TFW_SPI_BIT_SCK  1u
 #define TFW_SPI_BIT_SS   0u
+
+/* The same three as a host names them: what SPI holds once it is in use. */
+#define TFW_SPI_PIN_MOSI 51u
+#define TFW_SPI_PIN_SCK  52u
+#define TFW_SPI_PIN_SS   53u
 
 /* The secure element: ATECC608C (MIKROE-6774 Click board) -- issue #7.
  *

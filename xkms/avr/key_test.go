@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -133,8 +123,7 @@ func TestDeviceKeyEqualRefusesAnythingElse(t *testing.T) {
 // TestKeyAttributes_UnknownCryptoTierFailsSafeAndLogs proves that
 // keyAttributes does not silently discard AttestLevel's error for a crypto
 // tier this host cannot classify: the record still comes back stamped
-// Unattested (the safe direction), and the reason is logged rather than lost
-// (go-xkms#1347).
+// Unattested (the safe direction), and the reason is logged rather than lost.
 //
 // hasDeviceKey already refuses to call keyAttributes for an unclassified
 // tier through every current caller (ListKeys), so this drives the method

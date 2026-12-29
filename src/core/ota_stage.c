@@ -12,7 +12,8 @@
  *   DATA   [offset:4][bytes]  in order, no gaps, straight to the store. A
  *                         sector is erased as the stream first enters it.
  *   END                   reads STAGE back, checks the trailer at its end and
- *                         the SHA-256 over image_len bytes, then writes MARK.
+ *                         the SHA-256 over image_len bytes. It writes no MARK:
+ *                         that is OTA_ACTIVATE's.
  *   STATUS -> [state:1][received:4]
  *
  * WHAT END DOES NOT CHECK. The rollback floor, the signature and the manifest:
@@ -24,11 +25,13 @@
  * WHY THE MARK IS IN THE STORE. The ADR has OTA_ACTIVATE set ota_state to
  * PENDING, but the platform block is tfw-boot's to write -- the application has
  * only tfw_hal_nvm_read. A record in the store is the staged mark tfw-boot
- * reads; who sets PENDING is OTA_ACTIVATE's, and its id is still a proposal.
+ * reads, and OTA_ACTIVATE, a command in src/core/commands.def, writes it
+ * (tfw_stage_activate below).
  */
 #include <string.h>
 #include "tfw/boot.h"
 #include "tfw/config.h"
+#include "boot_le.h"
 #include "../crypto/sha256.h"
 #include "ota_store.h"
 #include "ota_stage.h"
@@ -43,20 +46,6 @@ static uint32_t received;
 static uint8_t  begins;
 /* The measurement OTA_END verified: OTA_ACTIVATE takes that image only. */
 static uint8_t  verified[TFW_BOOT_MEASURE_LEN];
-
-static uint32_t rd32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static void wr32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
 
 static tfw_status_t fail(tfw_status_t st)
 {
@@ -80,14 +69,14 @@ static tfw_status_t verify(uint32_t tot, uint8_t want[TFW_BOOT_MEASURE_LEN])
     if (st != TFW_OK) {
         return st;
     }
-    if (rd32(&blk[TFW_BOOT_TR_MAGIC]) != TFW_BOOT_TRAILER_MAGIC ||
+    if (tfw_boot_rd_u32(&blk[TFW_BOOT_TR_MAGIC]) != TFW_BOOT_TRAILER_MAGIC ||
         ((uint16_t)blk[TFW_BOOT_TR_VERSION] |
          ((uint16_t)blk[TFW_BOOT_TR_VERSION + 1u] << 8)) != TFW_BOOT_TRAILER_VERSION ||
         blk[TFW_BOOT_TR_BOARD_ID] != (uint8_t)TFW_BOARD_ID) {
         return TFW_ERR_UNSUPPORTED;
     }
     /* An image may not reach its own trailer -- boot/boot_image.c. */
-    len = rd32(&blk[TFW_BOOT_TR_IMAGE_LEN]);
+    len = tfw_boot_rd_u32(&blk[TFW_BOOT_TR_IMAGE_LEN]);
     if (len == 0u || len > tot - TFW_BOOT_TRAILER_LEN) {
         return TFW_ERR_RANGE;
     }
@@ -117,8 +106,8 @@ static tfw_status_t mark(const uint8_t hash[TFW_BOOT_MEASURE_LEN])
     uint8_t      rec[TFW_STAGE_MARK_LEN];
     tfw_status_t st;
 
-    wr32(rec, TFW_STAGE_MARK_MAGIC);
-    wr32(&rec[TFW_STAGE_MARK_O_LEN], total);
+    tfw_boot_wr_u32(rec, TFW_STAGE_MARK_MAGIC);
+    tfw_boot_wr_u32(&rec[TFW_STAGE_MARK_O_LEN], total);
     memcpy(&rec[TFW_STAGE_MARK_O_HASH], hash, TFW_BOOT_MEASURE_LEN);
     st = tfw_store_write(((uint32_t)TFW_OTA_STORE_MARK_ADDR) + TFW_STAGE_MARK_O_LEN,
                          &rec[TFW_STAGE_MARK_O_LEN],
@@ -287,7 +276,7 @@ uint8_t tfw_stage_install_pending(void)
      * MARK before writing, ends it. */
     return (uint8_t)(state == TFW_STAGE_COMPLETE
                      && tfw_store_read(((uint32_t)TFW_OTA_STORE_MARK_ADDR), rec, 4u) == TFW_OK
-                     && rd32(rec) == TFW_STAGE_MARK_MAGIC);
+                     && tfw_boot_rd_u32(rec) == TFW_STAGE_MARK_MAGIC);
 }
 
 tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_t mode)
@@ -334,10 +323,10 @@ tfw_status_t tfw_stage_marked(uint8_t *hash, uint32_t *version, uint8_t full)
     *version = 0u;
     if (state == TFW_STAGE_RECEIVING
         || tfw_store_read(((uint32_t)TFW_OTA_STORE_MARK_ADDR), rec, TFW_STAGE_MARK_LEN) != TFW_OK
-        || rd32(rec) != TFW_STAGE_MARK_MAGIC) {
+        || tfw_boot_rd_u32(rec) != TFW_STAGE_MARK_MAGIC) {
         return TFW_ERR_BAD_STATE;
     }
-    len = rd32(&rec[TFW_STAGE_MARK_O_LEN]);
+    len = tfw_boot_rd_u32(&rec[TFW_STAGE_MARK_O_LEN]);
     if (len <= (uint32_t)TFW_BOOT_TRAILER_LEN || len > ((uint32_t)TFW_OTA_STORE_STAGE_LEN) ||
         (len % (uint32_t)TFW_OTA_PAGE_MAX) != 0u) {
         return TFW_ERR_BAD_STATE;
@@ -354,6 +343,6 @@ tfw_status_t tfw_stage_marked(uint8_t *hash, uint32_t *version, uint8_t full)
         || tfw_store_read(tr + TFW_BOOT_TR_IMAGE_VERSION, v, 4u) != TFW_OK) {
         return TFW_ERR_BAD_STATE;
     }
-    *version = rd32(v);
+    *version = tfw_boot_rd_u32(v);
     return TFW_OK;
 }

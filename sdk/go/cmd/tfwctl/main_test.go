@@ -21,7 +21,7 @@ import (
 
 // mainEnv set to 1 makes the test binary run main() with the arguments after
 // "--" instead of the tests: the only way to observe main's exit codes, which
-// it reaches through os.Exit (main.go:117 usage, main.go:422 fail).
+// it reaches through os.Exit (usage and fail).
 const mainEnv = "TFWCTL_TEST_RUN_MAIN"
 
 func TestMain(m *testing.M) {
@@ -122,9 +122,9 @@ func TestRunArgumentErrorsAreRefusedBeforeTheWire(t *testing.T) {
 		{"timer-cancel with a bad pin", "timer-cancel", []string{"x"}, `pin "x": `},
 		{"timer-query without a pin", "timer-query", nil, "usage: timer-query <pin>"},
 		{"timer-query with a bad pin", "timer-query", []string{"x"}, `pin "x": `},
-		{"ota-stage without an image", "ota-stage", nil, "usage: ota-stage [--activate[=now]] <image>"},
-		{"ota-stage with two images", "ota-stage", []string{"a", "b"}, "usage: ota-stage [--activate[=now]] <image>"},
-		{"ota-stage with a missing image", "ota-stage", []string{missing}, "usage: ota-stage [--activate[=now]] <image>: open "},
+		{"ota-stage without an image", "ota-stage", nil, "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>"},
+		{"ota-stage with two images", "ota-stage", []string{"a", "b"}, "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>"},
+		{"ota-stage with a missing image", "ota-stage", []string{missing}, "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>: open "},
 		{"ota-status with an argument", "ota-status", []string{"now"}, "usage: ota-status"},
 		{"ota-info without a slot", "ota-info", nil, "usage: ota-info <slot>"},
 		{"ota-info with two slots", "ota-info", []string{"0", "1"}, "usage: ota-info <slot>"},
@@ -418,6 +418,33 @@ func TestResetSendsTheModeItNames(t *testing.T) {
 		}
 		if !bytes.Equal(got[0], []byte{byte(tc.want)}) {
 			t.Errorf("%q: RESET payload %x, want %x", tc.args, got[0], []byte{byte(tc.want)})
+		}
+	}
+}
+
+// TestResetJSONNamesTheModeSent: reset -json names the mode the RESET frame
+// carried, soft when no word is given.
+func TestResetJSONNamesTheModeSent(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"reset"}, "soft"},
+		{[]string{"reset", "soft"}, "soft"},
+		{[]string{"reset", "boot"}, "boot"},
+	} {
+		c := &countingDevice{reply: func(f tfw.Frame, st tfw.Status, p []byte) (tfw.Status, []byte) {
+			if f.Cmd() == tfw.CmdReset {
+				return tfw.StatusOK, nil
+			}
+			return st, p
+		}}
+		out, err := runCounted(t, c, true, tc.args...)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.args, err)
+		}
+		if want := "{\n  \"mode\": \"" + tc.want + "\",\n  \"reset\": true\n}\n"; out != want {
+			t.Errorf("%q: printed %q, want %q", tc.args, out, want)
 		}
 	}
 }

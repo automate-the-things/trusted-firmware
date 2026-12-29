@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * OTA_ACTIVATE's manifest check on AVR (owner ruling 121). tfw-boot verifies
+ * OTA_ACTIVATE's manifest check on AVR. tfw-boot verifies
  * the image's P-256 signature on every row; the SUIT subset's checks run here,
  * in the application, before the MARK is written -- the split the 2560's
  * bootloader budget forced (docs/ota/engineering.md).

@@ -1,6 +1,6 @@
 # AVR Device Backend — Architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## The problem
@@ -40,7 +40,8 @@ we wrote ships its xkms integration as an adapter module in its own repository.
 So this backend lives in
 `trusted-firmware`, in the `xkms/` module, and sits above both of its
 dependencies: it imports go-xkms (Layer 3, pinned in `xkms/go.mod`) and
-`sdk/go` (Layer 0). Nothing imports it except through go-xkms's registry. It is a
+`sdk/go` (Layer 0). `quicbaasd` registers it in its composition (go-quicbaas row
+`hardware-backend-composition`), and nothing else imports it. It is a
 module of its own, not part of `sdk/go`, because go-xkms and go-trusted-platform
 import `sdk/go` and it must stay free of in-house dependencies.
 
@@ -63,7 +64,8 @@ It does own the **conversation** over that link, and has to. `tfw.Device`
 is a strict request/response client with no locking of its own — one sequence
 number, one receive buffer, one event list — while `types.KeyProvider` requires
 a thread-safe implementation, so the backend serialises every command on a
-mutex and holds it across the whole of a multi-frame exchange. For the same
+mutex, one for each device and shared by every backend built on it, and holds it
+across the whole of a multi-frame exchange. For the same
 reason it applies `Config.RequestTimeout` to the device rather than only to each
 call's context: `Do` derives its read deadline from the device's own timeout and
 sees a context only between reads, so a deadline that never reached the device
@@ -148,11 +150,19 @@ refused for its width.
 
 ### How `AttestKey` verifies
 
-`checkAliasCertificate` parses the certificate and makes one `dice.Verify` call
-with the issued nonce, the configured roots and `RequireDeviceSignedLeaf`. The
-decoded `dice.ClaimsSet` and UEID it returns are handed to the caller in
-`Attestation`, the UEID and the firmware measurement being CWT claims 256 and 273
-inside the `tcg-dice-UCCS-evidence` extension. Nothing about the DICE formats is
+`checkAliasCertificate` parses the certificate and, when
+`AttestationConfig.DeviceIDKey` is set, refuses a leaf that does not carry that
+key. It then makes one `dice.Verify` call with the issued nonce, the configured
+roots, the pinned key as the leaf's signer, the permitted flags and
+`RequireDeviceSignedLeaf`. The decoded `dice.ClaimsSet` and UEID it returns are
+handed to the caller in `Attestation`. The UEID and the measurement (the
+application's evidence, else the firmware's) are CWT claims 256 and 273 inside
+the `tcg-dice-UCCS-evidence` extension; claim 273 is decoded by go-xkms's
+`dice.ApplicationEvidence`, the decoder its enrolment server uses, so a claim
+that server would refuse is refused here too. When the verified claims set
+carries a security-event digest, `AttestKey` reads the record beside the
+certificate and compares the two ([`api.md`](api.md#attestation)). Nothing about
+the DICE formats is
 reimplemented here.
 
 `RequireDeviceSignedLeaf` is needed because the alias certificate is signed by

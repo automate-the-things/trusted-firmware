@@ -9,7 +9,7 @@
  *
  * Which MU, which doorbell bit and which shared memory are the M7 agent's is
  * the System Manager configuration's (trusted-imx95's), and no document this
- * project holds gives them (docs/multi-arch/imx95-design.md question 21). So
+ * project holds gives them (docs/imx95/architecture.md question 21). So
  * the channel is the caller's data, and this file names no instance.
  */
 #ifndef TFW_CM_IMX95_SCMI_MU_H

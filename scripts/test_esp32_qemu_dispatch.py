@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The ESP32 QEMU dispatch workflow's drift guard (#1428, Tenant Agent
-2026-12-07 09:12Z on #1429).
+"""The ESP32 QEMU dispatch workflow's drift guard: the workflow repeats a
+job of ci.yml, and the two must not part.
 
 .github/workflows/esp32-qemu-dispatch.yml runs ci.yml's esp32-qemu-test on
 any branch by workflow_dispatch, in its own workflow so ci.yml's literal

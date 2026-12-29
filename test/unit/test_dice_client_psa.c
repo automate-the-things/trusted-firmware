@@ -489,16 +489,21 @@ void test_alias_cert_short_header_is_refused(void)
 /* ---- the evidence emitter (slice 6) --------------------------------------------- */
 
 /*
- * `test_dice_client_psa --emit-alias-cert NONCEHEX CERT PUB` runs the client ->
- * partition -> core -> soft provider path once and writes the alias certificate
- * for the 32-byte nonce (DER) to CERT and the DeviceID public key (X || Y, 64
- * bytes, fetched through the partition's DEVICEID_PUB) to PUB, for the Go test
- * that hands them to go-xkms's device-attest-01 (xkms/avr). The inputs are
- * setUp's, with a RAND-typed UEID (type byte 0x01) as a device would carry.
+ * `test_dice_client_psa --emit-alias-cert NONCEHEX CERT PUB [SIG [CDI]]` runs
+ * the client -> partition -> core -> soft provider path once and writes the
+ * alias certificate for the 32-byte nonce (DER) to CERT and the DeviceID public
+ * key (X || Y, 64 bytes, fetched through the partition's DEVICEID_PUB) to PUB,
+ * for the Go test that hands them to go-xkms's device-attest-01 (xkms/avr).
+ * SIG takes ATTEST_CSR's answer for the same nonce (r || s, 64 bytes). The
+ * inputs are setUp's, with a RAND-typed UEID (type byte 0x01) as a device would
+ * carry; CDI, two hex digits, fills the CDI instead, as another image's boot
+ * would, for another alias key.
  */
 static uint8_t     s_emit_nonce[TFW_ALIAS_NONCE_LEN];
 static const char *s_emit_cert;
 static const char *s_emit_pub;
+static const char *s_emit_sig;       /* NULL: not asked for */
+static unsigned    s_emit_cdi = 0x100u; /* past a byte: setUp's CDI */
 
 static void write_file(const char *path, const uint8_t *b, size_t n)
 {
@@ -522,6 +527,9 @@ static void emit_alias_cert(void)
     tfw_reader_t r;
 
     UEID[0] = 0x01u;
+    if (s_emit_cdi <= 0xFFu) {
+        memset(CDI, (int)s_emit_cdi, sizeof CDI);
+    }
     init_core();
     for (page = 0u; page == 0u || have < total; page++) {
         if (page == 0u) {
@@ -547,6 +555,12 @@ static void emit_alias_cert(void)
 
     write_file(s_emit_cert, cert, total);
     write_file(s_emit_pub, pub, sizeof pub);
+    if (s_emit_sig != NULL) {
+        TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_csr_cmd, s_emit_nonce,
+                                      TFW_ALIAS_NONCE_LEN, out, &n));
+        TEST_ASSERT_EQUAL_UINT8(TFW_DICE_PSA_CSR_OUT0, n);
+        write_file(s_emit_sig, out, n);
+    }
 }
 
 static int parse_nonce(const char *hex)
@@ -570,12 +584,14 @@ static int parse_nonce(const char *hex)
 int main(int argc, char **argv)
 {
     if (argc > 1) {
-        if (argc != 5 || strcmp(argv[1], "--emit-alias-cert") != 0 || parse_nonce(argv[2]) != 0) {
-            fprintf(stderr, "usage: %s --emit-alias-cert NONCEHEX CERT PUB\n", argv[0]);
+        if (argc < 5 || argc > 7 || strcmp(argv[1], "--emit-alias-cert") != 0 ||
+            parse_nonce(argv[2]) != 0 || (argc == 7 && sscanf(argv[6], "%2x", &s_emit_cdi) != 1)) {
+            fprintf(stderr, "usage: %s --emit-alias-cert NONCEHEX CERT PUB [SIG [CDI]]\n", argv[0]);
             return 2;
         }
         s_emit_cert = argv[3];
         s_emit_pub  = argv[4];
+        s_emit_sig  = argc > 5 ? argv[5] : NULL;
         UNITY_BEGIN();
         RUN_TEST(emit_alias_cert);
         return UNITY_END();

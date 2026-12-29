@@ -1,6 +1,6 @@
 # DICE attestation — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Task-oriented. For the design and the wire detail behind each task, see
@@ -34,8 +34,9 @@ software tier: it is supported only with a secure element, and with none answeri
 `include/tfw/config.h`; a board profile turns `ATTEST` on (the ATmega2560,
 328P and 32U4 all do, the ATtiny85 does not), and `mk/firmware.mk` adds the
 alias certificate on the `atecc608a` and `auto` tiers, on an architecture's
-own tier (`ARCH_CRYPTO_TIERS`: `stm32h5`, `enclave`, `hmac-p256`), and on any
-`TFM_NS=1` image, unless the board profile excludes it. `CRYPTO=optiga` links
+own tier (`ARCH_CRYPTO_TIERS`: `stm32h5`, `enclave`, `ele`, `hmac-p256`), unless
+the board profile excludes it, as the ATmega32U4's and the `frdm-imx95-m7`'s
+do, and on any `TFM_NS=1` image. `CRYPTO=optiga` links
 none. For the element-backed image:
 
 ```
@@ -47,8 +48,9 @@ ATmega2560, `atecc608a` on the ATmega328P, where `CRYPTO=soft` and `CRYPTO=auto`
 refused (`BOARD_REFUSED_TIERS`), and
 `soft` on the ATmega32U4, the fallback `mk/firmware.mk` uses for a board that
 names none. `CRYPTO=soft` builds the software tier wherever the board allows
-it; `TFW_FEATURE_ALIAS_CERT` has nothing to certify on that tier and stays off,
-unless the image is built with `TFM_NS=1`.
+it; `TFW_FEATURE_ALIAS_CERT` stays off on that tier, unless the image is built
+with `TFM_NS=1` or the board names `ALIAS_CERT` in its profile, as the emulated
+`mps2-an505` does.
 
 ## Provision a device before its evidence means anything
 
@@ -226,9 +228,9 @@ across that boundary unmodified. The CLI equivalent is
 |---|---|
 | `TFW_ERR_UNKNOWN_CMD` | this build has `TFW_FEATURE_ATTEST`/`TFW_FEATURE_ALIAS_CERT` off, or you are talking to a provisioning image |
 | `TFW_ERR_NOT_PROVISIONED` | the element is present but has no UDS/DeviceID yet — run `tfwprov --commit`. On a `CRYPTO=auto` image with no element it means tfw-boot handed off no DeviceID seed |
-| `TFW_ERR_UNSUPPORTED` from `ATTEST_CERT` | the build carries the command but its tier has no public key to certify. A `CRYPTO=soft` or `CRYPTO=none` image built without `TFM_NS=1`, a `CRYPTO=optiga` image, or a board with no room for the certificate builder, compiles the command out and answers `TFW_ERR_UNKNOWN_CMD` instead; a `CRYPTO=auto` image with no element certifies its soft P-256 DeviceID |
+| `TFW_ERR_UNSUPPORTED` from `ATTEST_CERT` | the build carries the command but its tier has no public key to certify. A `CRYPTO=soft` or `CRYPTO=none` image built without `TFM_NS=1` (the `mps2-an505`'s soft image excepted), a `CRYPTO=optiga` image, or a board with no room for the certificate builder, compiles the command out and answers `TFW_ERR_UNKNOWN_CMD` instead; a `CRYPTO=auto` image with no element certifies its soft P-256 DeviceID |
 | `TFW_ERR_RANGE` while paging | you asked for a page past the document's end. After a new nonce, pages come from the new document |
-| `TFW_ERR_UNSUPPORTED` from `AttestCSR`, before anything is sent | CAPS bit 15 is clear: the ATmega32U4 and the ATmega328P compile `ATTEST_CSR` out, as does a build without the alias certificate. The SDK checks only that bit before it sends; asked anyway, such a device answers `TFW_ERR_UNKNOWN_CMD` |
+| `TFW_ERR_UNSUPPORTED` from `AttestCSR`, before anything is sent | CAPS bit 15 is clear: the ATmega32U4, the ATtiny85 and the `frdm-imx95-m7` compile `ATTEST_CSR` out, as does a build without the alias certificate. The SDK checks only that bit before it sends; asked anyway, such a device answers `TFW_ERR_UNKNOWN_CMD` |
 | `TFW_ERR_UNSUPPORTED` from `AttestCSR`, from the device | `ATTEST_CSR` was sent and the device refused it: its tier has no asymmetric key, or its signature would not be ES256. An element with no DeviceID key provisioned answers `TFW_ERR_NOT_PROVISIONED` instead |
 | `*tfw.ShortReplyError` from `AttestCSR` | the device answered with something other than 64 bytes |
 

@@ -3,7 +3,7 @@
 /*
  * Provisioning on a part whose UDS is a one-time key it burns itself -- the
  * backend under the wire handlers of provision.c for the ESP32's hmac-p256
- * tier (docs/multi-arch/esp32-p4-design.md section 2.4). Linked only beside
+ * tier (docs/esp32-p4/architecture.md section 2.4). Linked only beside
  * provision.c, so everything that file says about a production image applies.
  *
  * PROV_GENKEY is the whole of it. The part draws 32 bytes from its own true
@@ -19,15 +19,23 @@
  * before anything is drawn or burned; PROV_PUBKEY reads the point back
  * without that risk. The element's other commands have nothing to act on
  * here and answer TFW_ERR_UNSUPPORTED.
+ *
+ * The same UDS binds the operator key baked into the platform block (section
+ * 2.5): tfw_prov_uds_bind_operator() below, after the burn and at every start.
+ * No command asks for it, and none can choose the key it binds.
  */
 
+#include <string.h>
+
+#include "boot_platform.h"
 #include "provision.h"
 #include "provision_uds.h"
+#include "tfw/hal.h"
 #include "../core/secure_zero.h"
 #include "../crypto/deviceid_p256.h"
 
-/* The same slot number the element's DeviceID key has, so tfwprov drives
- * either backend with the same arguments. */
+/* The same slot number the element's DeviceID key has, so tfwprov sends
+ * either backend the same slot argument. */
 #define UDS_SLOT_DEVICEID 0u
 
 static tfw_status_t deviceid(uint8_t pub[64])
@@ -42,6 +50,51 @@ static tfw_status_t deviceid(uint8_t pub[64])
     }
     tfw_secure_zero(seed, sizeof seed);
     return st;
+}
+
+tfw_status_t tfw_prov_uds_bind_operator(void)
+{
+    uint8_t             raw[TFW_BOOT_EE_BLOCK_LEN];
+    uint8_t             msg[TFW_BOOT_OPERATOR_BIND_LABEL_LEN + TFW_BOOT_OPERATOR_PUBKEY_LEN];
+    uint8_t             tag[TFW_BOOT_OPERATOR_BIND_LEN];
+    uint8_t             any = 0u;
+    uint8_t             i;
+    tfw_boot_platform_t plat;
+    tfw_status_t        st;
+
+    if (!tfw_prov_uds_present()) {
+        return TFW_OK;
+    }
+    st = tfw_hal_nvm_read(TFW_BOOT_EE_BASE, raw, TFW_BOOT_EE_BLOCK_LEN);
+    if (st != TFW_OK) {
+        return st;
+    }
+    /* A damaged block is left as it was found: a new CRC over it would make
+     * the damage valid. */
+    if (tfw_boot_platform_parse(raw, &plat) != TFW_OK) {
+        return TFW_OK;
+    }
+    for (i = 0u; i < TFW_BOOT_OPERATOR_PUBKEY_LEN; i++) {
+        any |= plat.operator_pubkey[i];
+    }
+    if (any == 0u) {
+        return TFW_OK;
+    }
+    memcpy(msg, TFW_BOOT_OPERATOR_BIND_LABEL, TFW_BOOT_OPERATOR_BIND_LABEL_LEN);
+    memcpy(&msg[TFW_BOOT_OPERATOR_BIND_LABEL_LEN], plat.operator_pubkey,
+           TFW_BOOT_OPERATOR_PUBKEY_LEN);
+    st = tfw_prov_uds_hmac(msg, sizeof msg, tag);
+    if (st != TFW_OK) {
+        return st;
+    }
+    /* A bound key is not written again: the block is in flash, and each write
+     * erases its sector. */
+    if (memcmp(&raw[TFW_BOOT_EE_O_OPERATOR_BIND], tag, sizeof tag) == 0) {
+        return TFW_OK;
+    }
+    memcpy(&raw[TFW_BOOT_EE_O_OPERATOR_BIND], tag, sizeof tag);
+    tfw_boot_wr_u16(&raw[TFW_BOOT_EE_O_CRC], tfw_boot_platform_crc(raw));
+    return tfw_prov_uds_store_block(raw);
 }
 
 tfw_status_t tfw_prov_info(uint8_t rev[4], uint8_t cfg[32], uint8_t lock[2])
@@ -87,6 +140,11 @@ tfw_status_t tfw_prov_genkey(uint8_t slot, uint8_t pub[64])
     /* Scrubbed whether or not the burn took: a failed attempt must not leave
      * the secret in a buffer for the next command to reuse. */
     tfw_secure_zero(uds, sizeof uds);
+    if (st == TFW_OK) {
+        /* A part whose key could not be bound says so. The burn stands:
+         * PROV_PUBKEY reads the point and the next start binds again. */
+        st = tfw_prov_uds_bind_operator();
+    }
     if (st != TFW_OK) {
         return st;
     }

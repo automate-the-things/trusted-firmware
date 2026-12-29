@@ -25,7 +25,7 @@ RAM_BASE       := 0x20000000
 RAM_END        := 0x2003FFFF
 
 # With no tfw-boot to check a staged trailer at the next reset, OTA_ACTIVATE's manifest check (src/core/ota_manifest.c) is the install-time gate in the running M7 (docs/plans/1440.md slice 11): trailer v1 with board id 0x41, the SUIT gate with the software floor (O10 (a)), then the trailer's signature under the pinned image key (O7 (a)). Linked with the manifest check, where the board stages an image.
-BOARD_OTA_GATE_SRCS := src/core/ota_gate_imx95.c
+BOARD_OTA_GATE_SRCS := src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c
 
 # The region the image is measured over (mk/release.mk's provenance): the application region, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
 FWHASH_BASE    := $(APP_BASE)
@@ -46,10 +46,15 @@ BOARD_FEATURES_ON += IMXBOOT
 BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
-# The soft root until the EdgeLock enclave tier lands: the row's key tier is the enclave, and this slice does not touch it.
-BOARD_TIERS    := soft
+# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE once it is up). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md slice 4), so tfw_crypto_init refuses and sends nothing, and CAPS reports no tier. No alias certificate and no CSR: board_profile.h turns both off.
+BOARD_TIERS    := soft ele
+ARCH_CRYPTO_TIERS  := ele
+# p256_key_slot.c: the image key tfw_crypto_verify_image verifies under, erased until it is provisioned. Its pin's parser, boot/boot_platform.c, is in every image with a RAM_END (mk/firmware.mk, IDENTITY_SRCS).
+ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c boot/verify/p256_key_slot.c
+# Nothing to provision: the enclave makes the key at each start and keeps it. mk/firmware.mk refuses PROVISION=1.
+ARCH_PROV_BACKEND_ele := none
 
-# PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (imx95-design.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
+# PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (docs/imx95/architecture.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
 PWM               ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(PWM)),-DTFW_CM_PWM=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(PWM)),PWM)
@@ -67,7 +72,7 @@ BOARD_DEFS        += $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(I2C)),I2C)
 BOARD_ROWS        += soft:I2C=1
 
-# Tone on a GPT output compare, off by default: the timer's base is to CONFIRM (docs/multi-arch/imx95-design.md question 17), so every call answers TFW_ERR_UNSUPPORTED until it is known.
+# Tone on a GPT output compare, off by default: the timer's base is to CONFIRM (docs/imx95/architecture.md question 17), so every call answers TFW_ERR_UNSUPPORTED until it is known.
 TONE              ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(TONE)),-DTFW_CM_TONE=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(TONE)),TONE)
@@ -77,6 +82,12 @@ BOARD_ROWS        += soft:TONE=1
 HSM               ?= 0
 ifneq ($(filter-out 0 1,$(HSM)),)
 $(error HSM is 0 or 1, not "$(HSM)")
+endif
+# mk/firmware.mk links the engine for the soft tier alone, so an image of another tier named -hsm would not have it.
+ifeq ($(HSM),1)
+ifneq ($(or $(CRYPTO),soft),soft)
+$(error HSM=1 needs CRYPTO=soft on $(BOARD) -- the tamper-response engine is not linked on CRYPTO=$(CRYPTO))
+endif
 endif
 BOARD_FEATURES_ON += $(if $(filter 1,$(HSM)),HSM)
 BOARD_ROWS        += soft:HSM=1

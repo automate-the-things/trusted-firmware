@@ -1,11 +1,12 @@
 # ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED** for decisions 2, 3 and 4 and open
-points 6 and 7. Decision 1 (the profile identifier) and the go-xkms questions
-1-5 are open in go-xkms#2933. Row: `manifest-device-layers` (#1555).
+points 6, 7 and 8. go-xkms has published decision 1's profile; its revision 2
+takes the `software-version` decision 2 writes. The go-xkms questions 2-5 are open in
+go-xkms#2933. Row: `manifest-device-layers` (#1555).
 
 The formats are fixed, and a home-made claims-set format
 is rejected: evidence is EAT (RFC 9711, a CBOR claims set on the device);
@@ -33,7 +34,7 @@ private-use claim.
 
 ## Decisions
 
-### 1. EAT profile: the one go-xkms#2933 is asked to publish (OPEN, profile identifier pending go-xkms#2933)
+### 1. EAT profile: the one go-xkms publishes
 
 The device declares its profile in **eat_profile** (CWT Claims registry key
 265, RFC 9711 section 4.3.2).
@@ -47,17 +48,24 @@ the measurement format or the layer names the Verifier must appraise. The
 URI version 2 sends (below) names a profile nobody published.
 
 Recommended: the device declares the profile go-xkms publishes for this
-device family in answer to go-xkms#2933, written to the checklist of RFC
-9711 section 6.2 (encoding, carrier, key and algorithm, freshness by
-eat_nonce, the claims required, and the measurement format of decision 2).
-Its identifier, URI or OID, is go-xkms's to choose and is **open**. An OID
-costs about 14 bytes against the 58 of version 2's URI (decision 4).
+device family (`docs/dice-device-identity/eat-profile.md` in go-xkms, read here
+at v0.70.25-alpha). A new device sends its
+revision 2, the OID `1.3.6.1.4.1.29377.102.2`: 14 bytes as a claim
+(`19 01 09 4A 2B 06 01 04 01 81 E5 41 66 02`) against the 58 of version 2's
+URI (decision 4).
 
-Until the identifier exists the claims set does not write eat_profile: the
-version-3 encoder (`src/caps/uccs_v3.c`) leaves key 265 out, and a Verifier
-tells version 3 apart from versions 1 and 2 by its oemid (258) and hwmodel
-(259) beside measurements (273), and by its file per layer. Profile
-identifier pending go-xkms#2933.
+The device sends it once `xkms/go.mod` pins a go-xkms whose profile takes
+`software-version` (13), which decision 2 writes and RFC 9393 section 2.4
+requires. go-xkms v0.70.25-alpha still refuses it: with the claim added, each of
+the three version-3 vectors is refused for field 13 alone, and each verifies
+once field 13 is taken out. The item stays; the profile's revision 2 takes it
+(go-xkms#2933).
+
+Until then the claims set does not write eat_profile:
+the version-3 encoder (`src/caps/uccs_v3.c`) leaves key 265 out. go-xkms
+reads a set without the claim as version 1 or 2, so it does not appraise
+version 3's layers. `sdk/go` tells version 3 apart by its oemid (258) and
+hwmodel (259) beside measurements (273), and by its file per layer.
 
 ### 2. Per-layer measurements: measurements (273), one CoSWID, one evidence file per layer
 
@@ -67,7 +75,7 @@ is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
 versions 1 and 2 already send. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
 items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
 (2) with `role` (33) `tag-creator`, adds `software-version` (13), the
-image's version as text, which RFC 9393 section 2.3 requires of a tag that
+image's version as text, which RFC 9393 section 2.4 requires of a tag that
 is neither `corpus`, `patch` nor `supplemental` (the evidence tag is none of
 them), and its `evidence` (3) item's `file`
 (17) holds one `file-entry` per layer, each
@@ -129,7 +137,12 @@ Decided, registered claims first:
   without one are different hardware models, so the root type is part of
   the model: one hwmodel value per board and root (for example the AVR board
   with the ATECC608, the same board with the software root, the STM32H5
-  with TrustZone). The value is a byte string the profile lists.
+  with TrustZone). The value is a byte string the profile lists: go-xkms's
+  EAT profile (`docs/dice-device-identity/eat-profile.md` section 3, in the
+  go-xkms version `xkms/go.mod` pins) makes it 3 bytes, the board number
+  (unsigned 16-bit, big-endian; 0 reserved) then the crypto tier, so the
+  claim is `19 01 03 43 <b0> <b1> <tier>`. The board number is each board
+  profile's `TFW_HWMODEL_BOARD`, not `TFW_BOARD_ID`.
 - **The crypto tier is not a device claim.** It is a property of the model,
   so it is endorsed: a CoRIM `endorsed-triples` entry whose `environment-map`
   `class-map` carries the vendor and model (matching oemid and hwmodel) and
@@ -169,7 +182,7 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | ueid (256) | 21 | key 3 + bstr head 1 + 17 (type byte and 16) |
 | eat_profile (265), URI of 53 characters as version 2's | 58 | key 3 + tstr head 2 + 53 |
 | oemid (258), PEN 29377 | 6 | key 3 (`19 01 02`) + uint 3 (`19 72 C1`) |
-| hwmodel (259), 8 bytes | 12 | key 3 + bstr head 1 + 8 |
+| hwmodel (259), 3 bytes | 7 | key 3 + bstr head 1 + 3 (`19 01 03 43 <b0> <b1> <tier>`) |
 | measurements (273) wrapper | 10 | key 3 + array 1 + array 1 + content-format 258 3 + bstr head 2 |
 | CoSWID map head, tag-id (16-byte UUID), software-name `"tfw"` | 24 | 1 + (1 + 1 + 16) + (1 + 1 + 3) |
 | entity `{entity-name "tfw", role tag-creator}` | 11 | key 1 + map 1 + key 31 2 + 4 + key 33 2 + 1 |
@@ -179,13 +192,13 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | file `"app"` | 44 | as above with 3 characters |
 | tag-version 0 | 2 | |
 | software-version, e.g. `"0.5.1"` | 7 | key 1 + tstr head 1 + 5 (the image's version) |
-| **Total** | **323** | measurements claim 190 of it (CoSWID 180) |
+| **Total** | **318** | measurements claim 190 of it (CoSWID 180) |
 
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
-`"a6"` 3 + Detached Submodule Digest 36): 366. The version-3 encoder writes
+`"a6"` 3 + Detached Submodule Digest 36): 361. The version-3 encoder writes
 it between hwmodel (259) and measurements (273), in key order; its `fw`+`app`
-HSM set is 263 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
-bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) is 14
+HSM set is 258 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With go-xkms's OID profile (14
+bytes) the 3-layer set is 274: still over. The PEN oemid (6 bytes) is 14
 bytes shorter than the rejected 16-byte random oemid (20). Even the
 measurements claim and the freshness claims alone (1 + 35 + 21 + 190 = 247)
 leave 8 bytes for the profile.
@@ -251,15 +264,22 @@ claim or item used as its standard says.
 
 The version-3 encoder (`src/caps/uccs_v3.c`, under `ALIAS_UCCS_V3=1`) writes
 the layout above without eat_profile, with the widened writer and template
-lengths, and one vector per layer set (`fw`, and `fw`+`app`). The mint fills
-`"fw"`, `"app"`, oemid and hwmodel. `sdk/go` decodes it with `DeviceLayers`.
-The `"boot"` layer and eat_profile are still to do; see
+lengths, and one vector per layer set (`fw`, and `fw`+`app`). An `HSM=1` image's
+set carries submods too, and each layer set has a second vector with them.
+Each DER head around the claims set takes the shortest form for its length, `81`
+or `82`. The mint fills `"fw"`, `"app"`, oemid and hwmodel. An image that links
+no application has no `"app"` entry; an application that supplies no evidence is
+sent as 32 zero bytes. `make coswid-ref` writes the reference CoSWID, with the
+evidence's tag-id. `sdk/go` decodes the set with `DeviceLayers`.
+
+No set carries `"boot"`, because no platform hands the boot stage's hash over.
+eat_profile, `"s"` and the builds version 3 refuses are still to do; see
 [engineering.md](engineering.md#what-is-left).
 
 ## Open questions (go-xkms#2933)
 
-1. go-xkms: the profile's identifier (URI or OID) and its text per RFC 9711
-   section 6.2.
+1. Closed: the profile's identifier is the OID `1.3.6.1.4.1.29377.102.2`
+   (decision 1).
 2. go-xkms: per-layer reference values as a CoSWID `payload` tag (TCG RIM)
    or as CoMID `reference-triples`; the layer fs-names.
 3. go-xkms: the tier's encoding in a CoRIM endorsement extension, and the
@@ -271,3 +291,7 @@ The `"boot"` layer and eat_profile are still to do; see
    Number 29377, a CBOR unsigned integer.
 7. Closed: the cap widens to a `uint16_t` length, for
    the new layout only (decision 4).
+8. Closed: `software-version` (13) stays in the evidence CoSWID. RFC 9393
+   section 2.4 requires it of this tag, so the profile takes the item and a
+   Verifier holds it to the reference CoSWID's (go-xkms#2933). eat_profile
+   lands with the go-xkms release that does.

@@ -31,7 +31,7 @@ func startSimproc(t *testing.T, b simproc.Binary) (*simproc.Conn, *tfw.Device) {
 // the one that answers APP_INFO: the heartbeat example, as its app.mk names it.
 // Through the peer seam (e2e_peer_test.go), so on a board this row needs the
 // heartbeat image flashed. CAPS has no bit for an application, so on a board
-// whose image links none (the MPS2 boards' wire run, docs/cortex-m/README.md)
+// whose image links none (the MPS2 boards' wire run, docs/cortex-m/engineering.md)
 // the row checks APP_INFO's refusal as unknown, the answer of the row below.
 func TestFirmwareAppReportsItsApplication(t *testing.T) {
 	p := startPeer(t, simproc.App)

@@ -1,6 +1,6 @@
 # Public releasability
 
-> **Status: NORMATIVE** · Scope: `make releasability`, `make releasability-test`, `.gitattributes` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `make releasability`, `make releasability-test`, `.gitattributes` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ```sh

@@ -1,14 +1,14 @@
 # ADR: proving possession of the DeviceID key at ACME finalize
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the device side (#6); go-xkms, the challenge and finalize side; go-trusted-platform, enrolment · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, the device side (#6); go-xkms, the challenge and finalize side; go-trusted-platform, enrolment · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED, option (c), with Amendments 1 and 2.
 
 The device side is implemented: `ATTEST_CSR` (0x64, `src/caps/csr.c`) and
-`sdk/go`'s `AttestCSR` (`sdk/go/attestcsr.go`). Among the AVR boards only the
-ATmega2560's element tier builds `ATTEST_CSR`; the ATmega328P and the
-ATmega32U4 set `TFW_FEATURE_ATTEST_CSR` to 0 in their `board_profile.h`.
+`sdk/go`'s `AttestCSR` (`sdk/go/attestcsr.go`). Among the AVR boards the
+ATmega2560's and the ATmega328P's element tiers build `ATTEST_CSR`; the
+ATmega32U4 sets `TFW_FEATURE_ATTEST_CSR` to 0 in its `board_profile.h`.
 
 - **Amendment 1:** `K` is checked against the provisioning record before the
   challenge is valid, and carried to finalize as a persisted attested key. See
@@ -75,8 +75,8 @@ challenge time is already proven.** Two things are missing:
 2. **Standard finalize.** go-xkms should accept the CSR as RFC 8555 §7.4 and RFC
    2986 describe it: a valid self-signature by the key to be certified, and the
    identifiers of the order.
-3. **Flash.** Each board has a size gate (`make size-check`, `TFW_FLASH_BUDGET`
-   in `boards/*/board_profile.h`):
+3. **Flash.** Each board has a size gate (`make size-check`, `FLASH_BUDGET`
+   in `boards/*/profile.mk`):
 
    | Board, element tier | Budget | Today | `ATTEST_CERT` |
    |---|---:|---|---|
@@ -650,8 +650,8 @@ over. trusted-firmware#30 replaces those figures. The ways to close the gap:
   resolved by the two owners, never by regenerating either vector. The Go
   mirror in `sdk/go` pins only the `ATTEST_CSR` frame.
 - Enrolment through ACME needs an element tier with `ATTEST_CERT` and
-  `ATTEST_CSR`: among the AVR boards, the 2560. The 328P builds without
-  `ATTEST_CSR` (resolved question 5). The 32U4 is excluded unless the owner
+  `ATTEST_CSR`: among the AVR boards, the 2560 and the 328P (resolved
+  question 5). The 32U4 is excluded unless the owner
   picks another path above.
 - go-xkms owns one more profile (the possession CSR), the builder that
   assembles it, and three finalize checks. It also owns a registry-anchored
@@ -778,8 +778,9 @@ over. trusted-firmware#30 replaces those figures. The ways to close the gap:
 4. **CSR output.** The device returns only the signature; the CRI is
    reconstructed on the host by go-xkms's CSR builder, not by `sdk/go`
    (Amendment 2).
-5. **The 328P.** Excluded: its element image with `ATTEST_CSR` on is over the
-   budget, so it builds with `TFW_FEATURE_ATTEST_CSR` 0
+5. **The 328P.** Excluded only if its element image with `ATTEST_CSR` on is
+   over the budget. Within the 28 672-byte budget (option (a) of #55 Q1,
+   `boards/atmega328p/profile.mk`) it is not, so the image builds the command
    (`boards/atmega328p/board_profile.h`).
 6. **The identifier.** `permanent-identifier` whose value is the lowercase hex
    of the full UEID, `0x01 ‖ DeviceID`, 34 digits, as go-xkms#1441 profiles it

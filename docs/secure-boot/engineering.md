@@ -1,6 +1,6 @@
 # tfw-boot — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 See [architecture.md](architecture.md) for component boundaries and data
@@ -56,7 +56,8 @@ void tfw_boot_hand_over(const tfw_boot_verdict_t *v);
 // Same loop, entered by the application's request, bounded: returns when any of
 // idle_polls / idle_bytes (restarted by accepted OTA frames) or max_polls /
 // max_bytes (never restarted) is spent, or on the first OTA_END that does not
-// verify. 0 disables a bound. recovery_halt.c (BOOT_OTA=0) returns at once.
+// verify. 0 disables a bound. boot/recovery/session_none.c (BOOT_OTA=0) returns
+// at once.
 typedef struct { uint32_t idle_polls, idle_bytes, max_polls, max_bytes; }
     tfw_boot_session_limits_t;
 void tfw_boot_session_open(tfw_boot_platform_t *plat,
@@ -245,9 +246,11 @@ typedef enum { TFW_BOOT_SESSION_CONTINUE, TFW_BOOT_SESSION_COMMIT, TFW_BOOT_SESS
 
 ## Error semantics — fail closed
 
-`tfw_boot_evaluate` returns `TFW_OK` or the first reason it refuses, and every
-non-`TFW_OK` return reaches `tfw_boot_recovery`, which never returns to the boot
-path:
+`tfw_boot_evaluate` returns `TFW_OK` or the first reason it refuses. On a row
+that keeps a previous image (A/B or PREV), a refused pending image first falls
+back (`tfw_boot_swap_fall_back`), and the previous image is evaluated in its
+place. Every other refusal, and a refusal of that previous image, reaches
+`tfw_boot_recovery`, which never returns to the boot path:
 
 | Status | Source | Meaning |
 |---|---|---|
@@ -259,7 +262,7 @@ path:
 | `TFW_ERR_CRYPTO` | `tfw_boot_evaluate` (measurement compare), `tfw_boot_trailer_parse` (`image_version == 0`), `tfw_boot_verify` | the flash does not hash to the recorded measurement, or the signature does not verify |
 | `TFW_ERR_NOT_PROVISIONED` | `tfw_boot_check_pubkey_pin` | the bootloader's key is not the one reserved EEPROM pins, or (`tfw_boot_platform_load`) the region was never provisioned |
 | `TFW_ERR_BAD_STATE` | `boot_main.c` (`tfw_boot_trial_at_reset`) | a reset found the trial still running, with no `OTA_CONFIRM` request to settle it and no previous image to fall back to (`tfw_boot_swap_at_reset`, A/B or PREV): the image never confirmed and does not run again; recovery is another OTA round |
-| `TFW_ERR_BAD_STATE` | `recovery_ota.c` (`tfw_boot_trial_begin_permit`), as an `OTA_BEGIN` response | an image is pending its trial |
+| `TFW_ERR_BAD_STATE` | `recovery_ota.c` (`tfw_boot_trial_begin_permit`), as an `OTA_BEGIN` response | an image is pending its trial, or a confirmed trial is not settled yet |
 
 `tfw_boot_check_pubkey_pin` returning `TFW_ERR_UNSUPPORTED` is **not** a
 refusal reaching `tfw_boot_evaluate`'s caller as an error — it means the
@@ -278,7 +281,8 @@ a half-erased application region (`0xFF`, which decodes as a long run of
 `SBRS` on AVR) is not a decision `tfw_boot_evaluate` needs to make twice.
 
 There is no status meaning "boot anyway." Every reachable failure ends in
-`tfw_boot_recovery`, and none of its backends (`boot/recovery/recovery_ota.c`,
+a previous image that passes the same gate or in `tfw_boot_recovery`, and none
+of its backends (`boot/recovery/recovery_ota.c`,
 `boot/hal/avr/recovery_halt.c`, `boot/hal/cortex-m/recovery_halt.c`) returns.
 
 ## Configuration
@@ -290,7 +294,7 @@ Selected in `mk/boot.mk`, each resolving to exactly one linked file set:
 | `BOOT_TIER` | `soft`, `atecc608a`, `enclave` | `atecc608a` on a 4096-byte section, else `soft` | `boot/tier/cdi_{soft,atecc}.c`; `enclave` links `boot/hal/cortex-m/mcxn94x/boot_els.c` |
 | `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER` (`soft` for `enclave`) | `boot/measure/measure_{soft,atecc608a}.c` |
 | `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | `ed25519-donna` for the `bootloader-budget` and `boot-core-size` goals, else `atecc608a` when `BOOT_TIER=atecc608a`, else `p256-soft` | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
-| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` (+ `frame.c` on Cortex-M) |
+| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` + `boot/recovery/session_none.c` (+ `frame.c` on Cortex-M) |
 | `BOOT_STORE` | `0`, `1` | `0` | `boot_stage.c`, `boot_cose.c`, `boot_ota_store_$(ARCH).c`, or `boot_stage_none.c` |
 | `BOOT_AB` | `0`, `1` | the board profile: `1` on the 2560, `0` on the MPS2 boards (`BOOT_AB_OPTIONAL=1`) | with `BOOT_OTA=1` or `BOOT_STORE=1`, `boot_swap.c` + `boot_cose.c` |
 | `BOOT_PREV` | `0`, `1` | `1` (`0` in the 328P profile) | `boot_prev.c` when `BOOT_STORE=1` and `BOOT_AB` is not `1` |
@@ -363,7 +367,8 @@ that use it:
 
 Integration (`test/integration/simavr/boot_harness.c`, `make
 integration-test-boot`, part of `make ci`): the real `tfw-boot.elf` and the
-real application `.elf` on emulated `atmega2560` silicon with `BOOT_OTA=1`,
+real application `.elf` on emulated `atmega2560` silicon, on the `BOOT_OTA=1`,
+the store and the soft base rows. The element rows run
 with an ATECC608A modelled below the driver on the emulated TWI bus — so the
 element protocol arrives through `src/hal/avr/hal_bus.c`'s real state
 machine rather than through a seam. It asserts things no status byte carries:

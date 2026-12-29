@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The soft root's identity as the P-256 DeviceID (#48, #130; owner m522):
+ * The soft root's identity as the P-256 DeviceID (#48, #130):
  * ES256 with the key src/crypto/deviceid_p256.c derives from the seed
  * HMAC-SHA256(UDS, TFW_DEVICEID_LABEL). tfw-boot holds the UDS and derives the
  * seed; it reaches this file through the CDI handoff (include/tfw/boot.h,

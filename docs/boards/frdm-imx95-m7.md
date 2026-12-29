@@ -1,16 +1,17 @@
 # FRDM-IMX95-PRO, the i.MX 95's Cortex-M7
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `imx95`, `cortex-m`, `ota` and `hsm-self-defence`;
 > `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/`, built. An earlier M7
 > image was started on the board and its console stayed silent
 > ([the bench record](../development/bench/frdm-imx95.md)); the present image has not run there. A profile of the board and of what this project builds for it. Its design,
 > with every source and every open question, is
-> [`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md) ("the
-> design" below); this page cites it or `boards/frdm-imx95-m7/` for each fact
+> [`../imx95/architecture.md`](../imx95/architecture.md) ("the
+> design" below; its sections 3, 7, 9 and 10, the board as built among them,
+> are in [`../imx95/engineering.md`](../imx95/engineering.md)); this page cites it or `boards/frdm-imx95-m7/` for each fact
 > and adds none of its own. A fact neither gives is marked **to confirm against
-> IMX95RM**, the i.MX 95 Reference Manual, which this project does not hold.
+> IMX95RM**, the i.MX 95 Reference Manual, which this project holds outside this repository.
 
 ## Who owns what
 
@@ -38,15 +39,15 @@ and on the i.MX 95 that world is the BSP's.
 | SoC | i.MX 95: the bench board reads part MIMX9596XVZXNAC, Rev 2.0 (B0); UM12527 names MIMX9596AVZXNAC | [the bench record](../development/bench/frdm-imx95.md) (U-Boot); UM12527 §1.2 Table 1; the design, question 16 |
 | Cores | up to six Cortex-A55, one Cortex-M33, one Cortex-M7; the M7 and M33 are two independent real-time domains | the design, section 2.1 (UM12527 §1.2 Table 1, §2.1) |
 | The M7 | up to 800 MHz; 512 kB of TCM with ECC; 32 kB + 32 kB I/D cache, FPU, MPU and NVIC | the design, section 2.1 (IMX95CEC Table 1, Figure 3) |
-| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2, routed by an SCMI pin-control request to the System Manager | #474; [the bench record](../development/bench/frdm-imx95.md) |
+| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2; its clock is enabled and its pads routed by SCMI requests to the System Manager | `src/hal/cortex-m/imx95/soc_regs.h`, `boards/frdm-imx95-m7/board_profile.h`, #474; our image has not shown output on it |
 | Watchdog | WDOG5, WDOG32 on the 32 kHz LPO | the design, section 9.4, question 17; **to confirm against IMX95RM** |
 | Ethernet | two RGMII Gigabit ports and a 10 GbE SlimSAS, every PHY on ENET2's MDIO; which the M7 may own is open | the design, section 3 (UM12527 §2.18), question 14 |
 
 ## The port
 
-What `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/` set. Every SoC
-value is marked TO CONFIRM in the file that states it (the design, section
-9.4: "Matched: none. Corrected: none. Unverifiable: all five.").
+What `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/` set. A SoC value is
+TO CONFIRM against IMX95RM unless the board read confirmed it or the file that
+states it cites a source (the design, sections 9.4 and 9.4.1).
 
 | | | Source |
 |---|---|---|
@@ -55,9 +56,35 @@ value is marked TO CONFIRM in the file that states it (the design, section
 | Loaders | the boot container (AHAB, trusted-imx95's) or Linux's remoteproc on the A55. Remoteproc is development-only (#50, question 7), so only the default image carries the empty remoteproc resource table. The `IMX_BOOT=1` image leaves `rsc_table.c` out, and its `.resource_table` is empty (#50) | `profile.mk` (`BOARD_HAL_OPTIONAL`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, sections 9.1 and 9.2 |
 | Boot-container image | Every build links the application at ITCM `0x00000000` and measures it from there (#1440 slice 8). That is where the System Manager loads the container's M7 image and starts it from the vector. `IMX_BOOT=1` (#473) is the same layout without the resource table. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, R12 |
 | Clock | `TFW_CM_CPU_HZ` 800 MHz; the LPUART root at 24 MHz | `board_profile.h`; the design, section 9.4; **to confirm against IMX95RM** |
-| Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. The image's SCMI client asks for the console's pads (`console_pins.c`); `hsm_port.c`'s A1 and A2 actions use it too, linked only with `HSM=1` (the `soft:HSM=1` row). The agent's other ids are open (question 21) | `profile.mk` (`HSM`); the design, sections 9.3 and 9.6 |
-| Crypto tier | `BOARD_TIERS := soft`; the EdgeLock Enclave is not a board tier | `profile.mk`; the design, section 4 |
+| Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. At start-up the image asks, as agent 0, for LPUART7's clock (146) and then for the console's pads (`console_pins.c`); if either is refused the console stays off. This is host-tested and has not run on the board. The ids are `TFW_IMX95_SCMI_*`, from trusted-imx95's `system-manager/m7-scmi.txt`, which lists no reset id (question 21). `hsm_port.c`'s A1 and A2 actions use the client too, linked only with `HSM=1` (the `soft:HSM=1` row) | `board_profile.h`; `profile.mk` (`HSM`); the design, sections 9.3 and 9.6 |
+| Crypto tier | `BOARD_TIERS := soft ele`: `CRYPTO=ele` links the EdgeLock Enclave provider (`src/crypto/ele/`, tier `TFW_CRYPTO_SOC_ENCLAVE`), built and not run; its init refuses while the MU base is zero (#1440) | `profile.mk`; the design, section 4 |
 | Writing the board | nothing is flashed: the image is loaded into TCM | `profile.mk` |
+
+## The enclave tier
+
+`CRYPTO=ele` links the same commands as the soft image. `ATTEST_CERT` and
+`ATTEST_CSR` are in neither (`board_profile.h`), nor are the operator session
+and the OTA commands (`profile.mk` names no `OTA_STORE`), and all of them answer
+`TFW_ERR_UNKNOWN_CMD`. `PROVISION=1` is refused: the
+enclave makes its key at each start, so there is nothing to provision
+(`ARCH_PROV_BACKEND_ele := none`).
+
+The messaging unit's base, `TFW_IMX95_ELE_MU_BASE`, is zero until question 3
+is answered. Until then `tfw_crypto_init` refuses and sends nothing, and:
+
+| | Answer while the enclave is not up |
+|---|---|
+| `CAPS` | crypto tier `TFW_CRYPTO_NONE`, no algorithm |
+| `ATTEST` | `TFW_ERR_CRYPTO`: the evidence cannot be signed |
+
+With the enclave up, the tier is `TFW_CRYPTO_SOC_ENCLAVE` and the one algorithm
+is ES256. `tfw_crypto_verify_image`, the OTA gate's signature check, asks the
+enclave under the key in the image's own slot (`boot/verify/p256_key_slot.c`),
+once the slot's SHA-256 is `pubkey_hash` of the platform block at `0x0003F000`.
+The slot is built erased: until the key and the block are provisioned, or while
+the enclave is not up, every image is refused (`src/crypto/ele/provider.c`,
+`src/core/ota_gate_imx95.c`). Host-tested against the model enclave, not run on
+the board.
 
 ## tfw-boot
 
@@ -75,7 +102,7 @@ System Manager starts it, so `profile.mk` reserves no tfw-boot region (no
 | Isolation of the M7 | its MPU, and the TRDC as the System Manager configuration sets it | the design, sections 1 and 6 |
 | Hardware root | the EdgeLock Enclave; NXP's firmware | the design, section 4 |
 | Secure boot | AHAB: the ROM and the ELE authenticate the container that holds the M7 image | the design, section 2.2 |
-| Key tier | the enclave, `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`); the provider `src/crypto/ele/provider.c` (session, key store, key management, a volatile P-256 key, sign, verify, random) is host-tested on a model of the messaging unit (`test/unit/test_imx95_ele_mu.c`, `test/unit/test_ele_crypto_provider.c`), and is not a board tier until questions 3 and 4 are answered | `profile.mk` (`BOARD_TIERS`); the design, sections 4 and 9.7 to 9.13 |
+| Key tier | the enclave, `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`); the provider `src/crypto/ele/provider.c` (session, key store, key management, a volatile P-256 key, sign, verify, random) is host-tested on a model of the messaging unit (`test/unit/test_imx95_ele_mu.c`, `test/unit/test_ele_crypto_provider.c`), and is built in the `ele` row, not run until questions 3 and 4 are answered | `profile.mk` (`BOARD_TIERS`); the design, sections 4 and 9.7 to 9.13 |
 | Whether the M7 has a route to the enclave | open | the design, question 3 |
 
 ## Feature matrix
@@ -84,7 +111,7 @@ One line per row of `docs/SPEC.md`'s table, in its order; "SPEC" is the
 row's status there. Every row that applies to this board is **not run**: the
 board is queued after #535 and #536, and trusted-imx95 must first
 give the M7 its logical machine, console and boot-container slot
-(`docs/cortex-m/engineering.md`, Remaining slices, item 5). "Evidence" is what
+(`docs/cortex-m/engineering.md`, Remaining work, item 1). "Evidence" is what
 exists off the board. A row that is not this board's says why.
 
 | Row | SPEC | Status | Evidence | Issue |
@@ -92,7 +119,7 @@ exists off the board. A row that is not this board's says why.
 | `wire-protocol` | shipped | not run | over LPUART7 only; LPUART host-tested on the register model | #49 |
 | `device-capabilities` | shipped | not run | GPIO, UART, watchdog and pulse timing (`PULSE_IN`, `PULSE_CAPTURE`, on SysTick) linked by default; PWM on a TPM, the SAR ADC, I²C on an LPI2C and tone on a GPT built only in their opt-in rows (`soft:PWM=1`, `soft:ADC=1`, `soft:I2C=1`, `soft:TONE=1`), host-tested on register models, and answering unsupported until their bases are known (PWM also until the pad handoff, `TFW_IMX95_PWM_PAD_HANDOFF`) (the design, question 17); EEPROM, SPI and 1-Wire not linked | #49 |
 | `boards` | shipped | not run | `test/unit/test_board_frdm-imx95-m7.c`; `make board-sweep` | #49 |
-| `dice-attestation` | shipped | not run | soft tier only; the enclave provider built and host-tested (`test/unit/test_ele_crypto_provider.c`), not a board tier until questions 3 and 4 are answered | #49 |
+| `dice-attestation` | shipped | not run | soft tier only; the enclave provider built in the `ele` row and host-tested (`test/unit/test_ele_crypto_provider.c`), its init refusing until questions 3 and 4 are answered | #49 |
 | `secure-boot` | shipped | not run | no tfw-boot row; AHAB alone (#1440 slice 8), the container is trusted-imx95's | #49 |
 | `device-provisioning` | shipped | not run | nothing board-specific built | #49 |
 | `host-sdk` | shipped | not this board's | host side; reaches the board over the wire protocol | — |
@@ -111,13 +138,13 @@ exists off the board. A row that is not this board's says why.
 | `esp32-p4` | in progress | not this board's | another board | — |
 | `imx95` | in progress | not run | board as data, SoC HAL, SCMI and the enclave provider built and host-tested (the design, section 10) | #49 |
 | `hsm-self-defence` | in progress | not run | the SUIT reader, payload reader and decision engine on the host (`make host-test`), and the wire commands `0x76` to `0x7A` and `0x7C` (`HSM_RECORD_READ`) in tfwsim-atecc608a (`make sdk-test`); the M7's port, `src/hal/cortex-m/imx95/hsm_port.c`, host-tested (`test/unit/test_imx95_hsm_port.c`) and linked only in the `soft:HSM=1` row (`profile.mk`, `HSM`) | #50 |
-| `device-security-event-evidence` | in progress | not this board's | carried by `xkms-adapter`, the AVR backend | — |
+| `device-security-event-evidence` | shipped | not this board's | carried by `xkms-adapter`, the AVR backend | — |
 | `manifest-device-layers` | in progress | not run | nothing board-specific built | — |
 | `application-sdk` | shipped | not run | applications are board-independent; nothing board-specific built | #49 |
-| `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate checked by the running M7 at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`) | #52 |
+| `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate, for the running M7 to check at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`); no image links it or an OTA command, since `profile.mk` names no `OTA_STORE` | #52 |
 | `device-onboarding` | in progress | not run | nothing board-specific; the board supplies DICE evidence through `dice-attestation` | — |
 | `public-surface-stability` | shipped | not this board's | repository-wide | — |
-| `docs-match-main` | planned | not this board's | repository-wide | — |
+| `docs-match-main` | shipped | not this board's | repository-wide | — |
 | `maintenance` | in progress | not this board's | repository-wide | — |
 | `sbom` | planned | not this board's | repository-wide | #1675 |
 
@@ -133,8 +160,9 @@ exists off the board. A row that is not this board's says why.
 ## What is not verified
 
 An earlier M7 image was started on the board, with its console silent; the
-present image has not run there. Every SoC value (addresses, interrupt
-numbers, clocks, pins, the watchdog) is from the files and secondary sources
-the design names, not from IMX95RM, and is **to confirm against IMX95RM**. The
-first bench slice (the design's slice 8) records the board's factory state
+present image has not run there. The watchdog, the M7's interrupt lines, the
+clocks, the ITCM alias, the pads and the LPUART register offsets come from
+secondary sources and are **to confirm against IMX95RM**. The board read
+confirmed the GPIO1 to GPIO5 and TPM bases, and the SCMI MU base cites IMX95RM.
+The first bench slice (the design's slice 8) records the board's factory state
 first and reads IMX95RM before it relies on any of them.

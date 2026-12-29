@@ -1,6 +1,6 @@
 # Device onboarding — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 >
 > Decision status: DRAFT; this repository's side is on main. Issue: #53 · SPEC
@@ -14,9 +14,9 @@ who owns each, [`api.md`](api.md) for what the device presents.
 
 ## What you need
 
-- A board whose image carries `ATTEST_CSR`. Among the AVR boards that is the
-  ATmega2560 with the ATECC608C element: the ATmega328P and ATmega32U4 profiles
-  turn `ATTEST_CSR` off
+- A board whose image carries `ATTEST_CSR`. Among the AVR boards those are the
+  ATmega2560 and the ATmega328P with the ATECC608C element: the ATmega32U4
+  profile turns `ATTEST_CSR` off
   ([which parts can enrol](../dice-attestation/architecture.md)). For Ethernet,
   a W5100 or W5500 shield ([what you need](../ethernet-transport/user.md#what-you-need)).
 - An ISP programmer for fuses and lock bits, and a serial connection.
@@ -90,9 +90,11 @@ ETH=1`; it goes in sealed, over ISP, as step 8 there says
 
 ## 5. Write the network block
 
-Over serial; the Ethernet link refuses `EEPROM_WRITE`. The element tier writes
-the block only in an operator auth session, opened with the device serial and
-the private half of the operator key baked in step 1:
+Over serial; the Ethernet link refuses `EEPROM_WRITE`. The element tier,
+except the ATmega328P's, writes the block only in an operator auth session,
+opened with the device serial and the private half of the operator key baked in
+step 1. On the ATmega328P leave out `--serial` and `--operator-key`: its image
+does not link that session and accepts the write without one.
 
 ```sh
 tfwctl <port> netcfg set --mac <mac> --ip <a.b.c.d> --mask <a.b.c.d> \
@@ -122,8 +124,9 @@ ACME client and server against the board in process
 
 ## Open, and the owner's
 
-- **T3 — the ATmega328P cannot enrol.** Its profile leaves `ATTEST_CSR` out;
-  the choice is the owner's ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
+- **T3 — the ATmega328P on hardware.** Its element image carries
+  `ATTEST_CSR`; no Nano has yet run it or enrolled
+  ([hardware enrollment](../development/hardware-enrollment.md)).
 - **T4 — the ATECC608C slot map.** Step 3 on the pre-provisioned part waits on
   the owner's slot map
   ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md)).

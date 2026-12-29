@@ -3,13 +3,13 @@
 /*
  * The ESP32 layer 0's software anti-rollback floor: the two-copy floor record,
  * the version check and the raise at confirm, over the rules in boot_image.c.
- * boot_l0.c gates check_slot against tfw_l0_floor_in_force(tfw_l0_floor_load(a,
- * b)) in place of the eFuse secure version, and its trial settle calls
- * tfw_l0_floor_commit (l0_floor_store.c), which writes one copy when the floor
- * rises (the lower or invalid one), and on the first raise, or whenever only
- * one copy is valid, the other copy as well. Portable and flash-free: layer 0
- * and the application (src/hal/esp32/hal_ota.c) both link it; the flash reads
- * and writes are l0_floor_store.c's, layer 0's alone.
+ * boot_l0.c gates the trailer's image_version against this floor, holds the
+ * image's secure version apart from it (tfw_l0_secure_version_check), and its
+ * trial settle calls tfw_l0_floor_commit (l0_floor_store.c), which writes one
+ * copy when the floor rises (the lower or invalid one), and on the first raise,
+ * or whenever only one copy is valid, the other copy as well. Portable and
+ * flash-free: layer 0 and the application (src/hal/esp32/hal_ota.c) both link
+ * it; the flash reads and writes are l0_floor_store.c's, layer 0's alone.
  */
 #include "l0_floor.h"
 #include "boot_image.h"
@@ -88,7 +88,7 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 	return TFW_OK;
 }
 
-tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out)
+tfw_status_t tfw_l0_secure_version_check(uint32_t secure_version, uint32_t image_version)
 {
 #if TFW_L0_FUSE_FLOOR
 	uint32_t fuse = 0;
@@ -96,10 +96,12 @@ tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out)
 
 	if (st != TFW_OK)
 		return st;
-	*out = fuse > soft ? fuse : soft;
-#else
-	*out = soft;
+	st = tfw_boot_rollback_permit(secure_version, fuse);
+	if (st != TFW_OK)
+		return st;
 #endif
+	if (secure_version > image_version)
+		return TFW_ERR_PROTECTED_REGION;
 	return TFW_OK;
 }
 

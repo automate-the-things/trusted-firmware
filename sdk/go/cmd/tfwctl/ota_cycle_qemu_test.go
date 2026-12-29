@@ -35,7 +35,7 @@ const (
 	qemuEvidenceHash = 33
 )
 
-// The OTA cycle on a QEMU MPS2 board's store row (docs/cortex-m/README.md):
+// The OTA cycle on a QEMU MPS2 board's store row (docs/cortex-m/engineering.md):
 // the image running is the application built with the stager, and the row
 // stages the base application, signed at version 2, ends the session,
 // authorizes and activates it at the next reset, resets through QMP, and
