@@ -24,7 +24,13 @@ not exist. Change the version in the code and in this table in the same commit.
   the field is never required to take two updates to stay compatible.
 - **A security fix** may break a surface from that release on only when no
   compatible fix exists. The project owner approves each case, and the release
-  notes name the break, the reason and what to use instead.
+  notes name the break, the reason and what to use instead. An approved break
+  must be recorded where the guards read it, with the surface, the exact change,
+  the release, the reason, the replacement and the reference of the approval: a
+  guard accepts exactly that change, a record that matches no change fails the
+  build, and rewriting a golden is no way to accept a break.
+- **A draft standard** a surface follows may change: the new form is then added
+  beside the old one, and both are written and tested until the old one may go.
 
 Every row below is under this policy; the table says only where it stands today.
 
