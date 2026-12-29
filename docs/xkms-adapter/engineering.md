@@ -91,7 +91,7 @@ frames or fakes; no board run is recorded.
 |---|---|---|---|
 | `firmware` | An AVR device attests through the AVR provider | [`dice-attestation`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/device_attest_test.go: TestDeviceAttestAcceptsTheRecordedEnrolment` (go-xkms's verifier accepts the evidence the adapter returns); the other `TestDeviceAttest*` tests there hold the refusals: another challenge, UEID, key or nonce, another provisioned key, a device with no record |
 | `avr-attestation` | The adapter is a hardware crypto implementation that go-quicbaas can compose into go-xkms | [`xkms-adapter`](../SPEC.md#features) | `xkms/registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (go-xkms's registry builds the backend). The composition is go-quicbaas's: no test here holds it |
-| `avr-attestation` | The provider reaches the device over the wire protocol, through the host SDK | [`wire-protocol`, `host-sdk`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/boundary_test.go: TestPackageReachesTheWireOnlyThroughSDK` (the package imports no network or serial package); `make verify-vectors` (the C and Go codecs against the same literal bytes) |
+| `avr-attestation` | The provider reaches the device over the wire protocol, through the host SDK | [`wire-protocol`, `host-sdk`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/boundary_test.go: TestPackageReachesTheWireOnlyThroughSDK` (the package imports no network or serial package); `make verify-vectors` (the C and Go wire vectors carry the same values) |
 | `avr-attestation` | The device's evidence verifies in go-xkms | [`dice-attestation`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/device_attest_test.go: TestDeviceAttestAcceptsTheRecordedEnrolment`; on the running firmware, `xkms/e2e/soft_enroll_test.go: TestSoftRootEnrollsThroughDeviceAttest01` |
 | `avr-attestation` | The platform imports no module of this project | none | None here: it is a property of the platform's own modules |
 | `device-enrollment` | An AVR device enrols through device-attest-01 | [`device-onboarding`, `dice-attestation`, `xkms-adapter`](../SPEC.md#features) | `xkms/e2e/soft_enroll_test.go: TestSoftRootEnrollsThroughDeviceAttest01` (the soft root); `xkms/e2e/hw_enroll_test.go: TestSimulatorEnrollment` (the element tier). Both enrol with an in-process go-xkms server, not with the platform. `TestHardwareEnrollment` in the same file is the board's run (`make hw-enroll`) |
@@ -125,7 +125,7 @@ The boards `device-enrollment` names as device classes:
 | `Backend.Identity(ctx) (*Identity, error)` | `PROV_INFO`: element serial, die revision, both zone lock states. Provisioning images, serial only. |
 | `Backend.Health(ctx) (*Health, error)` | `SYS_INFO`: uptime, free RAM, reset cause. Not a clock. Serial only: the Ethernet allow-list refuses `SYS_INFO` (`ErrCommandUnavailable`). |
 | `Backend.GetKey(ctx, attrs) (crypto.PrivateKey, error)` | `*DeviceKey` carrying the element's public point, read with `PROV_PUBKEY`: provisioning images, serial only. A fielded device's key is the alias certificate's (`AttestKey`). |
-| `Backend.ListKeys(ctx)` | The one key the device holds, or none. No I/O. |
+| `Backend.ListKeys(ctx)` | The one key the device holds, or none. The key carries `tfw` in `KeyAttributes.Backend`. No I/O. |
 | `DeviceKey` | `Public()`, `Slot()`, `CN()`, `Equal()`. Deliberately not a `crypto.Signer`. |
 | `Algorithms` | `Can`, `Named`, `Unnamed`, `Empty`, `Set`, `String`. |
 | `Attestation` | `Format`, `Certificate` (parsed leaf), `CertificateDER`, `Chain`, `Claims` (`*dice.ClaimsSet`), `ApplicationEvidence`, `Ueid`, `Nonce`, `AttestLevel`, `CryptoTier`, `Anchored`, `SecurityEvents`. |
@@ -192,8 +192,8 @@ property of the part or the protocol.
   already hashed, from `deviceattest01.DICENonce`. One place hashes; everything
   else compares.
 - **The attestation nonce check is unconditional.** Anchoring is configurable;
-  freshness is not. `Anchored` false means no roots were configured, never that
-  anchoring ran and did not hold.
+  freshness is not. `Anchored` false means that neither a trust store nor a
+  `DeviceIDKey` was configured, never that anchoring ran and did not hold.
 - **The two nonce widths never mix.** 32 bytes is enrolment (`eat_nonce` in the
   alias certificate); 16 is runtime freshness (the evidence frame). `AttestKey`
   refuses 16 before a frame is built, because a device handed the shorter one
@@ -279,7 +279,7 @@ context.Canceled)` still works across this layer.
 | `KeyCN` | `"avr-device-id"` | Refused when empty rather than defaulted: an empty name would match every `KeyAttributes` that forgot to set one. |
 | `Slot` | `tfw.SlotDeviceID` (0) | Any other value is refused. Slot 1 is the UDS; reading it as a public key would hand out a derivation secret's slot as an identity. |
 | `RequestTimeout` | 30s | Generous on purpose — a device deriving a key in software spends seconds inside one command on a 16 MHz part. Applied to the attached device as well as to each call's context, so it is the deadline the read actually gets. |
-| `Attestation` | nil | `TrustStore`, `Intermediates`, `DeviceIDKey`, `PermittedFlags`, `NetworkLink`, `CertificateOnly`. Nil is the unanchored profile: every check but anchoring still runs. |
+| `Attestation` | nil | `TrustStore`, `Intermediates`, `DeviceIDKey`, `PermittedFlags`, `NetworkLink`, `CertificateOnly`. Nil is the unanchored profile: every check but anchoring still runs, and a version-2 claims set is refused. |
 | `Logger` | stderr text handler | |
 
 ## Tests
