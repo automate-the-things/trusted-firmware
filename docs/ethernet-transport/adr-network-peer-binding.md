@@ -69,7 +69,7 @@ the HAL links at link time, and preprocessor conditionals stay in
   (`src/proto/link_eth.c:76`). That is why a new block takes effect with no
   reset.
 - **The auth session is linked per image, not per tier**
-  (`mk/firmware.mk:211-299`).
+  (`mk/firmware.mk:210-308`).
   - `CRYPTO=atecc608a` and `optiga` link `src/core/auth_session.c`, unless the
     board's profile turns the session off. The ATmega328P's does
     (`TFW_FEATURE_AUTH_SESSION` 0, `boards/atmega328p/board_profile.h:79`).
@@ -102,7 +102,7 @@ the HAL links at link time, and preprocessor conditionals stay in
   ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). Without
   decision 1, `tfw_stage_cmd_begin` checks no state before it erases;
   decision 1 adds the checks ahead of the erase (`:142-154`).
-- **An Ethernet image with a store stages by default** (`mk/firmware.mk:339`).
+- **An Ethernet image with a store stages by default** (`mk/firmware.mk:348`).
   The 2560, the 328P and the 32U4 each name `OTA_STORE := spi_nor`.
 
 ### What tfw-boot still checks on a staged image
