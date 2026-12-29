@@ -52,12 +52,16 @@ class TfmWirePaths(unittest.TestCase):
 
     def test_w2_named_files_exist(self):
         rx = tfm_paths()
-        for alt in rx.strip("^()$").split("|"):
+        # The outer group alone comes off: the last alternative keeps its own $.
+        checked = 0
+        for alt in re.sub(r"\)\$?$", "", rx.removeprefix("^(")).split("|"):
             if not re.fullmatch(r"[\w/.\\-]+\\\.[a-z]+\$", alt):
                 continue  # a prefix or a grouped alternative
             path = alt.rstrip("$").replace("\\", "")
+            checked += 1
             with self.subTest(path=path):
                 self.assertTrue(os.path.exists(os.path.join(REPO, path)), path)
+        self.assertGreater(checked, 0, "TFM_PATHS names no literal file: " + rx)
 
 
 if __name__ == "__main__":
