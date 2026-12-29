@@ -33,6 +33,15 @@ SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "secti
 
 include mk/arch/$(ARCH).mk
 
+# These choose what an image links and where, and the board's profile.mk or its architecture sets them. One that neither sets would be taken from the caller's environment with no message, so it is refused here, after both and before the first use below. A file's own value has the origin "file", and a command-line one (OTA_MANIFEST=0) keeps "command line" in a sub-make: neither is refused.
+BOARD_FACTS     := ARCH_OTA_SRCS BOARD_OTA_GATE_SRCS BOARD_REFUSED_TIERS BOOT_SECTION OTA_MANIFEST
+BOARD_FACTS_ENV := $(strip $(foreach v,$(BOARD_FACTS),$(if $(filter environment,$(origin $(v))),$(v))))
+ifneq ($(BOARD_FACTS_ENV),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. $(BOARD_FACTS_ENV) came from the environment, and boards/$(BOARD)/profile.mk or mk/arch/$(ARCH).mk sets what a board links; unset it)
+endif
+# make exports a name it found in the environment with the value a file gave it, so this board's would reach the sub-make of another (firmware-matrix-list), which would refuse it and drop that board's rows. A command-line value still goes down, in MAKEFLAGS.
+unexport $(BOARD_FACTS)
+
 # Where this architecture's register-level code lives.
 HAL_DIR := src/hal/$(ARCH)
 # What an application gets of it: the architecture's hal_types.h and no other header.
@@ -492,6 +501,7 @@ endif
 ifeq ($(HSM)$(CRYPTO),1soft)
 HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
             src/core/hsm_engine.c src/core/hsm_cmd.c src/core/hsm_loop.c \
+            src/core/hsm_notice.c src/core/crc32.c \
             src/core/hsm_record.c src/core/hsm_store_ram.c \
             src/crypto/soft/verify_p256.c src/third_party/micro-ecc/uECC.c \
             $(wildcard $(HAL_SOC_DIR)/hsm_port.c) $(wildcard $(HAL_SOC_DIR)/hsm_intake.c)
@@ -739,7 +749,8 @@ else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
 
-# Sorted, not wildcard-ordered.
+# Sorted, not wildcard-ordered. An SoC whose SCMI channel checks a CRC-32
+# (scmi_mu.c) links crc32.c, with the tamper-response engine or without it.
 FW_SRCS := $(sort \
   src/main.c \
   src/proto/crc16.c src/proto/frame.c src/proto/transport.c $(LINK_SRCS) \
@@ -751,6 +762,7 @@ FW_SRCS := $(sort \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
   $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
   $(BOARD_DIR)/board.c $(UART_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(if $(HAL_SOC_DIR),$(if $(wildcard $(HAL_SOC_DIR)/scmi_mu.c),src/core/crc32.c)) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))

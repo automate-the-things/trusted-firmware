@@ -6,22 +6,30 @@
  * init opens a session, a key store and key management, generates one
  * volatile P-256 key and exports its public key once. sign takes a digest
  * (crypto.h's contract) and asks the enclave to sign it; verify_operator
- * hands the operator key to the enclave in the call; random comes from the
- * enclave. SHA-256 is the soft one. counter, hmac and verify_image are not
+ * hands the operator key to the enclave in the call, and verify_image the
+ * image's own key slot, once its hash is the platform block's pin; random
+ * comes from the enclave. SHA-256 is the soft one. counter and hmac are not
  * offered. Every enclave error fails closed.
  */
 #include <stdint.h>
 #include <string.h>
 
+#include "tfw/boot.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
+#include "tfw/hal.h"
+#include "tfw/progmem.h"
 #include "tfw/protocol.h"
 #include "tfw/status.h"
 #include "tfw/types.h"
 
 #include "../sha256.h"
+#include "boot_platform.h"
 #include "ele_mu.h"
 #include "ele_provider.h"
+
+/* boot/verify/p256_key_slot.c, or the host test's own key. */
+extern const uint8_t tfw_boot_p256_key[TFW_ELE_P256_PUB_LEN] TFW_PROGMEM;
 
 struct ele_state {
     struct tfw_ele_chan chan;
@@ -273,19 +281,15 @@ tfw_status_t tfw_crypto_counter(uint8_t idx, uint32_t *out)
     return TFW_ERR_UNSUPPORTED;
 }
 
-tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[TFW_SHA256_LEN],
-                                        const uint8_t sig[TFW_SIG_LEN],
-                                        const uint8_t pubkey[TFW_SIG_LEN])
+/* Ask the enclave whether `sig` over `digest` is by the key in g_dma.peer. */
+static tfw_status_t verify_by_peer(const uint8_t digest[TFW_SHA256_LEN],
+                                   const uint8_t sig[TFW_SIG_LEN])
 {
     struct tfw_ele_verify v;
     uint32_t verdict = 0u;
 
-    if (digest == NULL || sig == NULL || pubkey == NULL || !g_ele.up) {
-        return TFW_ERR_CRYPTO;
-    }
     memcpy(g_dma.digest, digest, sizeof(g_dma.digest));
     memcpy(g_dma.sig, sig, sizeof(g_dma.sig));
-    memcpy(g_dma.peer, pubkey, sizeof(g_dma.peer));
 
     memset(&v, 0, sizeof(v));
     v.key_type = TFW_ELE_KEY_TYPE_ECC_NIST;
@@ -303,10 +307,53 @@ tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[TFW_SHA256_LEN],
     return TFW_OK;
 }
 
+tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[TFW_SHA256_LEN],
+                                        const uint8_t sig[TFW_SIG_LEN],
+                                        const uint8_t pubkey[TFW_SIG_LEN])
+{
+    if (digest == NULL || sig == NULL || pubkey == NULL || !g_ele.up) {
+        return TFW_ERR_CRYPTO;
+    }
+    memcpy(g_dma.peer, pubkey, sizeof(g_dma.peer));
+    return verify_by_peer(digest, sig);
+}
+
+/* Copy the image key slot into g_dma.peer and hold it to the pin, the
+ * platform block's pubkey_hash. The copy that is hashed is the one the
+ * enclave reads. */
+static tfw_status_t load_image_key(void)
+{
+    uint8_t             raw[TFW_BOOT_EE_BLOCK_LEN];
+    uint8_t             hash[TFW_SHA256_LEN];
+    tfw_boot_platform_t plat;
+    uint8_t             erased = 0xFFu;
+
+    for (uint8_t i = 0u; i < sizeof(g_dma.peer); i++) {
+        g_dma.peer[i] = (uint8_t)tfw_pgm_far_u8(tfw_boot_p256_key,
+                                                &tfw_boot_p256_key[i]);
+        erased &= g_dma.peer[i];
+    }
+    /* No key provisioned is a refusal, even under a pin that names it. */
+    if (erased == 0xFFu) {
+        return TFW_ERR_CRYPTO;
+    }
+    if (tfw_hal_nvm_read(TFW_BOOT_EE_BASE, raw, TFW_BOOT_EE_BLOCK_LEN) != TFW_OK ||
+        tfw_boot_platform_parse(raw, &plat) != TFW_OK) {
+        return TFW_ERR_CRYPTO;
+    }
+    tfw_sha256(g_dma.peer, (uint16_t)sizeof(g_dma.peer), hash);
+    return memcmp(hash, plat.pubkey_hash, sizeof(hash)) == 0 ? TFW_OK
+                                                             : TFW_ERR_CRYPTO;
+}
+
 tfw_status_t tfw_crypto_verify_image(const uint8_t digest[TFW_SHA256_LEN],
                                      const uint8_t sig[TFW_SIG_LEN])
 {
-    (void)digest;
-    (void)sig;
-    return TFW_ERR_UNSUPPORTED;
+    if (digest == NULL || sig == NULL || !g_ele.up) {
+        return TFW_ERR_CRYPTO;
+    }
+    if (load_image_key() != TFW_OK) {
+        return TFW_ERR_CRYPTO;
+    }
+    return verify_by_peer(digest, sig);
 }

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The soft root's symmetric identity: HMAC-SHA256 with the CDI. Kept only for
- * the ATmega328P soft row, which is the owner's (m467, m522) and must not link
- * P-256 code; every other soft image links id_p256.c (mk/firmware.mk SOFT_ID).
+ * The soft root's symmetric identity: HMAC-SHA256 with the CDI. Kept for a
+ * board whose profile says the P-256 code does not fit (BOARD_SOFT_ID);
+ * every other soft image links id_p256.c (mk/firmware.mk SOFT_ID).
  */
 
 #include <string.h>

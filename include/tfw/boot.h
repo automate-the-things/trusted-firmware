@@ -245,12 +245,12 @@ typedef struct {
 #define TFW_BOOT_EE_BLOCK_LEN 192u
 /* The end of the bootloader's EEPROM, the wire's EEPROMReservedEnd: the block
  * above, then on the ATmega2560 the swap journal (0x0E0-0x0E9) and the signed
- * confirm request (0x0EA-0x134), all below it (#125, owner item 149 (a)).
+ * confirm request (0x0EA-0x134), all below it (#125).
  * EEPROM_WRITE refuses [TFW_BOOT_EE_BASE, TFW_BOOT_EE_LEN) on every board.
  * Grew from 0x0C0, the block's own end, when the confirm request took its
  * signature (#231). After it: network block [0x140,0x160) on every image;
- * application config from 0x160 (include/tfw/eth.h, include/tfw/app.h, #640,
- * owner ruling 1234). */
+ * application config from 0x160 (include/tfw/eth.h, include/tfw/app.h,
+ * #640). */
 #define TFW_BOOT_EE_LEN       0x140u
 
 #define TFW_BOOT_EE_O_MAGIC           0u
@@ -588,7 +588,7 @@ _Static_assert(TFW_OTA_PAGE_MAX != 0u && (TFW_OTA_PAGE_MAX & (TFW_OTA_PAGE_MAX -
 #define TFW_BOOT_AUTH_O_SIG   8u
 #define TFW_BOOT_AUTH_LEN     72u
 
-/* OTA_CONFIRM's request on ESP32 (#618, owner q316 b): the TFW_BOOT_CONFIRM_*
+/* OTA_CONFIRM's request on ESP32 (#618): the TFW_BOOT_CONFIRM_*
  * record above, at this offset in the tfw_auth partition, after the activate
  * record and in the same 4 KB sector. The application writes it on the trial;
  * layer 0 reads it at the reset after the trial boot, verifies it with the

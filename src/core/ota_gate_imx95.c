@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The i.MX 95 M7's install-time OTA gate (#1440 slice 11; docs/plans/1440.md
- * O6, O7 and O10, each (a) by owner ruling 1881 TF-1). With no tfw-boot on
+ * O6, O7 and O10, each option (a)). With no tfw-boot on
  * the board, the trailer's signature tfw-boot would check at the next reset
  * is checked here, in the running firmware, before OTA_ACTIVATE.
  *

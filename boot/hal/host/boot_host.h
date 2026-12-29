@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * boot/hal/host/boot_host.h -- driving tfw-boot inside a host process (#52).
  *

@@ -168,7 +168,7 @@
  * alias: TF-M v2.3.1 platform/ext/target/arm/mps2/an521/device/include/
  * platform_retarget.h, CMSDK_TIMER0_BASE_NS 0x40000000, which target_cfg.c's
  * ppc_configure_to_non_secure on APB PPC 0 (CMSDK_TIMER0_APB_PPC_POS) opens
- * to the Non-secure world (ruling 109). */
+ * to the Non-secure world. */
 #if defined(TFW_MPS2_TFM_NS)
 #define TFW_MPS2_TIMER0_BASE  0x40000000u
 #else
@@ -202,7 +202,7 @@
  * (include/tfw/boot.h): the last 4 KiB of the code bank, which tfw-boot
  * writes and the application reads.
  *
- * Under TF-M (TFM_NS=1, ruling 109) the block, the image store and the
+ * Under TF-M (TFM_NS=1) the block, the image store and the
  * application move into the memory TF-M gives the Non-secure world; their
  * Secure homes above fault from it. TF-M v2.3.1 platform/ext/target/arm/mps2/
  * an521/partition/region_defs.h: NS_DATA_START is NS_RAM_ALIAS(TOTAL_RAM_SIZE
@@ -293,7 +293,7 @@
  * (TFM_NS=1) it sits just below the platform block at the top of TF-M's
  * Non-secure data: TF-M v2.3.1 platform/ext/target/arm/mps2/an521/partition/
  * region_defs.h, NS_DATA_START and NS_DATA_SIZE (0x28100000..0x281FFFFF, the
- * span above), so 0x281BD000..0x281FEFFF on the NS RAM alias (ruling 109). */
+ * span above), so 0x281BD000..0x281FEFFF on the NS RAM alias. */
 #if defined(TFW_MPS2_TFM_NS)
 #define TFW_OTA_STORE_MEM_BASE    (TFW_CM_PLATFORM_BASE - TFW_OTA_STORE_MEM_SIZE)
 #else

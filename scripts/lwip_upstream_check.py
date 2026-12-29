@@ -6,14 +6,14 @@
 
 Archive mode downloads the upstream release archive, checks its SHA-256 and
 compares every vendored file byte for byte with the same path under the
-archive's top directory (#584, Codex round 5, Tenant Agent ruling 992).
+archive's top directory.
 
 Git mode fetches <commit> from <upstream url> into a scratch repository and checks
 that the fetched commit id is <commit>. Then it checks that every file under
 <vendored dir>/src, plus COPYING and README, is byte-identical to the same
 path in that commit. SHA256SUMS in the vendored dir is written by the same
-change that vendors the files, so it cannot vouch for them; this check can
-(#584, Codex round 3).
+change that vendors the files, so it cannot vouch for them; this check
+can.
 
 Exit 0 with "PASS" when every file matches. Exit 1 with "FAIL" naming each
 difference. When the upstream host cannot be reached, exit 0 with a

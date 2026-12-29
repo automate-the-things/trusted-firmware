@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The host eFuse simulation tier (#618 slice 11, owner ruling 1881 TF-3/TF-4:
- * no fuse burn and no permanent lock on any board until the v1 release
- * candidate, after a fuse simulation tier). It stands behind the esp_efuse.h
+ * The host eFuse simulation tier (#618 slice 11): no fuse is burned and no
+ * permanent lock is set on any board until the v1 release candidate, so the
+ * fuse paths are proven here first. It stands behind the esp_efuse.h
  * the build puts first on its include path (test/mock/esp32/esp_efuse.h, or
  * test/mock/esp32/prov/esp_efuse.h for src/hal/esp32/prov_uds.c), so the
  * production code runs over it unchanged.

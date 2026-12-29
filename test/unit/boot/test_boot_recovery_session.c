@@ -655,7 +655,7 @@ static void test_begin_while_an_image_is_pending_is_bad_state(void)
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_OTA_PENDING, stored().ota_state);
 }
 
-/* Codex P1 on #82: a reset found CONFIRMED and the element's counter read
+/* A reset found CONFIRMED and the element's counter read
  * failed, so main() entered recovery before the settle. A transfer begun there
  * would replace CONFIRMED with STAGED at its first page and lose the floor
  * advance. Refused, the block untouched; the reset that reads the counter
@@ -714,7 +714,7 @@ static void test_begin_from_good_is_accepted_in_recovery(void)
     TEST_ASSERT_EQUAL_INT(TFW_OK, s.last_status);
 }
 
-/* After a failed trial another OTA round is accepted (owner 16:25Z). */
+/* After a failed trial another OTA round is accepted. */
 static void test_a_failed_trial_takes_another_round(void)
 {
     load_platform(TFW_BOOT_STATE_TRIAL, TFW_BOOT_OTA_FAILED);

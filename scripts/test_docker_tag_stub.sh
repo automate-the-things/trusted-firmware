@@ -84,7 +84,7 @@ tag)
     exit 1
   fi
   if [ "${STUB_MODE:-}" = publish_between ]; then
-    # Codex round 1 on #1310: the daemon keeps refusing this leg's tag while another leg publishes the name.
+    # The daemon keeps refusing this leg's tag while another leg publishes the name.
     echo "Error response from daemon: creating image docker.io/library/$3 failed because it already exists, but accessing it also failed: No such image: $3" >&2
     exit 1
   fi

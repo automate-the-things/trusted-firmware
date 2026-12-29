@@ -494,7 +494,24 @@ int main(int argc, char **argv)
 
         const uint8_t reachable[4] = { 0xA0u, 0x86u, 0x01u, 0x00u };  /* 100000 Hz, LE */
         ok = exchange(0x2F, TFW_CMD_I2C_CONFIG, reachable, 4, &status, out, &outlen);
-        check(ok && status == TFW_OK, "I2C_CONFIG accepts the boot default rate");
+        check(ok && status == TFW_OK, "I2C_CONFIG accepts the default rate");
+    }
+
+    /* That I2C_CONFIG switched the TWI on, so SDA is no longer the host's. The
+     * write asks for the level the pin's PORT bit does not have, so one that
+     * got through would show. */
+    {
+#define R_PORTC  0x28u
+#define SDA_MASK 0x10u          /* pin 18, A4, is PC4 */
+        uint8_t before = avr->data[R_PORTC] & SDA_MASK;
+        const uint8_t flip[2] = { 18u, before ? 0u : 1u };
+        int ok = exchange(0x38, TFW_CMD_DIGITAL_WRITE, flip, 2, &status, out, &outlen);
+        check(ok && status == TFW_ERR_RESERVED_PIN,
+              "I2C_CONFIG, then DIGITAL_WRITE on SDA, answers TFW_ERR_RESERVED_PIN");
+        check((avr->data[R_PORTC] & SDA_MASK) == before,
+              "the refused write leaves PORTC bit 4 as it was");
+#undef SDA_MASK
+#undef R_PORTC
     }
 
     /* I2C_CONFIG must never program a FASTER bus than the one requested, only

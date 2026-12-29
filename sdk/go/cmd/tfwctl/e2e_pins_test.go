@@ -225,7 +225,7 @@ func TestPinAndPWMRowsUseTheBoardsPWMPin(t *testing.T) {
 
 // ledPinFlags is what the Pin row expects of the board's ledPin: digital and
 // LED on a board with an LED; on one without (noLED), digital and not LED,
-// the pin's own flags in board.c (Codex P1 on #567).
+// the pin's own flags in board.c.
 func ledPinFlags(b peerBoard) (want, absent tfw.PinFlags) {
 	if b.noLED {
 		return tfw.PinDigital, tfw.PinLED
@@ -258,7 +258,7 @@ func TestPinRowExpectsAnLEDOnlyWhereTheBoardHasOne(t *testing.T) {
 // TestFirmwareSys hands sysRow. Start resets a simulator or a serial board,
 // so the cause is the board's resetCause; a TCP wire finds the board running
 // after whatever restart it last had, a software one among them, so there
-// the row takes the board's heldCauses (Codex P1 and P2 on #568).
+// the row takes the board's heldCauses.
 func TestSysRowCausesFollowTheTargetsReset(t *testing.T) {
 	p4 := peerBoards["esp32p4-poe"]
 	tcp := peer.Target{Board: "esp32p4-poe", Port: peer.TCPPrefix + "<board>:21574"}

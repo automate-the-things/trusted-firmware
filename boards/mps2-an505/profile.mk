@@ -43,7 +43,7 @@ $(error TFM_NS=1 on $(BOARD) links in TF-M's non-secure region: make tfm-ns-imag
 endif
 APP_BASE       := $(TFM_NS_CODE_START)
 RAM_BASE       := $(TFM_NS_DATA_START)
-# RAM_END stops 0x43000 short of the end of TF-M's NS data: board_profile.h puts the image store (0x42000) and the platform block (0x1000) there under TFW_MPS2_TFM_NS (ruling 109).
+# RAM_END stops 0x43000 short of the end of TF-M's NS data: board_profile.h puts the image store (0x42000) and the platform block (0x1000) there under TFW_MPS2_TFM_NS.
 RAM_END        := $(shell printf '0x%X' $$(( $(TFM_NS_DATA_START) + $(TFM_NS_DATA_SIZE) - 0x43000 - 1 )))
 endif
 

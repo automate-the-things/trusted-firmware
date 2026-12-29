@@ -76,7 +76,7 @@ class BootLinkReportTest(unittest.TestCase):
         self.assertIn("  ld: something odd happened", out)
 
     def test_overlap_before_collect2_names_the_overlap(self):
-        # Codex P1 on #531: collect2's generic error must not hide the cause.
+        # collect2's generic error must not hide the cause.
         rc, out = run(OVERLAP_ERR)
         self.assertEqual(rc, 1, out)
         self.assertNotIn(NOT_FIT, out)

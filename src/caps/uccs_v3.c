@@ -3,7 +3,7 @@
 /*
  * The version-3 UCCS claims set (#1555), through a 16-bit bounded cursor
  * (writer16.h, ADR decision 4: the set outgrows tfw_writer_t's 255 bytes): the
- * layout of the claims-layout ADR (owner ruling 2040). Every key is a
+ * layout of the claims-layout ADR. Every key is a
  * registered one: oemid 258 and hwmodel 259 (RFC 9711 sections 4.2.3 and
  * 4.2.4), measurements 273 (section 4.2.16), and in the CoSWID the RFC 9393
  * items uccs.c names. Core-deterministic CBOR as uccs.c: definite lengths,
@@ -219,7 +219,7 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 
     if (p->dsd != NULL) {
         /* submods = { "a6": Detached-Submodule-Digest }, copied as handed
-         * over: the caller takes it fresh per call (owner, item 388 c). */
+         * over: the caller takes it fresh per call. */
         head(w, MT_UINT, CLAIM_SUBMODS);
         head(w, MT_MAP, 1u);
         str_pgm(w, MT_TSTR, SUBMOD_A6, (uint8_t)sizeof SUBMOD_A6);

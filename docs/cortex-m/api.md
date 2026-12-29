@@ -90,7 +90,7 @@ the `ONEWIRE=1` row links `src/caps/bus.c` and `hal_bus.c`.
 | `tfw_boot_watchdog_arm` | B `boot_hal_cortex-m.c` → `src/hal/cortex-m/mps2/hal_soc.c` | the same watchdog as the application's |
 | `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([engineering.md](engineering.md#the-image-store)) |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | B `mps2/boot_uart.c` | UART0 polled; no interrupt is enabled in tfw-boot |
-| `tfw_boot_session_open` | B `recovery_halt.c` | does nothing: a row without OTA in boot has no session. mps2-an505's `…:1:0` row links `boot/boot_session.c` and `boot/recovery/recovery_ota.c` instead, for this function and the next |
+| `tfw_boot_session_open` | `boot/recovery/session_none.c` | does nothing: a row without OTA in boot has no session. mps2-an505's `…:1:0` row links `boot/boot_session.c` and `boot/recovery/recovery_ota.c` instead, for this function and the next |
 | `tfw_boot_recovery` | B `recovery_halt.c` | masks interrupts, sends the reason as an EVENT frame on entry and for every frame it receives, answers nothing else; never returns (#542) |
 
 The two-slot rows also link `boot/hal/cortex-m/boot_factory.c`, which copies

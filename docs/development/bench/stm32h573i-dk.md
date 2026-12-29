@@ -21,8 +21,8 @@ pyocd pack install stm32h573iitx     # Keil.STM32H5xx_DFP 2.3.1
 make board-record BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<probe>
 ```
 
-The board's default tool is STM32CubeProgrammer (`-ob displ`). A lane has no
-CubeProgrammer, so the record was taken with pyOCD. pyOCD reads the FLASH
+The board's default tool is STM32CubeProgrammer (`-ob displ`). The record was
+taken with pyOCD. pyOCD reads the FLASH
 registers that hold the option bytes' current values (RM0481 `FLASH_*_CUR`,
 non-secure FLASH base 0x40022000; the offsets come from the DFP's
 `STM32H573.svd`). `CM_PYOCD_OB_REGS` and `CM_PYOCD_OB_BYTES` in

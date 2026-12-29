@@ -90,7 +90,7 @@ def slot(board):
     """The board's application slot as (base, size): [FWHASH_BASE, FWHASH_BASE
     + FW_SLOT_SIZE), the region size-check and flash hold the HEX to
     (mk/firmware.mk): FWHASH_SIZE less the boot trailer on a board with a
-    tfw-boot row (review #1659 round 14)."""
+    tfw-boot row."""
     p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FWHASH_BASE",
                         "tfw-print-FW_SLOT_SIZE", f"BOARD={board}"],
                        cwd=REPO, capture_output=True, text=True, check=False)
@@ -163,7 +163,7 @@ class Bench(unittest.TestCase):
         """A stand-in .hex under the temporary directory; FW_DIR points there.
         By default 1 KiB of Intel HEX at the start of the board's application
         slot: flash depends on size-check, which reads the HEX over the slot
-        and refuses anything else (review #1659 round 12), so only a stand-in
+        and refuses anything else, so only a stand-in
         it accepts reaches the flash recipe's own refusals. content (bytes)
         replaces it, for the tests of that check."""
         fw = os.path.join(self.tmp, "fw-" + board)
@@ -183,9 +183,9 @@ class Bench(unittest.TestCase):
 
 class TestDryRun(Bench):
     def test_flash_lines(self):
-        # Reviews #1685, #1686: flash checks the HEX itself, into a directory
-        # of its own (mktemp -d), and programs the image that check wrote
-        # there, never the HEX read again nor a file named for a process id.
+        # flash checks the HEX itself, into a directory of its own
+        # (mktemp -d), and programs the image that check wrote there,
+        # never the HEX read again nor a file named for a process id.
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 r = self.make("flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board), dry=True)
@@ -271,7 +271,7 @@ class TestBenchFlash(Bench):
     """bench-flash writes a packed bench set (#426): the boot, the application
     and the platform block, each part on its own at its region's base and read
     back on its own, and no byte between them, so the user EEPROM is left as it
-    was (review of #1727)."""
+    was."""
 
     # Per board: the boot region, the slot (FWHASH_SIZE), the platform block
     # and the user EEPROM, as board_profile.h has them without TF-M.
@@ -538,7 +538,7 @@ class TestRefusals(Bench):
 
 class TestSlotCheck(Bench):
     """flash depends on size-check, which holds the HEX to the board's
-    application slot (mk/firmware.mk, review #1659 round 12). A stand-in the
+    application slot (mk/firmware.mk). A stand-in the
     check refuses stops flash before any tool runs, so the refusal tests above
     pass only with a stand-in that is Intel HEX inside the slot, and a stand-in
     that is not can never hide a slot failure behind a refusal it expects."""
@@ -569,11 +569,11 @@ class TestSlotCheck(Bench):
                 self.assertEqual(self.calls(), [])
 
     def test_flash_writes_the_bytes_the_slot_check_held(self):
-        # Review #1659 round 14: the bytes programmed are fwhash.py's image
-        # of the HEX, as size-check and provenance-one take it: from the
-        # slot's base, a gap read as erased flash (0xFF). objcopy -O binary
-        # started at the first record and filled a gap with 0x00, so this
-        # image would have gone to the slot's base shifted by 16 bytes.
+        # The bytes programmed are fwhash.py's image of the HEX, as
+        # size-check and provenance-one take it: from the slot's base, a gap
+        # read as erased flash (0xFF). objcopy -O binary starts at the first
+        # record and fills a gap with 0x00, so its copy of this image would
+        # go to the slot's base shifted by 16 bytes.
         board = "stm32h573i-dk"
         base, _ = slot(board)
         data = bytes(range(1, 33))
@@ -589,7 +589,7 @@ class TestSlotCheck(Bench):
         self.assertEqual(written, b"\xff" * 16 + data[:16] + b"\xff" * 16 + data[16:])
 
     def test_flash_writes_an_image_file_of_its_own(self):
-        # Review #1682: the raw image is a file of this run's own, so a file
+        # The raw image is a file of this run's own, so a file
         # another flash of the image directory left at the fixed name (here
         # other bytes) is neither programmed nor replaced, and the run's own
         # image, read-back and command files are gone when it ends.
@@ -612,7 +612,7 @@ class TestSlotCheck(Bench):
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_flash_programs_the_image_size_check_held(self):
-        # Review #1685: another build of the image directory replaces the HEX
+        # Another build of the image directory replaces the HEX
         # after this make's size-check held it (here a sha256sum on PATH that
         # swaps it when the flash recipe's record guard checks a record, after
         # size-check); flash
@@ -661,12 +661,12 @@ class TestSlotCheck(Bench):
             return bytes.fromhex(json.load(f)[str(base)])
 
     def test_flash_never_reads_a_file_another_run_can_name(self):
-        # Review #1686: the held image was named for the make's process id,
-        # which a make in another PID namespace sharing the build directory
-        # can have too (here CM_MAKE_PID=4242, the name 1686's code chose);
-        # that make's size-check replaced the image this one checked. Flash's
-        # image now sits in a directory of its own run's (mktemp -d), so a
-        # file another run writes at any name in the image directory is
+        # A make in another PID namespace sharing the build directory can
+        # have this make's process id too (here CM_MAKE_PID=4242), so its
+        # size-check could replace an image named for that id after this one
+        # checked it. Flash's image sits in a directory of its own run's
+        # (mktemp -d), so a file another run writes at any name in the image
+        # directory is
         # never programmed.
         board = "stm32h573i-dk"
         base, _ = slot(board)
@@ -683,8 +683,8 @@ class TestSlotCheck(Bench):
         self.assertEqual(["trusted-firmware.flash.held-4242.bin"], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_a_flash_base_spelt_otherwise_flashes_the_checked_image(self):
-        # Review #1686: FWHASH_BASE=134250496 is stm32h573i-dk's 0x08008000;
-        # compared as a string it left flash to read the HEX again, after
+        # FWHASH_BASE=134250496 is stm32h573i-dk's 0x08008000. Compared as a
+        # string it would differ, and flash would read the HEX again, after
         # another build had replaced it. Compared as a number, flash programs
         # the image its check held.
         board = "stm32h573i-dk"
@@ -702,7 +702,7 @@ class TestSlotCheck(Bench):
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_a_flash_base_other_than_the_checked_one_is_refused(self):
-        # Review #1686: an image checked from one base and written at another
+        # An image checked from one base and written at another
         # is refused before any probe command, never written from the HEX.
         board = "stm32h573i-dk"
         self._record(board)
@@ -714,9 +714,9 @@ class TestSlotCheck(Bench):
         self.assertEqual(self.calls(), before)
 
     def test_a_failed_goal_before_flash_leaves_no_image(self):
-        # Review #1686: `make size-check coswid-ref flash` on a version 1
-        # build kept size-check's image for flash, and coswid-ref's refusal
-        # left it behind. No image outlives the flash recipe that checked it.
+        # `make size-check coswid-ref flash` on a version 1 build stops at
+        # coswid-ref's refusal, so an image size-check kept for flash would
+        # be left behind. No image outlives the flash recipe that checked it.
         board = "stm32h573i-dk"
         fw, hexfile = self.image(board)
         r = self.make("size-check", "coswid-ref", "flash", f"BOARD={board}", f"FW_DIR={fw}", "-o", hexfile,
@@ -726,7 +726,7 @@ class TestSlotCheck(Bench):
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_flash_checks_the_slot_itself(self):
-        # Review #1686: flash holds the HEX to the slot in its own recipe, so
+        # flash holds the HEX to the slot in its own recipe, so
         # a make that skips size-check (here with -o) still writes nothing
         # outside the slot.
         board = "stm32h573i-dk"
@@ -741,11 +741,11 @@ class TestSlotCheck(Bench):
         self.assertEqual(self.calls(), before)
 
     def test_a_hex_in_the_boot_trailer_stops_flash(self):
-        # Review #1659 round 14: the slot's last TFW_BOOT_TRAILER_LEN (128)
-        # bytes are the boot trailer, not the application's. Review #1682:
-        # the boundary is the board's slot as the test knows it (stm32h573i-dk:
-        # 128 KiB at 0x08008000, a tfw-boot row), not make's FW_SLOT_SIZE,
-        # the value under test: the last byte before the trailer flashes and
+        # The slot's last TFW_BOOT_TRAILER_LEN (128) bytes are the boot
+        # trailer, not the application's. The boundary is the board's slot as
+        # the test knows it (stm32h573i-dk: 128 KiB at 0x08008000, a tfw-boot
+        # row), not make's FW_SLOT_SIZE, the value under test: the last byte
+        # before the trailer flashes and
         # the trailer's first byte is refused.
         board = "stm32h573i-dk"
         base, end = 0x08008000, 0x08008000 + 128 * 1024 - 128
@@ -761,7 +761,7 @@ class TestSlotCheck(Bench):
         self.assertFalse(os.path.exists(self.env["FAKE_MEM"]), "a HEX in the trailer was programmed")
 
     def test_a_tfm_non_secure_image_fills_its_whole_slot(self):
-        # Review #1682: under TFM_NS=1 TF-M's BL2 boots the image, which
+        # Under TFM_NS=1 TF-M's BL2 boots the image, which
         # carries no tfw-boot trailer, so the slot an mps2-an505 non-secure
         # image may fill is all of FWHASH_SIZE (128 KiB); the trailer stays
         # out of it only where tfw-boot boots the image.
@@ -779,9 +779,9 @@ class TestSlotCheck(Bench):
             self.assertEqual(str(size), p.stdout.strip(), "TFM_NS=" + ns)
 
     def test_flash_reads_the_hex_once(self):
-        # Review #1688: flash ran size-check first and then its own check on
-        # a second read of the HEX, which another build could have replaced
-        # between the two. Its one check, on the one read it programs, is
+        # A size-check before flash's own check would be a second read of the
+        # HEX, which another build could replace between the two. Flash's one
+        # check, on the one read it programs, is
         # the whole size-check: the size line is printed once.
         board = "stm32h573i-dk"
         self._record(board)
@@ -790,7 +790,7 @@ class TestSlotCheck(Bench):
         self.assertEqual(1, len(re.findall(rf"^{board} +flash ", r.stdout, re.M)), r.stdout)
 
     def test_a_decimal_app_base_is_written_where_it_was_checked(self):
-        # Review #1688: APP_BASE=32768 equals nrf54l15-dk's 0x00008000 as a
+        # APP_BASE=32768 equals nrf54l15-dk's 0x00008000 as a
         # number, but J-Link Commander reads the bare digits as 0x32768. The
         # probe is given the one canonical 0x address the check compared.
         board = "nrf54l15-dk"
@@ -804,7 +804,7 @@ class TestSlotCheck(Bench):
         self.assertNotIn(str(0x32768), mem)
 
     def test_an_empty_tfm_ns_keeps_the_boot_trailer(self):
-        # Review #1688: TF-M is selected only by TFM_NS=1; an empty TFM_NS
+        # TF-M is selected only by TFM_NS=1; an empty TFM_NS
         # builds ordinary firmware, whose slot keeps the boot trailer out
         # (ATmega2560: 64 KiB less 128 bytes, as with TFM_NS=0).
         sizes = {}
@@ -818,9 +818,9 @@ class TestSlotCheck(Bench):
         self.assertEqual(sizes["0"], sizes[""])
 
     def test_a_tz_build_publishes_no_provenance(self):
-        # Review #1688: a TZ=1 build is a split secure and non-secure image
-        # with no one application slot, so provenance-one handed fwhash.py
-        # an empty FW_SLOT_SIZE. It is refused before anything is staged.
+        # A TZ=1 build is a split secure and non-secure image with no one
+        # application slot, so FW_SLOT_SIZE is empty and fwhash.py has no
+        # slot to read. It is refused before anything is staged.
         with tempfile.TemporaryDirectory() as d:
             rel = os.path.join(d, "rel")
             p = subprocess.run(["make", "-s", "--no-print-directory", "BUILD_DIR=" + os.path.join(d, "b"),

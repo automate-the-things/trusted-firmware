@@ -89,6 +89,7 @@ class BootFlashEesave(unittest.TestCase):
         self.state = self.dir / "part.json"
         self.log = self.dir / "avrdude.log"
         self.build = self.dir / "build"
+        self.records = self.build / "records"
         self.env = dict(os.environ,
                         PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}",
                         FAKE_AVRDUDE_STATE=str(self.state),
@@ -143,7 +144,7 @@ class BootFlashEesave(unittest.TestCase):
                 self.assertIn("BOOT_FIRST_FLASH=1", r.stderr)
                 self.assertEqual(self.writes(self.calls()), [])
                 self.assertEqual(self.fuses()[fuse], "0xff")
-                self.assertFalse(list(self.build.glob("factory-*")))
+                self.assertFalse(list(self.records.glob("factory-*")))
 
     def programmed_elsewhere(self, board):
         """A part whose EESAVE is not programmed, and another bit of its fuse is."""
@@ -253,7 +254,7 @@ class BootFlashEesave(unittest.TestCase):
                     if other != fuse:
                         self.assertEqual(self.fuses()[other], before[other])
 
-                records = list(self.build.glob(f"factory-{board}-*.mk"))
+                records = list(self.records.glob(f"factory-{board}-*.mk"))
                 self.assertEqual(len(records), 1, r.stdout)
                 text = records[0].read_text()
                 for name, value in before.items():
@@ -277,7 +278,7 @@ class BootFlashEesave(unittest.TestCase):
                 self.assertEqual(read_mems,
                                  {"lfuse", "hfuse", "efuse", "lock", "eeprom", "flash"})
                 self.assertIn(f"{fuse}:r:-:h", calls[first_write + 1])
-                for f in self.build.glob("factory-*"):
+                for f in self.records.glob("factory-*"):
                     f.unlink()
 
     def test_first_flash_refuses_when_eesave_does_not_hold(self):
@@ -295,8 +296,8 @@ class BootFlashEesave(unittest.TestCase):
                            if any(a.startswith("-Uflash:w:") for a in c)]
                 self.assertEqual(flashes, [])
                 # The record stays: it was written before the fuse.
-                self.assertEqual(len(list(self.build.glob(f"factory-{board}-*.mk"))), 1)
-                for f in self.build.glob("factory-*"):
+                self.assertEqual(len(list(self.records.glob(f"factory-{board}-*.mk"))), 1)
+                for f in self.records.glob("factory-*"):
                     f.unlink()
 
     def test_first_flash_on_a_programmed_part_writes_no_fuse_and_no_record(self):
@@ -309,7 +310,7 @@ class BootFlashEesave(unittest.TestCase):
                 writes = self.writes(self.calls())
                 self.assertEqual(len(writes), 1, writes)
                 self.assertTrue(any(a.startswith("-Uflash:w:") for a in writes[0]))
-                self.assertFalse(list(self.build.glob("factory-*")))
+                self.assertFalse(list(self.records.glob("factory-*")))
 
     def test_first_flash_and_eeprom_restore_together_are_refused(self):
         board = eesave_boards()[0]

@@ -347,7 +347,7 @@ func (c *cutConn) Read(p []byte) (int, error) {
 
 // A read timeout inside a frame's header or its body fails that Read, and the
 // next Read resumes the frame from what arrived before it: one response,
-// rewritten as the meddler asks, and nothing after it (Codex P1, PR #564).
+// rewritten as the meddler asks, and nothing after it.
 func TestMeddlerKeepsAPartialFrameAcrossAReadTimeout(t *testing.T) {
 	frame, err := tfw.EncodeResponse(7, tfw.CmdPing, tfw.StatusOK, []byte("pong"))
 	require.NoError(t, err)
@@ -396,7 +396,7 @@ func (c floored) Read(p []byte) (int, error) {
 
 // A tcp: reply can arrive in pieces further apart than the read floor: the
 // meddler keeps what it has of the frame across the timeout, so the host
-// reads the reply whole and not its tail as a new frame (Codex P1, #558).
+// reads the reply whole and not its tail as a new frame.
 func TestMeddlerKeepsAPartialFrameAcrossTheReadFloor(t *testing.T) {
 	const floor = 200 * time.Millisecond
 	host, dev := net.Pipe()
