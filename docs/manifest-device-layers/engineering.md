@@ -1,6 +1,6 @@
 # Per-layer device evidence — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 SPEC row `manifest-device-layers` (status `in progress`): the device's evidence,
@@ -279,12 +279,14 @@ must join the two. Requirement numbers are those of "Requirements".
 | 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
 | 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
 | Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | none until a refusal is lifted; then that image's own build test, and its simulator round | a refused build fails before it compiles |
-| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | the simulator round, still to be written: the MPS2 image runs under QEMU and answers `ATTEST_CERT` | the image links the version-3 template and carries its tag-id; in the round, the certificate's `"a6"` digest equals the digest of the device's own record |
+| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | none | the image links the version-3 template and carries its tag-id |
+| 1, 3, 8, with the event record | QEMU | `make cortex-m-qemu-v3-wire BOARD=mps2-an505`: `sdk/go/cmd/tfwctl/device_layers_qemu_test.go`: `TestQEMUVersion3NamesTheRunningFirmware`; `TestFirmwareAliasCarriesTheRecordDigest` | the first passing run ("What is left") | exactly one layer, `fw`, equal to the measurement in the device's own `ATTEST` evidence; the certificate's `"a6"` digest equals the digest of the record `HSM_RECORD_READ` answers, before and after a reported signal |
 
 The host tier runs in `make host-test`, `make sdk-test` and
 `make scripts-test`; the simavr rounds run in `make integration-test-boot-4`,
 part of `make integration-test-boot`. No bench run is needed for requirements 1 to 3: the
-simulator round runs the same mint. A bench run is needed for a layer only the
+simulator round runs the same mint. The QEMU round runs in
+`make integration-test-cortex-m-wire`. A bench run is needed for a layer only the
 silicon can measure.
 
 ## What is left
@@ -292,7 +294,7 @@ silicon can measure.
 - **eat_profile.** Version 3 writes none, so go-xkms does not appraise its
   layers yet. go-xkms publishes the profile (section 1 names its identifier,
   the OID `1.3.6.1.4.1.29377.102.2`, and section 5 requires the claim), but at
-  v0.70.25-alpha it refuses the `software-version` (13) that version 3's CoSWID
+  v0.70.123-alpha it refuses the `software-version` (13) that version 3's CoSWID
   carries. RFC 9393 section 2.4 requires the item, so it stays and the
   profile's revision 2 takes it (go-xkms#2933). The rest of the set verifies
   there. This is slice 3 of [plan 1555](../plans/1555.md).
@@ -311,8 +313,9 @@ silicon can measure.
   `make integration-test-boot-4` is written and both its images build, but the
   round has not run yet: it needs simavr's headers, which the CI image has. The
   row's requirements 1 to 3 wait for its first passing run.
-  The version-3 MPS2 image with the event record is built and linked; its round
-  under QEMU is not written.
+  The version-3 MPS2 image with the event record has its round under QEMU,
+  `make cortex-m-qemu-v3-wire`. It is written and has not run yet: it needs the
+  Arm toolchain, which the CI image has.
 
 Slice 6 waits for the DICE partition to read what MCUboot measured
 ("MCUboot's measurements under TF-M") and slice 3 for the go-xkms release that

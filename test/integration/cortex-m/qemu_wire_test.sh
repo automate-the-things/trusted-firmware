@@ -147,6 +147,17 @@
 # TestQEMUPulseTimeout (sdk/go/cmd/tfwctl/pulse_qemu_test.go): PULSE_IN and
 # PULSE_CAPTURE on a pin QEMU does not drive, so each times out.
 #
+#   qemu_wire_test.sh <dir> <machine> <board> v3
+#
+# is mps2-an505's version-3 row (cortex-m-qemu-v3-wire): the base row's
+# tfw-boot and the application built with ALIAS_UCCS_V3=1. Two boots: v3-record
+# runs TestFirmwareAliasCarriesTheRecordDigest, which compares the
+# certificate's record digest with the record HSM_RECORD_READ answers, before
+# and after a reported signal; v3-layers runs
+# TestQEMUVersion3NamesTheRunningFirmware
+# (sdk/go/cmd/tfwctl/device_layers_qemu_test.go): the claims set is version 3
+# and its one layer is the running image's measurement.
+#
 # A failed row leaves its guest's registers at the end of the boot's QEMU log
 # (regs below), so a guest that stopped answering says where it stopped.
 #
@@ -155,8 +166,8 @@
 # in the suite is bounded, and the trap kills QEMU on every exit.
 set -eu
 
-usage() { echo "usage: qemu_wire_test.sh <dir> <machine> <board> [store|ab|spi|i2c|tone|onewire|pulse|pwm]" >&2; exit 2; }
-case $#:${4:-} in 3: | 4:store | 4:ab | 4:spi | 4:i2c | 4:tone | 4:onewire | 4:pulse | 4:pwm) ;; *) usage ;; esac
+usage() { echo "usage: qemu_wire_test.sh <dir> <machine> <board> [store|ab|spi|i2c|tone|onewire|pulse|pwm|v3]" >&2; exit 2; }
+case $#:${4:-} in 3: | 4:store | 4:ab | 4:spi | 4:i2c | 4:tone | 4:onewire | 4:pulse | 4:pwm | 4:v3) ;; *) usage ;; esac
 dir=$1
 machine=$2
 board=$3
@@ -296,6 +307,9 @@ elif [ "$row" = onewire ]; then
     cycle onewire TestQEMUOneWire
 elif [ "$row" = pulse ]; then
     cycle pulse TestQEMUPulseTimeout
+elif [ "$row" = v3 ]; then
+    wire v3-record boot.bin '^TestFirmware(AliasCarriesTheRecordDigest)$'
+    cycle v3-layers TestQEMUVersion3NamesTheRunningFirmware
 else
     wire provisioned boot.bin "^TestFirmware($firmware|$refuse|$dice|$csr|$app)\$"
     wire unprovisioned boot-unprovisioned.bin "^TestFirmware($unprovisioned)\$"
