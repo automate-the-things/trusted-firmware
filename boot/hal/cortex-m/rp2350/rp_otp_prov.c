@@ -82,7 +82,7 @@ static tfw_status_t write_secret(rp_otp_access_fn otp_access, uint32_t uds[UDS_W
 static tfw_status_t write_page(rp_otp_access_fn otp_access)
 {
     uint32_t     uds[UDS_WORDS];
-    tfw_status_t st, lock_st;
+    tfw_status_t st;
 
     st = rp_trng_draw(uds, UDS_WORDS);
     if (st == TFW_OK) {
@@ -94,6 +94,8 @@ static tfw_status_t write_page(rp_otp_access_fn otp_access)
         TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_LOCK_NS(TFW_RP_OTP_INACCESSIBLE);
     }
     if (st == TFW_OK) {
+        tfw_status_t lock_st;
+
         st = write_secret(otp_access, uds);
         lock_st = write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
         if (st != TFW_OK) {
