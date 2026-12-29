@@ -1,6 +1,6 @@
 # DICE attestation — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 ## Ownership boundary
@@ -294,11 +294,11 @@ store.
 
 | Board | `BOOT_OTA` | `BOOT_STORE` | Flash / boot section | Verify peak stack / SRAM | Row |
 |---|---|---|---|---|---|
-| `atmega2560` | `0` | `0` | 8 190 / 8 192 | — | yes, `atmega2560:soft:soft:p256-soft:0:0` |
-| `atmega2560` | `0` | `1` | 2 680 over / 8 192 | — | no |
-| `atmega2560` | `1` | `0` | 3 836 over / 8 192 | — | no |
-| `atmega328p` | `0` | `0` | 4 030 over / 4 096 | — | no |
-| `atmega32u4` | `0` | `0` | — / 4 096 | — | no |
+| `atmega2560` | `0` | `0` | 8 164 / 8 192 | — | yes, `atmega2560:soft:soft:p256-soft:0:0` |
+| `atmega2560` | `0` | `1` | 3 254 over / 8 192 | — | no |
+| `atmega2560` | `1` | `0` | 3 984 over / 8 192 | — | no |
+| `atmega328p` | `0` | `0` | 3 992 over / 4 096 | — | no |
+| `atmega32u4` | `0` | `0` | 3 996 over / 4 096 | — | no |
 
 **Not wired up: an Alias keypair on the software tier.** Issue #7 asked for
 one, Ed25519, derived from the CDI, held in SRAM, certified by

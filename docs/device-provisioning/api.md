@@ -1,6 +1,6 @@
 # Device provisioning — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Seven command ids, `0x70`–`0x75` and `0x7B`, reserved permanently on the wire (see

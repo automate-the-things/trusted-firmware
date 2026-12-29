@@ -1,6 +1,6 @@
 # ESP32-P4 row: engineering status
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 The `esp32-p4` row of [SPEC.md](../SPEC.md) (#48), requirement by requirement,
@@ -66,8 +66,9 @@ against the code at the commit that last changed this table. The design is
 - refuses `PROVISION=1` for a tier with no `ARCH_PROV_SRCS_<tier>`;
 - applies the overlays in `ESP_SDKCONFIG_EXTRA`, runs `idf.py`, then
   `l0_seal.py seal ... --suit-emit` (`ESP_L0_SEAL`);
-- writes `$(BUILD_DIR)/esp32/<board>-<target>-<tier>[-prov]/trusted-firmware.bin`
-  with `tfw_plat.bin` beside it; an application build adds `$(APP_SUFFIX)` to
+- writes `$(BUILD_DIR)/esp32/<board>-<target>-<tier>[-uccs-v3][-prov]/trusted-firmware.bin`
+  with `tfw_plat.bin` beside it, and with `ALIAS_UCCS_V3=1` the image's
+  reference, `trusted-firmware.coswid`; an application build adds `$(APP_SUFFIX)` to
   the directory. The example application's image is built as well, unless
   `ESP_APP_EXAMPLE=0`, `APP_DIR` is set or the build is `PROVISION=1`.
 
@@ -81,8 +82,8 @@ slots are `0x20000` and `0x200000`, `0x1E0000` each.
 ### 1.2 What `make esp32-qemu-test` proves
 
 `esp32-qemu-test` runs `esp32-qemu-test-esp32c3` (`hmac-p256`, its
-`PROVISION=1` image, an image with the operator session and the example
-application) and then `esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
+`PROVISION=1` image, an image with the operator session, the example
+application, and that application on version 3 of the claims set) and then `esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
 generated at test time; the ES256 image key defaults to the committed
 development key (`ESP_DEV_IMAGE_KEY`). The steps
 are in `qemu_test.py`'s docstring:
@@ -105,6 +106,10 @@ are in `qemu_test.py`'s docstring:
   trailer's version;
 - the example application image boots and reports its name
   (`wirecheck -app-name`);
+- the same application built with `ALIAS_UCCS_V3=1` answers `ATTEST_CERT` with
+  the layers `fw` and `app`, each with its reference's tag-id and digests, and
+  the reference CoSWID holds the sealed image's SHA-256
+  (`wirecheck -reference`);
 - OTA: a tampered image fails at `OTA_END`; the image lands in the inactive
   slot only; `OTA_ACTIVATE` without `OTA_AUTH` is refused;
 - an activate authorized by another key is refused at reset and
