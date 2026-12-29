@@ -1,8 +1,7 @@
 ### Changed
 
-- **`make xkms-vet`** (#1754) runs `go vet` on `xkms/` with the tags of its
-  simulator tests and of the recorder of its pinned device frames, and
-  `make xkms-test` runs it first. The recorder is
+- **`make xkms-vet`** (#1754) runs `go vet` on the recorder of the pinned
+  device frames, and `make xkms-test` runs it after the tests. The recorder is
   `xkms/avr/internal/record`, built only with the `record` tag; under
   `testdata/` nothing compiled it.
 - **`HW_TFM_BOARDS` in `mk/go.mk` is the one list of boards `TestTFMWire` runs

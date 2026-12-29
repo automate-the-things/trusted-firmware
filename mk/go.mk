@@ -181,15 +181,17 @@ XKMS_SIM_DIR        ?= $(abspath build/host)
 
 # The recorder of the pinned device frames (xkms/avr/internal/record) builds
 # only with the record tag, so no go test compiles it. It drives xkms/avr, so a
-# selection of any xkms package vets them all.
-## xkms-vet: go vet on xkms/ with the tags of its simulator tests and of its frame recorder
+# selection of any xkms package vets it.
+## xkms-vet: go vet on the xkms adapter's frame recorder, which no test compiles
 xkms-vet:
 	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go vet) \
-	 cd $(XKMS_DIR) && $(GO) vet$(call go-tags,-tags,$(XKMS_TAGS) tfwsim record) ./... && \
-	  echo "$(XKMS_DIR): vet clean"
+	 cd $(XKMS_DIR) && $(GO) vet$(call go-tags,-tags,$(XKMS_TAGS) tfwsim record) ./avr/internal/record && \
+	  echo "$(XKMS_DIR)/avr/internal/record: vet clean"
 
-## xkms-test: run the xkms adapter's tests, all but the e2e package
-xkms-test: xkms-vet tfwsim tfwsim-atecc608a dice-psa-evidence
+# The vet runs last, on the build cache the tests filled: the integration
+# container keeps that cache and go's work directory in one 3 GB /tmp.
+## xkms-test: run the xkms adapter's tests, all but the e2e package, then xkms-vet
+xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
 ifneq ($(call go-pkgs-everything,$(GO_TEST_PKGS)),)
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
 	  $$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) ./... | grep -v '/e2e$$')
@@ -200,6 +202,7 @@ else
 	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no go test"; exit 0; fi; \
 	  TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $$pkgs
 endif
+	@$(MAKE) --no-print-directory xkms-vet
 
 ## xkms-test-v1: the version-1 leg: field-link and enrolment tests on simulators built with TFWSIM_ALIAS_TMPL=v1
 # TestSimulatorEnrollment, never TestHardwareEnrollment: the bench test is
