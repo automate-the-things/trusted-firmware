@@ -334,6 +334,41 @@ static void test_i2c_timing_refuses_what_it_cannot_make(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_rp_i2c_timing(0u, 400000u, &t));
 }
 
+/* [RP-DS] §12.3.4.6.1: the bit rate is clk / (CPSDVSR * (1 + SCR)). */
+static void test_spi_divisors_from_12mhz(void)
+{
+    static const struct { uint32_t hz, cpsr, scr; } k[] = {
+        {  3000000u, 2u,   1u   },  /* / 4 */
+        {   750000u, 2u,   7u   },  /* / 16 */
+        {    93750u, 2u,   63u  },  /* / 128 */
+        {  5000000u, 2u,   1u   },  /* not a divisor: 3 MHz, the next below */
+        {  6000000u, 2u,   0u   },  /* the fastest */
+        { 20000000u, 2u,   0u   },  /* faster than the part: the fastest */
+        {    23438u, 2u,   255u },  /* the last rate the prescale of 2 makes */
+        {    23437u, 4u,   128u },  /* 12 MHz / 516, 23256 Hz */
+        {      185u, 254u, 255u },  /* 12 MHz / 65024, the slowest */
+    };
+    uint32_t cpsr;
+    uint32_t scr;
+    unsigned i;
+
+    for (i = 0u; i < sizeof k / sizeof k[0]; i++) {
+        cpsr = 0u;
+        scr  = 0xA5A5u;
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_rp_spi_divisors(12000000u, k[i].hz, &cpsr, &scr));
+        TEST_ASSERT_EQUAL_UINT32(k[i].cpsr, cpsr);
+        TEST_ASSERT_EQUAL_UINT32(k[i].scr, scr);
+    }
+    /* Slower than the part, no rate and no clock: both left as they were. */
+    cpsr = 0xA5u;
+    scr  = 0x5Au;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_rp_spi_divisors(12000000u, 184u, &cpsr, &scr));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_rp_spi_divisors(12000000u, 0u, &cpsr, &scr));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_rp_spi_divisors(0u, 3000000u, &cpsr, &scr));
+    TEST_ASSERT_EQUAL_UINT32(0xA5u, cpsr);
+    TEST_ASSERT_EQUAL_UINT32(0x5Au, scr);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -356,5 +391,6 @@ int main(void)
     RUN_TEST(test_i2c_timing_clamps_to_the_minimum_counts);
     RUN_TEST(test_i2c_timing_spike_length_at_125mhz);
     RUN_TEST(test_i2c_timing_refuses_what_it_cannot_make);
+    RUN_TEST(test_spi_divisors_from_12mhz);
     return UNITY_END();
 }

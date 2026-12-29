@@ -14,6 +14,7 @@
  *   the tone's TIMER1 alarm step;
  *   a GPIO pad's value for a tfw pin mode;
  *   the I2C master's SCL counts and spike length;
+ *   the SPI master's bit-rate divisors;
  *   the PWM divider for 8-bit duty at 1 kHz.
  */
 #ifndef TFW_CM_RP2350_CALC_H
@@ -375,6 +376,40 @@ static inline uint8_t tfw_rp_i2c_timing(uint32_t clk_hz, uint32_t hz,
         return 0u;
     }
     return 1u;
+}
+
+/* ---- SPI bit-rate divisors
+ *
+ * SPI0's bit rate is clk_peri / (CPSDVSR * (1 + SCR)), CPSDVSR even from 2 to
+ * 254 and SCR from 0 to 255 ([RP-DS] release 8 §12.3.4.6.1, tables 1153 and
+ * 1157). The smallest prescale that reaches the rate is taken, and a rate the
+ * two cannot make becomes the next slower one that prescale makes, so the bus
+ * never runs faster than was asked. No rate, no clock, or a rate below clk /
+ * 65024 is refused: returns 0. */
+#define TFW_RP_SPI_CPSR_MAX 254u
+#define TFW_RP_SPI_SCR_MAX  255u
+
+static inline uint8_t tfw_rp_spi_divisors(uint32_t clk_hz, uint32_t hz,
+                                          uint32_t *cpsr, uint32_t *scr)
+{
+    uint32_t div;
+    uint32_t pre;
+
+    if (hz == 0u || clk_hz == 0u) {
+        return 0u;
+    }
+    div = clk_hz / hz + ((clk_hz % hz) != 0u ? 1u : 0u);
+    for (pre = 2u; pre <= TFW_RP_SPI_CPSR_MAX; pre += 2u) {
+        /* ceil(div / pre) - 1, for div of 1 and up */
+        uint32_t s = (div - 1u) / pre;
+
+        if (s <= TFW_RP_SPI_SCR_MAX) {
+            *cpsr = pre;
+            *scr  = s;
+            return 1u;
+        }
+    }
+    return 0u;
 }
 
 /* ---- PWM divider
