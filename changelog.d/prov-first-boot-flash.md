@@ -3,7 +3,7 @@
 - **`make boot-flash BOOT_FIRST_FLASH=1`: the first boot flash programs
   EESAVE, together with the factory record** (row device-provisioning, R7 and
   R8). Before it writes anything it reads every fuse byte, the lock byte, the
-  EEPROM and the flash, and writes `build/factory-<board>-<UTC>.mk`, the
+  EEPROM and the flash, and writes `build/records/factory-<board>-<UTC>.mk`, the
   `FACTORY_*` lines `make board-restore` reads, beside the two raw reads. Then
   it writes the profile's `BOOT_EESAVE_FUSE` with `BOOT_EESAVE_BIT` cleared and
   nothing else changed, reads it back, and refuses before the chip erase
