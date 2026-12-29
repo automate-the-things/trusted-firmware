@@ -328,6 +328,7 @@ cm_lock_check = \
     [ -z "$${odd[*]}$${short[*]}" ] || { printf '  %s\n' "$${odd[@]}" "$${short[@]}" >&2; nv "the record does not show them set"; }; \
     echo "$@: $(BOARD): the debug port is closed and the record shows each protection set: the UDS is locked"; \
     echo "$@: the record is of the part with unique id$$uid. This run cannot compare that with the closed part: check that it is the same one"; \
+    echo "$@: no register shows the hide level: the hide area keeps the UDS from the application only when tfw-boot raises it"; \
     exit 0; \
   fi; \
   rm -f "$${rec:?}" "$${rec:?}.sig" || no "could not remove the record $$rec"; \

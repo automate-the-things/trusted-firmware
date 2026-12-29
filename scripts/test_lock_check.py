@@ -335,6 +335,7 @@ class LockCheckStm32h5(test_cortex_m_flash.Bench):
         self.assertIn("the UDS is locked", r.stdout)
         self.assertIn("0x00420031 0x3233510b 0x36303532", r.stdout)
         self.assertIn("cannot compare", r.stdout)
+        self.assertIn("no register shows the hide level", r.stdout)
         self.assertTrue(self.record.exists() and self.sig.exists())
 
     def test_a_closed_port_with_no_record_is_not_verified(self):

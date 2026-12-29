@@ -90,14 +90,16 @@ section holds nothing the application itself may not read.
 
 ## The protection, per Cortex-M board
 
-No Cortex-M board has a protection of its UDS that a tool here reads back, so
-`make lock-check` and `make boot-provision-uds` refuse each one with its own
-reason, before a probe is asked anything. The reason is `CM_LOCK_NONE_WHY`: the
-board's `profile.mk` sets it, or `mk/arch/cortex-m.mk` gives the default.
+`make lock-check` reads the protection of the `stm32h573i-dk` back ("The
+STM32H573's lock check" below). It refuses each other Cortex-M board with that
+board's own reason, before a probe is asked anything, and
+`make boot-provision-uds` refuses every one. The reason is `CM_LOCK_NONE_WHY`:
+the board's `profile.mk` sets it, or `mk/arch/cortex-m.mk` gives the default,
+and nothing a caller gives replaces it.
 
-| Board | Where the UDS sits, or will | Why both are refused |
+| Board | Where the UDS sits, or will | What is checked, or why it is refused |
 |---|---|---|
-| `stm32h573i-dk` | flash, in `tfw-boot`'s region | no lock check yet. The candidates are the product state (`OPTSR_CUR`), `WRP1R_CUR` and `HDP1R_CUR`; they are **not confirmed**, because ST RM0481 is not in [`docs/reference/`](../reference/README.md) |
+| `stm32h573i-dk` | flash, in `tfw-boot`'s region | `make lock-check` asks for a closed debug port, `WRP1R_CUR` and `HDP1R_CUR` (RM0481 Rev 6). **No part has been read with it yet.** `make boot-provision-uds` is refused: no lock check can run ahead of the draw of a UDS yet |
 | `nrf54l15-dk` | not decided ([its page](../boards/nrf54l15-dk.md), R3) | no lock check yet. The candidate is `UICR` `BOOTCONF`; it is **not confirmed**, because the Nordic data sheet is not in [`docs/reference/`](../reference/README.md) |
 | `rp2350-pico2w` | the OTP (#1893) | the soft row is a development row, with its UDS in flash |
 | `frdm-mcxn947` | the EdgeLock secure subsystem (#426) | the soft row is a development row. The `enclave` row holds no UDS in flash |
@@ -115,6 +117,65 @@ line or the environment.
 
 **Never set an option byte, a protection or an OTP bit to get past a refusal.**
 Several cannot be undone, and none makes these targets run.
+
+### The STM32H573's lock check
+
+```sh
+make lock-check BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial> \
+    LOCK_RECORD_KEY=<pem>       # while the debug port is open
+make lock-check BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial> \
+    LOCK_RECORD_PUBKEY=<pem>    # once it is closed
+```
+
+Three things have to hold, and the values are in the board's `profile.mk`:
+
+| Protection | Read from | Locked | Source (RM0481 Rev 6) |
+|---|---|---|---|
+| the debug port is closed | `DBGMCU_SR` bit 17, through access port 0 | 0 | 66.4, 66.12.4 |
+| `tfw-boot`'s four sectors are write protected | `WRP1R_CUR` bit 0 | 0 | 7.11.35 |
+| the hide area covers the same four sectors | `HDP1R_CUR` bits 6:0 and 22:16 | first sector 0, last sector 3 | 7.6.2, 7.11.39 |
+
+The product state closes the debug port, and a closed port hides the two
+registers. So the two registers are read while the port is open, and the signed
+record of that run is what a closed part is judged by:
+
+1. **The port's state is read first.** A run that gets no value stops with
+   "debug port state not verifiable".
+2. **Port open: the run never passes.** It removes the lock record this probe
+   already has, reads the unique id and the two registers, and names each part
+   that is open with its register, its value and the value asked for. With
+   `LOCK_RECORD_KEY` it writes and signs a new record,
+   `build/records/<board>-<serial>-lock.txt` and `.sig`; without the key it
+   keeps none. When only the debug port is left, it says that the product state
+   is the last step.
+3. **Copy the record and its signature to another machine before that step.** A
+   closed part cannot give them again.
+4. **Port closed: the run verifies the record** with `LOCK_RECORD_PUBKEY`,
+   checks that it is of this board and probe, and compares each register in it
+   again. Anything short of that is "port closed, protections not verified".
+
+What the check does not show:
+
+- **Which part is on the probe.** A closed part does not give its unique id to
+  this check. A pass prints the id in the record. Compare it with the id noted
+  for the part, above all when one probe serves several boards.
+- **The hide level.** The hide area is closed only while the hide level is 2 or
+  more (7.6.2), and no option byte shows it. Until the release `tfw-boot`
+  raises it (#1902), a pass does not keep the UDS from the application.
+- **A part with TrustZone on.** Its registers may give no answer, or zero, to a
+  Non-secure read. The run calls the state unreadable, judges nothing and keeps
+  no record. TrustZone has to be off before the check, and nothing here turns
+  it off.
+
+The kit's own ST-LINK is a debug probe too, so a board with nothing plugged
+into it but USB can be read this way. The target asks for its serial in
+`CM_PROBE_SERIAL` and never picks a probe.
+
+No command of the target writes to the part. `writeap` puts an address in
+access port 0's address register, which is in the debug port. `CM_PROBE_ARGS`
+takes only `-f <rate>` here, because pyOCD takes further commands and scripts
+from its options. The board's page says what is
+[still to confirm on a part](../boards/stm32h573i-dk.md#the-lock-check).
 
 ## Brown-out detection is a security setting here, not a reliability one
 
@@ -261,6 +322,7 @@ this repository checks it.
 |---|---|
 | Every fuse byte matches the template | No command here compares them. `make boot-flash` reads the `EESAVE` fuse and refuses without it, and with `BOOT_FIRST_FLASH=1` reads every fuse byte into the factory record |
 | The lock byte is set | `make lock-check` reads it over ISP and refuses unless every bit the board's `BOOT_LOCK_PROGRAMMED` names is programmed. No command compares the whole byte with the template |
+| On the `stm32h573i-dk`, the debug port is closed and `tfw-boot`'s region is write protected and in the hide area | `make lock-check` over a debug probe, with the signed record of the part ("The STM32H573's lock check") |
 | The element's config zone is locked | `tfwprov --verify` |
 | The element's data zone is locked | `tfwprov --verify` |
 | The element's config zone holds what the template wrote | No command here checks this. `tfwprov --verify` says that it does not read config blocks 2 and 3 back |
