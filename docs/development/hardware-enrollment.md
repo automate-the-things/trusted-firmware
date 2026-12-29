@@ -189,6 +189,8 @@ with no local anchor it refuses the version-2 claims set
 | `DEVICE` | required. The board. Its form picks the transport: a `host:port` is TCP, the address this host listens on; anything else is a serial port |
 | `DEVICEID` | the 64-byte X‖Y DeviceID key, in hex: 128 digits, without the `04` prefix of an uncompressed point. Any other value is refused before the run. Required with the in-process server; with `ACME_DIRECTORY`, required for a version-2 device (the local anchor, above) and optional for version 1 |
 | `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
+| `HW_TFM` | `1` enrols [a TF-M board](#a-tf-m-board). `DEVICEID` is then always required, and `SOFT_ROOT` changes nothing |
+| `DEVICEID_CERT` | with `HW_TFM=1` only. A PEM file of the board's DeviceID certificate, then the root it chains to. Required with `ACME_DIRECTORY` |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |
 | `SOFT_ROOT` | `1` admits a soft root: the relying party permits `notSecure`, which a soft root's alias certificate sets, and with no `DEVICEID` the in-process registry takes the DeviceID the device attests on the run's connection, trust on first use, since a soft root has no `tfwprov` provisioning; that run passes only on a software root (the alias certificate classifies as software-rooted and its signed flags carry `notSecure`). With a provisioned `DEVICEID` the pin anchors the chain, so either root enrols: a `CRYPTO=auto` board whose secure element answers enrols on its hardware root. Unset, a soft root is refused. Any other value fails the run |
@@ -208,22 +210,55 @@ never from this tree. `make releasability` refuses them.
 
 ## A TF-M board
 
-`make hw-test HW_TFM=1` enrols a board that runs our firmware as TF-M's
-non-secure image, and takes `DEVICEID` and `APP_REFERENCE` as above. It
-refuses to start without either. The wire rows that image answers run first:
-the capability and identity rows, and with `CRI_DIGEST=<hex>` the two that
-check the request's signature over that digest. `HW_TEST_RUN` names others
-([which rows run on a board](testing.md#which-rows-run-on-a-board)).
+On a board that runs our firmware as TF-M's non-secure image, the DeviceID key
+signs the alias certificate and the evidence, and the certificate's subject is
+another key, the per-boot alias key. go-xkms admits a raw DeviceID key only for
+a certificate that carries it, so such a board is registered by a DeviceID
+certificate for the key. The board sends neither, so both come from its
+provisioning record.
 
-There the DeviceID key signs the
-alias certificate and the evidence, and the certificate's subject is another
-key, the per-boot alias key. go-xkms admits a raw DeviceID key only for a
-certificate that carries it, so the harness registers a certificate for the key
-instead: it checks that `DEVICEID` signed the board's alias certificate, then
-issues the DeviceID certificate under a root made for the run, as a
-provisioning CA would. A board of another key is refused
-(`xkms/e2e/endorsed_enroll_test.go`, which also runs the flow without a board).
-`make hw-enroll` does not do this and does not enrol a TF-M board.
+Against the in-process server, the run can issue that certificate itself:
+
+```sh
+make hw-enroll HW_TFM=1 DEVICE=<port> DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>
+```
+
+It checks that `DEVICEID` signed the board's alias certificate, then issues the
+DeviceID certificate under a root made for the run, as a provisioning CA would.
+
+Against a control plane, name the certificate its record of the board holds:
+
+```sh
+make hw-enroll HW_TFM=1 DEVICE=<port> DEVICEID=<hex X||Y> DEVICEID_CERT=<pem> ACME_DIRECTORY=https://<control plane>/acme/directory ACME_ROOTS=<pem>
+```
+
+`DEVICEID_CERT` is one PEM file of two certificates: the board's DeviceID
+certificate, then the root that signed it. The adapter anchors on these two.
+The run refuses a file that is missing, holds a private key, lacks either
+certificate, or whose DeviceID certificate is for another key than `DEVICEID`
+or is not signed by that root, all before it opens the board. It then refuses a
+board whose alias certificate `DEVICEID` did not sign. With `ACME_DIRECTORY`
+and no `DEVICEID_CERT` the target refuses to start: a control plane does not
+know a root made for the run.
+
+The control plane's device record has to hold:
+
+- the same DeviceID certificate, with its root among the DICE roots the control
+  plane trusts. The certificate is a CA certificate that may sign certificates,
+  its subject is the issuer name of the board's alias certificate, and its TCG
+  ueid extension names the board's ueid;
+- the approved image's application reference
+  ([above](#the-application-reference)), which this host does not send;
+- leave to accept `notSecure`, while the board runs TF-M's test keys.
+
+The flow runs without a board in `xkms/e2e/endorsed_enroll_test.go`.
+
+`make hw-test HW_TFM=1` enrols the board too, always with a certificate it
+issues itself, and refuses to start without `DEVICEID` or `APP_REFERENCE`. The
+wire rows that image answers run first: the capability and identity rows, and
+with `CRI_DIGEST=<hex>` the two that check the request's signature over that
+digest. `HW_TEST_RUN` names others
+([which rows run on a board](testing.md#which-rows-run-on-a-board)).
 
 ## The run record
 
