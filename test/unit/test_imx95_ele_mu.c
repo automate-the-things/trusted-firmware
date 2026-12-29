@@ -3023,6 +3023,226 @@ void test_model_answers_get_random(void)
     TEST_ASSERT_EQUAL_UINT32(1u, tfw_imx95_ele_model_get()->refused);
 }
 
+/* The MAC service (sab_mac.h, PSA_COMPLIANT) */
+static struct tfw_ele_mac hs256(void)
+{
+    struct tfw_ele_mac g;
+
+    g.key_id    = 0x00010002u;
+    g.algo      = 0x03800009u;
+    g.data_addr = 0x20484000u;
+    g.data_size = 28u;
+    g.mac_addr  = 0x20485000u;
+    g.mac_size  = 32u;
+    return g;
+}
+
+static void mac_open_reply(uint32_t handle)
+{
+    reply[0] = 0xE1500306u;
+    reply[1] = 0x000000D6u;
+    reply[2] = handle;
+    reply_n  = 3u;
+}
+
+static void mac_reply(uint32_t size)
+{
+    reply[0] = 0xE1520406u;
+    reply[1] = 0x000000D6u;
+    reply[2] = 0u;
+    reply[3] = size;
+    reply_n  = 4u;
+}
+
+void test_mac_open_cmd_layout(void)
+{
+    struct tfw_ele_msg cmd;
+    uint32_t handle = 0u, status = 0u;
+
+    tfw_ele_mac_open_cmd(&cmd, 0x5EC0057Au);
+    TEST_ASSERT_EQUAL_HEX32(0x17500606u, cmd.w[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x5EC0057Au, cmd.w[1]);
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[2]);           /* input_address_ext */
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[3]);           /* output_address_ext */
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[4]);           /* flags, reserved */
+    TEST_ASSERT_EQUAL_HEX32(0x4990037Cu, cmd.w[5]);  /* the XOR of the others */
+
+    tfw_ele_mac_close_cmd(&cmd, 0x3AC00001u);
+    TEST_ASSERT_EQUAL_HEX32(0x17510206u, cmd.w[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x3AC00001u, cmd.w[1]);
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[2]);
+
+    /* the open gives back the handle, and the close takes it */
+    mac_open_reply(0x3AC00001u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_mac_open(&chan, 0x5EC0057Au, &handle, &status));
+    TEST_ASSERT_EQUAL_HEX32(0x3AC00001u, handle);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(6u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32(0xD6u, status);
+    setUp();
+    reply[0] = 0xE1510206u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_mac_close(&chan, 0x3AC00001u, NULL));
+    reply[1] = 0x00000729u;
+    m->ele.enclave = enclave_in_order;
+    m->ele.req_len = 0u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_HANDLE, tfw_ele_mac_close(&chan, 0x3AC00001u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+void test_mac_cmd_layout(void)
+{
+    const struct tfw_ele_mac g = hs256();
+    struct tfw_ele_msg cmd;
+    uint32_t status = 0u;
+
+    tfw_ele_mac_generate_cmd(&cmd, 0x3AC00001u, &g);
+    TEST_ASSERT_EQUAL_HEX32(0x17520D06u, cmd.w[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x3AC00001u, cmd.w[1]);   /* mac_handle */
+    TEST_ASSERT_EQUAL_HEX32(0x00010002u, cmd.w[2]);   /* key */
+    TEST_ASSERT_EQUAL_HEX32(0x20484000u, cmd.w[3]);   /* payload_address */
+    TEST_ASSERT_EQUAL_HEX32(0x20485000u, cmd.w[4]);   /* mac_address */
+    TEST_ASSERT_EQUAL_HEX32(28u, cmd.w[5]);           /* payload_size */
+    TEST_ASSERT_EQUAL_HEX32(0x00010020u, cmd.w[6]);   /* mac_size in bytes, generate */
+    TEST_ASSERT_EQUAL_HEX32(0x03800009u, cmd.w[7]);   /* algorithm */
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[8]);            /* no plaintext key */
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[9]);            /* no context */
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[10]);
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[11]);
+    TEST_ASSERT_EQUAL_HEX32(0x2E121D30u, cmd.w[12]);  /* the XOR of the others */
+
+    mac_reply(32u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xD6u, status);
+    TEST_ASSERT_EQUAL_UINT32(13u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(cmd.w, m->ele.req, 13u);
+    TEST_ASSERT_EQUAL_UINT32(4u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+void test_mac_refuses_a_short_or_failed_reply(void)
+{
+    static const uint32_t sizes[] = { 0u, 16u, 31u, 33u, 64u, 0x00200000u };
+    struct tfw_ele_mac g = hs256();
+    uint32_t handle = 0xA5A5A5A5u, status = 0u, i;
+
+    /* a failed status, then a closed service */
+    mac_reply(32u);
+    reply[1] = 0x00000429u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_STATUS,
+                            tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, &status));
+    TEST_ASSERT_EQUAL_HEX32(0x00000429u, status);
+    setUp();
+    mac_reply(32u);
+    reply[1] = 0x00000729u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_MAC, tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, NULL));
+
+    /* a response a word short, and one that stops part way */
+    setUp();
+    mac_reply(32u);
+    reply[0] = 0xE1520306u;
+    reply_n  = 3u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, NULL));
+    setUp();
+    mac_reply(32u);
+    reply_n = 3u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT,
+                            tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, NULL));
+
+    /* success, with a MAC of another size; the last is 32 in the wrong half */
+    for (i = 0u; i < sizeof sizes / sizeof sizes[0]; i++) {
+        setUp();
+        mac_reply(sizes[i]);
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_MAC_SIZE,
+                                tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, NULL));
+    }
+
+    /* an open answered with handle 0, or on a store closed */
+    setUp();
+    mac_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_MAC, tfw_ele_mac_open(&chan, 0x5EC0057Au, &handle, NULL));
+    setUp();
+    mac_open_reply(0x3AC00001u);
+    reply[1] = 0x00000729u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_STORE,
+                            tfw_ele_mac_open(&chan, 0x5EC0057Au, &handle, NULL));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+
+    /* refused unsent */
+    setUp();
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_STORE, tfw_ele_mac_open(&chan, 0u, &handle, NULL));
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_MAC, tfw_ele_mac_generate(&chan, 0u, &g, NULL));
+    g.mac_size = 31u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_BUFFER, tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, NULL));
+    g = hs256();
+    g.algo = 0x06000609u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_TYPE,
+                            tfw_ele_mac_generate(&chan, 0x3AC00001u, &g, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* An HMAC key has no public half: the request names no buffer for one, and
+ * one that does is not sent. */
+void test_an_hmac_key_is_asked_for_without_a_public_key(void)
+{
+    struct tfw_ele_key_gen k = p256();
+    uint32_t id = 0u;
+
+    k.key_type = 0x1100u;
+    k.usage    = 1u << 10;
+    k.algo     = 0x03800009u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_BUFFER,
+                            tfw_ele_key_generate(&chan, 0x4B3D0001u, &k, &id, NULL));
+    k.pub_size = 0u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_BUFFER,
+                            tfw_ele_key_generate(&chan, 0x4B3D0001u, &k, &id, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+    k.pub_addr = 0u;
+    gen_reply(0x00010002u);
+    reply[3] = 0u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_generate(&chan, 0x4B3D0001u, &k, &id, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00010002u, id);
+    TEST_ASSERT_EQUAL_HEX32(0x00070000u, m->ele.req[3]);    /* no buffer, group 7 */
+    TEST_ASSERT_EQUAL_HEX32(0x01001100u, m->ele.req[4]);    /* 256 bits, HMAC */
+    TEST_ASSERT_EQUAL_HEX32(0u, m->ele.req[5]);             /* volatile */
+    TEST_ASSERT_EQUAL_HEX32(0x00000400u, m->ele.req[6]);
+    TEST_ASSERT_EQUAL_HEX32(0x03800009u, m->ele.req[7]);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->ele.req[10]);
+}
+
+/* A call gives up before the enclave has answered, and the answer comes
+ * after. The next call drops it, whole or in part, and reads its own. */
+void test_a_late_word_does_not_answer_the_next_call(void)
+{
+    uint32_t had, handle = 0u;
+
+    for (had = 0u; had < 3u; had++) {
+        setUp();
+        m->ele.enclave = enclave_in_order;
+        mac_open_reply(0x0BAD0001u);
+        reply_n = had;   /* the words that come in time */
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT,
+                                tfw_ele_mac_open(&chan, 0x5EC0057Au, &handle, NULL));
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(had, m->ele.rsp_pos);
+        memcpy(m->ele.rsp, reply, 3u * sizeof reply[0]);
+        m->ele.rsp_len = 3u;
+
+        mac_open_reply(0x3AC00001u);
+        TEST_ASSERT_EQUAL_INT32(0, tfw_ele_mac_open(&chan, 0x5EC0057Au, &handle, NULL));
+        TEST_ASSERT_EQUAL_HEX32(0x3AC00001u, handle);
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3204,5 +3424,10 @@ int main(void)
     RUN_TEST(test_get_random_copies_the_reply);
     RUN_TEST(test_get_random_refuses_a_short_or_failed_reply);
     RUN_TEST(test_model_answers_get_random);
+    RUN_TEST(test_mac_open_cmd_layout);
+    RUN_TEST(test_mac_cmd_layout);
+    RUN_TEST(test_mac_refuses_a_short_or_failed_reply);
+    RUN_TEST(test_an_hmac_key_is_asked_for_without_a_public_key);
+    RUN_TEST(test_a_late_word_does_not_answer_the_next_call);
     return UNITY_END();
 }

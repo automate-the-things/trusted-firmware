@@ -356,7 +356,7 @@ does not apply there.
 
 | Command | Status | When |
 |---|---|---|
-| `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1; or the slot's image is not one ESP-IDF can describe, has no appended SHA-256, runs on past the uploaded length, or leaves no room in it for the trailer; or the trailer's version is more than 16 (`TFW_BOOT_FLOOR_MAX_STEP`) above the `tfw_floor` record, further than layer 0 raises it at one confirm; or, under anti-rollback, the app's `secure_version` is above 16. Nothing is written |
+| `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1; or the slot's image is not one ESP-IDF can describe, has no appended SHA-256, runs on past the uploaded length, or leaves no room in it for the rest of the sealed image: the trailer, the envelope, the padding and the signature sector; or the envelope's length is 0 or above 320 (`TFW_SUIT_ENVELOPE_MAX`); or the trailer's version is more than 16 (`TFW_BOOT_FLOOR_MAX_STEP`) above the `tfw_floor` record, further than layer 0 raises it at one confirm; or, under anti-rollback, the app's `secure_version` is above 16. Nothing is written |
 | `OTA_ACTIVATE`, `OTA_CONFIRM` | `TFW_ERR_AUTH_REQUIRED` (17) | no `OTA_AUTH` immediately precedes it and, for `OTA_ACTIVATE`, no activation is pending |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | the session is not complete, the running image is a trial, or ESP-IDF refuses the boot partition |
 | `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending (the boot partition is the completed slot), no `OTA_AUTH` has arrived since it, and `mode` is the pending one's: a retry, as above. The mode is held in RAM (`src/hal/esp32/hal_ota.c`, the static `activated`, set by `tfw_otactl_cmd_activate` after `tfw_stage_activate` succeeds, the `OTA_AUTH` then cleared by `tfw_ota_auth_settle`) and both are checked in `tfw_otactl_cmd_activate` while `tfw_stage_install_pending` holds, before the slot is re-checked. Nothing is written to `tfw_auth` and the boot partition is not set again |
@@ -391,8 +391,9 @@ A failed write to `tfw_auth` returns its status, and a failed read
   is 0 for an image uploaded without one, whatever an earlier upload left
   after it. An image that runs on past the uploaded length is refused with
   `TFW_ERR_INTERNAL`: after a short upload the slot keeps an earlier image's
-  bytes there, its digest among them. `OTA_ACTIVATE` holds the image and its
-  trailer to the same length.
+  bytes there, its digest among them. `OTA_ACTIVATE` holds the whole sealed
+  image, the signature sector included, to the same length; `OTA_INFO` does
+  not look past the trailer.
 
 ## `sdk/go`
 

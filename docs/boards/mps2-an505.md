@@ -126,7 +126,7 @@ tfw-boot, signs the application, and runs `test/integration/cortex-m/qemu_test.s
 
 `make integration-test-cortex-m-wire-mps2-an505` runs the tfwctl wire suite on
 the board, then the store, two-slot, SPI, I2C, tone, pulse, 1-Wire and PWM
-rows. The rows are listed in
+rows, and the row for version 3 of the claims set. The rows are listed in
 [`../cortex-m/engineering.md`](../cortex-m/engineering.md#the-suite-rows-per-board).
 The MPU rows run on `mps2-an500` only.
 

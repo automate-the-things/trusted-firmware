@@ -212,10 +212,13 @@ static void test_a_tampered_image_is_refused_at_end_with_crypto(void)
 static void test_the_old_table_bounds_no_step_of_the_version(void)
 {
     static const uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+    const uint16_t env_len = 230u;
+    const uint32_t tr_end  = IMG_LEN + TFW_BOOT_TRAILER_LEN;
+    const uint32_t sealed  = mock_esp_sealed_len(tr_end, env_len);
     mock_conn_t *c = host();
     uint8_t     *tr = &img[IMG_LEN];
 
-    mock_esp_image(img, IMG_LEN, 1u);
+    mock_esp_image(img, IMG_LEN, 17u);   /* past those 16 bits */
     memset(tr, 0, TFW_BOOT_TRAILER_LEN);
     put32(&tr[TFW_BOOT_TR_MAGIC], TFW_BOOT_TRAILER_MAGIC);
     tr[TFW_BOOT_TR_VERSION]  = (uint8_t)TFW_BOOT_TRAILER_VERSION;
@@ -223,8 +226,9 @@ static void test_the_old_table_bounds_no_step_of_the_version(void)
     put32(&tr[TFW_BOOT_TR_IMAGE_VERSION], TFW_BOOT_FLOOR_MAX_STEP + 1u);
     put32(&tr[TFW_BOOT_TR_IMAGE_LEN], IMG_LEN - TFW_BOOT_MEASURE_LEN);
     memcpy(&tr[TFW_BOOT_TR_MEASUREMENT], &tr[-(int)TFW_BOOT_MEASURE_LEN], TFW_BOOT_MEASURE_LEN);
-    TEST_ASSERT_EQUAL_INT(TFW_OK, begin(c, IMG_LEN + TFW_BOOT_TRAILER_LEN));
-    stream(c, 0u, IMG_LEN + TFW_BOOT_TRAILER_LEN);
+    mock_esp_seal(img, tr_end, env_len);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, begin(c, sealed));
+    stream(c, 0u, sealed);
     TEST_ASSERT_EQUAL_INT(TFW_OK, ask(c, TFW_CMD_OTA_END, NULL, 0u));
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_stage_authorize(sig, 0u));   /* a record at 0 */
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.auth_writes);
