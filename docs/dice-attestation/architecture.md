@@ -460,7 +460,8 @@ application's dispatch. `src/core/ota_floor_auto.c` reads the `tier` byte
 tfw-boot wrote into the handoff (offset 5, `include/tfw/boot.h`):
 
 - an element boot reports the element's boot counter;
-- a soft boot reports the platform block's EEPROM floor;
+- a soft boot reports the platform block's EEPROM floor, and so does an
+  element-tier boot that found no element, which enforces that one;
 - with no handoff the answer is `TFW_ERR_BAD_STATE`: no boot chain runs, so no
   floor is in force;
 - an element counter that cannot be read, or a tier the image has no floor
@@ -471,8 +472,9 @@ OTA_INFO reports must be the one enforced. Suppose an element boot is followed
 by an application probe that fails transiently and chooses soft. That
 application still reports the counter, because the EEPROM copy can be stale
 (`src/core/ota_floor.h`) while the counter is the floor in force.
-`ota_floor_atecc.c` and `ota_floor_eeprom.c` are linked side by side with
-`FLOOR_RENAME`.
+On a board that can have either boot, `ota_floor_atecc.c` and
+`ota_floor_eeprom.c` are linked side by side under two names, whatever the
+application's `CRYPTO` (`mk/firmware.mk`).
 
 The application only reads the floor. tfw-boot enforces it and advances it at
 settle (decision 5), on its own build-time tier, and it never decrements either

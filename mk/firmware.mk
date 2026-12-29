@@ -461,8 +461,17 @@ IDENTITY_SRCS += src/core/ota_trial_none.c
 endif
 # OTA_INFO, OTA_AUTH and OTA_CONFIRM, by file selection: on every image whose tfw-boot runs the trial (BOOT_AB), whether the application stages the update or tfw-boot's own session installs it. OTA_ACTIVATE is the stager's (STAGE_SRCS above).
 ifeq ($(BOOT_AB),1)
-OTACTL_SRCS := src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c \
-               $(if $(filter atecc608a,$(CRYPTO)),src/core/ota_floor_atecc.c,$(if $(filter auto,$(CRYPTO)),src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c src/core/ota_floor_auto.c,src/core/ota_floor_eeprom.c))
+OTACTL_SRCS := src/core/ota_ctl.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c
+# The floor OTA_INFO reports is the one tfw-boot enforces, and this build does not know which tfw-boot is on the part: BOOT_TIER is the bootloader's, and a CRYPTO=soft image runs under an element boot. Where either can be there, the image links both floors and ota_floor_auto.c picks by the tier in tfw-boot's handoff, whatever CRYPTO is; a board with no element tier has the platform block's floor alone.
+ifneq ($(filter atecc608a auto,$(BOARD_TIERS) $(CRYPTO)),)
+OTACTL_SRCS += src/core/ota_floor_auto.c src/core/ota_floor_atecc.c src/core/ota_floor_eeprom.c \
+               src/crypto/atecc608a/atecc.c $(call hal_src,hal_bus.c)
+# Both define tfw_otactl_floor. Patterns, so that the benchmark's objects (mk/bench.mk) are renamed too; the same names as FLOOR_RENAME's for CRYPTO=auto below.
+%/src/core/ota_floor_atecc.o:  FW_CFLAGS += -Dtfw_otactl_floor=tfw_otactl_floor_element
+%/src/core/ota_floor_eeprom.o: FW_CFLAGS += -Dtfw_otactl_floor=tfw_otactl_floor_soft
+else
+OTACTL_SRCS += src/core/ota_floor_eeprom.c
+endif
 FW_CFLAGS   += -DTFW_FEATURE_OTA_CTL=1
 else
 OTACTL_SRCS :=
