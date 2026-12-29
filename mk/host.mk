@@ -192,7 +192,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                              test/unit/test_w5x00_mutate.c test/unit/test_link_eth_mutate.c test/unit/test_dhcp.c \
                             test/unit/test_dhcp_robust.c test/unit/test_w5x00_robust.c \
                            test/unit/test_link_dhcp.c \
-                            test/unit/test_suit.c test/unit/test_suit_emit.c test/unit/test_suit_mutate.c test/unit/test_suit_integrated.c \
+                            test/unit/test_suit.c test/unit/test_suit_hybrid.c test/unit/test_suit_emit.c test/unit/test_suit_mutate.c test/unit/test_suit_integrated.c \
                             test/unit/test_suit_integrated_mutate.c test/unit/test_suit_integrated_unbound.c test/unit/test_suit_golden.c \
                             test/unit/test_suit_emit_mutate.c test/unit/test_tier_soft_mutate.c \
                             test/unit/test_eth_socket_mutate.c \
@@ -413,7 +413,7 @@ $(HOST_DIR)/test_otactl_floor_mutate: test/unit/test_otactl_floor_mutate.c $(ELE
 SUIT_TEST_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/atmega2560 ,$(HOST_CFLAGS))
 # test_suit_mutate feeds the reader mutated envelopes, on the same link.
 $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                       src/core/suit.c boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
+                       src/core/suit.c src/core/suit_sig_classical.c boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
@@ -422,12 +422,26 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The same reader with the class file of a hybrid board, whose second signature
+# is HSS/LMS (COSE -46). No board states it yet, so the class is this rule's,
+# and the suite gives the tfw_crypto_verify_image_pq a provider will.
+$(HOST_DIR)/test_suit_hybrid: test/unit/test_suit_hybrid.c $(ELEMENT_MODEL) \
+                       src/core/suit.c src/core/suit_sig_hybrid.c src/crypto/hsslms.c \
+                       boot/boot_image.c boot/boot_platform.c \
+                       src/crypto/atecc608a/atecc.c \
+                       src/crypto/atecc608a/provider.c \
+                       src/crypto/sha256.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The i.MX 95 M7's install-time OTA gate (#1440 slice 11), the same link plus
 # the gate and the emitter that signs its cases, with the frdm-imx95-m7
 # profile: board id 0x41 and that board's SUIT class id.
 IMX95_GATE_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/frdm-imx95-m7 ,$(HOST_CFLAGS)) -Itools/suit-emit
 $(HOST_DIR)/test_imx95_ota_gate: test/unit/test_imx95_ota_gate.c $(ELEMENT_MODEL) \
-                       src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c src/core/suit.c tools/suit-emit/emit.c \
+                       src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c tools/suit-emit/emit.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -454,7 +468,7 @@ $(HOST_DIR)/test_suit_integrated_mutate: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -Itoo
 $(HOST_DIR)/test_suit_integrated_mutate: tools/suit-emit/emit.c
 $(HOST_DIR)/test_suit_integrated $(HOST_DIR)/test_suit_integrated_mutate \
 $(HOST_DIR)/test_suit_integrated_unbound $(HOST_DIR)/test_suit_golden: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                       src/core/suit.c src/core/suit_integrated.c \
+                       src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -520,7 +534,7 @@ $(HOST_DIR)/test_uccs_v3: test/unit/test_uccs_v3.c src/caps/uccs.c src/caps/uccs
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
-                       $(ELEMENT_MODEL) src/core/suit.c src/core/suit_integrated.c \
+                       $(ELEMENT_MODEL) src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -1274,7 +1288,7 @@ IMX95_HSM_IMAGE_SRCS = test/unit/test_imx95_hsm_image.c test/model/imx95_model.c
                        src/core/hsm_notice.c src/core/crc32.c \
                        src/core/hsm_loop.c src/core/hsm_record.c src/core/hsm_store_ram.c \
                        src/core/reader.c src/core/writer.c \
-                       src/core/suit.c src/core/suit_integrated.c tools/suit-emit/emit.c \
+                       src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c tools/suit-emit/emit.c \
                        src/crypto/soft/verify_p256.c src/crypto/sha256.c \
                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o
 IMX95_HSM_IMAGE_IDS = -DTFW_HSM_IMAGE_IDS=1 \
@@ -1660,7 +1674,7 @@ $(HOST_DIR)/test_ota_info_atecc: test/unit/test_ota_info_atecc.c $(HOST_STAGE_LI
 $(HOST_DIR)/test_ota_manifest: test/unit/test_ota_manifest.c $(ELEMENT_MODEL) \
                         src/core/ota_stage.c src/core/ota_prev_none.c src/store/spi_nor.c test/model/spi_nor_model.c test/model/spi_nor_hal.c \
                         src/core/ota_activate.c src/core/ota_manifest.c src/core/ota_auth.c src/core/auth_session_none.c \
-                        src/core/suit.c boot/boot_image.c boot/boot_platform.c \
+                        src/core/suit.c src/core/suit_sig_classical.c boot/boot_image.c boot/boot_platform.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c src/crypto/sha256.c \
                         src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/caps/bus_none.c src/core/board_lookup.c boards/atmega2560/board.c \
                         src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
@@ -1811,7 +1825,7 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
 # (#1692), with the real install gate and the soft tier's verify.
 $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
                               boot/boot_image.c src/core/ota_auth.c \
-                              src/core/ota_gate_trailer.c src/core/suit.c boot/boot_cose.c \
+                              src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c boot/boot_cose.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
                               test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
@@ -1819,7 +1833,7 @@ $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c 
 	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The install gate of a board with no tfw-boot, its signatures made by micro-ecc
 # and checked by the soft tier's verify (#1692).
-$(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c \
+$(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
                               boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
                               src/proto/crc16.c src/proto/crc16_update.c \
@@ -2200,6 +2214,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_suit_integrated_mutate \
                     $(HOST_DIR)/test_suit_integrated_unbound \
                     $(HOST_DIR)/test_suit_golden \
+                    $(HOST_DIR)/test_suit_hybrid \
                     $(HOST_DIR)/test_hsm_payload \
                     $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_notice $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 $(HOST_DIR)/test_hsslms \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
@@ -3449,7 +3464,7 @@ $(HOST_DIR)/tfwsim-otaboot: $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c tools/tfws
 # channel's handlers, behind tools/tfwsim/hsm_port.c, whose key is the literal
 # tenant key the vectors are signed with. Not in TFWSIM_ELEMENT_SRCS, so the
 # jig and auto simulators answer HSM_* with TFW_ERR_UNKNOWN_CMD as before.
-TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
+TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c src/core/hsm_payload.c \
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
                    src/core/hsm_notice.c src/core/crc32.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
