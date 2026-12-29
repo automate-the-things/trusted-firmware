@@ -116,6 +116,36 @@ static void test_the_uds_rows_and_their_complement_rows(void)
     TEST_ASSERT_EQUAL_UINT32(0u, rp_otp_faults());
 }
 
+static void test_the_free_pages_are_3_to_60(void)
+{
+    TEST_ASSERT_FALSE(TFW_RP_OTP_PAGE_IS_FREE(2u));
+    TEST_ASSERT_TRUE(TFW_RP_OTP_PAGE_IS_FREE(3u));
+    TEST_ASSERT_TRUE(TFW_RP_OTP_PAGE_IS_FREE(60u));
+    TEST_ASSERT_FALSE(TFW_RP_OTP_PAGE_IS_FREE(61u));
+}
+
+/* Every data value's row is the one the model writes, whose own code is
+ * separate, and no row with one or two bits wrong passes for ECC. */
+static void test_an_ecc_row_is_told_from_one_with_a_wrong_bit(void)
+{
+    uint32_t bit, value;
+
+    TEST_ASSERT_EQUAL_HEX32(0x230001u, tfw_rp_otp_ecc(0x0001u));
+    TEST_ASSERT_TRUE(tfw_rp_otp_is_ecc(0x000000u));
+    TEST_ASSERT_TRUE(tfw_rp_otp_is_ecc(0x230001u));
+    TEST_ASSERT_TRUE(tfw_rp_otp_is_ecc(0xDCFFFEu)); /* written inverted */
+    for (bit = 0u; bit < 24u; bit++) {
+        TEST_ASSERT_FALSE(tfw_rp_otp_is_ecc(0x230001u ^ (1u << bit)));
+        TEST_ASSERT_FALSE(tfw_rp_otp_is_ecc(0xDCFFFEu ^ (1u << bit)));
+        TEST_ASSERT_FALSE(tfw_rp_otp_is_ecc(0x230001u ^ (1u << bit) ^ (1u << ((bit + 1u) % 22u))));
+    }
+    for (value = 0u; value <= 0xFFFFu; value += 0x0101u) {
+        rp_otp_blank();
+        TEST_ASSERT_EQUAL_INT(0, write_ecc(0xF00u, (uint16_t)value));
+        TEST_ASSERT_EQUAL_HEX32(rp_otp_row(0xF00u), tfw_rp_otp_ecc((uint16_t)value));
+    }
+}
+
 /* ---- The locks */
 
 static void test_sw_lock60_is_at_0x401200f0_and_0xf_closes_both_states(void)
@@ -269,6 +299,21 @@ static void test_a_guarded_ecc_read_faults_on_the_row_beside_it(void)
     TEST_ASSERT_EQUAL_UINT32(0u, faults_raw(0xF00u));
 }
 
+/* A row the ECC cannot correct never comes back as data with an OK. */
+static void test_otp_access_does_not_answer_ok_for_a_row_past_correction(void)
+{
+    uint16_t back[3] = { 0u, 0u, 0u };
+
+    TEST_ASSERT_EQUAL_INT(0, write_ecc(0xF00u, 0x0001u));
+    TEST_ASSERT_EQUAL_INT(0, write_raw(0xF01u, 0x000003u));
+    TEST_ASSERT_EQUAL_INT(0, write_ecc(0xF02u, 0x0002u));
+    TEST_ASSERT_NOT_EQUAL(0, otp_access(back, sizeof back, 0xF00u | TFW_RP_OTP_IS_ECC));
+    TEST_ASSERT_EQUAL_UINT32(1u, rp_otp_faults());
+    TEST_ASSERT_EQUAL_HEX16(0x0001u, back[0]);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, back[1]);
+    TEST_ASSERT_EQUAL_HEX16(0x0000u, back[2]);
+}
+
 static void test_a_row_with_one_set_bit_is_written_inverted(void)
 {
     uint16_t back = 0u;
@@ -366,6 +411,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_page_60_is_rows_0xf00_to_0xf3f);
     RUN_TEST(test_the_uds_rows_and_their_complement_rows);
+    RUN_TEST(test_the_free_pages_are_3_to_60);
+    RUN_TEST(test_an_ecc_row_is_told_from_one_with_a_wrong_bit);
     RUN_TEST(test_sw_lock60_is_at_0x401200f0_and_0xf_closes_both_states);
     RUN_TEST(test_the_lock_word_only_sets_bits_from_stage_to_stage);
     RUN_TEST(test_a_soft_lock_is_or_ed_and_lasts_until_reset);
@@ -374,6 +421,7 @@ int main(void)
     RUN_TEST(test_a_blank_part_opens_pages_2_to_61);
     RUN_TEST(test_the_ecc_corrects_one_bit_and_a_guarded_read_faults_on_two);
     RUN_TEST(test_a_guarded_ecc_read_faults_on_the_row_beside_it);
+    RUN_TEST(test_otp_access_does_not_answer_ok_for_a_row_past_correction);
     RUN_TEST(test_a_row_with_one_set_bit_is_written_inverted);
     RUN_TEST(test_otp_access_refuses_a_buffer_that_is_not_whole_rows);
     RUN_TEST(test_a_power_cut_stops_after_the_nth_bit);

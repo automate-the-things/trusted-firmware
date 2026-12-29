@@ -605,6 +605,17 @@ $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc: $(RP2350_BOOT_TEST_DIR)/test_boot_rp
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
 	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
 	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+# Layer 0 over the same model: the read and the lock of the UDS page, rp_otp.c and boot_otp.c. The ROM's lookup is wrapped so the test can take otp_access away.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_otp
+$(BOOT_TEST_DIR)/test_boot_rp2350_otp: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp.c boot/hal/cortex-m/rp2350/boot_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp.h boot/hal/cortex-m/rp2350/rp_otp_calc.h \
+        test/model/cortex-m/rp2350/otp_model.c test/model/cortex-m/rp2350/otp_model.h \
+        src/hal/cortex-m/rp2350/soc_regs.h src/crypto/sha256_small.c test/mock/cdi_residue.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
+	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
+	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) -Wl,--wrap=tfw_rp_rom_func $(EXTRA_LDFLAGS)
 
 # Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
@@ -663,6 +674,7 @@ $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
 BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DIR)/test_boot_rp2350_rom \
                            $(BOOT_TEST_DIR)/test_rp2350_hal_soc $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc \
+                           $(BOOT_TEST_DIR)/test_boot_rp2350_otp \
                            $(BOOT_TEST_DIR)/test_boot_nrf54l_uart $(BOOT_TEST_DIR)/test_boot_nrf54l_rram \
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
