@@ -156,7 +156,9 @@
 # and after a reported signal; v3-layers runs
 # TestQEMUVersion3NamesTheRunningFirmware
 # (sdk/go/cmd/tfwctl/device_layers_qemu_test.go): the claims set is version 3
-# and its one layer is the running image's measurement.
+# and its one layer is the running image's measurement and the digest in the
+# reference CoSWID make firmware wrote beside the image, which `make
+# cortex-m-qemu-cycle` names to the test.
 #
 # A failed row leaves its guest's registers at the end of the boot's QEMU log
 # (regs below), so a guest that stopped answering says where it stopped.

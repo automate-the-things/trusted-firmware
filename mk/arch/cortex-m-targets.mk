@@ -190,11 +190,12 @@ cortex-m-qemu-v3-wire:
 	@$(MAKE) --no-print-directory cortex-m-qemu-wire-run BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
 	   SOFT_ID=$(CM_QEMU_SOFT_ID) ALIAS_UCCS_V3=1 $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_V3_BUILD) CM_QEMU_V3=1
 
-# One OTA test against a boot qemu_wire_test.sh started for it, as it starts hw-test: PORT and HW_RESET are that boot's pty and QMP socket, STAGED the directory cm_image wrote the staged images and their authorizations into.
+# One OTA test against a boot qemu_wire_test.sh started for it, as it starts hw-test: PORT and HW_RESET are that boot's pty and QMP socket, STAGED the directory cm_image wrote the staged images and their authorizations into. The version-3 row's test takes the reference CoSWID make firmware wrote beside the image the boot runs.
 CYCLE_TEST ?= TestQEMUOTACycle
 cortex-m-qemu-cycle:
 	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_RESET='$(HW_RESET)' \
 	   TFW_QEMU_STAGED=$(abspath $(STAGED)) TFW_QEMU_FAULTFRAME=$(CM_FAULTFRAME_AT) \
+	   $(if $(filter 1,$(CM_QEMU_V3)),TFW_QEMU_REFERENCE=$(abspath $(TARGET).coswid)) \
 	   $(GO) test -count=1$(call go-tags,-tags,qemu) -p 1 -run '^$(CYCLE_TEST)$$' ./cmd/tfwctl
 
 # The runs themselves, recursive so BOARD is the Cortex-M board's and every path below (TARGET, BOOT_TARGET, the toolchain) is that board's.
