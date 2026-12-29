@@ -94,7 +94,7 @@ static void test_page_60_is_rows_0xf00_to_0xf3f(void)
 
 static void test_the_uds_rows_and_their_complement_rows(void)
 {
-    uint32_t i, raw;
+    uint32_t i;
 
     TEST_ASSERT_EQUAL_UINT32(16u, TFW_RP_OTP_UDS_ROWS);
     TEST_ASSERT_EQUAL_HEX32(0xF00u, tfw_rp_otp_uds_row(PAGE, 0u));
@@ -104,6 +104,8 @@ static void test_the_uds_rows_and_their_complement_rows(void)
 
     /* The complement is of the whole raw row, ECC bits included (§13.8.2). */
     for (i = 0u; i < TFW_RP_OTP_UDS_ROWS; i++) {
+        uint32_t raw;
+
         TEST_ASSERT_EQUAL_INT(0, write_ecc(tfw_rp_otp_uds_row(PAGE, i), (uint16_t)(0x0101u * i + 1u)));
         raw = TFW_RP_OTP_RAW_GUARDED(tfw_rp_otp_uds_row(PAGE, i));
         TEST_ASSERT_EQUAL_INT(0, write_raw(tfw_rp_otp_complement_row(PAGE, i), tfw_rp_otp_complement(raw)));
@@ -174,12 +176,14 @@ static void test_a_soft_lock_is_or_ed_and_lasts_until_reset(void)
 static void test_a_closed_page_faults_in_both_states(void)
 {
     static const rp_otp_state_t state[2] = { RP_OTP_SECURE, RP_OTP_NONSECURE };
-    uint32_t i, before, word;
+    uint32_t i;
 
     TEST_ASSERT_EQUAL_INT(0, write_ecc(0xF00u, 0x1234u));
     TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_SW_LOCK_CLOSED;
 
     for (i = 0u; i < 2u; i++) {
+        uint32_t before, word;
+
         rp_otp_run_as(state[i]);
         TEST_ASSERT_EQUAL_UINT32(1u, faults_ecc(0xF00u));
         TEST_ASSERT_EQUAL_UINT32(1u, faults_raw(0xF00u));
@@ -212,10 +216,11 @@ static void test_a_write_that_clears_a_bit_is_refused(void)
 
 static void test_a_blank_part_opens_pages_2_to_61(void)
 {
-    uint32_t page, row;
+    uint32_t page;
 
     for (page = 2u; page <= 61u; page++) {
-        row = tfw_rp_otp_page_row(page);
+        uint32_t row = tfw_rp_otp_page_row(page);
+
         rp_otp_run_as(RP_OTP_NONSECURE);
         TEST_ASSERT_EQUAL_UINT32(0u, faults_raw(row));
         rp_otp_run_as(RP_OTP_SECURE);
