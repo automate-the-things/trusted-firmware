@@ -80,8 +80,11 @@ tfwprov --verify    -- reads the DeviceID point back
 ```
 
 The part chooses the steps. `tfwprov` sends `PROV_INFO` first on every part;
-only the eFuse-UDS backend answers it `UNSUPPORTED`. So no flag names a tier,
-and an operator cannot name the wrong one.
+the eFuse-UDS backend answers it `UNSUPPORTED`. So no flag names a tier,
+and an operator cannot name the wrong one. A secure element whose older firmware
+answers `UNSUPPORTED` gets these steps too. It never answers `NOT_PROVISIONED`,
+without which nothing is burned, and what `tfwprov` prints names both parts
+([the two tiers](cli.md#the-two-tiers)).
 
 `tfwprov`'s modes (`--dry-run`, `--verify`, `--commit`, `--write-pubkey`, and
 the bake modes `--bake-eeprom` and `--bake-netblock`) are described in full in

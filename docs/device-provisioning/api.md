@@ -94,10 +94,11 @@ Writes one coordinate of a P-256 public key into `slot`, `2` (the boot
 image-signing key) or `15` (the TrustFLEX secure-boot key): `half` `0` is X and
 `1` is Y, so a key is two requests, X then Y, and each stays within the 64-byte
 payload. The element stores the key as `pad4‖X‖pad4‖Y`. Each reply is the
-slot's `X‖Y` read back after the write, so the reply to Y is the whole key for
-the host to compare; `Device.ProvWritePubKey` does, and `tfwprov --write-pubkey`
-fails unless it matches ([cli](cli.md)). The config zone must be locked
-(`TFW_ERR_BAD_STATE` otherwise) and the slot's SlotLocked bit set
+slot's `X‖Y` read back after the write, so the host can compare X before it
+sends Y, and the whole key after it; `Device.ProvWritePubKey` does both, and
+`tfwprov --write-pubkey` fails unless they match ([cli](cli.md)). The config
+zone must be locked (`TFW_ERR_BAD_STATE` otherwise) and the slot's SlotLocked
+bit set
 (`TFW_ERR_PROTECTED_REGION` otherwise); any other slot or half is
 `TFW_ERR_RANGE`. Element tier only: the UDS backend answers
 `TFW_ERR_UNSUPPORTED`.

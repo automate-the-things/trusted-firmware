@@ -8,6 +8,3 @@
   opens the port**. It takes `--slot 2` and `--slot 15`. Any other slot went to
   the part, which refused it untouched, and the error said that the slot's
   content was unknown.
-- **`make boot-flash` refuses a `BOOT_FLASH_ISP` that `boot-provision-uds` did
-  not set**. The variable replaces the programmer that `ISP_PROG` and
-  `ISP_PORT` name, and a value left in the environment was taken as it was.

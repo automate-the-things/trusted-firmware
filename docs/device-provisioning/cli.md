@@ -94,9 +94,11 @@ template.
 
 After a failed write or read-back the slot's content is unknown, and the error
 says so. `BAD_STATE` and `PROTECTED_REGION` are the exceptions: the part answers
-them before it writes any of the half it was sent. If that half was Y, the slot
-holds the new X beside its old Y. A read-back that succeeds and differs from the
-key is an error that says what the slot holds.
+them before it writes any of the half it was sent. Y is sent only after the slot
+has read back the new X, so if that half was Y, the slot holds the new X beside
+its old Y. A read-back that succeeds and differs from what was sent is an error
+that says what the slot holds; when it is X that differs, the run ends there and
+sends no Y.
 
 `UNSUPPORTED` to the write comes from either of two parts: one whose UDS is an
 eFuse key, which has no public-key slots, or a secure element that reports an
@@ -137,6 +139,11 @@ A secure element whose older firmware passes the element's own error through
 is sent only to a part that answers `NOT_PROVISIONED`. If the part has a secure
 element, stop and flash a current `PROVISION=1` image.
 
+Such an element can answer with the point of the key in its DeviceID slot, so a
+point does not prove a UDS. Where a mode reports one, it says that the part holds
+a DeviceID key and names both parts. A part that answers `NOT_PROVISIONED` is an
+eFuse-UDS part, and only there does the output speak of the UDS alone.
+
 ## The irreversibility guard
 
 `--commit` is the only mode that locks the element or burns the UDS eFuse key,
@@ -170,9 +177,9 @@ the part's config or data zone is already locked, since that changes what
 `--commit` will do. With only the config zone locked, the note also says that
 the commit makes a new DeviceID key (below).
 
-On an eFuse-UDS part it prints whether the part holds a UDS. If it does not,
-the plan is the one burn, marked `IRREVERSIBLE`. If it does, the plan is the
-part's DeviceID point and a note that `--commit` will refuse the part.
+On an eFuse-UDS part that holds no UDS, the plan is the one burn, marked
+`IRREVERSIBLE`. On a part that answers with a DeviceID point, the plan is that
+point and a note that `--commit` will refuse the part.
 
 ### 2. `--commit` — write, irreversible
 
@@ -200,15 +207,15 @@ every part whose config zone alone is locked.
 
 On an eFuse-UDS part it burns the UDS key, which the part draws from its own
 random source, and prints the DeviceID public key derived from it. A part that
-already holds a UDS is refused before the burn, and the error gives its
-DeviceID point. The burn is never sent twice. When its reply is lost or is an
-error, `tfwprov` reads the part once more:
+already holds a DeviceID key is refused before the burn, and the error gives its
+point. The burn is never sent twice. When its reply is lost or is an error,
+`tfwprov` reads the part once more:
 
 | The part then | The run |
 |---|---|
 | returns a point | succeeds with that point: the burn took |
 | reports no UDS | fails with the burn's error |
-| gives no clear answer | fails, and says to read the part with `--dry-run` before anything else. If it holds a UDS, `--verify --record <file>` joins its point to the record |
+| gives no clear answer | fails, and says to read the part with `--dry-run` before anything else. If that shows a DeviceID key, the burn took, and `--verify --record <file>` joins its point to the record |
 
 ### 3. `--verify` — read back and compare
 
@@ -223,9 +230,9 @@ themselves once the config zone is locked — the element does not return a
 locked config zone's contents — and says so explicitly in its output rather
 than reporting a weaker pass as a clean one.
 
-On an eFuse-UDS part it confirms that the part holds a UDS and that its
-DeviceID point is on P-256, and prints the point. A part with no UDS fails. The
-UDS itself is unreadable, to `tfwprov` as to the firmware.
+On an eFuse-UDS part it confirms that the part holds a DeviceID key whose point
+is on P-256, and prints the point. A part with no UDS fails. The UDS itself is
+unreadable, to `tfwprov` as to the firmware.
 
 ## The provisioning record
 

@@ -144,8 +144,9 @@ the file holds the platform block at `0x000` and the network block at `0x140`.
 **2. What `make boot-flash` writes.**
 
 - `mk/boot.mk`'s `boot-flash` rule, `boot-flash: $(BOOT_FLASH_HEX)`, runs
-  `$(ARCH_BOOT_FLASH)`. `BOOT_FLASH_HEX` is `$(BOOT_TARGET).hex` unless
-  `boot-flash-uds` names its own copy.
+  `$(ARCH_BOOT_FLASH)`. `BOOT_FLASH_HEX` is `$(BOOT_TARGET).hex` unless it is
+  set. `boot-flash-uds` and `boot-provision-uds` run the same recipe on a copy
+  of their own.
 - `mk/arch/avr.mk` sets `ISP_PROG ?= usbasp` and `ISP_PORT ?= usb`.
   `ARCH_BOOT_FLASH` there writes with
   `$(ARCH_ISP) -v -Uflash:w:$<:i`, where `ARCH_ISP` is
