@@ -1288,9 +1288,11 @@ $(HOST_DIR)/test_imx95_hsm_image_ids: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(IMX95_HSM_IMAGE_IDS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The model enclave (#1440 slice 2) signs with micro-ecc, the model's uECC.o.
+# The model enclave (#1440 slice 2) signs with micro-ecc, the model's uECC.o,
+# and its MAC is src/crypto/sha256.c's HMAC.
 $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_model.c \
                         test/model/imx95_ele_model.c src/hal/cortex-m/imx95/ele_mu.c \
+                        src/crypto/sha256.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
