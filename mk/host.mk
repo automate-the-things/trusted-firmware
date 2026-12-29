@@ -1774,7 +1774,7 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# A slot of TF-M's Measured Boot service, as the DICE partition checks it.
+# The image hashes in TF-M's Initial Attestation token, as the DICE partition reads them.
 $(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/dice_boot_record.c \
                                    $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
