@@ -262,15 +262,17 @@ The one difference is the transport, chosen in `sdk/go/internal/peer`:
   board the way `HW_RESET` names (`TFW_HW_RESET`). Unset, it pulses DTR, as
   avrdude does: every AVR board. `cmd:<command>` runs a command that resets
   the board, and `qmp:<socket>` sends QMP `system_reset` to an emulated board;
-  any other value is refused. The `stm32h573i-dk` on a serial port defaults to a
-  `cmd:` reset through its probe, and `hw-test` then needs `CM_PROBE_SERIAL`.
+  any other value is refused. The `stm32h573i-dk` and the `nucleo-h563zi` on a
+  serial port default to a `cmd:` reset through their probe, and `hw-test` then
+  needs `CM_PROBE_SERIAL`.
   `PORT` may also be a board's wire over TCP: `tcp:<host>:<port>` dials a board
   that serves it (the ESP32 port), and `tcp-listen:<port>` waits for a board
   that dials out (the `stm32h573i-dk`'s `ETH_MAC=1` image). TCP has no DTR, so
   such a board is found running, and the BOOT-event row is skipped, unless
   `HW_RESET=cmd:` resets it; its bound is then 30 s (`peer.TCPResetBound`).
   The seam then waits for the board
-  to transmit, up to 5 s (`peer.StartBound`; 30 s on the `stm32h573i-dk`), and
+  to transmit, up to 5 s (`peer.StartBound`; 30 s on the `stm32h573i-dk` and
+  the `nucleo-h563zi`), and
   hands the first bytes, the BOOT event, to the suite unconsumed. Each test therefore gets a freshly reset board, as it would get a
   fresh `tfwsim` process.
 
@@ -308,7 +310,7 @@ The one bench-wiring exception is `TestFirmwareSPILoopback`, which runs only
 with `HW_SPI_LOOPBACK=1`, a jumper from MOSI to MISO.
 So which rows run is chosen by name. On a board with an entry in
 `boardImages` (`atmega328p`, `atmega2560`, `esp32p4-poe`, `stm32h573i-dk`,
-`frdm-mcxn947`) the
+`nucleo-h563zi`, `frdm-mcxn947`) the
 command runs the rows its default image serves, chosen from that entry and
 each row's needs in `firmwareRowNeeds`
 (`sdk/go/cmd/tfwctl/e2e_rows_test.go`). A row in no list fails the run, and so

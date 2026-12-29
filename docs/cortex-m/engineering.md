@@ -969,8 +969,8 @@ given on the command line and never written into the repository:
    `CM_PROBE_SERIAL`, refuse to write while no whole record of that board and
    probe exists. Each converts the image to binary, writes it and reads it back
    to compare. `make boot-flash` refuses an image that leaves the boot region.
-   On `stm32h573i-dk`, `frdm-mcxn947` and `rp2350-pico2w`, `make bench-flash`
-   writes the signed set `make cortex-m-dk-image` packed, under the same checks:
+   On `stm32h573i-dk`, `nucleo-h563zi`, `frdm-mcxn947` and `rp2350-pico2w`, `make
+   bench-flash` writes the signed set `make cortex-m-dk-image` packed, under the same checks:
    `bench.hex`, or the HEX `BENCH_FLASH_HEX` names. It reads the HEX once and
    splits it into its boot, application and platform block, each held to its
    region (the boot region, the slot, the platform block's one sector, from

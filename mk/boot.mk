@@ -243,8 +243,7 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 #                              platform block go through the flash interface
 #                              (boot/hal/cortex-m/stm32h5/h5_flash.c)
 #   nucleo-h563zi 32 KB region the same on the STM32H563 (#1891), its console
-#                              on USART3 (soc_console.h); not yet measured, no
-#                              Arm toolchain in the lane that added it
+#                              on USART3 (soc_console.h)
 #   rp2350-pico2w 32 KB region the same; platform writes through the boot ROM
 #                              (row rp2350, boot/hal/cortex-m/rp2350/)
 #   nrf54l15-dk  32 KB region  the same on the nRF54L15's Cortex-M33 (#17); its
