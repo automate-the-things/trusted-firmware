@@ -300,7 +300,8 @@ fails when a symbol is exported and has no row here, or a row names one that is
 gone. `TestAPISurface`, which `make xkms-test` runs, holds the signatures,
 struct fields and constant values to the record in `xkms/testdata/api/`.
 
-Until the version 1 freeze the surface may change with no migration code; the
+Until the production release of the platform's version 1 the surface may change
+with no migration code; the
 record is updated in the same commit.
 
 ### `xkms`

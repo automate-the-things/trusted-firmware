@@ -16,12 +16,15 @@ not exist. Change the version in the code and in this table in the same commit.
 
 ## Compatibility policy
 
-- **Before the version 1 release-candidate freeze:** any surface may change, with
-  no compatibility or migration code.
-- **From the v1 RC freeze:** no removal and no incompatible change within a
+- **Until the production release of the platform's version 1:** any surface may
+  change, in a release candidate too, with no compatibility or migration code.
+- **From that release:** no removal and no incompatible change within a
   major version; additive change only; a deprecation period stated in the
   release notes; an upgrade from the previous release tested in CI. A device in
   the field is never required to take two updates to stay compatible.
+- **A security fix** may break a surface from that release on only when no
+  compatible fix exists. The project owner approves each case, and the release
+  notes name the break, the reason and what to use instead.
 
 Every row below is under this policy; the table says only where it stands today.
 

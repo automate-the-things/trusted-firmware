@@ -3,7 +3,7 @@
 - **The public-surface inventory** (#1547): `docs/public-surfaces.md` lists
   every public surface with where it is defined, its version source and current
   value, the guard that covers it today, and the compatibility policy before
-  and from the v1 release-candidate freeze. `make scripts-test` fails when a
+  and from the production release of version 1. `make scripts-test` fails when a
   version the table names is missing from the code or holds another value.
 - **Status-code and `tfwctl` output guards** (#1547): `sdk/go/status_mirror_test.go` fails when `include/tfw/status.h` and the SDK's Status constants disagree, and the `tfwctl` tests compare the usage text and every verb's text and JSON output with goldens in `sdk/go/cmd/tfwctl/testdata/` (`-update` rewrites them).
 - **SUIT manifest and ATTEST response goldens** (#1547): `test_suit_golden` reads the policy-set and script envelopes in `test/data/suit/` with the current SUIT reader, and `sdk/go/attest_golden_test.go` replays ATTEST responses recorded from `tfwsim` in `sdk/go/testdata/attest/` through `Device.Attest` and verifies their signature; each golden is named with the release it was recorded at, and one changed byte fails its test.
