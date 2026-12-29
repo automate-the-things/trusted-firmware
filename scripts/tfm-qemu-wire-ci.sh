@@ -17,7 +17,7 @@
 # test/integration/cortex-m/qemu_tfm_wire_test.sh): CAPS, ATTEST,
 # ATTEST_CERT and ATTEST_CSR answered by the partition through our
 # non-secure client, the evidence verified against the development DeviceID
-# key the host derives (make tfm-smoke-expected).
+# key the host derives and the signed image's hash (make tfm-image-expected).
 #
 # A failure prints its logs here, in the container: the step runs without
 # IN_IMAGE_CACHE_SAVE, so the work tree is not copied back and the job's
