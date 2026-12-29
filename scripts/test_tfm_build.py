@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SCRIPT = os.path.join(REPO, "scripts", "tfm-build.sh")
 PINS = os.path.join(REPO, "scripts", "tfm-pins.sh")
+ATTEST_MANIFEST = os.path.join(REPO, "scripts", "tfm-attest-manifest.py")
 PARTITION = os.path.join(os.path.realpath(REPO), "src", "tz", "tfm")
 PLATFORM = "stm/stm32h573i_dk"
 
@@ -91,12 +92,63 @@ BOOT_HAL_CFG = """#ifndef BOOT_HAL_CFG_H
 LOW_LEVEL_SECURITY = '#include "boot_hal_cfg.h"\n' + "".join(
     "#ifdef %s\nint uses_%s;\n#endif\n" % (m, m.lower()) for m in OB_MACROS)
 
+# TF-M's manifest list and the Initial Attestation manifest in the shape they
+# have at the pin: YAML in JSON's style, with the comma JSON refuses. The last
+# entry's path holds a variable, which TF-M's own tool expands.
+ATTEST_FIELD = '      "non_secure_clients": true,\n'
+ATTEST_YAML = """# a comment header
+{
+  "psa_framework_version": 1.1,
+  "name": "TFM_SP_INITIAL_ATTESTATION",
+  "type": "PSA-ROT",
+  "model": "SFN",
+  "services": [
+    {
+      "name": "TFM_ATTESTATION_SERVICE",
+      "sid": "0x00000020",
+""" + ATTEST_FIELD + """      "connection_based": false,
+      "stateless_handle": 4,
+      "version": 1,
+    },
+  ],
+  "dependencies": [
+    "TFM_CRYPTO"
+  ]
+}
+"""
+ATTEST_PATH = "secure_fw/partitions/initial_attestation/tfm_initial_attestation.yaml"
+CRYPTO_PATH = "secure_fw/partitions/crypto/tfm_crypto.yaml"
+VARIABLE_PATH = "$TFM_TEST_PATH/tfm_test.yaml"
+
+
+def list_entry(manifest):
+    return """    {
+      "description": "one partition",
+      "manifest": "%s",
+      "output_path": "%s",
+      "conditional": "ONE_PARTITION",
+      "pid": 261
+    },
+""" % (manifest, os.path.dirname(manifest))
+
+
+LIST_HEAD = '# "manifest": "../not/an/entry.yaml"\n{\n  "manifest_list": [\n'
+LIST_YAML = (LIST_HEAD + list_entry("../" + CRYPTO_PATH) + list_entry("../" + ATTEST_PATH)
+             + list_entry(VARIABLE_PATH) + "  ]\n}\n")
+
 
 def write(path, body, mode=0o644):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(body)
     os.chmod(path, mode)
+
+
+def write_tfm_manifests(tfm, listing=LIST_YAML, attest=ATTEST_YAML):
+    """The checkout's manifest list and the manifests it names by a path."""
+    write(os.path.join(tfm, "tools", "tfm_manifest_list.yaml"), listing)
+    write(os.path.join(tfm, ATTEST_PATH), attest)
+    write(os.path.join(tfm, CRYPTO_PATH), "{}\n")
 
 
 def write_bl2_record(work, left):
@@ -111,6 +163,70 @@ def write_bl2_record(work, left):
     write(os.path.join(work, "build", "compile_commands.json"), json.dumps([
         {"directory": bl2, "file": "low_level_security.c",
          "command": "cc -include forced.h -I. -o x.o -c low_level_security.c"}]))
+
+
+class AttestManifestTest(unittest.TestCase):
+    """scripts/tfm-attest-manifest.py on a checkout's two files."""
+
+    def close(self, **files):
+        """Runs the script on a checkout with those files; returns the process,
+        the checkout and the output directory."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.realpath(tmp.name)
+        tfm, out = os.path.join(root, "tf-m"), os.path.join(root, "out")
+        write_tfm_manifests(tfm, **files)
+        proc = subprocess.run(["python3", "-B", ATTEST_MANIFEST, tfm, out],
+                              capture_output=True, text=True, timeout=60)
+        return proc, tfm, out
+
+    def test_the_copies_differ_in_the_field_and_the_paths_only(self):
+        proc, tfm, out = self.close()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        listing = os.path.join(out, "tfm_manifest_list.yaml")
+        closed = os.path.join(out, "tfm_initial_attestation.yaml")
+        self.assertEqual(proc.stdout, listing + "\n")
+        with open(closed, encoding="utf-8") as f:
+            self.assertEqual(f.read(), ATTEST_YAML.replace(
+                ATTEST_FIELD, ATTEST_FIELD.replace("true", "false")))
+        # TF-M's own tool resolves a relative path from the list's directory,
+        # and the copy is in another one.
+        with open(listing, encoding="utf-8") as f:
+            self.assertEqual(f.read(), LIST_YAML
+                             .replace('"manifest": "../' + CRYPTO_PATH,
+                                      '"manifest": "' + os.path.join(tfm, CRYPTO_PATH))
+                             .replace('"manifest": "../' + ATTEST_PATH,
+                                      '"manifest": "' + closed))
+        # The checkout stays as it was fetched.
+        with open(os.path.join(tfm, ATTEST_PATH), encoding="utf-8") as f:
+            self.assertEqual(f.read(), ATTEST_YAML)
+
+    def test_a_path_from_the_root_of_tfm_is_found_there(self):
+        proc, tfm, out = self.close(listing=LIST_YAML.replace("../" + CRYPTO_PATH, CRYPTO_PATH))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(os.path.join(out, "tfm_manifest_list.yaml"), encoding="utf-8") as f:
+            self.assertIn('"manifest": "%s"' % os.path.join(tfm, CRYPTO_PATH), f.read())
+
+    def test_a_manifest_without_the_one_field_to_change_is_refused(self):
+        for name, field in (("no field", ""), ("two fields", ATTEST_FIELD * 2),
+                            ("closed already", ATTEST_FIELD.replace("true", "false")),
+                            ("one of each", ATTEST_FIELD + ATTEST_FIELD.replace("true", "false")),
+                            ("another spelling", ATTEST_FIELD.replace("true", '"yes"')),
+                            ("in a comment", "#" + ATTEST_FIELD)):
+            with self.subTest(name):
+                proc, _, out = self.close(attest=ATTEST_YAML.replace(ATTEST_FIELD, field))
+                self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+                self.assertIn('does not hold "non_secure_clients": true exactly once', proc.stderr)
+                self.assertFalse(os.path.exists(out))
+
+    def test_a_list_that_does_not_name_the_manifest_once_is_refused(self):
+        entry = list_entry("../" + ATTEST_PATH)
+        for count in (0, 2):
+            with self.subTest(count=count):
+                proc, _, out = self.close(listing=LIST_YAML.replace(entry, entry * count))
+                self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+                self.assertIn("%d times, not once" % count, proc.stderr)
+                self.assertFalse(os.path.exists(out))
 
 
 class TfmBuildTest(unittest.TestCase):
