@@ -18,13 +18,15 @@ can.
 Exit 0 with "PASS" when every file matches. Exit 1 with "FAIL" naming each
 difference. When the upstream host cannot be reached, exit 0 with a
 "SKIP (<reason>)" summary: nothing was compared, and the line says so. A host
-that answers but lacks the commit is a FAIL, not a skip. A vendored dir with
-no file under src/ is a FAIL, found before any network is tried, so it is
-never a SKIP.
+that answers but lacks the commit is a FAIL, not a skip, and so is an archive
+host that answers with an HTTP error status or with a certificate that does
+not verify. A vendored dir with no file under src/ is a FAIL, found before any
+network is tried, so it is never a SKIP.
 """
 import hashlib
 import io
 import os
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -148,6 +150,10 @@ def main_archive(root, url, want):
     try:
         data = fetch_archive(url)
     except (OSError, urllib.error.URLError) as e:
+        if isinstance(e, urllib.error.HTTPError) or isinstance(
+                getattr(e, "reason", None), ssl.SSLCertVerificationError):
+            print("lwip-upstream-check: FAIL: %s: %s" % (url, e))
+            return 1
         print("lwip-upstream-check: SKIP (no network: %s: %s); nothing compared" % (url, e))
         return 0
     got = hashlib.sha256(data).hexdigest()

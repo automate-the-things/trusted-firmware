@@ -1,17 +1,22 @@
 """lwip_upstream_check.py against a local fake upstream: a match passes, one
-changed byte, a file upstream lacks, or a commit upstream lacks fails, and an
-unreachable upstream skips with its reason instead of passing."""
+changed byte, a file upstream lacks, a commit upstream lacks, an HTTP error
+status or a refused certificate fails, and an unreachable upstream skips with
+its reason instead of passing."""
 import hashlib
+import http.server
 import io
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 import zipfile
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lwip_upstream_check as luc  # noqa: E402
@@ -24,6 +29,17 @@ def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data)
+
+
+class StatusHandler(http.server.BaseHTTPRequestHandler):
+    """Answers a GET of /<status>/<name> with that status."""
+
+    def do_GET(self):
+        self.send_response(int(self.path.split("/")[1]))
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
 
 
 class LwipUpstreamCheckTest(unittest.TestCase):
@@ -163,6 +179,49 @@ class LwipUpstreamCheckTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("SKIP (no network:", out)
         self.assertNotIn("PASS", out)
+
+    def serve(self, cert=None):
+        """Starts a loopback server, over TLS with cert (a PEM file holding
+        the key too), and returns its host:port."""
+        server = http.server.HTTPServer(("127.0.0.1", 0), StatusHandler)
+        if cert:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert)
+            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        env = mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"})
+        env.start()
+        self.addCleanup(env.stop)
+        return "127.0.0.1:%d" % server.server_port
+
+    def test_an_http_error_status_fails(self):
+        host = self.serve()
+        for status in (403, 404, 503):
+            with self.subTest(status=status):
+                url = "http://%s/%d/release.zip" % (host, status)
+                rc, out = self.check_archive(url, "0" * 64)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("FAIL: %s: HTTP Error %d" % (url, status), out)
+                self.assertNotIn("SKIP", out)
+
+    def test_a_refused_certificate_fails(self):
+        cert = os.path.join(self.tmp, "self-signed.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                        "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                        "-subj", "/CN=127.0.0.1", "-keyout", cert, "-out", cert + ".crt"],
+                       check=True, capture_output=True)
+        with open(cert, "ab") as pem, open(cert + ".crt", "rb") as crt:
+            pem.write(crt.read())
+        url = "https://%s/200/release.zip" % self.serve(cert)
+        rc, out = self.check_archive(url, "0" * 64)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL: %s: " % url, out)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", out)
+        self.assertNotIn("SKIP", out)
 
 
 if __name__ == "__main__":
