@@ -243,4 +243,8 @@ cm_boot_flash_note = $(if $(filter $(BOARD),$(CM_DK_BOARDS)),; \
 ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE),$(BOOT_SECTION))$(cm_boot_flash_note),$(ARCH_CM_NOFLASH))
 ARCH_BOARD_RECORD  = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RECORD),$(ARCH_CM_NORESTORE))
 ARCH_BOARD_RESTORE = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RESTORE),$(ARCH_CM_NORESTORE))
-ARCH_LOCK_CHECK    = echo "$@: $(BOARD) $(if $(QEMU_MACHINE),is an emulated board: it has no lock bits,has no lock-bit check yet)" >&2; exit 1
+# CM_LOCK_NONE_WHY is why nothing here can show that the board's UDS is locked, so make lock-check and make boot-provision-uds are refused (mk/boot.mk's BOOT_ARCH_GATE). A board whose soft row is a development row sets its own in its profile.
+CM_LOCK_NONE_WHY       ?= $(if $(QEMU_MACHINE),is an emulated board: it has nothing to lock,has no lock check yet)
+ARCH_LOCK_CHECK_REFUSED = $(BOARD) $(CM_LOCK_NONE_WHY). See docs/security/fuses-and-lockbits.md
+ARCH_LOCK_OPEN_REFUSED  = $(ARCH_LOCK_CHECK_REFUSED)
+ARCH_LOCK_CHECK         = echo "$@: REFUSED. $(ARCH_LOCK_CHECK_REFUSED)" >&2; exit 1
