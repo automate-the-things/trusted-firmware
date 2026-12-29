@@ -473,7 +473,7 @@ $(BOOT_TEST_DIR)/test_boot_p256_key_slot_mutate: test/unit/boot/test_boot_p256_k
 	   $(EXTRA_LDFLAGS)
 
 # The ESP32 layer 0's ES256 gate: trailer v1 and the SUIT manifest after an ESP-IDF image, against the mock HAL, with p256-soft and the shared policy primitives the bootloader links (boot/hal/esp32/bootloader_components/main/CMakeLists.txt).
-L0_SUIT_HOST   := src/core/suit.c boot/hal/esp32/l0_crypto.c tools/suit-emit/emit.c
+L0_SUIT_HOST   := src/core/suit.c src/core/suit_sig_classical.c boot/hal/esp32/l0_crypto.c tools/suit-emit/emit.c
 L0_TEST_CFLAGS := $(filter-out $(HOST_EXTRA_DEFS),\
                     $(subst -Iboards/$(HOST_BOARD) ,-Iboards/esp32-qemu ,$(BOOT_TEST_CFLAGS)))
 $(BOOT_TEST_DIR)/test_boot_l0_esp32: test/unit/boot/test_boot_l0_esp32.c \

@@ -3,13 +3,13 @@
 /*
  * tfw_hsslms_verify (src/crypto/hsslms.c) on the test cases of RFC 8554
  * Appendix F (testdata/hsslms_vectors.h). Every refusal changes one thing of a
- * genuine case, and where a changed signature could still be read, it stays in
- * one buffer with the genuine bytes behind it: a verify that read past its
- * length would accept.
+ * genuine case. A shortened signature is an allocation of its own length, so
+ * the address sanitizer sees a read past it.
  *
  * tfw_crypto_sha256 is this file's, over the tree's SHA-256. It counts, so a
  * test can tell a refusal made before any hashing from one the hashes made.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "unity.h"
 #include "tfw/crypto.h"
@@ -112,6 +112,27 @@ static void test_a_single_tree_verifies(void)
     TEST_ASSERT_EQUAL(TFW_OK, verify_len(single_tree()));
 }
 
+/* The parameter set the hybrid boards sign with: one tree of height 20, whose
+ * signature is 1776 bytes and whose leaf number is past 16 bits. */
+static void test_a_tree_of_height_20_verifies(void)
+{
+    uint8_t changed[sizeof HSSLMS_H20_SIG];
+
+    TEST_ASSERT_EQUAL_UINT16(1776u, sizeof HSSLMS_H20_SIG);
+    TEST_ASSERT_EQUAL(TFW_OK,
+                      tfw_hsslms_verify(HSSLMS_H20_PUB, sizeof HSSLMS_H20_PUB,
+                                        HSSLMS_H20_MSG, sizeof HSSLMS_H20_MSG,
+                                        HSSLMS_H20_SIG, sizeof HSSLMS_H20_SIG));
+
+    /* The last byte is the top node of the path. */
+    memcpy(changed, HSSLMS_H20_SIG, sizeof changed);
+    changed[sizeof changed - 1u] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
+                      tfw_hsslms_verify(HSSLMS_H20_PUB, sizeof HSSLMS_H20_PUB,
+                                        HSSLMS_H20_MSG, sizeof HSSLMS_H20_MSG,
+                                        changed, sizeof changed));
+}
+
 static void test_one_changed_byte_of_message_signature_or_key_is_refused(void)
 {
     uint16_t i;
@@ -136,9 +157,23 @@ static void test_one_changed_byte_of_message_signature_or_key_is_refused(void)
     TEST_ASSERT_EQUAL(TFW_OK, verify());
 }
 
-/* The bytes behind the length are the rest of the genuine signature. A level
- * that is cut short is refused before a byte of it is hashed. One byte too many
- * is refused as well. */
+/* The first `len` bytes of sig, in an allocation that ends where they do. */
+static tfw_status_t verify_prefix(uint16_t len)
+{
+    /* One more in front, so no allocation is empty and no pointer is null. */
+    uint8_t     *own = malloc((size_t)len + 1u);
+    tfw_status_t st;
+
+    TEST_ASSERT_NOT_NULL(own);
+    memcpy(&own[1], sig, len);
+    hashes = 0u;
+    st = tfw_hsslms_verify(pub, sizeof pub, msg, sizeof HSSLMS_TC1_MSG, &own[1], len);
+    free(own);
+    return st;
+}
+
+/* A level that is cut short is refused before a byte of it is hashed. One byte
+ * too many is refused as well. */
 static void test_every_prefix_of_a_signature_is_refused(void)
 {
     uint16_t whole;
@@ -146,22 +181,22 @@ static void test_every_prefix_of_a_signature_is_refused(void)
     uint32_t first;
 
     for (len = 0u; len < SIG_SECOND; len++) {
-        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(len));
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_prefix(len));
         TEST_ASSERT_EQUAL_UINT32(0u, hashes);
     }
     /* From here the first level is whole and costs its hashes each time, so the
      * second is cut at every value; the single tree below is cut at every byte. */
-    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(SIG_SECOND));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_prefix(SIG_SECOND));
     first = hashes;
     for (len = SIG_SECOND + 1u; len < sizeof HSSLMS_TC1_SIG; len = (uint16_t)(len + 31u)) {
-        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(len));
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_prefix(len));
         TEST_ASSERT_EQUAL_UINT32(first, hashes);
     }
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(sizeof HSSLMS_TC1_SIG + 1u));
 
     whole = single_tree();
     for (len = 0u; len < whole; len++) {
-        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len(len));
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_prefix(len));
         TEST_ASSERT_EQUAL_UINT32(0u, hashes);
     }
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_len((uint16_t)(whole + 1u)));
@@ -297,6 +332,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_rfc8554_test_case_1_verifies);
     RUN_TEST(test_a_single_tree_verifies);
+    RUN_TEST(test_a_tree_of_height_20_verifies);
     RUN_TEST(test_one_changed_byte_of_message_signature_or_key_is_refused);
     RUN_TEST(test_every_prefix_of_a_signature_is_refused);
     RUN_TEST(test_a_type_code_that_is_not_the_keys_is_refused);

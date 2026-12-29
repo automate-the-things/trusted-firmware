@@ -339,7 +339,7 @@ $(error OTA_MANIFEST=1 is refused on $(BOARD) -- the ATmega328P and ATmega32U4 l
 endif
 endif
 ifneq ($(filter $(CRYPTO)$(OTA_MANIFEST),atecc608a1 auto1),)
-MANIFEST_SRCS := src/core/suit.c
+MANIFEST_SRCS := src/core/suit.c src/core/suit_sig_classical.c
 else
 MANIFEST_SRCS :=
 endif
@@ -499,7 +499,7 @@ endif
 endif
 # The tamper-response engine, by file selection: a board whose profile.mk says HSM := 1 links the engine, its SUIT reader, the channel's commands (HSM_* in commands.def) and the loop main.c polls, behind the SoC's hsm_port.c (in HAL_SOC_DIR, HAL_OPTIONAL so it is linked here and nowhere else).
 ifeq ($(HSM)$(CRYPTO),1soft)
-HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
+HSM_SRCS := src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c src/core/hsm_payload.c \
             src/core/hsm_engine.c src/core/hsm_cmd.c src/core/hsm_loop.c \
             src/core/hsm_notice.c src/core/crc32.c \
             src/core/hsm_record.c src/core/hsm_store_ram.c \

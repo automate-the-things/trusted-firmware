@@ -317,7 +317,7 @@ Image.Len field 4 uint32
 Image.Measurement field 5 [32]byte
 Image.Stream field 0 []byte
 Image.Version field 3 uint32
-ImageEnvelopeMax const untyped int = 320
+ImageEnvelopeMax const untyped int = 2176
 ImagePage const untyped int = 256
 ImageTrailerLen const untyped int = 128
 ImageTrailerVersion const untyped int = 1
