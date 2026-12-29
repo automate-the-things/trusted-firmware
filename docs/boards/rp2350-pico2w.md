@@ -228,15 +228,17 @@ it overflows the 32 KiB region.
 The write path is `picotool` 2.0.0 or later over USB, the board held in
 BOOTSEL (`CM_FLASH_TOOL := picotool`). `make board-record BOARD=rp2350-pico2w
 CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
-(`picotool save -r`) and dumps the OTP (`picotool otp dump`); `make flash` and
-`make boot-flash` refuse until that record exists, then write with
-`picotool load -v` and read back to compare; `make board-restore` with
+(`picotool save -r`) and dumps the OTP (`picotool otp dump`); `make flash`,
+`make boot-flash` and `make bench-flash` refuse until that record exists, then
+write with `picotool load -v` and read back to compare; `make board-restore` with
 `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes the record back.
 No OTP write, ever. None of these recipes has run on the board. With the
 plain images these goals write, tfw-boot halts: it has no pinned key and finds
 no platform block. `make cortex-m-dk-image BOARD=rp2350-pico2w` builds the
-signed set, with both, and checks it; `make bench-flash` does not write this
-board yet: that is the first bench run (slice 3). Steps:
+signed set, with both, and checks it; `make bench-flash BOARD=rp2350-pico2w
+CM_PROBE_SERIAL=<serial>` writes that set's three parts, tfw-boot at
+`0x10000000`, the application at `0x10008000` and the platform block at
+`0x103FF000`, and leaves the user EEPROM sector as it was. Steps:
 [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
 Not built: any transport for enrolment, and any OTP or secure-boot use. OTP and
