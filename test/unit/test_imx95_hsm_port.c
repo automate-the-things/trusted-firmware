@@ -620,6 +620,20 @@ static void test_the_boards_measure_is_unsupported_and_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
 }
 
+/* The notice to the A55: the board has no channel to it, so the record is
+ * refused and neither messaging unit is touched. */
+static void test_the_boards_notice_is_unsupported_without_a_channel(void)
+{
+    static const uint8_t rec[TFW_HSM_NOTICE_LEN] = { 0x54u, 0x41u, 0x4Du, 0x50u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED, tfw_hsm_port_notice(rec, sizeof rec));
+    TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, ele_n);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 /* Slice 10's intake on the board's ids: S1's and S2's are zero, so no
  * notification is taken and nothing is polled; S5's pin needs no id. */
 static void test_the_boards_sense_takes_only_the_pin_and_sends_nothing(void)
@@ -1407,6 +1421,7 @@ int main(void)
     RUN_TEST(test_the_boards_port_is_unsupported_and_sends_nothing);
     RUN_TEST(test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store);
     RUN_TEST(test_the_boards_measure_is_unsupported_and_sends_nothing);
+    RUN_TEST(test_the_boards_notice_is_unsupported_without_a_channel);
     RUN_TEST(test_a4_acknowledged_deletes_every_key_strictly_and_closes);
     RUN_TEST(test_a4_all_four_key_slots_are_deleted_and_none_past_them);
     RUN_TEST(test_a4_a_zero_slot_between_keys_is_skipped_not_the_end);

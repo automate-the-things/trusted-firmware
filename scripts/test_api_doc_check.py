@@ -298,5 +298,38 @@ class TestRepository(unittest.TestCase):
         self.assertFalse([k for k in keys if k.split(".")[0] in ("main", "peer", "simproc", "vectors")])
 
 
+class TestXkmsAdapter(unittest.TestCase):
+    """docs/xkms-adapter/api.md names every exported symbol of the module xkms.
+    A failure on the tree as it is is a missing or stale row in that page."""
+
+    PAGE = "docs/xkms-adapter/api.md"
+
+    def run_main(self, root):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = adc.main(["api-doc-check", root, self.PAGE, "xkms"])
+        return status, out.getvalue()
+
+    def test_the_page_matches_the_module(self):
+        status, out = self.run_main(REPO)
+        self.assertEqual((0, "api-doc-check: %s names every exported symbol of xkms and nothing else\n" % self.PAGE), (status, out))
+
+    def test_a_name_without_its_row_fails(self):
+        with open(os.path.join(REPO, self.PAGE), encoding="utf-8") as f:
+            text = f.read()
+        for name in ("xkms.RegisterAVRBackend", "avr.NewBackend", "avr.Backend.AttestKey"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as root:
+                os.symlink(os.path.join(REPO, "xkms"), os.path.join(root, "xkms"))
+                page = os.path.join(root, self.PAGE)
+                os.makedirs(os.path.dirname(page))
+                kept = [ln for ln in text.splitlines(keepends=True) if not ln.startswith("| `%s` |" % name)]
+                self.assertEqual(len(text.splitlines()) - 1, len(kept))
+                with open(page, "w", encoding="utf-8") as f:
+                    f.writelines(kept)
+                status, out = self.run_main(root)
+                self.assertEqual(1, status)
+                self.assertIn("%s: %s is exported and has no row" % (self.PAGE, name), out)
+
+
 if __name__ == "__main__":
     unittest.main()

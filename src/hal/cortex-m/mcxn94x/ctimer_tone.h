@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "tfw/status.h"
+#include "../cm_tone.h"
 
 /* A half period under two counts is refused: MR 0 would match on every clock,
  * which the device header does not say the timer toggles at. */
@@ -21,18 +22,9 @@
 static inline tfw_status_t tfw_mcxn_tone_match(uint32_t clk_hz, uint16_t hz,
                                                uint32_t *mr)
 {
-    uint32_t two_hz;
-    uint32_t half;
+    uint32_t half = tfw_cm_tone_half(clk_hz, hz, TFW_MCXN_TONE_MIN_HALF);
 
-    if (hz == 0u || clk_hz == 0u) {
-        return TFW_ERR_RANGE;
-    }
-    two_hz = 2u * (uint32_t)hz;
-    half   = clk_hz / two_hz;
-    if (clk_hz % two_hz >= two_hz - clk_hz % two_hz) {
-        half++;     /* nearest, without the overflow clk_hz + hz could hit */
-    }
-    if (half < TFW_MCXN_TONE_MIN_HALF) {
+    if (half == 0u) {
         return TFW_ERR_RANGE;
     }
     *mr = half - 1u;

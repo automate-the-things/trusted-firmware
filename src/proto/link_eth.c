@@ -12,7 +12,7 @@
  *   Events.    Serial only. They are for the bench host that owns the pins.
  *   Allow-list Ethernet runs the attestation and enrolment commands and the
  *              OTA staging four (0x68-0x6B), OTA_ACTIVATE, OTA_CONFIRM and
- *              OTA_AUTH (0x6D-0x6F, ruling 1881 TF-1; link_eth.h) and
+ *              OTA_AUTH (0x6D-0x6F; link_eth.h) and
  *              nothing else.
  *              Everything else is answered as a command the image does
  *              not have -- which, from the network, it does not.
@@ -161,12 +161,7 @@ uint8_t tfw_link_tx_try(uint8_t byte, uint8_t serial)
         return 1u;
     }
     now = tfw_hal_millis();
-    if (!tx_stalled) {
-        tx_stalled  = 1u;
-        tx_stall_ms = now;
-        return 0u;
-    }
-    if ((tfw_ms_t)(now - tx_stall_ms) < TFW_LINK_ETH_TX_STALL_MS) {
+    if (!tfw_link_eth_stalled_out(&tx_stalled, &tx_stall_ms, now)) {
         return 0u;
     }
     tx_stalled = 0u;

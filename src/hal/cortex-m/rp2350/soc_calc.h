@@ -20,6 +20,8 @@
 
 #include <stdint.h>
 
+#include "../cm_tone.h"
+
 /* ---- IMAGE_DEF
  *
  * The smallest block the boot ROM accepts as a bootable Arm image: one
@@ -131,16 +133,7 @@ static inline uint8_t tfw_rp_uart_divisors(uint32_t clk_hz, uint32_t baud,
 
 static inline uint32_t tfw_rp_tone_half_period(uint32_t tick_hz, uint32_t hz)
 {
-    uint32_t step;
-
-    if (hz == 0u) {
-        return 0u;
-    }
-    step = (tick_hz + hz) / (2u * hz);
-    if (step < TFW_RP_TONE_MIN_STEP) {
-        return 0u;
-    }
-    return step;
+    return tfw_cm_tone_half(tick_hz, hz, TFW_RP_TONE_MIN_STEP);
 }
 
 /* ---- GPIO pads

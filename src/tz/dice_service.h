@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The secure-world DICE service (#590 slice b, ruling 935): the DeviceID key,
- * the alias key and the alias certificate behind four non-secure-callable
- * entry points.
+ * The secure-world DICE service: the DeviceID key, the alias key and the alias
+ * certificate behind four non-secure-callable entry points.
  *
- * The UDS-derived seed, the CDI and every private scalar stay in this
- * service's static state: no entry point returns one. Every caller buffer is
- * checked against the caller's size before anything is written; a refusal
- * leaves the buffer untouched.
+ * The service holds no secret itself. The core (dice_core.c) keeps the public
+ * state, the UEID, the firmware hash and the certificate tier. At init it
+ * passes its caller's pointers to the UDS and the CDI on to the provider's
+ * derive (dice_crypto.h) and copies neither; clearing them is the caller's.
+ * The provider holds the seeds or keys made from them, and no entry point
+ * returns one. Every caller buffer is checked against the caller's size before
+ * anything is written; a refusal leaves the buffer untouched.
  */
 #ifndef TFW_TZ_DICE_SERVICE_H
 #define TFW_TZ_DICE_SERVICE_H

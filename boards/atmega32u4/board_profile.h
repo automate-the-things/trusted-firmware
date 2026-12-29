@@ -309,4 +309,8 @@ _Static_assert(MUX5 == 5, "MUX5 bit position: ADC channels above 7 are unreachab
 #define TFW_SPI_PIN_SCK  15u
 #define TFW_SPI_PIN_SS   17u
 
+/* And the two I2C keeps once it is in use. */
+#define TFW_I2C_PIN_SDA 2u              /* PD1 */
+#define TFW_I2C_PIN_SCL 3u              /* PD0 */
+
 #endif /* TFW_BOARD_ATMEGA32U4_H */

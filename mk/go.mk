@@ -139,8 +139,11 @@ hw-test-run = $(or $(HW_TEST_RUN),$(if $(filter 1,$(HW_TFM)),$(hw-tfm-rows)))
 # The page check compares names only; TestAPISurface compares the signatures,
 # fields, constant values and build constraints recorded in testdata/api/, so
 # an incompatible change fails this target too.
+# docs/xkms-adapter/api.md is held to xkms/ by name here as well; xkms's own
+# TestAPISurface needs its private modules, so xkms-test runs it.
 api-doc-check:
 	@python3 -B scripts/api-doc-check.py $(CURDIR)
+	@python3 -B scripts/api-doc-check.py $(CURDIR) docs/xkms-adapter/api.md $(XKMS_DIR)
 	@python3 scripts/deps-check.py download $(SDK_DIR)
 	@cd $(SDK_DIR) && out=$$($(GO) test -count=1$(call go-tags,-tags) -run '^TestAPISurface' . 2>&1) || \
 	  { echo "$$out"; exit 1; }; echo "api-doc-check: the exported API of sdk/go matches testdata/api/"

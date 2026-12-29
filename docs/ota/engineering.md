@@ -411,8 +411,8 @@ No `#if` outside the four allowed places selects any of this.
   a board with no `OTA_STORE` is a build error. A serial image with the stager
   gets the `-stage` suffix; an Ethernet image without it gets `-nostage`.
   An architecture whose update path is its own names it in `ARCH_OTA_SRCS`
-  (`mk/arch/esp32.mk`: `src/hal/esp32/hal_ota.c` and
-  `boot/hal/esp32/l0_floor.c`). Those are then the stager on every image, in
+  (`mk/arch/esp32.mk`: `src/hal/esp32/hal_ota.c`, and `l0_floor.c` and
+  `l0_floor_fuse.c` of `boot/hal/esp32/`). Those are then the stager on every image, in
   place of `ota_stage.c` and the store, with `ota_auth.c` and `boot/boot_image.c`, and
   `-DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_INFO=1
   -DTFW_FEATURE_OTA_ACTIVATE=1 -DTFW_FEATURE_OTA_CTL=1 -DTFW_ARCH_OTA=1`.

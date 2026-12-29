@@ -13,7 +13,7 @@
 # here. S_BASE and NS_BASE are the part's flash aliases (the board's
 # profile.mk): BL2 and the secure image are written through the secure alias,
 # the non-secure image through the non-secure one. Output, one per line:
-#   BL2_AT=0x...  S_AT=0x...  NS_AT=0x...  BL2_SETS_OB=0|1
+#   BL2_AT=0x...  S_AT=0x...  NS_AT=0x...  BL2_SETS_OB=0|1  BL2_PROTECTED=0|1
 # BL2_SETS_OB is 1 when the build compiled BL2 with TFM_ENABLE_SET_OB defined
 # (the platform's boot_hal_cfg.h under the build's own flags): ST's BL2 then
 # programs option bytes itself on its first boot (the secure watermarks, WRP
@@ -22,6 +22,9 @@
 # answer is scripts/tfm-build-sets-ob.py's, from the compile commands the build
 # recorded in WORK/build/compile_commands.json; a build that left none, or none
 # of a file that uses the flag, answers 1.
+# BL2_PROTECTED is 1 only when the same record shows BL2 compiled with both
+# TFM_WRP_PROTECT_ENABLE and TFM_HDP_PROTECT_ENABLE: it then starts only with
+# WRP and HDP on its own pages. 0, and no record answers 0, is a development BL2.
 # The macro names are TF-M v2.3.1's for stm/stm32h573i_dk (FLASH_AREA_BL2_OFFSET,
 # FLASH_AREA_0_OFFSET for the secure image, FLASH_AREA_1_OFFSET for the
 # non-secure one); CI's tfm-secure job runs this on that checkout (make
@@ -79,8 +82,13 @@ while IFS= read -r -d '' f; do cfgs+=("$f"); done < <(find "$PLATDIR" -name boot
 sets_ob=$(python3 -B "$(dirname "$0")/tfm-build-sets-ob.py" "$WORK/build" TFM_ENABLE_SET_OB) ||
 	die "cannot tell whether the build's BL2 defines TFM_ENABLE_SET_OB"
 case "$sets_ob" in 0 | 1) ;; *) die "tfm-build-sets-ob.py answered '$sets_ob', not 0 or 1" ;; esac
+protected=$(python3 -B "$(dirname "$0")/tfm-build-sets-ob.py" --all "$WORK/build" \
+	TFM_WRP_PROTECT_ENABLE TFM_HDP_PROTECT_ENABLE) ||
+	die "cannot tell whether the build's BL2 wants WRP and HDP"
+case "$protected" in 0 | 1) ;; *) die "tfm-build-sets-ob.py answered '$protected', not 0 or 1" ;; esac
 
 bl2=$(value BL2_OFF)
 s=$(value S_OFF)
 ns=$(value NS_OFF)
-printf 'BL2_AT=0x%08X\nS_AT=0x%08X\nNS_AT=0x%08X\nBL2_SETS_OB=%s\n' $((S_BASE + bl2)) $((S_BASE + s)) $((NS_BASE + ns)) "$sets_ob"
+printf 'BL2_AT=0x%08X\nS_AT=0x%08X\nNS_AT=0x%08X\nBL2_SETS_OB=%s\nBL2_PROTECTED=%s\n' \
+	$((S_BASE + bl2)) $((S_BASE + s)) $((NS_BASE + ns)) "$sets_ob" "$protected"

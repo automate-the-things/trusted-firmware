@@ -57,16 +57,15 @@ static void startup(void)
      * tfw_hal_adc_init() is safe to call with no gate: src/caps/analog.c and
      * hal_adc.c compile on every image of every arch (mk/firmware.mk's
      * FW_SRCS, and hal_adc.c is not in HAL_OPTIONAL).
-     * tfw_bus_init() (src/caps/bus.c) sets the I2C default. SPI stays off, its
-     * pins free for GPIO, until the first SPI command or a driver's start
-     * takes them (tfw_bus_spi_take). It or bus_none.c's stub is ALWAYS the one
-     * linked, as its header comment explains, so the call below is never a
-     * dangling reference regardless of which buses a board has.
+     * tfw_bus_init() (src/caps/bus.c) leaves I2C and SPI off, their pins free
+     * for GPIO, until the first command of each takes them (tfw_bus_i2c_take,
+     * tfw_bus_spi_take), or a driver's start does for SPI. It or bus_none.c's
+     * stub is ALWAYS the one linked, as its header comment explains, so the
+     * call below is never a dangling reference regardless of which buses a
+     * board has.
      *
-     * This runs BEFORE tfw_crypto_init(): the element providers (ATECC608A,
-     * auto, OPTIGA) call tfw_hal_i2c_init() again, at their own required
-     * rate, and that call must be the one left standing on an element build
-     * rather than being clobbered by the generic default that follows it. */
+     * The element providers (ATECC608A, auto, OPTIGA) switch the I2C
+     * peripheral on themselves, in tfw_crypto_init() below. */
     tfw_hal_adc_init();
     tfw_bus_init();
     /* The external store's select goes high before anything talks on the SPI

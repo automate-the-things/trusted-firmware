@@ -396,7 +396,7 @@ byte in software. The select is released before init touches the port, as on
 AVR. A transfer accepts one select, pin reference port 1 bit 8 (MISC bit 8);
 any other is `TFW_ERR_BAD_PIN`. A frame not done in 2000 µs releases the
 select and returns `TFW_ERR_TIMEOUT`. `pl022.c` joins `ARCH_BUS_SRCS`, so the
-`atecc608a:I2C=1` row's boot-time `tfw_bus_init` also sets the port up.
+`atecc608a:I2C=1` row links it too; the first SPI command sets the port up.
 Both board tables name the select as pin 2, port 1 bit 8, flagged digital
 (it is driven as a digital output); `hal_gpio.c` still refuses port 1, so `PIN_MODE` and `DIGITAL_WRITE` cannot reach
 it, and `SPI_XFER` takes an unclaimed select. `TFW_FEATURE_SPI` is 0 by

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The non-secure client of the DICE partition (#608 slice 5, plan seam 4):
+ * The non-secure client of the DICE partition:
  * the wire commands ATTEST, ATTEST_CERT and ATTEST_CSR answered through
  * psa_call to the partition's one stateless service (include/tfw/dice_psa.h).
  *
@@ -216,8 +216,9 @@ tfw_status_t tfw_dice_client_csr_cmd(tfw_reader_t *r, tfw_writer_t *w)
     if (!nonce) {
         return TFW_ERR_BAD_ARGC;
     }
-    /* A request only for the b of the certificate last minted, refused as
-     * csr.c does: the request's 273 claim is that certificate's. */
+    /* A CSR request for any nonce other than that of the certificate last
+     * minted is refused, as csr.c refuses it: the request's 273 claim is that
+     * certificate's. */
     if (!s_have_nonce || memcmp(nonce, s_nonce, sizeof s_nonce) != 0) {
         return TFW_ERR_BAD_ARGC;
     }

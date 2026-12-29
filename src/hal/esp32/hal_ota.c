@@ -48,7 +48,8 @@
  * against it, and is no further above the record than layer 0 can raise it at
  * one confirm. Under anti-rollback the image's secure version is a second
  * number (ESP_SECURE_VERSION, mk/arch/esp32-targets.mk), held against the
- * eFuse and never above image_version; where the table has no tfw_floor the
+ * eFuse, never above image_version and never past the bits the eFuse has for
+ * it (SECURE_VERSION_MAX); where the table has no tfw_floor the
  * two are equal, which that table's bootloader wants. No application code
  * raises the eFuse version (esp_ota_mark_app_valid_cancel_rollback is not
  * called).
@@ -78,6 +79,10 @@
 #define INFO_FLAG_FELL_BACK 0x01u
 #define INFO_FLAG_REFUSED   0x02u
 #define INFO_FLAG_TRIAL     0x04u
+
+/* The eFuse field's 16 bits, one for each secure version: ESP_SEC_VER_MAX in
+ * mk/arch/esp32-targets.mk, which bounds what the build stamps. */
+#define SECURE_VERSION_MAX  16u
 
 static uint8_t                state;
 static uint32_t               total;
@@ -228,29 +233,6 @@ tfw_status_t tfw_stage_cmd_status(tfw_reader_t *r, tfw_writer_t *w)
     return TFW_OK;
 }
 
-/* The ended image's trailer v1, as layer 0's tfw_l0_gate will read it at the
- * trial boot: just past the digest ESP-IDF appended, bound to this board, at
- * or above the floor, naming the image's span and that digest. So an
- * image layer 0 would refuse on any of these is refused here, with the same
- * status, before anything is written. The parser's length bound is the board
- * profile's geometry, which layer 0 builds with too. esp_image_get_metadata's
- * image_len ends at the appended digest (esp_image_format.c,
- * process_appended_hash_and_sig); esp_image_verify's would reach past the
- * signature. The trailer must lie inside the stream this session uploaded,
- * as ota_stage.c's is its last TFW_BOOT_TRAILER_LEN bytes: flash past it
- * holds whatever an earlier session left. That bound follows the reads, so a
- * digest that cannot be read stays TFW_ERR_INTERNAL; nothing is parsed or
- * written before it. */
-#if TFW_L0_FUSE_FLOOR
-/* l0_floor.c's fuse floor, read only, where the build holds the eFuse secure
- * version beside the record (the esp32c3 QEMU target, mk/arch/esp32-targets.mk). */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
-{
-    *out = esp_efuse_read_secure_version();
-    return TFW_OK;
-}
-#endif
-
 /* The floor layer 0 gates with (#52): both tfw_floor copies, parsed by layer
  * 0's own l0_floor.c. Read only: the application never writes the record;
  * layer 0 raises it at a verified confirm. No tfw_floor partition (a new
@@ -282,35 +264,48 @@ static tfw_status_t floor_now(uint32_t *floor, uint8_t *old_table)
     return st;
 }
 
-/* Where the image in p ends, its digest included: 0 for an image with no
- * appended digest, which no trailer follows. TFW_ERR_RANGE when ESP-IDF cannot
- * walk the image. */
-static tfw_status_t image_end(const esp_partition_t *p, uint32_t *image_len)
+/* Where the image in the first `len` bytes of p ends, its digest included: 0
+ * for an image with no appended digest, which no trailer follows.
+ * TFW_ERR_RANGE when ESP-IDF cannot walk the image, or walks it past `len`:
+ * what lies there, its digest too, is an earlier upload's. */
+static tfw_status_t image_end(const esp_partition_t *p, uint32_t len, uint32_t *image_len)
 {
     esp_partition_pos_t  pos = { p->address, p->size };
     esp_image_metadata_t md;
 
     memset(&md, 0, sizeof md);
-    if (esp_image_get_metadata(&pos, &md) != ESP_OK) {
+    if (esp_image_get_metadata(&pos, &md) != ESP_OK || md.image_len > len) {
         return TFW_ERR_RANGE;
     }
     *image_len = md.image.hash_appended ? md.image_len : 0u;
     return TFW_OK;
 }
 
-/* The trailer after the image that ends at image_len, in the first `len` bytes
- * of p. TFW_ERR_RANGE when they have no room for one. */
+/* The trailer after the image that ends at image_len (image_end's, so within
+ * `len`), in the first `len` bytes of p. TFW_ERR_RANGE when they have no room
+ * for one. */
 static tfw_status_t read_trailer(const esp_partition_t *p, uint32_t len, uint32_t image_len,
                                  uint8_t raw[TFW_BOOT_TRAILER_LEN])
 {
-    if (image_len <= TFW_BOOT_MEASURE_LEN || image_len > len
-        || len - image_len < TFW_BOOT_TRAILER_LEN) {
+    if (image_len <= TFW_BOOT_MEASURE_LEN || len - image_len < TFW_BOOT_TRAILER_LEN) {
         return TFW_ERR_RANGE;
     }
     return esp_partition_read(p, image_len, raw, TFW_BOOT_TRAILER_LEN) == ESP_OK
                ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
+/* The ended image's trailer v1, as layer 0's tfw_l0_gate will read it at the
+ * trial boot: just past the digest ESP-IDF appended, bound to this board, at
+ * or above the floor, naming the image's span and that digest. So an
+ * image layer 0 would refuse on any of these is refused here, with the same
+ * status, before anything is written. The parser's length bound is the board
+ * profile's geometry, which layer 0 builds with too. esp_image_get_metadata's
+ * image_len ends at the appended digest (esp_image_format.c,
+ * process_appended_hash_and_sig); esp_image_verify's would reach past the
+ * signature. The trailer must lie inside the stream this session uploaded,
+ * as ota_stage.c's is its last TFW_BOOT_TRAILER_LEN bytes: flash past it
+ * holds whatever an earlier session left. That bound comes before the reads;
+ * a digest inside it that cannot be read is TFW_ERR_INTERNAL. */
 static tfw_status_t check_staged(void)
 {
     esp_app_desc_t       desc;
@@ -323,9 +318,9 @@ static tfw_status_t check_staged(void)
     uint8_t              old_table = 0u;
     tfw_status_t         st;
 
-    st = image_end(slot, &image_len);
+    st = image_end(slot, total, &image_len);
     if (st == TFW_OK) {
-        st = read_trailer(slot, slot->size, image_len, raw);
+        st = read_trailer(slot, total, image_len, raw);
     }
     if (st != TFW_OK) {
         return st;
@@ -333,9 +328,6 @@ static tfw_status_t check_staged(void)
     if (esp_partition_get_sha256(slot, hash) != ESP_OK
         || esp_ota_get_partition_description(slot, &desc) != ESP_OK) {
         return TFW_ERR_INTERNAL;
-    }
-    if (image_len > total || total - image_len < TFW_BOOT_TRAILER_LEN) {
-        return TFW_ERR_RANGE;
     }
     st = tfw_boot_trailer_parse(raw, &tr);
     if (st == TFW_OK) {
@@ -349,7 +341,8 @@ static tfw_status_t check_staged(void)
     }
     /* Layer 0 advances the record by a bounded step at the confirm: a version
      * past it would be a trial no confirm can settle. The old bootloader keeps
-     * no record and has no such step. */
+     * no record and has no such step. Called for its status alone: the raised
+     * value is layer 0's to write. */
     if (st == TFW_OK && !old_table) {
         st = tfw_boot_floor_advance(tr.image_version, floor, &raised);
     }
@@ -361,6 +354,9 @@ static tfw_status_t check_staged(void)
         return TFW_ERR_CRYPTO;
     }
 #if CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK
+    if (desc.secure_version > SECURE_VERSION_MAX) {
+        return TFW_ERR_RANGE;
+    }
     /* Layer 0's rule for ESP-IDF's number (boot_l0.c): no lower than the eFuse
      * and no higher than the trailer's. The old bootloader boots only an image
      * whose two numbers are equal. */
@@ -510,13 +506,16 @@ tfw_status_t tfw_otactl_cmd_confirm(tfw_reader_t *r, tfw_writer_t *w)
     if (st != TFW_OK) {
         return st;
     }
+    if (run == NULL) {
+        return TFW_ERR_INTERNAL;
+    }
     if (tfw_ota_trial_on() == 0u) {
         return TFW_ERR_BAD_STATE;
     }
     /* Owner q316 b: the request goes to layer 0, which verifies it with the
      * image key at the next reset and writes the otadata entry VALID. The
      * trial stays on here: the deadline (ota_trial.c) still resets. */
-    if (run == NULL || describe(run, run->size, &version, hash) != TFW_OK) {
+    if (describe(run, run->size, &version, hash) != TFW_OK) {
         return TFW_ERR_INTERNAL;
     }
     memset(rec, 0, sizeof rec);
@@ -532,7 +531,8 @@ tfw_status_t tfw_otactl_cmd_confirm(tfw_reader_t *r, tfw_writer_t *w)
 /* The image in the first `len` bytes of p: its trailer's image_version, 0 where
  * no trailer follows it in them (layer 0 boots no such image, and no trailer
  * names version 0), and the digest ESP-IDF appended to it, the measurement
- * layer 0 logs. Past `len` a slot still holds what an earlier upload left. */
+ * layer 0 logs. Past `len` a slot still holds what an earlier upload left, so
+ * an image that runs on past it is TFW_ERR_INTERNAL. */
 static tfw_status_t describe(const esp_partition_t *p, uint32_t len, uint32_t *version,
                              uint8_t hash[TFW_BOOT_MEASURE_LEN])
 {
@@ -544,7 +544,7 @@ static tfw_status_t describe(const esp_partition_t *p, uint32_t len, uint32_t *v
 
     if (esp_ota_get_partition_description(p, &desc) != ESP_OK ||
         esp_partition_get_sha256(p, hash) != ESP_OK ||
-        image_end(p, &image_len) != TFW_OK) {
+        image_end(p, len, &image_len) != TFW_OK) {
         return TFW_ERR_INTERNAL;
     }
     st = read_trailer(p, len, image_len, raw);
