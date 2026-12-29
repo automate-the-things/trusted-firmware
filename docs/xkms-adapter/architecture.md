@@ -131,14 +131,17 @@ verifier nonce = SHA-256(ACME key authorization)       32 bytes
         │
         ▼
    parse → dice.Verify (P-256 device-signed leaf, UCCS extension,
-   constant-time nonce compare, anchor when roots are configured)
+   constant-time nonce compare, anchor when roots or a DeviceID key are configured)
 ```
 
 The nonce check is **unconditional**. The device has no clock, so that nonce is
 the only thing separating a live answer from a replayed recording, and a
-mismatch refuses. Anchoring is conditional, because roots belong to whoever
-configured them and a device on a bench has none; `Attestation.Anchored` reports
-which happened and never conflates "no roots configured" with "anchored".
+mismatch refuses. Anchoring is conditional, because the anchor, a trust store or
+the provisioned key in `AttestationConfig.DeviceIDKey`, belongs to whoever
+configured it and a device on a bench may have neither; `Attestation.Anchored`
+reports which happened and never conflates "no anchor configured" with
+"anchored". A version-2 claims set is the exception: go-xkms never accepts one
+unanchored, so with no anchor configured `AttestKey` refuses it.
 
 This host never hashes the key authorization. `deviceattest01.DICENonce` is the
 one place that hashing happens, so a device, a provisioning tool and a verifier
@@ -198,10 +201,11 @@ committed to. `GetKey` returns a `*DeviceKey` that fails the `crypto.Signer`
 assertion instead, which puts the discovery where a negotiation can still act on
 it.
 
-**Returning an unverified certificate when no roots are configured.** The
-certificate is returned, but only after every check that does not need a root
+**Returning an unverified certificate when no anchor is configured.** A
+certificate with a version-1 claims set is returned, but only after every check that does not need an anchor
 has passed — the challenge above all. What is optional is anchoring, not
-freshness. A `nil` trust store never means "skip the nonce".
+freshness. A `nil` trust store never means "skip the nonce". A version-2 claims
+set is refused.
 
 **Inferring hardware backing from the attestation feature bit.** The bit says a
 command is compiled in. The crypto tier says what the root of trust is. Only the

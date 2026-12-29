@@ -97,8 +97,10 @@ att.Chain                 // x5c, leaf first: CertificateDER, then the configure
 att.Claims.Nonce          // the challenge, already matched in constant time
 att.Claims.Other[256]     // the ueid, as the raw CBOR the device encoded
 att.Claims.Other[273]     // the measurement (application evidence, else the firmware's), likewise
+att.Ueid                  // claim 256, decoded, type byte included
+att.ApplicationEvidence   // the 32 bytes of claim 273, decoded
 att.AttestLevel           // from the device's crypto tier
-att.Anchored              // false means no roots were configured -- not that anchoring failed
+att.Anchored              // false: neither a trust store nor a DeviceIDKey was configured -- not that anchoring failed
 att.SecurityEvents        // the security-event record, checked against the claims set's digest; nil on version 1
 ```
 
@@ -136,6 +138,20 @@ A trust store that will not load fails `NewBackend`, not the first attestation:
 discovering it later would mean discovering it in front of a device waiting to
 enrol.
 
+`AttestationConfig.DeviceIDKey` (`device_id_key`) anchors without a trust store.
+It is the provisioned DeviceID public key, a DER SubjectPublicKeyInfo on P-256:
+the alias certificate must carry that key and be signed by it, else `AttestKey`
+returns `ErrDeviceIDKeyMismatch` or go-xkms's own refusal. An empty value or
+another kind of key fails `NewBackend` with `ErrTrustStoreInit`.
+
+A version-2 claims set needs one of the two: with neither configured,
+`AttestKey` refuses it with go-xkms's `dice.ErrClaimsSetV2Unanchored`, so
+`Anchored` is false only beside a version-1 claims set.
+
+`AttestationConfig.PermittedFlags` (`permitted_flags`) lists the operational
+states the check tolerates. The default permits none, so a software root, which
+reports `notSecure`, is refused until the caller permits that flag.
+
 `xkms/avr` reaches the wire only through the SDK's root package. The `serialport` subpackage above is the
 caller's choice and brings `go.bug.st/serial` into the caller's graph, not into
 this one — any `io.ReadWriter` will do, including a pty or a subprocess pipe.
@@ -156,11 +172,10 @@ other than SHA-256 or a digest that is not 32 bytes returns
 a nil `att` or one without a certificate, a key that is not P-256, or a nonce
 that is not `tfw.AliasNonceLen` bytes, and `ErrUnsupportedByDevice` for a device
 whose CAPS lists no `ATTEST_CSR`. An attestation this backend did not produce
-fails in one of three ways: `PossessionSigner` returns `ErrInvalidAttestation`
-when the alias certificate's issuer is not in its chain; `Sign` returns
-`ErrInvalidArgument` when its nonce is not the device's latest, because the
-device refuses `ATTEST_CSR` with `TFW_ERR_BAD_ARGC` (`src/caps/alias.c`,
-`tfw_alias_measurement_for`); otherwise `Sign` returns `ErrPossessionMismatch`.
+fails at `Sign`: with `ErrInvalidArgument` when its nonce is not the device's
+latest, because the device refuses `ATTEST_CSR` with `TFW_ERR_BAD_ARGC`
+(`src/caps/alias.c`, `tfw_alias_measurement_for`), and otherwise with
+`ErrPossessionMismatch`.
 
 ### Through package `xkms`
 
@@ -181,7 +196,8 @@ if errors.Is(err, xkms.ErrAVRNoDeviceKey) {
 
 Each `avr.<Name>` is `xkms.AVR<Name>` and each `avr.Err<Name>` is
 `xkms.ErrAVR<Name>`; `NewAVRBackend` and `DefaultAVRConfig` are `avr.NewBackend`
-and `avr.DefaultConfig`. Two errors are not re-exported and need an import of
+and `avr.DefaultConfig`. The factory `avr.NewKeyProvider` is not re-exported:
+`RegisterAVRBackend` registers it. Two errors are not re-exported and need an import of
 `xkms/avr`: `avr.ErrDeviceIDKeyMismatch` and `avr.ErrSecurityEventsUnavailable`.
 The device comes from `trusted-firmware/sdk/go` directly, which this module does
 not re-export.
@@ -201,6 +217,11 @@ go-xkms refuses a configuration naming `BackendConfigs["avr"]` with
 `ErrFeatureNotCompiled` and a Key ID beginning `avr:` with `ErrInvalidBackendType`,
 as long as no other module in the process registers a backend as `avr`.
 
+The key `ListKeys` returns carries `tfw` in `KeyAttributes.Backend`, also from a
+backend built with `avr.NewBackend`. A caller that registers such a backend with
+go-xkms under a name of its own sets the field to that name before it passes the
+attributes to go-xkms, which routes on it.
+
 ## Other exported names of `xkms/avr`
 
 | Name | What it is |
@@ -219,7 +240,7 @@ as long as no other module in the process registers a backend as `avr`.
 | `Backend.Caps()` | the device's CAPS reply, read at construction |
 | `Backend.Identity(ctx)` | the element's serial, revision and zone locks, as an `*Identity` |
 | `Backend.Health(ctx)` | the device's uptime, free RAM and reset cause, as a `*Health` |
-| `Backend.ListKeys(ctx)` | the one key the device holds, or none without a crypto provider |
+| `Backend.ListKeys(ctx)` | the one key the device holds, its `Backend` field `tfw`; none without a crypto provider or on a tier this host cannot classify |
 | `Backend.GenerateKey`, `DeleteKey`, `RotateKey`, `Decrypter` | refused: `ErrGenerationUnsupported`, `ErrDeletionUnsupported`, `ErrRotationUnsupported`, `ErrDecryptionUnsupported` |
 | `Identity` | `Serial`, `SerialBytes`, `Revision`, `ConfigLocked`, `DataLocked` |
 | `Identity.Provisioned()`, `Identity.String()` | both zones locked; a log line |
@@ -339,7 +360,7 @@ record is updated in the same commit.
 | `avr.Attestation` | `type Attestation struct` | What the device answered and what this host made of it. |
 | `avr.SecurityEventRecord` | `type SecurityEventRecord struct` | The device's security-event record, read beside the alias certificate whose claims set carries its digest. |
 | `avr.Backend` | `type Backend struct` | One attached device, presented as an xkms key provider. |
-| `avr.Backend.Type` | `func (b *Backend) Type() types.BackendType` | The name the backend was constructed under. |
+| `avr.Backend.Type` | `func (b *Backend) Type() types.BackendType` | Always `BackendType`, `tfw`. |
 | `avr.Backend.Caps` | `func (b *Backend) Caps() tfw.Caps` | The device's CAPS reply as it was read at construction. |
 | `avr.Backend.Capabilities` | `func (b *Backend) Capabilities() types.Capabilities` | What the backend can do, derived from what the device said about itself. |
 | `avr.Backend.Algorithms` | `func (b *Backend) Algorithms() Algorithms` | What the device's crypto provider can perform. |
@@ -347,7 +368,7 @@ record is updated in the same commit.
 | `avr.Backend.AttestKey` | `func (b *Backend) AttestKey(ctx context.Context, attrs *types.KeyAttributes, nonce []byte) (interface{}, error)` | Asks the device for an alias certificate carrying the challenge, and checks what it answered. |
 | `avr.Backend.PossessionSigner` | `func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error)` | The signer that proves possession of the attested key at ACME finalize. |
 | `avr.Backend.GetKey` | `func (b *Backend) GetKey(ctx context.Context, attrs *types.KeyAttributes) (crypto.PrivateKey, error)` | A handle on the device's identity key, with the public point read from the element. |
-| `avr.Backend.ListKeys` | `func (b *Backend) ListKeys(ctx context.Context) ([]*types.KeyAttributes, error)` | The one key the device holds, or none when it reports no crypto provider. |
+| `avr.Backend.ListKeys` | `func (b *Backend) ListKeys(ctx context.Context) ([]*types.KeyAttributes, error)` | The one key the device holds, with `tfw` in `KeyAttributes.Backend` ([Backend type](#backend-type)); none when the device reports no crypto provider or a tier this host cannot classify. |
 | `avr.Backend.Health` | `func (b *Backend) Health(ctx context.Context) (*Health, error)` | Reads the device's runtime state. |
 | `avr.Backend.Identity` | `func (b *Backend) Identity(ctx context.Context) (*Identity, error)` | Reads the element's serial number, die revision and zone lock state; writes nothing. |
 | `avr.Backend.Signer` | `func (b *Backend) Signer(ctx context.Context, attrs *types.KeyAttributes) (crypto.Signer, error)` | Refused: `ErrSigningUnsupported`. |
