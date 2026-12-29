@@ -110,9 +110,9 @@ free address starts at `0x160`.
 
 Writes and reads are capped at 8 bytes per call — chunk larger payloads
 yourself. Addresses `0x000`-`0x13F` belong to the platform (bootloader hash,
-serial, boot counter, operator key, OTA state, and on the ATmega2560 the swap
-journal at `0x0E0`-`0x0E9`; the MPS2 two-slot builds keep their swap record
-at `0x0E0` too). A write touching any of those bytes is
+serial, boot counter, operator key, OTA state, and on the ATmega2560 and the MPS2
+two-slot builds the swap journal at `0x0E0`-`0x0E9` and the confirm request at
+`0x0EA`-`0x134`). A write touching any of those bytes is
 refused with `TFW_ERR_PROTECTED_REGION`; a read of them needs an authenticated
 session on a build that has one.
 
