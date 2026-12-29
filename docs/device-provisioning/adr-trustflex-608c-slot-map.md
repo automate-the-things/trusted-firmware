@@ -2,7 +2,7 @@
 
 > **Status: REFERENCE** · Last verified: 2026-12-27
 >
-> Decision status: PROPOSED. Scope: trusted-firmware, #7. An owner decision. Nothing here changes code, vectors, SPEC or row status.
+> Decision status: ACCEPTED for option (a1); the bench questions are open. Scope: trusted-firmware, #7, #1895. SPEC row: `device-onboarding`. What is not built yet is listed under [Decision](#not-built-yet).
 
 ## Context
 
@@ -13,7 +13,8 @@ Microchip has set its slot policies (DS40002515B page 1, table 3-1). The
 provisioning flow assumes a blank part, so `tfwprov --commit` refuses this one.
 The element tier then answers `NOT_PROVISIONED`, because slot 1 does not hold
 an HMAC key. This ADR records the slots and settings our tier depends on, the
-slot map Microchip ships, and the ways to reconcile the two.
+slot map Microchip ships, the ways to reconcile the two, and the
+[one chosen](#decision).
 
 ## What the element tier relies on
 
@@ -174,17 +175,20 @@ Rejected UDS homes:
     the write's mask and MAC with SHA-256, and it must hold and protect the I/O
     key.
 
-  None of this is measured. The provisioning image's 328P size has to be checked
-  before choosing.
+  None of this is measured. The provisioning image's 328P size is measured
+  before either command is added to it.
 
 **Wire, extend only.**
 
 - **New commands** at unused ids (`0x7D` and `0x7E` are free in
-  `include/tfw/protocol.h`; `0x7F` is never assigned): a SlotLock and a full
-  config read. The slot-15 public-key write is `PROV_WRITE_PUBKEY` (`0x7B`). `PROV_INFO` forwards only block 0 and the lock bytes.
+  `include/tfw/protocol.h`; `0x7F` is never assigned): a SlotLock at `0x7D` and
+  a full config read at `0x7E`. The slot-15 public-key write is
+  `PROV_WRITE_PUBKEY` (`0x7B`). `PROV_INFO` forwards only block 0 and the lock
+  bytes.
 - **Wider argument ranges.** `PROV_SEED_UDS` also accepts slot 6 under (a1) or
-  slot 5 under (a2); `PROV_PUBKEY` keeps slot 0. An older firmware refuses the
-  new slot with the status it uses for any other slot, so nothing changes meaning.
+  slot 5 under (a2), on the boards that carry this part; `PROV_PUBKEY` keeps
+  slot 0. An older firmware refuses the new slot with the status it uses for any
+  other slot, so nothing changes meaning.
 - **SDK.** `sdk/go` adds new constants beside `SlotDeviceID` and `SlotUDS`;
   those two keep their values.
 - **Host flow.** `tfwprov` gains a TrustFLEX plan, because there are no config
@@ -211,16 +215,17 @@ Rejected UDS homes:
 
 **Provisioning steps (a1).**
 
-1. Read the whole config zone, record it, and stop if any of these hold:
+1. Read the whole config zone, record it, and stop, before any write, if any of
+   these hold:
    - slots 6 or 15 are option 2;
    - slot 0 is latched;
    - bytes 88–89 show slot 6 or slot 15 already locked.
 2. Read the slot-0 public point into the provisioning record.
 3. Seed the UDS into slot 6.
-4. Before any lock, check that HMAC keyed by slot 6 works.
-5. Write the image-signing key to slot 15. Check `Verify` stored mode against a
-   signed image.
-6. SlotLock slots 6 and 15. This step is irreversible.
+4. Write the image-signing key to slot 15 and read it back.
+5. Before any lock, check both: that HMAC keyed by slot 6 works, and that
+   `Verify` in stored mode on slot 15 accepts a signed image.
+6. SlotLock slot 6, then slot 15. Each lock is irreversible.
 7. Run `tfwprov --verify` against the TrustFLEX expectations:
    - slot 0 holds a key;
    - slot 6 is not readable;
@@ -294,50 +299,78 @@ encrypted write to slot 5.
   - **Cost.** A different provider `.c`, no new wire. It weakens the tier's
     claims.
 
-## Recommendation
+## Decision
 
-**(a1), gated on the bench reads.**
+**(a1).** No slot of a real part is locked until the bench questions below are
+answered.
 
-- DeviceID in slot 0 as shipped.
-- UDS seeded into slot 6, checked, then slot-locked.
-- Image-signing key in slot 15, slot-locked.
-- Counter 0 unchanged.
-- Slot numbers as board-profile data.
-- The new provisioning commands at new ids.
+| Role | This part | Every other board | How it is fixed on this part |
+|---|---|---|---|
+| DeviceID private key | slot 0, as shipped | slot 0 | Microchip, at manufacture |
+| UDS | slot 6 | slot 1 | seeded, checked, then slot-locked |
+| Image-signing public key | slot 15 | slot 2 | written, checked, then slot-locked |
+| Boot counter | counter 0 | counter 0 | — |
 
-Reasons:
+- The slot numbers are board-profile data. The two boards that carry the part,
+  the ATmega328P and the ATmega2560, name slots 0, 6 and 15.
+- The slot lock takes id `0x7D` and the configuration read takes `0x7E`, both in
+  the provisioning image only. No status code is added and no recorded vector
+  changes.
+- `PROV_SEED_UDS` accepts its own board's UDS slot and refuses any other.
+- `tfwprov` gains a plan for this part, which runs the
+  [steps of (a1)](#a-map-our-roles-onto-the-tflxtlss-slots). A blank part's
+  plan does not change.
+
+### Not built yet
+
+Built: the slot-15 write, `PROV_WRITE_PUBKEY` (`tfwprov --write-pubkey <file>
+--slot 15`). Not built:
+
+- the slot numbers as board data: the firmware names slots 0, 1 and 2 on every
+  board, and `PROV_SEED_UDS` accepts slot 1 only;
+- the slot lock (`0x7D`) and the configuration read (`0x7E`): a device answers
+  `TFW_ERR_UNKNOWN_CMD` to both;
+- `tfwprov`'s plan for the part: `--commit` refuses it.
+
+Not done: the bench read of a real part's configuration zone, which writes
+nothing, and the slot locks of one real part, held until the version 1 release
+candidate. The slices and their order are in [the plan](../plans/1895.md), with
+the choices still open to the owner, among them the new names, where the two
+checks run, and what a run does with a slot that is locked already.
+
+### Reasons
 
 - It uses the part on the MIKROE-6774.
 - It adds no bytes to either runtime image.
 - It keeps the blank-part flow's UDS exposure. (a2) costs more provisioning code and gives
   no extra protection against the attacker who matters at provisioning.
 
-Fallbacks:
+### Fallbacks
+
+A part that meets a stop condition, or fails a check before the locks, is left
+unlocked, and the choice returns to the owner:
 
 - **(a2)** if slot 6 cannot key an HMAC but slot 5 can.
 - **(c)** if the bench shows slots 6 and 15 permanent, or slot 0 latched.
 
-(d1) is a separate yes/no for the owner on top of (a).
+(b), (d1) and (d2) are not taken.
 
 ## Open questions for the owner
 
-1. Is a Microchip-generated, permanent DeviceID acceptable? Or should the
-   DeviceID come from our ceremony, through (d1) or (c)?
-2. Slot 6 or slot 5 for the UDS? Should the UDS gate stay at all on this tier
-   (d2)?
-3. Should blank 608C parts be ordered as a fallback? That needs an ordering
+1. Should blank 608C parts be ordered as a fallback? That needs an ordering
    code and a carrier board.
-4. Do the Microchip certificates in slots 10–12 play any part in enrolment?
+2. Do the Microchip certificates in slots 10–12 play any part in enrolment?
    That is go-xkms's call (certificate profiles).
-5. Do the new command ids and SDK constants of (a) fit the provisioning image on
-   the 328P?
 
-Datasheet note for `PROV_WRITE_PUBKEY`, which accepts slots 2 and 15 until the
-slot is ratified: DS40002515B tables 3-3 to 3-16 give no slot's byte size
+Whether the two new commands fit the provisioning image on the 328P is open too,
+and a measurement answers it.
+
+Datasheet note for `PROV_WRITE_PUBKEY`, which accepts slots 2 and 15:
+DS40002515B tables 3-3 to 3-16 give no slot's byte size
 (table 3-1 gives only the 1,208-byte data zone in 16 slots), and table 3-5
 lists slot 2 on this part as a P-256 private key, not a public-key slot.
 
-Bench questions. Each is a read, or runs before any lock:
+Bench questions, all open. Each is a read, or runs before any lock:
 
 1. Config bytes 88–89, plus SlotConfig and KeyConfig for slots 0, 5, 6 and 15.
    Production or prototype part?
