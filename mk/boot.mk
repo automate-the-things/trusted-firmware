@@ -1560,11 +1560,15 @@ UECC_VECTORS_DIR  := $(BUILD_DIR)/bench/uecc-avr-vectors
 UECC_VECTORS_SRCS := test/bench/uecc_avr_vectors.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
                      src/core/secure_zero.c
 UECC_VECTOR_LEVELS := 1 2
+UECC_VECTORS_INC  := -Isrc/crypto -Isrc/core -Iinclude
+# The compiler lists the headers the sources include (-MM -MP) in <image>.d, read back below, as for p256_stages.elf above.
 ifeq ($(BOARD),atmega2560)
 $(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
-	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
+	   $(UECC_VECTORS_INC) -o $@ $(UECC_VECTORS_SRCS)
+	@t=$$(mktemp $@.d.XXXXXX) && $(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) $(UECC_VECTORS_INC) -MM -MP -MT $@ $(UECC_VECTORS_SRCS) > "$$t" && mv -f "$$t" $@.d
+-include $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf.d)
 endif
 $(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
 	@mkdir -p $(dir $@)

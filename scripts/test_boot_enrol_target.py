@@ -225,18 +225,18 @@ class TestP256StagesSettings(unittest.TestCase):
         self.assertTrue(line[-1].rstrip().endswith("p256_stages.elf"), line[-1])
 
 
-    def test_a_header_the_probe_includes_rebuilds_the_image(self):
-        """The probe's ELF rule records the headers its sources include
-        (-MM, #1607) and reads them back: an image older than such a header
-        is out of date, so p256-stages-run never times a stale image."""
+    def check_a_recorded_header_rebuilds(self, goal, image):
+        """image's rule records the headers its sources include (-MM) and
+        reads them back: an image older than such a header is out of date, so
+        goal never runs a stale image."""
         env = {k: v for k, v in os.environ.items() if k not in SCRUB}
         with tempfile.TemporaryDirectory() as tmp:
             build = os.path.join(tmp, "build")
             show = subprocess.run(["make", "-n", "--no-print-directory", "BOARD=atmega2560",
-                                   "p256-stages-exec", "BUILD_DIR=" + build],
+                                   goal, "BUILD_DIR=" + build],
                                   cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(0, show.returncode, show.stdout + show.stderr)
-            deps = [ln for ln in show.stdout.splitlines() if " -MM " in ln and "p256_stages.elf" in ln]
+            deps = [ln for ln in show.stdout.splitlines() if " -MM " in ln and image in ln]
             self.assertTrue(deps, "the ELF rule records no header dependencies:\n" + show.stdout)
             elf = deps[-1].split(" -MT ", 1)[1].split(" ", 1)[0]
             os.makedirs(os.path.dirname(elf))
@@ -258,6 +258,14 @@ class TestP256StagesSettings(unittest.TestCase):
                                 "BUILD_DIR=" + build],
                                cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
+
+    def test_a_header_the_probe_includes_rebuilds_the_image(self):
+        self.check_a_recorded_header_rebuilds("p256-stages-exec", "p256_stages.elf")
+
+    def test_a_header_the_vectors_include_rebuilds_each_image(self):
+        for image in ("uecc_avr_vectors-1.elf", "uecc_avr_vectors-2.elf"):
+            with self.subTest(image=image):
+                self.check_a_recorded_header_rebuilds("uecc-avr-vectors-exec", image)
 
 
 class TestBootHarnessLauncher(unittest.TestCase):
