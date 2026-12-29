@@ -413,6 +413,11 @@ jobs:
       # `toolchain_hit` false (a miss, which the toolchain job builds once).
       toolchain_ref: ${{ steps.toolchain.outputs.ref }}
       toolchain_hit: ${{ steps.toolchain.outputs.hit }}
+      # CUSTOMIZE (trusted-firmware): the esp32 image, resolved once in the
+      # same way. Both are empty on a run with no ESP32 job; `esp32_hit` false
+      # is a miss, which the esp32-image job builds once.
+      esp32_ref: ${{ steps.esp32_image.outputs.ref }}
+      esp32_hit: ${{ steps.esp32_image.outputs.hit }}
     steps:
       # v1.67 (Tenant Agent order 2026-12-01 18:17Z): a pull_request run is
       # held, and ends here, when the PR is a draft, conflicts with its base
@@ -2323,6 +2328,25 @@ jobs:
             echo "::notice title=toolchain-image::no published toolchain image for this content hash; the toolchain job builds it once for this run"
           fi
 
+      # CUSTOMIZE (trusted-firmware): the esp32 image, in the same way, on the
+      # runs whose ESP32 jobs start: every push, schedule and dispatch that is
+      # not docs-only, and a pull request or queue run that changes an ESP32
+      # path. No other run asks, so its output stays empty.
+      - name: Resolve the esp32 image once
+        id: esp32_image
+        if: ${{ steps.guard.outputs.verdict != 'held' && steps.guard.outputs.verdict == 'run' && github.server_url == 'https://github.com' && steps.diff.outputs.docs_only != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || steps.esp32.outputs.esp32 == 'true') }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ref=$(scripts/ci-image-cache.sh resolve esp32); then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "esp32 image: $ref (main's build of this content hash)"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=esp32-image::no published esp32 image for this content hash; the esp32-image job builds it once for this run"
+          fi
+
       - name: No direct go-objstore import outside the storage seam
         if: ${{ steps.guard.outputs.verdict != 'held' }}   # v1.67
         env:
@@ -2723,34 +2747,19 @@ jobs:
           rm -f "$RUNNER_TEMP/gomodauth.env"
           echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
 
-      # CUSTOMIZE (trusted-firmware, Company Agent m644): the esp32 image is
-      # its own family (ESP-IDF base), never part of the toolchain image.
-      # `make docker-image-esp32` reuses it by hash from the daemon, then the
-      # forge registry, and builds only when both miss (scripts/ensure-image.sh).
-      # On a GitHub-hosted runner no other job shares this daemon (esp32-build
-      # builds or pulls its own), so only a self-hosted runner builds it here,
-      # where a later esp32 job on the same host finds it on the daemon.
-      # `built` is no longer read (Tenant CI speed order 12-11: the
-      # esp32-qemu-test legs need preflight alone). CUSTOMIZE (trusted-firmware, DS-3166): a docs-only PR runs
-      # `make lint` alone here, which needs only the toolchain image
-      # (cppcheck), so it builds no esp32 image and never writes `built`: the
-      # legs skip, and the gate reads them as `docs`. A failed `preflight`
-      # job leaves DOCS_ONLY empty, which reads as not docs-only.
-      - name: Build the esp32 image
+      # CUSTOMIZE (trusted-firmware): no stage of this job runs in the esp32
+      # image, so the job neither builds nor takes it; the esp32-image job
+      # builds it, once per run. The name is for the trim below, which keeps
+      # the newest hashes of both images on the host. `built` stays unwritten
+      # on a docs-only run; a failed `preflight` job leaves DOCS_ONLY empty,
+      # which reads as not docs-only.
+      - name: Name the esp32 image
         id: images
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           DOCS_ONLY: ${{ needs.preflight.outputs.docs_only }} # CUSTOMIZE (trusted-firmware, DS-3166)
           CODE_PATHS: ${{ needs.preflight.outputs.code_paths }}   # v1.84.0: false acts as docs-only here
-          RUNNER_ENV: ${{ runner.environment }} # CUSTOMIZE (trusted-firmware, v1.80)
         run: |
-          if [ "$DOCS_ONLY" != true ] && [ "$CODE_PATHS" != false ] && [ "$RUNNER_ENV" != github-hosted ]; then # CUSTOMIZE (trusted-firmware, DS-3166; v1.80; v1.84.0)
-            bp=
-            if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
-              bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
-            fi
-            make docker-image-esp32 ${bp:+"$bp"}
-          fi
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV" # CUSTOMIZE: the esp32 stages
           if [ "$DOCS_ONLY" != true ] && [ "$CODE_PATHS" != false ]; then # CUSTOMIZE (trusted-firmware, DS-3166; v1.84.0)
             echo "built=true" >> "$GITHUB_OUTPUT" # CUSTOMIZE: the legs' start
@@ -2758,23 +2767,13 @@ jobs:
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or
       # config, checked after the build and before any use, on every runner kind
-      # (v1.85.3). CUSTOMIZE (trusted-firmware, DS-3166): a docs-only PR, and a
-      # GitHub-hosted runner, build only the toolchain image (as in the esp32
-      # step), so only it is checked; the esp32 image is named but absent, and
-      # ci-image-history.sh fails on an image it cannot inspect (#613). v1.85.0:
-      # the integration image is the integration-image job's, which checks it.
+      # (v1.85.3). CUSTOMIZE (trusted-firmware): the toolchain image is the
+      # only one this job has; the jobs that build and take the esp32 image
+      # check it. v1.85.0: the integration image is the integration-image
+      # job's, which checks it.
       - name: Check the images carry no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        env:
-          DOCS_ONLY: ${{ needs.preflight.outputs.docs_only }} # CUSTOMIZE (trusted-firmware, DS-3166)
-          CODE_PATHS: ${{ needs.preflight.outputs.code_paths }}   # v1.84.0: false acts as docs-only here
-          RUNNER_ENV: ${{ runner.environment }} # CUSTOMIZE (trusted-firmware, v1.85.3)
-        run: |
-          if [ "$DOCS_ONLY" = true ] || [ "${CODE_PATHS:-}" = false ] || [ "$RUNNER_ENV" = github-hosted ]; then # CUSTOMIZE (trusted-firmware, DS-3166; v1.84.0; v1.85.3)
-            scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
-          else
-            scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE" ${ESP32_IMAGE:+"$ESP32_IMAGE"}
-          fi
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
 
       # v1.22: bound this repo's cache volumes on the host before the stages
       # add to them (ci-standard.md §6). It never fails the job.
@@ -4300,6 +4299,99 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/docker-config"
 
+  # CUSTOMIZE (trusted-firmware): the esp32 image is built at most once per
+  # run, as the toolchain job does it for its image. Preflight resolves main's
+  # published build of the content hash; on a hit the ESP32 jobs pull that
+  # digest and this job skips. On a miss (a pull request that changes an input
+  # of the image, or a run that starts before toolchain-image.yml has published
+  # the new hash) this job builds it and hands it over as an artifact of this
+  # run, with its image id; each ESP32 job refuses any other id. It writes no
+  # registry tag and has no packages permission. Unlike the toolchain job it
+  # also runs, and hands over, on a pool runner: the image is 10 GB, and each
+  # of the ten jobs would build its own. `esp32_hit` is `false` only on a run
+  # whose ESP32 jobs start (preflight's step), so no filter repeats here. The
+  # forge has no such job: `esp32_hit` stays empty there.
+  esp32-image:
+    name: ESP32 image [build once, hand to the jobs]
+    needs: [preflight]
+    if: ${{ github.server_url == 'https://github.com' && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !github.event.pull_request.draft && needs.preflight.outputs.esp32_hit == 'false' }}
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}
+    # A cold build takes 8 to 11 minutes hosted and about 22 on a pool
+    # runner; the save, the compression and the upload of the image follow.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # The tag suffix the consumers name the image by (mk/docker.mk
+      # IMAGE_CLASS): the handed-over image loads under their local tag.
+      IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact }}
+      id: ${{ steps.save.outputs.id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # As in every job that builds an image: disk, then the masks.
+      - name: Free the hosted runner's disk in the background (v1.86.0)
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk (v1.86.0)
+        run: scripts/ci-free-disk.sh wait
+
+      # docker-build-esp32, not docker-image-esp32: the build never takes an
+      # image it finds under the tag, which on a shared daemon may be the
+      # build of another run, and of another trust class.
+      - name: Build the esp32 image once
+        run: |
+          bp=
+          if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
+            bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
+          fi
+          make docker-build-esp32 ${bp:+"$bp"}
+
+      # `save` checks that the image's history carries no private address
+      # before it writes the file. docker load reads gzip as it is.
+      - name: Hand the esp32 image to the run's jobs
+        id: save
+        run: |
+          d="${RUNNER_TEMP:?}/handoff-esp32"
+          mkdir -p "$d"
+          id=$(scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
+          gz=gzip
+          if command -v pigz >/dev/null 2>&1; then gz=pigz; fi
+          "$gz" -1 -f "$d/esp32.tar" </dev/null
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "artifact=esp32-image-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ steps.save.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32/esp32.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Tear down
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
+
   esp32-build:
     # CUSTOMIZE (trusted-firmware): the ESP32 stages need the esp32 image
     # alone and are the run's longest, so they run beside everything else.
@@ -4314,21 +4406,22 @@ jobs:
     # (schedule, workflow_dispatch) runs it. Ruling 219(5): a push to main
     # runs it too, the full tier proving what the PR tier skipped, so a red
     # main is found at the merge, not the next night.
-    # v1.80 (trusted-firmware, PR pipeline target 30 min): it builds or
-    # reuses its own image, so it needs preflight, not the image job, and
-    # starts beside it (~17 min sooner). preflight's docs_only and verdict
-    # stand in for `built`, which the image job set only on a non-docs run
-    # with verdict `run`.
-    needs: [preflight]   # v1.29.3; v1.80
+    # v1.80 (trusted-firmware, PR pipeline target 30 min): it needs
+    # preflight and the esp32 image's builder, not the image job, and starts
+    # beside it (~17 min sooner). preflight's docs_only and verdict stand in
+    # for `built`, which the image job set only on a non-docs run with
+    # verdict `run`. The builder skips on a hit, and this job then runs; a
+    # builder that failed skips it, and CI Gate fails on both.
+    needs: [preflight, esp32-image]   # v1.29.3; v1.80
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') && !contains(needs.preflight.outputs.mq_skip, ',esp32-build,') }}   # v1.26
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.esp32-image.result == 'success' || needs.esp32-image.result == 'skipped') && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') && !contains(needs.preflight.outputs.mq_skip, ',esp32-build,') }}   # v1.26
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE (ci-standard.md §12, measured 12-04): ceil(1.5 x the p95),
-    # the p95 a cold run. A run whose esp32 image is on neither the daemon
-    # nor the registry (an image-input change, a runner new to it) builds it
-    # in "Reuse the esp32 image" (idf_tools.py install): about 22 min. The
-    # firmware step then takes up to about 13 min, the three esp32-qemu links
-    # (DS-11216) about 3 min each, and checkout, disk and login about 2:
+    # the p95 a cold run: about 22 min for an image built here, as the forge
+    # still does (on github.com the wait for a turn at a shared daemon, the
+    # download and the load stand in its place). The firmware step then takes
+    # up to about 13 min, the three esp32-qemu links (DS-11216) about 3 min
+    # each, and checkout, disk and login about 2:
     # 22 + 13 + 9 + 2 = 46, x 1.5 = 69. A warm run takes about 26 min. The
     # old 30 counted the build only (10 + 3 + margin) and cancelled every
     # cold run (PRs #1366, #1391, #1400).
@@ -4409,12 +4502,49 @@ jobs:
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
+      # The image is the run's: main's published build, whose digest preflight
+      # resolved once, or the esp32-image job's one build. That build is looked
+      # for on this runner's daemon first, by its id, and downloaded only when
+      # the daemon lacks it, so jobs that share a host load it once. The
+      # artifact is this run's own, by the name the builder wrote.
+      - name: Look for the run's esp32 image on the daemon
+        id: esp32_held
+        if: ${{ needs.esp32-image.outputs.id != '' }}
+        env:
+          IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+        run: |
+          held=false
+          if docker image inspect "$IMAGE_ID" >/dev/null 2>&1; then held=true; fi
+          echo "held=$held" >> "$GITHUB_OUTPUT"
+      - name: Download the run's esp32 image
+        id: dl_esp32
+        if: ${{ needs.esp32-image.outputs.artifact != '' && steps.esp32_held.outputs.held != 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 10       # a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # a failed try is retried once
+        with:
+          name: ${{ needs.esp32-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32
+      - name: Download the run's esp32 image, retried once (v1.86.3)
+        id: dl_esp32_retry
+        if: ${{ needs.esp32-image.outputs.artifact != '' && steps.esp32_held.outputs.held != 'true' && steps.dl_esp32.outcome != 'success' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 10
+        continue-on-error: true   # the next step names the image it lacks, and fails
+        with:
+          name: ${{ needs.esp32-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32
       - name: Reuse the esp32 image
         env:
-          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
-          # main's build of this content hash from ghcr.io (packages: read)
-          # before it builds; a miss builds, as before.
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
+          # On github.com this job never builds the image: with neither of the
+          # run's two sources it fails and names the job that builds it. The
+          # forge has no such job; there it is pulled from the forge's
+          # registry, or built.
+          IMAGE_BUILD: ${{ github.server_url == 'https://github.com' && 'never' || '' }}
+          IMAGE_REF: ${{ needs.preflight.outputs.esp32_ref }}
+          IMAGE_TAR: ${{ (steps.dl_esp32.outcome == 'success' || steps.dl_esp32_retry.outcome == 'success') && format('{0}/handoff-esp32/esp32.tar.gz', runner.temp) || '' }}
+          IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -4424,6 +4554,7 @@ jobs:
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
           fi
           make docker-image-esp32 ${bp:+"$bp"}
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"   # loaded: its disk goes to the build
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
 
       # Ruling 901, as the image job's check (v1.80): the job no longer
@@ -4451,6 +4582,7 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/docker-config"
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
 
   esp32-qemu-test:
     # CUSTOMIZE (trusted-firmware, ruling 220(j)): the QEMU test, 33 min 59 s
@@ -4470,15 +4602,15 @@ jobs:
     # esp32-build); the queue adds this job's ~70 min, for ESP32 changes only. CI Gate fails a skipped run in the queue
     # when the change touched an ESP32 path.
     name: ESP32 QEMU Test [esp32-qemu-test]
-    # Tenant CI speed order 12-11 (as esp32-build in v1.80): each leg takes
-    # or builds its own esp32 image (ensure-image.sh: the daemon, main's
-    # build from ghcr.io, a build), so it needs preflight alone and starts
-    # beside the image job, not after it. Merge queue run 48806778857 started
+    # As esp32-build: each leg takes the run's esp32 image (main's build from
+    # ghcr.io, or the esp32-image job's), so it needs preflight and that job
+    # and starts beside the image job, not after it. The builder skips on a
+    # hit, and the legs then run. Merge queue run 48806778857 started
     # the legs 15 to 19 min after preflight, behind the image job. The image
     # job's `built` meant a run that is not docs-only and changes code, the
     # verdict `run` and no draft; those terms stand here in its place.
-    needs: [preflight]   # v1.29.3; Tenant CI speed order 12-11
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
+    needs: [preflight, esp32-image]   # v1.29.3; Tenant CI speed order 12-11
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.esp32-image.result == 'success' || needs.esp32-image.result == 'skipped') && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE: run 245908: esp32-build 2 min; esp32-qemu-test's three QEMU
     # builds ~6, the esp32c3 run 34 (to 20:40:58; each OTA round ~6), and the
@@ -4595,12 +4727,49 @@ jobs:
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
+      # The image is the run's: main's published build, whose digest preflight
+      # resolved once, or the esp32-image job's one build. That build is looked
+      # for on this runner's daemon first, by its id, and downloaded only when
+      # the daemon lacks it, so jobs that share a host load it once. The
+      # artifact is this run's own, by the name the builder wrote.
+      - name: Look for the run's esp32 image on the daemon
+        id: esp32_held
+        if: ${{ needs.esp32-image.outputs.id != '' }}
+        env:
+          IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+        run: |
+          held=false
+          if docker image inspect "$IMAGE_ID" >/dev/null 2>&1; then held=true; fi
+          echo "held=$held" >> "$GITHUB_OUTPUT"
+      - name: Download the run's esp32 image
+        id: dl_esp32
+        if: ${{ needs.esp32-image.outputs.artifact != '' && steps.esp32_held.outputs.held != 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 10       # a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # a failed try is retried once
+        with:
+          name: ${{ needs.esp32-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32
+      - name: Download the run's esp32 image, retried once (v1.86.3)
+        id: dl_esp32_retry
+        if: ${{ needs.esp32-image.outputs.artifact != '' && steps.esp32_held.outputs.held != 'true' && steps.dl_esp32.outcome != 'success' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 10
+        continue-on-error: true   # the next step names the image it lacks, and fails
+        with:
+          name: ${{ needs.esp32-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32
       - name: Reuse the esp32 image
         env:
-          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
-          # main's build of this content hash from ghcr.io (packages: read)
-          # before it builds; a miss builds, as before.
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
+          # On github.com this job never builds the image: with neither of the
+          # run's two sources it fails and names the job that builds it. The
+          # forge has no such job; there it is pulled from the forge's
+          # registry, or built.
+          IMAGE_BUILD: ${{ github.server_url == 'https://github.com' && 'never' || '' }}
+          IMAGE_REF: ${{ needs.preflight.outputs.esp32_ref }}
+          IMAGE_TAR: ${{ (steps.dl_esp32.outcome == 'success' || steps.dl_esp32_retry.outcome == 'success') && format('{0}/handoff-esp32/esp32.tar.gz', runner.temp) || '' }}
+          IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -4610,6 +4779,7 @@ jobs:
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
           fi
           make docker-image-esp32 ${bp:+"$bp"}
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"   # loaded: its disk goes to the build
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
 
       # The esp32-qemu firmware, built in the esp32 image and run under
@@ -4621,6 +4791,7 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/docker-config"
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
 
   optee-stack:
     # CUSTOMIZE (trusted-firmware, #253, ruling 250 (a); modelled on the
@@ -6658,7 +6829,7 @@ jobs:
     # (trusted-firmware): `lint` (v1.80) is the former security job without
     # gosec (make lint itself is in the image job); no publish-images;
     # signatures stays here (v1.35).
-    needs: [preflight, toolchain, row, image, lint-gates, unit, lint, cortex-m, tfm-secure, esp32-build, esp32-qemu-test, optee-stack, optee, integration-image, integration, soak, signatures, template-harness, gitleaks]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness; v1.80 gitleaks; v1.85.0 toolchain, integration-image
+    needs: [preflight, toolchain, row, image, lint-gates, unit, lint, cortex-m, tfm-secure, esp32-image, esp32-build, esp32-qemu-test, optee-stack, optee, integration-image, integration, soak, signatures, template-harness, gitleaks]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness; v1.80 gitleaks; v1.85.0 toolchain, integration-image
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -6754,6 +6925,7 @@ jobs:
           MQ_PROOF: ${{ needs.preflight.outputs.mq_proof }}
           # v1.85.2: what a skipped `once` (toolchain) job is judged by.
           TOOLCHAIN_HIT: ${{ needs.preflight.outputs.toolchain_hit }}
+          ESP32_HIT: ${{ needs.preflight.outputs.esp32_hit }} # CUSTOMIZE (trusted-firmware): what a skipped `esp32-once` (esp32-image) job is judged by
           RUNNER_DOCKER: ${{ needs.preflight.outputs.runner_docker }}
           SERVER_URL: ${{ github.server_url }}
         run: |
@@ -6784,13 +6956,22 @@ jobs:
               case "${MQ_SKIP}" in *",$j,"*) ;; *) return 1;; esac
             done
           }
+          # CUSTOMIZE (trusted-firmware): a skipped `esp32-once` job passes
+          # only when the run had no use for a build: main's was found, a PR or
+          # queue run changed no ESP32 path, or the forge, where no job hands
+          # the image over. A miss on a run with ESP32 jobs fails.
+          esp32_once_skip_ok() {
+            [ "${ESP32_HIT:-}" = true ] && return 0
+            [ "${SERVER_URL}" != https://github.com ] && return 0
+            [ "${ESP32_PR}" = true ] && [ "${ESP32_CHANGED}" != true ]
+          }
           check() { # <job> <result> <pr|full|pull|nightly|diff|once>
             case "$2" in
               success) echo "OK   $1";;
               skipped)
                 # v1.87.0: a docs-only push to main builds and tests nothing;
                 # every other class must still succeed on it.
-                if [ "${DOCS_PUSH}" = true ] && [[ "$3" =~ ^(once|docs|full|esp32|esp32-qemu|tfm|optee)$ ]]; then
+                if [ "${DOCS_PUSH}" = true ] && [[ "$3" =~ ^(once|docs|full|esp32|esp32-once|esp32-qemu|tfm|optee)$ ]]; then
                   echo "SKIP $1 (docs-only push to main: only the docs checks run)"
                 # v1.85.0: a `once` job builds an image only when the run
                 # found none to pull; its consumers fail if they get none.
@@ -6820,6 +7001,8 @@ jobs:
                   echo "SKIP $1 (no changed file matches CODE_PATTERN; the merge queue runs it)"
                 elif [ "$3" = esp32 ] && [ "${ESP32_PR}" = true ] && [ "${ESP32_CHANGED}" != true ]; then # CUSTOMIZE: ruling 218(9), 219(5)
                   echo "SKIP $1 (PR changed no ESP32 path; push and nightly run it)" # CUSTOMIZE
+                elif [ "$3" = esp32-once ] && esp32_once_skip_ok; then # CUSTOMIZE (trusted-firmware)
+                  echo "SKIP $1 (no build needed: main's image was found, or the run has no ESP32 job)" # CUSTOMIZE
                 elif [ "$3" = esp32-qemu ] && [ "${PULL}" = true ]; then # CUSTOMIZE: ruling 220(j)
                   echo "SKIP $1 (off the PR tier; the merge queue and nightly run it)" # CUSTOMIZE
                 elif [ "$3" = esp32-qemu ] && [ "${ESP32_PUSH}" = true ] && [ -n "${PROOF:-}" ]; then # CUSTOMIZE: #1368
@@ -6865,6 +7048,7 @@ jobs:
           check lint        "${{ needs.lint.result }}" docs # v1.80: was security; gosec and trivy secrets nightly
           check cortex-m    "${{ needs.cortex-m.result }}" docs # CUSTOMIZE: #1368
           check tfm-secure  "${{ needs.tfm-secure.result }}" tfm # CUSTOMIZE: #608 slice 7
+          check esp32-image "${{ needs.esp32-image.result }}" esp32-once # CUSTOMIZE (trusted-firmware): one build per run
           check esp32-build "${{ needs.esp32-build.result }}" esp32 # CUSTOMIZE: ruling 218(9), 220(j)
           check esp32-qemu-test "${{ needs.esp32-qemu-test.result }}" esp32-qemu # CUSTOMIZE: ruling 220(j)
           check optee-stack "${{ needs.optee-stack.result }}" optee # CUSTOMIZE: #253, ruling 250 (a)
@@ -6954,7 +7138,7 @@ jobs:
   # dispatch run. CUSTOMIZE: needs lists every job above.
   failure-issue:
     name: Failure issue (schedule, v1.81)
-    needs: [preflight, toolchain, row, image, unit, lint, cortex-m, tfm-secure, esp32-build, esp32-qemu-test, optee-stack, optee, lint-gates, integration-image, integration, soak, publish-integration-image, signatures, template-harness, gitleaks, ci-gate, queue-sweep]   # v1.86.0: queue-sweep; CUSTOMIZE (trusted-firmware): no affected-audit (no root Go module, no selection to audit)
+    needs: [preflight, toolchain, row, image, unit, lint, cortex-m, tfm-secure, esp32-image, esp32-build, esp32-qemu-test, optee-stack, optee, lint-gates, integration-image, integration, soak, publish-integration-image, signatures, template-harness, gitleaks, ci-gate, queue-sweep]   # v1.86.0: queue-sweep; CUSTOMIZE (trusted-firmware): no affected-audit (no root Go module, no selection to audit)
     if: ${{ always() && github.server_url == 'https://github.com' && github.event_name == 'schedule' }}
     permissions:
       issues: write

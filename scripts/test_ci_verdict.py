@@ -247,9 +247,10 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         evaluate, truthy = expression_evaluator()
         cond = str(load(CI)["jobs"]["esp32-qemu-test"]["if"]).split(" }}")[0] + " }}"
 
-        def runs(event, esp32="true", verdict="run"):
+        def runs(event, esp32="true", verdict="run", image="skipped"):
             ctx = {"github": {"event_name": event, "event": {}},
                    "needs": {"image": {"result": "success", "outputs": {"built": "true"}},
+                             "esp32-image": {"result": image},
                              "preflight": {"result": "success",
                                            "outputs": {"esp32": esp32, "verdict": verdict}}}}
             return truthy(evaluate(cond, ctx)[0])
@@ -261,6 +262,11 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         self.assertFalse(runs("pull_request"))
         self.assertTrue(runs("schedule", esp32="false"))
         self.assertTrue(runs("workflow_dispatch", esp32="false"))
+        # The run's builder skips on a hit; a build that failed or was
+        # cancelled leaves the job nothing to run on.
+        self.assertTrue(runs("push", image="success"))
+        self.assertFalse(runs("push", image="failure"))
+        self.assertFalse(runs("push", image="cancelled"))
 
     def test_platform_jobs_run_on_a_queue_run_that_changed_their_paths(self):
         jobs = load(CI)["jobs"]
