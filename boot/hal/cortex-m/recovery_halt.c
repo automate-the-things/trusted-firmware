@@ -20,15 +20,6 @@
 #include "../../boot_hal.h"
 #include "../../boot_recovery.h"
 
-/* No loop to open a session in: the request is spent by the caller and this
- * returns at once, so the device boots its image. */
-void tfw_boot_session_open(tfw_boot_platform_t *plat,
-                          const tfw_boot_session_limits_t *lim)
-{
-    (void)plat;
-    (void)lim;
-}
-
 /* Static, not on the stack: the framer holds a whole frame's body. */
 static tfw_framer_t framer;
 

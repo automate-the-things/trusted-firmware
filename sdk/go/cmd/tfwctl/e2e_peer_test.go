@@ -105,7 +105,7 @@ func requireTier(t testing.TB, p serialPeer, sim simproc.Binary) {
 // simulator sim with args, on sim's tier, or the board, which runs the one
 // image it was given whatever its tier. Either way the peer's CAPS must report
 // the feature, or the row fails there and names it and the peer.
-// docs/cortex-m/README.md tables the rows each QEMU board's run leaves out.
+// docs/cortex-m/engineering.md tables the rows each QEMU board's run leaves out.
 func startServing(t testing.TB, feature uint32, sim simproc.Binary, args ...string) serialPeer {
 	t.Helper()
 	p := openPeer(t, nil, sim, args...)

@@ -75,9 +75,12 @@ BOOT_FIRST_FLASH    ?= 0
 # The bytes a factory record holds: every fuse byte and the lock byte of a classic AVR, by avrdude's memory names.
 ARCH_FACTORY_BYTES := lfuse hfuse efuse lock
 
+# Where boot-flash saves what it read from a part, the factory record and the EEPROM copy; the Makefile's `clean` keeps it.
+ARCH_RECORD_DIR = $(BUILD_DIR)/records
+
 # The first boot flash.
 ARCH_BOOT_FIRST_FLASH = \
-    rec=$(BUILD_DIR)/factory-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ); \
+    rec=$(ARCH_RECORD_DIR)/factory-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ); \
     echo "$@: first boot flash: EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse); writing the factory record first"; \
     lines=""; \
     for f in $(ARCH_FACTORY_BYTES); do \
@@ -86,7 +89,7 @@ ARCH_BOOT_FIRST_FLASH = \
         *) echo "$@: could not read $$f: avrdude printed '$$v'; nothing was written to the part" >&2; exit 1;; esac; \
       lines="$$lines$$(printf 'FACTORY_%-5s := %s' $$(echo $$f | tr a-z A-Z) $$v)\n"; \
     done; \
-    mkdir -p $(BUILD_DIR) && \
+    mkdir -p $(ARCH_RECORD_DIR) && \
     $(ARCH_ISP) -U eeprom:r:$$rec.eeprom.bin:r -U flash:r:$$rec.flash.bin:r || \
       { echo "$@: FAILED reading the EEPROM and flash for the factory record; nothing was written to the part" >&2; exit 1; }; \
     { echo "\# The factory record of $(BOARD) ($(AVRDUDE_PART)), read by boot-flash"; \
@@ -126,9 +129,9 @@ ARCH_BOOT_FLASH = \
   elif [ "$(BOOT_FIRST_FLASH)" = 1 ]; then \
     $(ARCH_BOOT_FIRST_FLASH); \
   elif [ "$(BOOT_EEPROM_RESTORE)" = 1 ]; then \
-    save=$(BUILD_DIR)/eeprom-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ).hex; \
+    save=$(ARCH_RECORD_DIR)/eeprom-$(BOARD)-$$(date -u +%Y%m%dT%H%M%SZ).hex; \
     echo "$@: EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse); saving the EEPROM to $$save"; \
-    mkdir -p $(BUILD_DIR) && \
+    mkdir -p $(ARCH_RECORD_DIR) && \
     $(ARCH_ISP) -U eeprom:r:$$save:i && \
     $(ARCH_ISP) -v -Uflash:w:$<:i && \
     $(ARCH_ISP) -D -U eeprom:w:$$save:i && \
@@ -157,25 +160,38 @@ ARCH_BOOT_FLASH = \
     exit 1; \
   fi
 
-# `make lock-check`: the lock bits over the soft root's UDS, read back after the operator's last avrdude step (SPEC device-provisioning R6).
-ARCH_LOCK_CHECK = \
-  lock=$$($(ARCH_ISP) -q -q -U lock:r:-:h) || exit 1; \
-  case "$$lock" in 0x[0-9a-fA-F]*) ;; \
+# The lock byte to $$lock, and the profile's BOOT_LOCK_PROGRAMMED bits sorted by it: $$held names those that read programmed (0), $$short those that do not. A part whose byte cannot be read is refused.
+ARCH_LOCK_READ = \
+  lock=$$($(ARCH_ISP) -q -q -U lock:r:-:h) || lock=""; \
+  case "$$lock" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
     *) echo "$@: could not read the lock byte: avrdude printed '$$lock'" >&2; exit 1;; esac; \
-  want=0; short=""; \
+  want=0; held=""; short=""; \
   for pair in $(BOOT_LOCK_PROGRAMMED); do \
     bit=$${pair%%:*}; name=$${pair\#*:}; \
     want=$$(( want | (1 << bit) )); \
-    if [ $$(( (lock >> bit) & 1 )) -ne 0 ]; then short="$$short $$name (bit $$bit)"; fi; \
-  done; \
+    if [ $$(( (lock >> bit) & 1 )) -ne 0 ]; then short="$$short $$name (bit $$bit)"; else held="$$held $$name"; fi; \
+  done
+
+# `make lock-check`: the lock bits over the soft root's UDS, read back after the operator's last avrdude step (SPEC device-provisioning R6).
+ARCH_LOCK_CHECK = \
+  $(ARCH_LOCK_READ); \
   mask=$$(printf '0x%02x' $$(( want ))); \
   if [ -n "$$short" ]; then \
     echo "$@: REFUSED. $(BOARD) is not provisioned: the lock byte reads $$lock, and these" >&2; \
     echo "  bits of $$mask must read programmed (0) but read 1:$$short." >&2; \
-    echo "  The soft root's UDS is not locked. See docs/device-provisioning/user.md, step 7." >&2; \
+    echo "  The soft root's UDS is not locked. See docs/device-provisioning/user.md, step 9." >&2; \
     exit 1; \
   fi; \
   echo "$@: $(BOARD) lock byte $$lock: every bit of $$mask is programmed ($(BOOT_LOCK_PROGRAMMED)); the UDS is locked"
+
+# Before `make boot-provision-uds` draws a UDS: a chip erase clears the lock bits and takes the UDS that is there, so a part with LB1 or LB2 programmed is refused. BLB1 alone is no sign of an identity: the Mega's maker ships it programmed (lock 0xCF).
+ARCH_LOCK_OPEN = \
+  $(ARCH_LOCK_READ); \
+  case "$$held " in *" LB1 "*|*" LB2 "*) \
+    echo "$@: REFUSED. The lock byte reads $$lock, with$$held programmed: this part is locked, so it" >&2; \
+    echo "  holds an identity or its state is not known, and the flash's chip erase would destroy it." >&2; \
+    echo "  Nothing was drawn or written. See docs/security/fuses-and-lockbits.md" >&2; exit 1;; esac; \
+  echo "$@: the lock byte reads $$lock: LB1 and LB2 are unprogrammed$${held:+ (programmed:$$held)}, so the part is not locked"
 
 # `make board-restore` (mk/board-restore.mk): the board as it left the factory,
 # its stock bootloader and the FACTORY_* fuse and lock bytes of its profile.mk,

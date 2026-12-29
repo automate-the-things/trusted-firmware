@@ -2,8 +2,8 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The vault trusted application (#1389; optee/ta/include/tfw_vault_ta.h): the
- * GP entry points over the access rules of optee/vault/tfw_vault_core.c
- * (owner decision, ruling 1876, item 491). One instance for every session
+ * GP entry points over the access rules of optee/vault/tfw_vault_core.c.
+ * One instance for every session
  * (user_ta_header_defines.h), so its item list outlives a session and ends
  * with the instance, wiped.
  *

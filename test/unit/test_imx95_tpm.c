@@ -107,7 +107,7 @@ static tfw_status_t write_at(const tfw_pwmref_t *p, uint8_t duty)
 /* 1 kHz from the 24 MHz root: 24000 counts, MOD 23999; half duty (128) is
  * 128 * 24000 / 255 counts high, edge-aligned, counting every clock. */
 /* The six TPM bases tpm.h states are the ones the board read found pwm@
- * nodes at (docs/multi-arch/imx95-design.md section 9.4.1). */
+ * nodes at (docs/imx95/engineering.md section 9.4.1). */
 static void test_tpm_bases_are_the_board_reads(void)
 {
     TEST_ASSERT_EQUAL_HEX32(0x44310000u, TFW_IMX95_TPM1_BASE);
@@ -341,7 +341,7 @@ static void test_tpm_base_zero_is_unsupported(void)
 }
 #endif
 
-/* Codex P1 (board.c:35): with the TPM unknown, PWM_WRITE on pin 2 is refused
+/* With the TPM unknown (board.c), PWM_WRITE on pin 2 is refused
  * by the board table before src/caps/pwm.c makes the pin an output, so a
  * refused request never drives what is attached to an input. Pin 3, an
  * output already, keeps its direction too; duty 0 (stop) is refused alike. */
@@ -371,7 +371,7 @@ static void test_pwm_write_refused_leaves_the_pin_an_input(void)
 #if TFW_IMX95_TPM_BASE != 0u
 /* test_imx95_tpm_base: the board with its TPM known (a stand-in base, the
  * model's) but no way to hand a pad between the TPM and RGPIO: the System
- * Manager owns the mux (Codex P1 on #443). PWM_WRITE(128) then PWM_WRITE(0)
+ * Manager owns the mux. PWM_WRITE(128) then PWM_WRITE(0)
  * then DIGITAL_WRITE: neither PWM write may take the pad, so no TPM channel
  * is enabled and the pin's high reaches RGPIO, which still drives the pad. */
 static void test_pwm_then_digital_write_leaves_the_pad_on_rgpio(void)

@@ -1,6 +1,6 @@
 # mps2-an500 (Arm AN500 under QEMU)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC row `cortex-m`. A summary of what the board files in `boards/mps2-an500/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
@@ -12,7 +12,7 @@ Arm's MPS2+ FPGA image AN500, a Cortex-M7 (ARMv7-M, no TrustZone), as
 generic Cortex-M port's second CI target, so every change to the core boots on
 an ARMv7-M M7 as well as the ARMv8-M M33 of `mps2-an505`
 (`profile.mk`; `board_profile.h`). The decisions are
-[`../cortex-m/README.md`](../cortex-m/README.md) and its two ADRs.
+[`../cortex-m/architecture.md`](../cortex-m/architecture.md) and its two ADRs.
 
 ## The machine
 
@@ -102,13 +102,13 @@ edge (`arm_next()` in `hal_pwm.c`), so a period takes one interrupt per
 distinct running duty plus one, three at most with the two LEDs. At each
 interrupt the handler sets or clears each LED's bit in the FPGA I/O LED
 register against its duty.
-Duty 0 and 255 drive the pin and leave the timer alone. The registers are the
-*Arm Cortex-M System Design Kit Technical Reference Manual* (DDI 0479C) APB
-dual-input timer's, as QEMU v10.0.0's `hw/timer/cmsdk-apb-dualtimer.c` models
-them; the base and the line are AN500 Table 3-1 and QEMU `hw/arm/mps2.c`.
-Pin 2, the SPI select, has no PWM row and is refused. The row is off by
-default because nothing on the board needs it and QEMU cannot show an LED's
-duty.
+Duty 0 and 255 drive the pin low and high and take the channel off the timer,
+which stops when no channel is left on it. The registers are the *Arm Cortex-M
+System Design Kit Technical Reference Manual* (DDI 0479C) APB dual-input
+timer's, as QEMU v10.0.0's `hw/timer/cmsdk-apb-dualtimer.c` models them; the
+base and the line are AN500 Table 3-1 and QEMU `hw/arm/mps2.c`. Pin 2, the SPI
+select, has no PWM row and is refused. The row is off by default because nothing
+on the board needs it and QEMU cannot show an LED's duty.
 
 ## Boot
 
@@ -182,8 +182,8 @@ HardFault, whose handler resets with the panic marker, and SYS_INFO reports
 `PANIC`. The fault record at `RAM_END - 127` (`0x203FFF80`) then holds that
 PC. The A/B row's `TestQEMUABWatchdog` parks a trial image in the NMI's loop.
 The CMSDK watchdog, wired to the NMI in `hw/arm/mps2.c`, then bites, SYS_INFO
-reports `WATCHDOG`, and the trial is rolled back. See the reset cause in
-`docs/cortex-m/README.md`.
+reports `WATCHDOG`, and the trial is rolled back. See "The reset cause" in
+[`docs/cortex-m/engineering.md`](../cortex-m/engineering.md#the-reset-cause).
 
 The base row then boots three more times for the MPU rows
 (`sdk/go/cmd/tfwctl/mpu_qemu_test.go`), which run on `mps2-an500` only:
@@ -196,5 +196,5 @@ stack into its guard. Each access must fault in the MPU (`src/hal/cortex-m/hal_m
 
 This is an emulated test target: nothing in the tree runs on an M7 in
 silicon. The reference M7 is the i.MX 95's
-([`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md)). The test here
+([`../imx95/architecture.md`](../imx95/architecture.md)). The test here
 does not exercise the M7's caches, which QEMU does not model.

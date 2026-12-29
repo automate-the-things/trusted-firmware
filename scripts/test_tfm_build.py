@@ -8,7 +8,11 @@ Initial Attestation service, then checks the secure image's symbols. Each run
 here gives it a PATH whose git, cmake, arm-none-eabi-gcc and arm-none-eabi-nm
 are stubs, as scripts/test_tfm_measure.py does: git reports the HEAD the case
 chose, cmake logs its calls, and arm-none-eabi-nm prints the symbols the case
-wrote. No network, no TF-M, no CMake, no Arm toolchain.
+wrote. The build tree holds the api_ns export scripts/test_tfm_fwu_facts.py
+writes, which the script hands to the real scripts/tfm-fwu-facts.sh, and the
+compile record of the one file that uses BL2's option-byte switches, which the
+real scripts/tfm-build-sets-ob.py preprocesses again with the host's cc. No
+network, no TF-M, no CMake, no Arm toolchain.
 """
 
 import json
@@ -18,6 +22,8 @@ import stat
 import subprocess
 import tempfile
 import unittest
+
+from test_tfm_fwu_facts import SPE_CONFIG, write_export
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -68,6 +74,23 @@ GOOD_SYMBOLS = [
 # The marker a development image (--dev-inputs) carries.
 DEV_MARKER = "0c004000 R tfw_dice_dev_inputs_marker"
 
+# TF-M's boot_hal_cfg.h for the STM32H573I-DK turns these on, and one file of
+# BL2 reads them; NO_OPTION_BYTES is the header that turns them off again.
+OB_MACROS = ("TFM_ENABLE_SET_OB", "TFM_WRP_PROTECT_ENABLE", "TFM_HDP_PROTECT_ENABLE")
+NO_OPTION_BYTES = os.path.join(PARTITION, "bl2_no_option_bytes.h")
+BOOT_HAL_CFG = """#ifndef BOOT_HAL_CFG_H
+#define BOOT_HAL_CFG_H
+#define TFM_DEV_MODE
+#define TFM_WRP_PROTECT_ENABLE
+#define TFM_HDP_PROTECT_ENABLE
+#ifdef TFM_DEV_MODE
+#define TFM_ENABLE_SET_OB
+#endif
+#endif
+"""
+LOW_LEVEL_SECURITY = '#include "boot_hal_cfg.h"\n' + "".join(
+    "#ifdef %s\nint uses_%s;\n#endif\n" % (m, m.lower()) for m in OB_MACROS)
+
 
 def write(path, body, mode=0o644):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -76,11 +99,27 @@ def write(path, body, mode=0o644):
     os.chmod(path, mode)
 
 
+def write_bl2_record(work, left):
+    """The build's compile command of low_level_security.c with the header that
+    turns OB_MACROS off, less its #undef of each macro in left."""
+    bl2 = os.path.join(work, "bl2")
+    write(os.path.join(bl2, "boot_hal_cfg.h"), BOOT_HAL_CFG)
+    write(os.path.join(bl2, "low_level_security.c"), LOW_LEVEL_SECURITY)
+    with open(NO_OPTION_BYTES, encoding="utf-8") as f:
+        header = "".join(l for l in f if l.split() not in [["#undef", m] for m in left])
+    write(os.path.join(bl2, "forced.h"), header)
+    write(os.path.join(work, "build", "compile_commands.json"), json.dumps([
+        {"directory": bl2, "file": "low_level_security.c",
+         "command": "cc -include forced.h -I. -o x.o -c low_level_security.c"}]))
+
+
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
-                   work_rel="work", dev=False, platform=PLATFORM):
+                   work_rel="work", dev=False, platform=PLATFORM, spe_config=SPE_CONFIG,
+                   ob_left=()):
         """Runs the script with PLATFORM and the case's work directory
-        (after --dev-inputs when dev)."""
+        (after --dev-inputs when dev), whose build exported spe_config and
+        left the option-byte switches ob_left on (None: no compile record)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
@@ -92,6 +131,9 @@ class TfmBuildTest(unittest.TestCase):
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
         write(os.path.join(work, "build", "bin", "bl2.axf"), "")
         write(os.path.join(work, "build", "bin", "tfm_s.axf"), "")
+        write_export(work, spe_config=spe_config)
+        if ob_left is not None:
+            write_bl2_record(work, ob_left)
         write(os.path.join(stub, "bin", "git"), GIT, exe)
         write(os.path.join(stub, "bin", "cmake"), CMAKE, exe)
         write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), OK, exe)
@@ -146,6 +188,71 @@ class TfmBuildTest(unittest.TestCase):
                 self.assertIn(flag + config, self.configure(cmake_calls))
         with open(config, encoding="utf-8") as f:
             self.assertRegex(f.read(), r"(?m)^#define PSA_WANT_ALG_DETERMINISTIC_ECDSA 1$")
+
+    def test_runs_the_fwu_facts_for_a_platform_that_asks_for_firmware_update(self):
+        off = SPE_CONFIG.replace(" ON)", " OFF)")
+        for platform in (PLATFORM, "arm/mps2/an521"):
+            with self.subTest(platform=platform):
+                proc, _, _, _ = self.run_script(platform=platform)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("firmware update: partition on, SWAP_USING_SCRATCH", proc.stdout)
+                proc, _, _, _ = self.run_script(platform=platform, spe_config=off)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("TFM_PARTITION_FIRMWARE_UPDATE is OFF", proc.stderr)
+                self.assertIn("the %s build cannot carry the update path" % platform, proc.stderr)
+                self.assertEqual(proc.stdout, "")
+        # A platform the script does not name builds without the facts.
+        proc, _, _, _ = self.run_script(platform="arm/mps3/an524", spe_config=None)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("firmware update", proc.stdout)
+
+    def test_only_the_an521_is_given_the_firmware_update_arguments(self):
+        # stm/stm32h573i_dk's own configuration turns the partition on.
+        wanted = ["-DPLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT=ON",
+                  "-DTFM_PARTITION_FIRMWARE_UPDATE=ON",
+                  "-DTFM_FWU_BOOTLOADER_LIB=mcuboot",
+                  "-DTFM_CONFIG_FWU_MAX_WRITE_SIZE=1024",
+                  "-DTFM_CONFIG_FWU_MAX_MANIFEST_SIZE=0",
+                  "-DMCUBOOT_DATA_SHARING=ON",
+                  "-DMCUBOOT_UPGRADE_STRATEGY=SWAP_USING_SCRATCH"]
+        for platform, extra in (("arm/mps2/an521", wanted), (PLATFORM, []),
+                                ("arm/mps3/an524", [])):
+            with self.subTest(platform=platform):
+                _, _, cmake_calls, _ = self.run_script(platform=platform)
+                got = [a for a in self.configure(cmake_calls)
+                       if re.search(r"FWU|FIRMWARE_UPDATE|MCUBOOT", a)]
+                self.assertEqual(got, extra)
+
+    def test_the_boards_bl2_programs_no_option_byte(self):
+        injected = os.path.join(os.path.realpath(REPO), "scripts", "tfm-bl2-no-option-bytes.cmake")
+        for platform, extra in ((PLATFORM, ["-DCMAKE_PROJECT_INCLUDE=" + injected]),
+                                ("arm/mps2/an521", []), ("arm/mps3/an524", [])):
+            with self.subTest(platform=platform):
+                # Only the board's build is asked: the others leave no record.
+                proc, _, cmake_calls, _ = self.run_script(
+                    platform=platform, ob_left=() if extra else None)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                got = [a for a in self.configure(cmake_calls) if "PROJECT_INCLUDE" in a]
+                self.assertEqual(got, extra)
+        with open(injected, encoding="utf-8") as f:
+            self.assertIn(os.path.basename(NO_OPTION_BYTES), f.read())
+
+    def test_a_bl2_with_an_option_byte_switch_left_on_is_refused(self):
+        for macro in OB_MACROS:
+            with self.subTest(macro=macro):
+                proc, _, _, _ = self.run_script(ob_left=(macro,))
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("does not show a build without %s\n" % macro, proc.stderr)
+                self.assertIn("the %s build's BL2 programs option bytes" % PLATFORM, proc.stderr)
+                self.assertNotIn("secure image:", proc.stdout)
+
+    def test_a_bl2_the_build_did_not_record_is_refused(self):
+        proc, _, _, _ = self.run_script(ob_left=None)
+        self.assertEqual(proc.returncode, 1)
+        for macro in OB_MACROS:
+            self.assertIn(macro, proc.stderr)
+        self.assertIn("the configuration is unknown", proc.stderr)
+        self.assertNotIn("secure image:", proc.stdout)
 
     def test_the_extra_paths_are_the_partition_in_the_tree(self):
         for name in ("manifest_list.yaml", "tfw_dice.yaml", "CMakeLists.txt"):

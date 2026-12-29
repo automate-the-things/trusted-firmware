@@ -41,7 +41,7 @@ const (
 
 var statusNames = map[Status]string{
 	StatusOK:                 "ok",
-	StatusErrCRC:             "frame CRC mismatch",
+	StatusErrCRC:             "CRC error in the frame, a stored record or a secure element exchange",
 	StatusErrFraming:         "framing error",
 	StatusErrTooLong:         "message too long",
 	StatusErrUnknownCmd:      "unknown command",

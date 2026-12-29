@@ -1,6 +1,6 @@
 # tfw-boot — usage
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `tfw-boot` is the bootloader that runs before your application on every reset.
@@ -43,7 +43,7 @@ fit the board. Pick the row for your board from [cli.md](cli.md)'s table.
 
 `BOOT_FIRST_FLASH=1` acts only on a part whose `EESAVE` is not programmed:
 `boot-flash` first reads the fuse and lock bytes, the EEPROM and the flash into
-`build/factory-<board>-<UTC>.mk` and its two `.bin` files, then programs
+`build/records/factory-<board>-<UTC>.mk` and its two `.bin` files, then programs
 `EESAVE` alone, reads the fuse back, and only then erases and flashes
 (`mk/arch/avr.mk`). With `EESAVE` already programmed it takes no record. The
 provisioning procedure programs `EESAVE` in its step 2, so it records the part
@@ -63,8 +63,8 @@ Order matters, because `boot-flash` chip-erases the part (see [cli.md](cli.md)):
    with `EESAVE` programmed, so `boot-flash` reads the fuse first and refuses if
    it is not. It prints the `avrdude -U hfuse:w:…:m` that programs `EESAVE` for
    this board; run it and `boot-flash` again. Or pass `BOOT_EEPROM_RESTORE=1`,
-   and `boot-flash` saves the EEPROM under `build/`, flashes, writes it back
-   and checks it (see [cli.md](cli.md)). Never erase the part another way.
+   and `boot-flash` saves the EEPROM under `build/records/`, flashes, writes
+   it back and checks it (see [cli.md](cli.md)). Never erase the part another way.
 3. Install the signed production image, below.
 4. The lock bits, last: they stop ISP writes, and a chip erase clears them.
 
@@ -172,8 +172,9 @@ payload and answers `PING`. Begin within 10 seconds: each accepted
 capped at 60 seconds and gets one attempt -- the first `OTA_END` that fails or
 does not verify ends it, and the device boots the image it had. Send full
 60-byte chunks (`TFW_MAX_PAYLOAD` less the 4-byte offset) and answer promptly.
-A board with no boot section (the ATtiny85), and a 2560 image built for the
-store, refuse mode 1 with `TFW_ERR_UNSUPPORTED`; a `BOOT_OTA=0` tfw-boot opens
+A board with no tfw-boot session (the ATtiny85, the ESP32 boards), and a
+two-slot image built for the store (`OTA_STAGE=1` with `BOOT_AB=1`, as on the
+2560), refuse mode 1 with `TFW_ERR_UNSUPPORTED`; a `BOOT_OTA=0` tfw-boot opens
 no session and boots the application again.
 
 1. `OTA_BEGIN` declares the whole image length, trailer included.
@@ -184,7 +185,8 @@ no session and boots the application again.
    the primary, checks it again, and reports the result as an unsolicited
    `EVENT`.
 4. Only a verified image runs, and it runs once on trial
-   ([../ota/user.md](../ota/user.md)). A refused image swaps back, and the
+   ([../ota/user.md](../ota/user.md)). An image refused in the secondary is
+   never swapped in, one refused in the primary swaps back, and either way the
    previous image is as it was. A trial that ends without a confirm rolls
    back to the previous image.
 

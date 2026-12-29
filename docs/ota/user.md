@@ -60,7 +60,58 @@ must equal it, or the device refuses the image.
 trailer, version 0, a flag trailer v1 does not define, a board with no
 tfw-boot row, and a span for another image. The signature is not checked
 until the device checks it. `IMAGE_VERSION` must not be below the board's
-floor, or tfw-boot refuses the image.
+floor, or tfw-boot refuses the image. A board with no tfw-boot row that takes
+its update through TF-M is sent to `make tfm-ota-image`, below: BL2 refuses the
+raw image.
+
+## Build an update for a TF-M board
+
+On a board TF-M's BL2 starts, two checks stand between a download and the
+running image: the device's own, over the trailer and the SUIT manifest, and
+BL2's, over MCUboot's signature. `make tfm-ota-image` builds one stream both
+read. It needs the board's `make tfm-secure` build in `TFM_WORK`, and refuses a
+board whose `profile.mk` does not name `TFM_OTA_SRCS`. No board names it yet.
+
+The signatures are made outside the build, so it runs twice:
+
+```sh
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> IMAGE_FLAGS=0x01
+# <dir>/tfw-ns/tfw_ns_update.bin       the image, signed for BL2
+# <dir>/tfw-ns/tfw_ns_update.suit.tbs  the manifest's span: go-xkms signs it, r||s
+# <dir>/tfw-ns/tfw_ns_update.tbs       the trailer's span: go-xkms signs it, r||s
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> IMAGE_FLAGS=0x01 \
+     SUIT_SIG=<r||s file> IMAGE_SIG=<r||s file>
+# <dir>/tfw-ns/tfw_ns_update.stream    what ota-stage sends
+```
+
+The second run seals the image the first one signed, and refuses if either span
+is not that image's, or if `IMAGE_VERSION` or `IMAGE_FLAGS` has changed since.
+The image is signed for BL2 with the TF-M build's development key, so it is a
+development image: both runs refuse an `IMAGE_FLAGS` without bit 0, the default
+`0x00` included, and a production key never signs its spans.
+
+Two first runs at once in one `TFM_WORK` do not mix: one of them fails, and is
+run again.
+
+For development, `bench-sign` makes both signatures, in place of go-xkms:
+
+```sh
+make bench-sign BENCH_KEY=<key.pem> SUIT_OUT=<dir>/tfw-ns/tfw_ns_update.suit
+# writes tfw_ns_update.suit.sig, for SUIT_SIG
+make bench-sign BENCH_KEY=<key.pem> SUIT_OUT=<dir>/tfw-ns/tfw_ns_update
+# writes tfw_ns_update.sig, for IMAGE_SIG
+```
+
+`IMAGE_VERSION` is a decimal number from 1 to 4294967295, and the one version of
+the update: the trailer's `image_version`, the manifest's sequence number and
+MCUboot's security counter. MCUboot's version string is made from it, so 7 is
+`0.0.7+0`. `make tfm-ns-image` takes it too, for the image that is flashed;
+without it, that image carries the TF-M build's own version and counter.
+
+BL2's signature is made with TF-M's public development key: the image is for a
+development board only. The update is not padded to the slot and not marked
+confirmed, as the flashed image is, so BL2 starts it on trial and goes back to
+the image before it unless the update confirms itself.
 
 ## Stage the image
 
@@ -157,7 +208,7 @@ device is resetting, so it does not read `OTA_STATUS`, and `-json` prints
 A board with one slot, the ATmega328P or ATmega32U4 with a stager, answers
 `OTA_ACTIVATE` the same way, with the same re-check, the same `MARK` and the
 same refusals. Neither board's store row is in `BOOT_SUPPORTED` (`mk/boot.mk`;
-[README](README.md), requirements 1 and 2), so no supported tfw-boot of either
+[engineering.md](engineering.md#open-and-met-items-1-to-14), items 1 and 2), so no supported tfw-boot of either
 takes the staged image at the reset.
 
 ## At the next reset
@@ -185,6 +236,21 @@ it the device answers `TFW_ERR_AUTH_REQUIRED` (17). Without a confirm
 the next reset after a trial swaps the previous image back and marks the
 new one `FAILED`; the same staged image is not taken again. The states and
 each case are in [architecture.md](architecture.md).
+
+An image that tfw-boot's own serial session installed on the 2560 has the same
+one trial, and `ota-info` and `ota-confirm` answer on it as they do on an image
+that stages.
+
+Nothing may reset the board between the start of the trial and the confirm.
+Each `tfwctl` command opens the serial port anew, and on a board that resets
+when DTR rises ([host-sdk/user.md](../host-sdk/user.md), "Boards that
+auto-reset on open") that open is itself the reset that ends the trial:
+`ota-confirm`, or an `ota-info` before it, then finds the previous image
+swapped back. On such a board either
+
+- keep one connection open from the install to the confirm, in an `sdk/go`
+  host that sends both on it; or
+- use a link that does not reset the board: DTR wired off, or Ethernet.
 
 ## The ESP32 floor
 
@@ -228,7 +294,30 @@ unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
 (`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is decided per
-board ([README](README.md), open question 4).
+board; a release raises it only when it is marked as closing a security hole
+(`ESP_SECURE_VERSION`, [the ADR](adr-ota-image-format-and-trust.md), decision 5).
+
+A release takes two numbers:
+
+```sh
+make esp32-build BOARD=<board> ESP_IMAGE_VERSION=<n> ESP_SECURE_VERSION=<m>
+```
+
+- `ESP_IMAGE_VERSION` is the trailer's version. It rises with every release,
+  and the `tfw_floor` record follows it. A board takes a release at most 16
+  above its record; one further on is refused at `OTA_ACTIVATE`, so step
+  through a release between them.
+- `ESP_SECURE_VERSION` (default 1) is the number the eFuse follows. Give the
+  last release's number again. Raise it by one only for a release marked as
+  closing a security hole: once a board with the fuse floor confirms it, the
+  step has burned one of 16 bits for good, and no image with a lower number
+  boots there again.
+
+The build takes both as decimal digits with no leading zero, and refuses an
+`ESP_SECURE_VERSION` above 16 or above `ESP_IMAGE_VERSION`.
+
+A board with the fuse floor whose partition table has no `tfw_floor` has a
+bootloader that wants the two numbers equal: give both the same value for it.
 
 ## Not covered here
 

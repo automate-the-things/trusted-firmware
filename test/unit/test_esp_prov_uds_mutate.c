@@ -4,9 +4,9 @@
  * Seeded mutation test for the ESP32 UDS provisioning unit,
  * src/hal/esp32/prov_uds.c.
  *
- * The unit had no host build. It is built here over stand-ins for ESP-IDF's
+ * The unit is built here over stand-ins for ESP-IDF's
  * eFuse key API, HMAC peripheral, RNG, entropy source, ADC lock and log
- * (test/mock/esp32/prov/), which this file implements, each call recorded in
+ * (test/mock/esp32/), which this file implements, each call recorded in
  * one trace so the order is pinned as well as the arguments. It holds:
  *
  *   - present: the UDS is the HMAC_UP key block, present only when the part
@@ -424,8 +424,10 @@ static void test_hmac_keys_the_peripheral_by_the_uds_block(void)
 
     memset(out, 0, sizeof out);
     TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_prov_uds_hmac(msg, 15u, out));
-    TEST_ASSERT_EQUAL_STRING("PH", trace);
+    TEST_ASSERT_EQUAL_STRING("PrwH", trace);
     TEST_ASSERT_EQUAL_INT(8, find_purpose);
+    TEST_ASSERT_EQUAL_INT(EFUSE_BLK_KEY3, dis_read_block);
+    TEST_ASSERT_EQUAL_INT(EFUSE_BLK_KEY3, dis_write_block);
     TEST_ASSERT_EQUAL_INT(3, hmac_key);
     TEST_ASSERT_EQUAL_PTR(msg, hmac_msg);
     TEST_ASSERT_EQUAL_size_t(15u, hmac_len);
@@ -455,13 +457,31 @@ static void test_hmac_refuses_without_a_uds(void)
     TEST_ASSERT_EQUAL_STRING("P", trace);
 }
 
+static void test_hmac_refuses_a_readable_key(void)
+{
+    uint8_t out[32];
+
+    dis_read = false;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_prov_uds_hmac(UDS, 32u, out));
+    TEST_ASSERT_EQUAL_STRING("Pr", trace);
+}
+
+static void test_hmac_refuses_a_rewritable_key(void)
+{
+    uint8_t out[32];
+
+    dis_write = false;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_prov_uds_hmac(UDS, 32u, out));
+    TEST_ASSERT_EQUAL_STRING("Prw", trace);
+}
+
 static void test_hmac_refuses_what_the_peripheral_refuses(void)
 {
     uint8_t out[32];
 
     hmac_err = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_prov_uds_hmac(UDS, 32u, out));
-    TEST_ASSERT_EQUAL_STRING("PH", trace);
+    TEST_ASSERT_EQUAL_STRING("PrwH", trace);
 }
 
 int main(void)
@@ -484,6 +504,8 @@ int main(void)
     RUN_TEST(test_hmac_keys_the_peripheral_by_the_uds_block);
     RUN_TEST(test_hmac_key_id_is_the_block_less_key0);
     RUN_TEST(test_hmac_refuses_without_a_uds);
+    RUN_TEST(test_hmac_refuses_a_readable_key);
+    RUN_TEST(test_hmac_refuses_a_rewritable_key);
     RUN_TEST(test_hmac_refuses_what_the_peripheral_refuses);
     return UNITY_END();
 }

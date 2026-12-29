@@ -331,8 +331,8 @@ static void test_a_request_off_the_ethernet_list_drops_the_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
-/* An OTA authorization is its connection's (owner ruling 1881 TF-1, the
- * plan's recommendation on docs/ota/engineering.md): one taken on serial does
+/* An OTA authorization is its connection's
+ * (docs/ota/engineering.md): one taken on serial does
  * not reach an OTA_ACTIVATE over TCP, and the attempt spends it. */
 static void test_a_serial_ota_auth_does_not_authorize_an_activate_over_ethernet(void)
 {
@@ -367,7 +367,7 @@ static void test_an_activate_over_ethernet_without_an_auth_is_refused(void)
     TEST_ASSERT_FALSE(marked());
 }
 
-/* The ADR's open question 8, decided (ruling 109, Software 2026-10-26, #257):
+/* The ADR's open question 8 (#257):
  * an authorization ends with its connection, as well as at reset. One taken
  * over TCP is gone once the peer goes: the next connection, and serial, find
  * nothing held. The drop is the transport's (handle(), on tfw_link_new_conn), the
@@ -392,7 +392,7 @@ static void test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection(voi
 
 /* A peer that resets the socket 255 times with no frame handled between
  * comes back to no connection the authorization was given on: the link
- * latches every open, so no id wraps back onto OTA_AUTH's (#618 review). */
+ * latches every open, so no id wraps back onto OTA_AUTH's (#618). */
 static void test_an_ota_auth_holds_nothing_past_255_reconnects(void)
 {
     uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
@@ -454,6 +454,26 @@ static void test_a_bad_crc_frame_over_ethernet_drops_the_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
+/* A frame whose CRC failed ends the hold whatever its bit 7 says, since that
+ * bit is as unverified as the rest: with it set, only the reply is left out. */
+static void test_a_bad_crc_frame_with_the_response_bit_drops_the_hold(void)
+{
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len;
+
+    connect_up();
+    stage();
+    authorize(0x54u);
+    len = request(wire, 0x55u, TFW_CMD_PING, NULL, 0u);
+    wire[3] |= TFW_OP_RESPONSE_BIT;        /* the CRC no longer matches */
+    tfw_mock_feed_rx(wire, len);
+    poll_n(8u);
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
+    TEST_ASSERT_EQUAL_UINT16(1u, t.framer.err_crc);
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0x56u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_FALSE(marked());
+}
+
 /* A bad-CRC OTA_AUTH frame holds nothing either. */
 static void test_a_bad_crc_ota_auth_holds_nothing(void)
 {
@@ -493,6 +513,45 @@ static void test_an_ota_auth_over_ethernet_drops_the_serial_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
+/* A valid response frame arriving at the device is no command: the OTA_AUTH
+ * reply sent back on its own connection gets no answer and leaves the hold. */
+static void test_a_valid_response_frame_leaves_the_hold(void)
+{
+    uint8_t wire[TFW_MAX_FRAME];
+    uint8_t back[TFW_MAX_FRAME];
+    uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+    size_t  n;
+
+    connect_up();
+    stage();
+    memset(sig, 0xA5, sizeof sig);
+    tfw_mock_feed_rx(wire, request(wire, 0x57u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig));
+    poll_n(8u);
+    n = tfw_mock_drain_tx(back, sizeof back);
+    TEST_ASSERT_EQUAL(TFW_OK, reply(back, n));
+    tfw_mock_feed_rx(back, n);
+    poll_n(8u);
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
+    TEST_ASSERT_EQUAL_UINT16(0u, t.framer.err_crc);
+    TEST_ASSERT_EQUAL_UINT16(0u, t.framer.err_format);
+    TEST_ASSERT_EQUAL(TFW_OK, serial(0x58u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_TRUE(marked());
+}
+
+/* TFW_ERR_CRC is not only the answer to a bad frame: an OTA_ACTIVATE that
+ * arrived intact gets it when the platform block it reads is damaged, and
+ * err_crc stays where it was. */
+static void test_a_damaged_platform_block_answers_a_valid_request_with_err_crc(void)
+{
+    connect_up();
+    stage();
+    authorize(0x59u);
+    tfw_mock_eeprom()[TFW_BOOT_EE_BASE + TFW_BOOT_EE_O_CRC] ^= 0xFFu;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, serial(0x5Au, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_EQUAL_UINT16(0u, t.framer.err_crc);
+    TEST_ASSERT_FALSE(marked());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -507,6 +566,9 @@ int main(void)
     RUN_TEST(test_a_tcp_connection_closing_leaves_the_serial_hold);
     RUN_TEST(test_a_bad_crc_frame_over_serial_drops_the_hold);
     RUN_TEST(test_a_bad_crc_frame_over_ethernet_drops_the_hold);
+    RUN_TEST(test_a_bad_crc_frame_with_the_response_bit_drops_the_hold);
+    RUN_TEST(test_a_valid_response_frame_leaves_the_hold);
+    RUN_TEST(test_a_damaged_platform_block_answers_a_valid_request_with_err_crc);
     RUN_TEST(test_a_bad_crc_ota_auth_holds_nothing);
     RUN_TEST(test_an_admitted_ethernet_request_drops_the_serial_hold);
     RUN_TEST(test_an_ota_auth_over_ethernet_drops_the_serial_hold);

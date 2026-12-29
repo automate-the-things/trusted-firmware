@@ -1,6 +1,6 @@
 # Host SDK
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## What this is
@@ -19,7 +19,7 @@ implementation and one `Device`, in `sdk/go`, over two links (serial through
 | `sdk/go` (package `tfw`) | frame codec, CRC, `Device`, commands, provisioning, attestation, errors | stdlib only |
 | `sdk/go/serialport` | opening a physical port | `go.bug.st/serial` |
 | `sdk/go/internal/vectors` | published wire vectors, mirrored from `testdata/vectors.h` | stdlib only |
-| `sdk/go/internal/simproc` | the one launcher of the host firmware builds (`tfwsim`, `tfwsim-atecc608a`, `tfwsim-auto`, `tfwsim-prov`, `tfwsim-otaboot`, `tfwsim-app-heartbeat`) as subprocesses spoken to over stdio: where the binary is, and failing when it is not there | stdlib only |
+| `sdk/go/internal/simproc` | the one launcher of the host firmware builds (`tfwsim`, `tfwsim-atecc608a`, `tfwsim-auto`, `tfwsim-prov`, `tfwsim-otaboot`, `tfwsim-app-heartbeat`, `tfwsim-atecc608a-app-heartbeat`) as subprocesses spoken to over stdio: where the binary is, and failing when it is not there | stdlib only |
 | `sdk/go/internal/peer` | the one seam between the cross-implementation suite and the firmware it talks to: `tfwsim` through `simproc` by default, a real board on a serial port for `make hw-test`, an Ethernet listener when a row needs one | `internal/simproc`, `serialport` |
 | `sdk/go/tfwsim` | the supported way for another module's tests to start the host firmware (`Start`, `StartElement`, `StartProvisioningWith`, `StartElementEthernet` and the other `Start*` functions) and its published TEST identity | `tfw`, `internal/simproc` |
 | `sdk/go/templates` | reviewable provisioning templates (data, not code) | — |
@@ -62,15 +62,16 @@ garbage — and drops the buffer only when no later `SOF` is in it.
   it would let a host bypass the firmware's crypto layer entirely.
 - **`EEPROMReservedEnd` (0x140)** marks the boundary the device enforces on
   writes: below it lives the bootloader's public-key hash, the serial, the
-  boot counter and — element tier only — the operator public
+  boot counter, the bootloader's update state and the operator public
   key `AuthResponse` verifies against. `EEPROMWrite` may never touch it, on
-  any tier. `EEPROMRead` may, on a tier with no way to gate it (soft,
-  `CRYPTO=none`) — an accepted gap, not an oversight, see
+  any tier. `EEPROMRead` may, on an image that does not link the auth session
+  (soft, `CRYPTO=none`, and every ATmega328P image) — an accepted gap, not an
+  oversight, see
   `docs/security/threat-model.md`. On the ATmega2560 and ATmega32U4 element
   tier, and on the ESP32-P4 `hmac-p256` build, a read below it requires the
   session `AuthChallenge`/`AuthResponse` establish.
-- **Provisioning commands (`0x70`–`0x75`) exist on the wire permanently and are
-  implemented almost nowhere.** A production build carries
+- **Provisioning commands (`0x70`–`0x75` and `0x7B`) exist on the wire
+  permanently and are implemented almost nowhere.** A production build carries
   `TFW_FEATURE_PROVISION 0`, so its dispatch table has no entry for them and it
   answers "unknown command". Only a provisioning-jig image has the handlers.
   See `docs/device-provisioning/user.md` for the full sequence and why.

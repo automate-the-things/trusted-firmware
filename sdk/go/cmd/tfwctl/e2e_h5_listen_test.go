@@ -74,7 +74,7 @@ func dialH5Wire(t *testing.T, addr string, board io.ReadWriter) {
 }
 
 // make hw-test BOARD=stm32h573i-dk PORT=tcp-listen:<host-port>: the host
-// listens and the board dials it (#584, Codex round 5). A row the DK's TCP
+// listens and the board dials it. A row the DK's TCP
 // run selects passes over the device's own connection, twice, so a row after
 // another finds the board's redial. peer.Open never dials: the fake board
 // listens on nothing.

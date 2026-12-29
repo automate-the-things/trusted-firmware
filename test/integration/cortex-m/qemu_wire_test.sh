@@ -15,28 +15,34 @@
 # socket, so internal/peer resets the guest with QMP system_reset where it
 # pulses DTR on a real board. The suite itself is unchanged.
 #
-# Two boots, each a QEMU of its own:
+# The boots, each a QEMU of its own:
 #
 #   boot.bin, the image cm_image provisions with a UDS, runs the suite's
 #   soft-tier rows (e2e_firmware_test.go) and the dice and attestcsr rows
 #   this image serves, with DEVICEID from addrs.env. A row whose peer lacks
 #   the feature it needs fails, naming it (#7), so the lists below leave out
 #   by name every row this image cannot serve: the analog, PWM, bus and
-#   pulse rows (CAPS bits 2, 3, 5, 7-9 clear); the alias certificate (bit
-#   13), operator session (bit 14) and CSR (bit 15) rows; and the OTA and app
-#   rows that need a stager or an application (it is built without
-#   OTA_STAGE and has none), which CAPS cannot say. The soft image offers
+#   pulse rows (CAPS bits 2, 3, 5, 7-9 clear); the operator session (bit 14)
+#   rows; and the OTA and app rows that need a stager or an application (it is
+#   built without OTA_STAGE and has none), which CAPS cannot say. The alias
+#   certificate (bit 13) and CSR (bit 15) rows run on mps2-an505, whose image
+#   links both beside the security-event record (#283), all but the two that
+#   need a CSR digest (TFW_HW_CRI_DIGEST), which nothing here computes; so
+#   does TestFirmwareAliasCarriesTheRecordDigest, which finds the record's
+#   digest in the certificate. The other boards leave them out. The soft image offers
 #   ATTEST (bit 10), so the evidence-frame rows run, and EEPROM (bit 6) over
 #   the platform window, so the EEPROM row writes and reads back past
 #   tfw-boot's span (TestFirmwareEEPROM). The refusal rows run
 #   instead of what it lacks: each of those families' commands is refused
 #   as unknown (e2e_refusal_test.go, e2e_refusal_board_test.go).
-#   docs/cortex-m/README.md tables every row per board.
+#   docs/cortex-m/engineering.md tables every row per board.
 #
 #   boot-unprovisioned.bin, the same boot with its UDS slot left erased,
-#   runs TestFirmwareAttestRefusedUnprovisioned alone: the soft root reports
+#   runs TestFirmwareAttestRefusedUnprovisioned: the soft root reports
 #   NOT_PROVISIONED and the application refuses ATTEST, which the
-#   provisioned image cannot show.
+#   provisioned image cannot show. On mps2-an505 the two rows of a device
+#   that issues no certificate and no CSR run here too, for the same reason;
+#   every other board's provisioned image lacks both, and runs them there.
 #
 #   reset runs TestQEMUResetCause (sdk/go/cmd/tfwctl/reset_qemu_test.go) on
 #   a boot.bin boot of its own: SYS_INFO reads POWER_ON after QMP's reset,
@@ -62,7 +68,7 @@
 #
 # is the board's store row instead (mk/arch/cortex-m-targets.mk
 # cortex-m-qemu-store-wire): tfw-boot built with BOOT_STORE=1 and app.bin the
-# application with the stager (OTA_STAGE=1). Two boots again:
+# application with the stager (OTA_STAGE=1). Two boots:
 #
 #   staging runs the firmware, OTA and app rows on it. The image stages, so
 #   the OTA gate row runs its stager legs, OTA_CONFIRM refused as unknown;
@@ -163,19 +169,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$dir/addrs.env"
 
-# The sockets in a short directory of their own: a Unix socket's path is
-# limited to about a hundred bytes, which a CI checkout's build path can pass.
-sockdir=$(mktemp -d)
-pid=
-
-stop() {
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        timeout 10 tail --pid="$pid" -f /dev/null || true
-    fi
-    pid=
-}
-trap 'stop; rm -rf "$sockdir"' EXIT
+# $sockdir, $pid and stop.
+# shellcheck source=test/integration/cortex-m/qemu_common.sh
+. "$here/qemu_common.sh"
 
 # boot <name> <boot image>: boot <boot image> under QEMU, and name its pty
 # and QMP socket in $pty and $qmp.
@@ -252,7 +248,7 @@ wire() {
     alive
 }
 
-# cycle <name> <test>: boot boot.bin under QEMU, run the one OTA test <test>
+# cycle <name> <test>: boot boot.bin under QEMU, run the one test <test>
 # against it, and stop QEMU.
 cycle() {
     boot "$1" boot.bin
@@ -263,11 +259,23 @@ cycle() {
 }
 
 firmware='Ping|PingDeliversTheBootEventWithNoBootWait|PingAfterAMalformedBurst|Caps|Sys|Pin|Write|Timer|EEPROM'
-refuse='RefusesAnalogItsCapsLacks|RefusesPWMItsCapsLacks|RefusesPulseItsCapsLacks|RefusesI2CItsCapsLacks|RefusesSPIItsCapsLacks|RefusesOneWireItsCapsLacks|RefusesTheAuthSessionItsCapsLacks|RefusesAttestCSRItsCapsLacks'
-dice='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|SoftwareTierStillCannotIssueACertificate'
-csr='AttestCSRReportsADeviceThatCannotIssueOne|ElementWithoutTheCapsBitIsRefusedAsUnsupported'
+refuse='RefusesAnalogItsCapsLacks|RefusesPWMItsCapsLacks|RefusesPulseItsCapsLacks|RefusesI2CItsCapsLacks|RefusesSPIItsCapsLacks|RefusesOneWireItsCapsLacks|RefusesTheAuthSessionItsCapsLacks'
+dice='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys'
+csr='ElementWithoutTheCapsBitIsRefusedAsUnsupported'
 ota='OTAAuthLetsTheCommandPastTheGate'
 app='AppIsAnUnknownCommandWithoutAnApplication'
+unprovisioned='AttestRefusedUnprovisioned'
+# The rows of a device that issues no certificate and signs no CSR.
+no_issue='SoftwareTierStillCannotIssueACertificate|AttestCSRReportsADeviceThatCannotIssueOne'
+if [ "$board" = mps2-an505 ]; then
+    # Its image issues both once it has a UDS, and keeps the record (#283).
+    dice="$dice|EvidenceAndCertificateShareOneKey|AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement|AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCertSignatureRejectsTamperingAndOtherKeys|AttestCertDiffersWithTheNonce|AliasCarriesTheRecordDigest"
+    csr="$csr|CapsNamesAttestCSROnADeviceThatOffersIt|AttestCSRPrintsTheSignatureAsHex|AttestCSRRefusesBWithNoCertificateMintedForIt"
+    unprovisioned="$unprovisioned|$no_issue"
+else
+    refuse="$refuse|RefusesAttestCSRItsCapsLacks"
+    csr="$csr|$no_issue"
+fi
 
 if [ "$row" = store ]; then
     wire staging boot.bin "^TestFirmware($firmware|$refuse|$ota|SoftTierOTAActivateWithoutOTAAuthIsAuthRequired|$app)\$"
@@ -290,7 +298,7 @@ elif [ "$row" = pulse ]; then
     cycle pulse TestQEMUPulseTimeout
 else
     wire provisioned boot.bin "^TestFirmware($firmware|$refuse|$dice|$csr|$app)\$"
-    wire unprovisioned boot-unprovisioned.bin '^TestFirmwareAttestRefusedUnprovisioned$'
+    wire unprovisioned boot-unprovisioned.bin "^TestFirmware($unprovisioned)\$"
     cycle reset TestQEMUResetCause
     cycle fault TestQEMUFaultPanic
     if [ "$board" = mps2-an500 ]; then

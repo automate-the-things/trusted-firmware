@@ -1,0 +1,3 @@
+### Fixed
+
+- **`app-cmd` is tested on both links, and a test keeps private keys out of `sdk/go` (#1715).** `TestE2ELinksApp` runs `app-cmd` against the example application: on serial the blink count is two bytes, an argument it does not take answers BAD_ARGC and an op it lacks answers UNSUPPORTED; over TCP each is refused with UNKNOWN_CMD. `TestSDKHoldsNoPrivateKey` reads every source file under `sdk/go` that is not a test and fails on a standard-library name that parses, makes or holds a private key, or on a dot import of a package that has one; `TestPrivateKeyUses` proves the check on planted cases.

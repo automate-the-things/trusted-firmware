@@ -11,6 +11,7 @@
  * file keeps the round trip and the literal layout.
  */
 
+#include <stdio.h>
 #include <string.h>
 #include "unity.h"
 #include "boot_platform.h"
@@ -150,6 +151,64 @@ static void test_a_baked_eeprom_image_is_decoded_correctly(void)
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_OTA_IDLE, p.ota_state);
 }
 
+
+/*
+ * The platform block the release v0.5.2-alpha wrote, recorded by
+ * sdk/go/eeprom_golden_test.go from BuildPlatformBlock with invented values:
+ * a counting serial, the SHA-256 of an Ed25519 key made for the test, and a
+ * P-256 operator key made for the test. A device keeps this block across
+ * every update, so the current parser must read it to the same values. A new
+ * layout takes a new TFW_BOOT_EE_VERSION and a new file; this one is never
+ * rewritten.
+ */
+#define PLATFORM_GOLDEN "v0.5.2-alpha-platform-block.bin"
+
+static void test_the_recorded_v0_5_2_platform_block_is_decoded(void)
+{
+    static const uint8_t want_hash[TFW_BOOT_MEASURE_LEN] = {
+        0xFCu,0x5Eu,0x61u,0x18u,0xDCu,0x84u,0x04u,0xAFu,0xC5u,0xCFu,0xA8u,0x96u,
+        0xFCu,0x9Bu,0x4Au,0x42u,0x6Du,0x2Cu,0x4Cu,0x5Au,0xD8u,0x28u,0xCDu,0x7Du,
+        0x31u,0x2Fu,0xCDu,0xDAu,0x20u,0x7Eu,0x66u,0xB3u
+    };
+    static const uint8_t want_serial[TFW_BOOT_SERIAL_LEN] = {
+        0x40u,0x41u,0x42u,0x43u,0x44u,0x45u,0x46u,0x47u,
+        0x48u,0x49u,0x4Au,0x4Bu,0x4Cu,0x4Du,0x4Eu,0x4Fu
+    };
+    static const uint8_t want_op[TFW_BOOT_OPERATOR_PUBKEY_LEN] = {
+        0x23u,0x93u,0x33u,0xCBu,0xDBu,0x9Bu,0xACu,0x00u,0x40u,0x2Cu,0x89u,0x3Cu,
+        0xCCu,0x22u,0xBBu,0xAFu,0x0Fu,0x45u,0x39u,0xC2u,0xF2u,0xB7u,0xB2u,0x56u,
+        0x61u,0xEAu,0xB4u,0xBAu,0x26u,0xE8u,0xFEu,0x4Eu,0x80u,0xD6u,0xDDu,0x2Cu,
+        0x53u,0x74u,0x8Au,0x3Fu,0x82u,0x3Cu,0x73u,0x9Eu,0x7Fu,0x94u,0xC8u,0xB9u,
+        0x81u,0xD6u,0xECu,0x8Bu,0x94u,0xFAu,0x5Eu,0x8Du,0x92u,0xBAu,0x84u,0x1Bu,
+        0xCEu,0x10u,0xBCu,0x78u
+    };
+    const char *path = EEPROM_GOLDEN_DIR "/" PLATFORM_GOLDEN;
+    uint8_t     raw[TFW_BOOT_EE_BLOCK_LEN + 1u];
+    tfw_boot_platform_t p;
+    size_t      n;
+    FILE       *f;
+
+    f = fopen(path, "rb");
+    TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+    n = fread(raw, 1u, sizeof raw, f);
+    fclose(f);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(TFW_BOOT_EE_BLOCK_LEN, n, path);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(2u, raw[TFW_BOOT_EE_O_LAYOUT], path);
+
+    memset(&p, 0xA5, sizeof p);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(TFW_OK, tfw_boot_platform_parse(raw, &p), path);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY_MESSAGE(want_hash, p.pubkey_hash, TFW_BOOT_MEASURE_LEN, path);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY_MESSAGE(want_serial, p.serial, TFW_BOOT_SERIAL_LEN, path);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY_MESSAGE(want_op, p.operator_pubkey,
+                                          TFW_BOOT_OPERATOR_PUBKEY_LEN, path);
+    /* A factory-fresh block: nothing has booted yet. */
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, p.rollback_floor, path);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, p.boot_count, path);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(TFW_BOOT_STATE_EMPTY, p.boot_state, path);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(TFW_BOOT_OTA_IDLE, p.ota_state, path);
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(0u, p.fail_count, path);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -157,5 +216,6 @@ int main(void)
     RUN_TEST(test_multi_byte_fields_are_little_endian_at_their_offsets);
     RUN_TEST(test_the_crc_covers_everything_below_it);
     RUN_TEST(test_a_baked_eeprom_image_is_decoded_correctly);
+    RUN_TEST(test_the_recorded_v0_5_2_platform_block_is_decoded);
     return UNITY_END();
 }

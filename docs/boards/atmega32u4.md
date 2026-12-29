@@ -1,6 +1,6 @@
 # ATmega32U4
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > What the board in `boards/atmega32u4/` does not carry, and why. The normative contract
 > is [`adding-a-board.md`](adding-a-board.md); the decisions themselves live in
@@ -41,6 +41,12 @@ challenge rejected for every other board, are in
 The profile turns `ATTEST_CSR` off by name, not only through `ALIAS_CERT`, so
 the exclusion survives the certificate builder ever fitting.
 
+## Tone: none
+
+`TFW_FEATURE_TONE 0`: the tone driver runs on Timer2, and the 32U4 has no
+Timer2. The tone commands answer `TFW_ERR_UNKNOWN_CMD`, and `CAPS` reports tone
+absent.
+
 ## The Ethernet shield
 
 `profile.mk` names `ETH_CHIP ?= w5100`, the Ethernet Shield Rev3's controller
@@ -52,3 +58,7 @@ pins 14 to 17 (MISO PB3, SCK PB1, MOSI PB2, SS PB0), the first three on the
 ICSP header. `board_profile.h` holds the selects for tfw-boot (`TFW_ETH_CS_IO`,
 `TFW_SD_CS_IO`). `profile.mk` sets no `BOARD_ROWS`, so no `ETH=1` image is a
 matrix row.
+
+`ETH=1` also turns on the OTA stager, which writes the external SPI NOR store
+(`OTA_STORE := spi_nor`, its select on D8, PB4); `OTA_STAGE=0` leaves it out.
+`OTA_MANIFEST=1` is refused on this board (`mk/firmware.mk`).

@@ -1,9 +1,9 @@
 # ADR: onboarding the Nordic nRF54L15-DK
 
-> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-Decision status: PROPOSED. Issue: #129. SPEC row: `nrf54l15` (in progress).
+Decision status: PROPOSED. Issue: #129. SPEC row: `nrf54l15` (in progress, on hold by the owner).
 Related: ADR #14 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
 ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
 the board profile [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md).

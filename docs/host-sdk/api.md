@@ -1,6 +1,6 @@
 # Host SDK — Go API surface
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What a consumer imports. Every exported symbol, with its signature and the
@@ -34,7 +34,7 @@ test (never skips) if the binary is not built.
 
 | Function | Runs |
 |---|---|
-| `tfwsim.Start(t, opts...)` | `tfwsim`, the software tier: no asymmetric key, `ATTEST_CERT` is `unsupported` |
+| `tfwsim.Start(t, opts...)` | `tfwsim`, the software tier with no identity: `ATTEST` is `not provisioned`, and `ATTEST_CERT` is `unknown command`, because the image does not link the alias certificate |
 | `tfwsim.StartElement(t, opts...)` | `tfwsim-atecc608a` provisioned with the test identity: real DICE `ATTEST` and `ATTEST_CERT` |
 | `tfwsim.StartBlankElement(t, opts...)` | the same binary with nothing provisioned: attestation is `not provisioned` |
 | `tfwsim.StartElementWith(t, args, opts...)` | the element tier with your own `--eeprom`, `--provision-element`, `--image-hash` arguments |
@@ -56,9 +56,11 @@ sign as this device. Accept the key only in a test that supplied it. See
 checkout the package was compiled from. A module that depends on this one
 through a `replace` to a sibling checkout gets the right answer with no
 configuration; one resolving it from the module cache, or built with
-`-trimpath`, must set `TFWSIM_DIR`. Build both with
-`make tfwsim tfwsim-atecc608a`. The package imports only this module and the
-standard library, so `make sdk-verify` is unaffected.
+`-trimpath`, must set `TFWSIM_DIR`. Build them with
+`make tfwsim tfwsim-atecc608a`; `StartProvisioningWith` also needs
+`make tfwsim-prov`, and `StartElementApp` needs `make tfwsim-app-example`. The
+package imports only this module and the standard library, so `make sdk-verify`
+is unaffected.
 
 ## Connecting
 
@@ -161,8 +163,9 @@ err = dev.AuthResponse(ctx, operatorSigner, nonce, deviceSerial)
 
 `deviceSerial` is the device's own platform identity (`SerialLen` bytes) —
 obtainable from wherever it was recorded at provisioning, or from a fresh
-`Attest` call's evidence (`DeviceID`). Not enforced on the soft or
-`CRYPTO=none` tier: see `docs/security/threat-model.md`.
+`Attest` call's evidence (`DeviceID`). Not enforced on an image that does not
+link the session, which is the soft and `CRYPTO=none` tiers and every
+ATmega328P image: see `docs/security/threat-model.md`.
 
 ## What is not exported
 
@@ -410,7 +413,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.ResetMode` | `type ResetMode uint8` | Selects what a reset lands in. |
 | `tfw.ResetSoft`, `tfw.ResetBootloader` | `const ResetMode` 0, 1 | Restarts the application firmware; restarts into tfw-boot's OTA session, for updating a healthy device. |
 | `tfw.SPIClockDiv` | `type SPIClockDiv uint8` | The raw two-bit divider field written into SPCR's SPR1:SPR0 -- a code, not a divisor. |
-| `tfw.SPIClockDiv4`, `tfw.SPIClockDiv16`, `tfw.SPIClockDiv64`, `tfw.SPIClockDiv128` | `const SPIClockDiv` 0…3 | Fastest to slowest; SPIClockDiv128 is what tfw_bus_init() sets at boot. |
+| `tfw.SPIClockDiv4`, `tfw.SPIClockDiv16`, `tfw.SPIClockDiv64`, `tfw.SPIClockDiv128` | `const SPIClockDiv` 0…3 | Fastest to slowest; SPIClockDiv128 is the default, set at the first use of SPI. |
 | `tfw.SPIMode` | `type SPIMode uint8` | SPI's clock polarity and phase, numbered the way every SPI datasheet does: 0 through 3. |
 | `tfw.SPIMode0`, `tfw.SPIMode1`, `tfw.SPIMode2`, `tfw.SPIMode3` | `const SPIMode` 0…3 | The four SPI modes, numbered as the datasheet numbers them. |
 | `tfw.Seq` | `type Seq uint8` | Correlates a request with its response. |
@@ -447,7 +450,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfwsim.DirEnv` | `const DirEnv = simproc.DirEnv` | The environment variable that points at the directory holding the built simulators. |
 | `tfwsim.TestImage` | `const TestImage = "tfwsim-test-firmware-image-v1"` | The stand-in for the application image tfw-boot measured. |
 | `tfwsim.TestFWHash` | `var TestFWHash = sha256.Sum256([]byte(TestImage))` | The FWHash the element-tier test identity reports in the evidence frame and the alias certificate. |
-| `tfwsim.TestSerial` | `var TestSerial [16]byte` | The DeviceID of the element-tier test identity: 16 bytes, "tfwsim-testid-01". |
+| `tfwsim.TestSerial` | `var TestSerial [tfw.SerialLen]byte` | The DeviceID of the element-tier test identity: 16 bytes, "tfwsim-testid-01". |
 | `tfwsim.Start` | `func Start(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the software-tier simulator and returns a Device speaking to it. |
 | `tfwsim.StartBlankElement` | `func StartBlankElement(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the element-tier simulator with nothing provisioned. |
 | `tfwsim.StartElement` | `func StartElement(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the element-tier simulator provisioned with the test identity. |

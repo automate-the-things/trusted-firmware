@@ -89,7 +89,11 @@ tfw_status_t tfw_prov_info(uint8_t rev[4], uint8_t cfg[32], uint8_t lock[2])
     }
 
     (void)tfw_atecc_sleep();
-    return st;
+    /* UNSUPPORTED in answer to PROV_INFO is how provision_uds.c says "no
+     * element, the UDS is an eFuse key", and the host picks its steps by it.
+     * The element's execution error carries the same status, so here it is
+     * the failed operation it is. */
+    return st == TFW_ERR_UNSUPPORTED ? TFW_ERR_CRYPTO : st;
 }
 
 tfw_status_t tfw_prov_write_config(uint8_t block, const uint8_t data[32])

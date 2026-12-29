@@ -1,17 +1,20 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * image-seal: the build's trailer v1 sealer for tfw-boot rows (seal.h).
+ * image-seal: the build's trailer v1 sealer (seal.h).
  *
  *   image-seal tbs <image.bin> <image_version> <image_flags> <tbs.out>
  *       the trailer's 48-byte signed span, the bytes go-xkms signs with ES256
  *   image-seal seal <image.bin> <tbs> <sig.bin> <stream.out> <region.out> [<envelope.suit>]
  *       the signed trailer around go-xkms's 64-byte r||s signature, laid out
  *       as the OTA stream and as the application region; the SUIT envelope
- *       suit-emit assembled, if named, goes in the stream after the image
+ *       suit-emit assembled, if named, goes in the stream after the image.
+ *       `-` for <region.out> is an image tfw-boot does not start: no region
+ *       is written, and the envelope must be named
  *
  * Built per board: byte 6 is this build's TFW_BOARD_ID (the board's profile),
- * the id the board's tfw-boot compares against.
+ * the id the board compares against. mk/suit.mk gives TFW_SEAL_STAGE_LEN, the
+ * bytes the board's stager takes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,6 +83,9 @@ static int refused(tfw_status_t st)
         fprintf(stderr, "image-seal: the span is not this image's: its length or measurement\n"
                         "  differs, or its image_version is zero. Emit it again from this image.\n");
         break;
+    case TFW_ERR_BAD_ARGC:
+        fprintf(stderr, "image-seal: a stream without a region carries its SUIT envelope: name it\n");
+        break;
     default:
         fprintf(stderr, "image-seal: refused, status %d\n", (int)st);
         break;
@@ -120,7 +126,9 @@ static int cmd_tbs(char **argv)
 
 static int cmd_seal(int argc, char **argv)
 {
-    static uint8_t out[TFW_BOOT_APP_SIZE];
+    /* The largest image with the largest envelope, its two length bytes and
+     * the padding to a page: no stream is longer. */
+    static uint8_t out[TFW_BOOT_APP_SIZE + 2u + TFW_SUIT_ENVELOPE_MAX + TFW_OTA_PAGE_MAX];
     uint8_t        tbs[TFW_BOOT_TR_SIGNED_LEN], sig[TFW_BOOT_SIG_LEN];
     uint8_t        trailer[TFW_BOOT_TRAILER_LEN];
     uint8_t        env[TFW_SUIT_ENVELOPE_MAX];
@@ -143,6 +151,10 @@ static int cmd_seal(int argc, char **argv)
             return 1;
         }
     }
+    if (strcmp(argv[6], "-") == 0) {
+        st = tfw_seal_update(image, (uint32_t)len, tbs, sig, env, (uint16_t)env_len, out, &total);
+        return st != TFW_OK ? refused(st) : spill(argv[5], out, total);
+    }
     st = tfw_seal_trailer(image, (uint32_t)len, tbs, sig, trailer);
     if (st != TFW_OK) {
         return refused(st);
@@ -152,9 +164,9 @@ static int cmd_seal(int argc, char **argv)
      * checked rather than assumed, as a profile can change one and not the
      * other, and an envelope can push the stream a page further. */
     total = tfw_seal_stream_len((uint32_t)len, (uint16_t)env_len);
-    if (total > (uint32_t)TFW_OTA_STORE_STAGE_LEN || total > (uint32_t)sizeof out) {
+    if (total > (uint32_t)TFW_SEAL_STAGE_LEN || total > TFW_BOOT_APP_SIZE) {
         fprintf(stderr, "image-seal: the stream is %lu bytes, past the %lu-byte staging area\n",
-                (unsigned long)total, (unsigned long)TFW_OTA_STORE_STAGE_LEN);
+                (unsigned long)total, (unsigned long)TFW_SEAL_STAGE_LEN);
         return 1;
     }
     tfw_seal_stream(image, (uint32_t)len, env, (uint16_t)env_len, trailer, out);

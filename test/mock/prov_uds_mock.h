@@ -9,19 +9,27 @@
 #include <stdint.h>
 #include "tfw/status.h"
 
-/* An empty part: no key burned, every call succeeds, and the draw gives
- * fill, fill+1, ... fill+31. */
+/* An empty part: no key burned, a blank platform block, every call succeeds,
+ * and the draw gives fill, fill+1, ... fill+31. */
 void tfw_mock_prov_uds_reset(uint8_t fill);
 /* The status every later draw, burn or HMAC answers with; TFW_OK restores
  * success. A failed burn burns nothing. */
 void tfw_mock_prov_uds_fail_random(tfw_status_t st);
 void tfw_mock_prov_uds_fail_burn(tfw_status_t st);
 void tfw_mock_prov_uds_fail_hmac(tfw_status_t st);
+/* The platform block's read and its write; a failed write changes nothing. */
+void tfw_mock_prov_uds_fail_read(tfw_status_t st);
+void tfw_mock_prov_uds_fail_store(tfw_status_t st);
 
 /* What the part holds -- only a test can see it, the firmware cannot. 0 when
  * nothing is burned. */
 const uint8_t *tfw_mock_prov_uds_burned(void);
 unsigned       tfw_mock_prov_uds_draws(void);
 unsigned       tfw_mock_prov_uds_burns(void);
+
+/* The part's platform block, TFW_BOOT_EE_BLOCK_LEN bytes, the test's to bake
+ * and to read, and how often the firmware wrote it. */
+uint8_t       *tfw_mock_prov_uds_block(void);
+unsigned       tfw_mock_prov_uds_stores(void);
 
 #endif /* TFW_PROV_UDS_MOCK_H */

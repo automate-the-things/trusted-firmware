@@ -34,11 +34,13 @@
 
 #include "tfw/status.h"
 #include "tfw/protocol.h"
-#include "crc16.h"
+#include "sim_frame.h"
 
 /* ------------------------------------------------------------- plumbing */
 
 static avr_t *avr;
+
+#define F_CPU_HZ 16000000u
 
 #define RXCAP 4096
 static uint8_t  from_device[RXCAP];
@@ -68,8 +70,7 @@ static void run_instructions(long n)
     for (long i = 0; i < n; i++) { avr_run(avr); }
 }
 
-/* Bounded the way bench_harness.c's run_until_cycle() is, and for the same
- * reason: if the emulated firmware halts or sleeps with no wake source ever
+/* Bounded: if the emulated firmware halts or sleeps with no wake source ever
  * coming, avr_run() stops advancing avr->cycle and an unguarded loop here
  * would hang make integration-test until an external timeout killed it,
  * rather than failing with a reason.
@@ -126,11 +127,9 @@ static void send(const uint8_t *b, unsigned n)
  * raising ADC_IRQ_OUT_TRIGGER with the mux the firmware just selected. A
  * conversion only ever COMPLETES -- ADCSRA's ADSC bit clearing, which is what
  * tfw_hal_adc_read() polls -- if ADEN was set first; see avr_adc_write_adcsra
- * in simavr's own source. So this is not just "feed a plausible reading": on
- * the pre-fix firmware, which never called tfw_hal_adc_init(), this callback
- * would never fire and ANALOG_READ would run out its cycle bound with no
- * reply, exactly the way #19's silent zero would have been caught had this
- * existed then.
+ * in simavr's own source. So this is not just "feed a plausible reading": in
+ * an image that does not call tfw_hal_adc_init(), this callback never fires and
+ * ANALOG_READ runs out its cycle bound with no reply.
  */
 static void on_adc_trigger(struct avr_irq_t *irq, uint32_t value, void *param)
 {
@@ -155,11 +154,9 @@ static void on_adc_trigger(struct avr_irq_t *irq, uint32_t value, void *param)
  * than a loopback of what was just transmitted, so this stands in for one:
  * every byte the firmware clocks out, it clocks a fixed byte back in.
  *
- * Before the fix, SPE was never set (#19), so avr_spi_raise's own SPE check
- * means SPIF never rises, and hal_bus.c's wait was unbounded (#16): this
- * transfer would hang the firmware forever, which the bounded
- * run_instructions() in exchange() turns into a FAILING test rather than one
- * that blocks CI.
+ * In an image that leaves SPE clear, avr_spi_raise's own SPE check means SPIF
+ * never rises. The bounded run_instructions() in exchange() turns firmware that
+ * waits on it forever into a FAILING test rather than one that blocks CI.
  */
 #define SPI_SLAVE_BYTE 0xE7u
 
@@ -169,45 +166,43 @@ static void on_spi_output(struct avr_irq_t *irq, uint32_t value, void *param)
     avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_INPUT), SPI_SLAVE_BYTE);
 }
 
-/* ------------------------------------------------------------- framing */
+/* SS, D10, is PB2. An output takes its level from PORTB the moment DDRB makes
+ * it one, so PORTB must hold SS high by then: a low one selects whatever is
+ * wired there with no transfer under way. simavr raises the direction IRQ from
+ * the DDRB write itself, so this sees PORTB as it stands at that instruction. */
+#define R_PORTB 0x25u
+#define SS_MASK 0x04u
 
-static unsigned frame_request(uint8_t *out, uint8_t seq, uint8_t cmd,
-                              const uint8_t *payload, uint8_t plen)
+static struct {
+    unsigned enabled;       /* times SS turned from input to output */
+    unsigned enabled_low;   /* of those, with SS low in PORTB */
+    int      output;
+} ss;
+
+static void on_portb_direction(struct avr_irq_t *irq, uint32_t value, void *param)
 {
-    unsigned i = 0;
-    uint16_t crc;
-    out[i++] = TFW_SOF;
-    out[i++] = (uint8_t)(2u + plen);
-    out[i++] = seq;
-    out[i++] = cmd;
-    for (uint8_t k = 0; k < plen; k++) { out[i++] = payload[k]; }
-    crc = tfw_crc16(&out[1], (uint16_t)(i - 1u));
-    out[i++] = (uint8_t)(crc & 0xFFu);
-    out[i++] = (uint8_t)(crc >> 8);
-    return i;
+    int output = (value & SS_MASK) != 0u;
+    (void)irq; (void)param;
+    if (output && !ss.output) {
+        ss.enabled++;
+        if ((avr->data[R_PORTB] & SS_MASK) == 0u) { ss.enabled_low++; }
+    }
+    ss.output = output;
 }
+
+/* ------------------------------------------------------------- framing */
 
 /* Finds a complete, CRC-valid frame in what the device has said. */
 static int find_response(uint8_t seq, uint8_t *status, uint8_t *payload, uint8_t *plen)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 2 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 2] != seq) { continue; }
-        if (!(from_device[i + 3] & TFW_OP_RESPONSE_BIT)) { continue; }
-        *status = from_device[i + 4];
-        *plen   = (uint8_t)(len - 3u);
-        memcpy(payload, &from_device[i + 5], *plen);
-        return 1;
-    }
-    return 0;
+    unsigned len;
+    int      i = frame_find(from_device, from_device_n, 0u, seq, 2u, 200u, &len);
+
+    if (i < 0) { return 0; }
+    *status = from_device[i + 4];
+    *plen   = (uint8_t)(len - 3u);
+    memcpy(payload, &from_device[i + 5], *plen);
+    return 1;
 }
 
 /* ---------------------------------------------------------------- tests */
@@ -232,6 +227,86 @@ static int exchange(uint8_t seq, uint8_t cmd, const uint8_t *pay, uint8_t plen,
     return find_response(seq, status, out, outlen);
 }
 
+/* The millisecond count that opens a SYS_INFO reply. */
+static uint32_t uptime_ms(const uint8_t *out)
+{
+    return (uint32_t)out[0] | ((uint32_t)out[1] << 8)
+         | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
+}
+
+/* Waits exactly one simulated second of AVR clock, not an instruction count,
+ * then asks SYS_INFO for the uptime. avr->cycle is the counter simavr
+ * increments per instruction from the part's own timing table; a count of
+ * avr_run() calls would overshoot, at 1.436 cycles a call for this firmware
+ * (measured). */
+static int uptime_a_second_later(uint8_t seq, uint32_t *ms)
+{
+    uint8_t status, out[64], outlen;
+
+    run_until_cycle(avr->cycle + F_CPU_HZ);
+    if (!exchange(seq, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen) || status != TFW_OK) {
+        return 0;
+    }
+    *ms = uptime_ms(out);
+    return 1;
+}
+
+/* The bound is derived from the wait above rather than guessed. The wait
+ * guarantees at least 1 000 ms of tick-ISR time elapsed (16 MHz / 16 000
+ * cycles-per-tick), less at most one tick's phase slip against where t1
+ * happened to land -- hence the 990 floor. The ceiling adds the second
+ * exchange() itself, which is not free: send() paces six wire bytes at 20 000
+ * instructions apiece plus a 400 000-instruction settle, 520 000 instructions
+ * that cost at most a handful of cycles each, i.e. well under 200 ms even at a
+ * pessimistic 5 cycles/instr. */
+static int tick_is_1khz(uint32_t t1, uint32_t t2)
+{
+    return t2 - t1 >= 990u && t2 - t1 <= 1200u;
+}
+
+/* A pulse train on D2, which is PD2, timed by the emulator's cycle counter:
+ * high, low and high for the widths below, and low before and after. The last
+ * two are a DHT22's 0-bit and 1-bit. */
+#define US(n) ((avr_cycle_count_t)(n) * (F_CPU_HZ / 1000000u))
+
+static const uint16_t train_us[3] = { 1000u, 26u, 70u };
+static unsigned       train_edge;
+
+static avr_cycle_count_t on_train_edge(struct avr_t *mcu, avr_cycle_count_t when, void *param)
+{
+    unsigned i = train_edge++;
+
+    (void)param;
+    avr_raise_irq(avr_io_getirq(mcu, AVR_IOCTL_IOPORT_GETIRQ('D'), 2), (i % 2u) == 0u);
+    return i < 3u ? when + US(train_us[i]) : 0u;
+}
+
+/* One pulse command over the train. The first edge comes 40 ms after the
+ * request starts: the whole frame is in within 30, and the command waits 50. */
+static int exchange_over_train(uint8_t seq, uint8_t cmd, const uint8_t *pay, uint8_t plen,
+                               uint8_t *status, uint8_t *out, uint8_t *outlen)
+{
+    train_edge = 0u;
+    avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('D'), 2), 0u);
+    avr_cycle_timer_register(avr, US(40000u), on_train_edge, NULL);
+    return exchange(seq, cmd, pay, plen, status, out, outlen);
+}
+
+/* A width is short by the code between two waits, under 5 us, and by the
+ * interrupts that ran inside it, under 1 %: the loop counts no pass for them. */
+static int width_ok(uint32_t got, uint32_t us)
+{
+    int ok = got + 5u + us / 100u >= us && got <= us + 1u;
+
+    if (!ok) { printf("  a %u us level read %u\n", (unsigned)us, (unsigned)got); }
+    return ok;
+}
+
+static uint16_t interval(const uint8_t *out, unsigned i)
+{
+    return (uint16_t)(out[1u + 2u * i] | (out[2u + 2u * i] << 8));
+}
+
 int main(int argc, char **argv)
 {
     elf_firmware_t f;
@@ -247,7 +322,7 @@ int main(int argc, char **argv)
      * match the -DF_CPU the firmware was built with, or every baud divisor and
      * timer reload in the image is computed against a different clock than the
      * one it runs on. */
-    f.frequency = 16000000;
+    f.frequency = F_CPU_HZ;
     strcpy(f.mmcu, "atmega328p");
 
     avr = avr_make_mcu_by_name(f.mmcu);
@@ -265,6 +340,9 @@ int main(int argc, char **argv)
     avr_irq_register_notify(
         avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_OUTPUT),
         on_spi_output, NULL);
+    avr_irq_register_notify(
+        avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('B'), IOPORT_IRQ_DIRECTION_ALL),
+        on_portb_direction, NULL);
 
     printf("simavr integration: %s\n", elf);
 
@@ -295,8 +373,7 @@ int main(int argc, char **argv)
     /* SYS_INFO proves the TIMER0 tick interrupt is actually firing -- something
      * no host test can show, because on the host millis() is a variable. */
     {
-        uint32_t           t1, t2;
-        avr_cycle_count_t  before;
+        uint32_t t1, t2 = 0u;
         int ok = exchange(0x23, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);
         check(ok && status == TFW_OK, "SYS_INFO answers");
         /* #12: the reply is 15 bytes. err_crc and err_format (bytes 7..10)
@@ -319,32 +396,10 @@ int main(int argc, char **argv)
                   && ram16 == ((ram32 > 0xFFFFu) ? 0xFFFFu : ram32),
                   "the u16 free_ram is the u32 saturated at 0xFFFF");
         }
-        t1 = (uint32_t)out[0] | ((uint32_t)out[1] << 8)
-           | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
-
-        /* Exactly one simulated second of AVR clock, not an instruction
-         * count. f.frequency above is 16 MHz, so 16 000 000 is one second of
-         * avr->cycle -- the counter simavr increments per instruction from
-         * the part's own timing table. The former run_cycles(16000000) counted
-         * calls to avr_run() instead, which execute one instruction each at
-         * 1.436 cycles apiece for this firmware (measured): "one simulated
-         * second" was actually ~1.44. */
-        before = avr->cycle;
-        run_until_cycle(before + 16000000u);
-
-        ok = exchange(0x24, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);
-        t2 = (uint32_t)out[0] | ((uint32_t)out[1] << 8)
-           | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
+        t1 = uptime_ms(out);
+        ok = uptime_a_second_later(0x24, &t2);
         check(ok && t2 > t1, "the millisecond tick ISR is running");
-        /* The bound is derived from the wait above rather than guessed. The
-         * wait guarantees at least 1 000 ms of tick-ISR time elapsed (16 MHz /
-         * 16 000 cycles-per-tick), less at most one tick's phase slip against
-         * where t1 happened to land -- hence the 990 floor. The ceiling adds
-         * the second exchange() itself, which is not free: send() paces six
-         * wire bytes at 20 000 instructions apiece plus a 400 000-instruction
-         * settle, 520 000 instructions that cost at most a handful of cycles
-         * each, i.e. well under 200 ms even at a pessimistic 5 cycles/instr. */
-        check(t2 - t1 >= 990 && t2 - t1 <= 1200,
+        check(ok && tick_is_1khz(t1, t2),
               "the tick rate is 1 kHz to a bound derived from the simulated clock");
     }
 
@@ -395,18 +450,33 @@ int main(int argc, char **argv)
      * never rose, and hal_bus.c's wait was unbounded: this exchange would
      * wedge the firmware permanently, exactly as it did on real hardware. */
     {
+#define R_SPCR 0x4Cu
+        check(avr->data[R_SPCR] == 0u, "SPCR is 0 until the first SPI command");
+#undef R_SPCR
+        check(ss.enabled == 0u, "SS is an input until the first SPI command");
         const uint8_t cs_and_data[3] = { 10u, 0x12u, 0x34u };  /* cs, then two bytes out */
         int ok = exchange(0x2C, TFW_CMD_SPI_XFER, cs_and_data, 3, &status, out, &outlen);
         check(ok, "SPI_XFER round-trips through the emulated SPI peripheral");
         check(ok && status == TFW_OK, "SPI_XFER returns TFW_OK");
         check(ok && outlen == 2 && out[0] == SPI_SLAVE_BYTE && out[1] == SPI_SLAVE_BYTE,
               "SPI_XFER reads back what the emulated peripheral clocked in");
+        check(ss.enabled > 0u && ss.enabled_low == 0u,
+              "SS is high in PORTB before DDRB makes it an output");
 
         /* The device must still be alive afterwards -- #16's actual failure
          * was not the one bad transfer, it was every command after it. */
         const uint8_t msg[5] = { 'a', 'l', 'i', 'v', 'e' };
         ok = exchange(0x2D, TFW_CMD_PING, msg, 5, &status, out, &outlen);
         check(ok && status == TFW_OK, "the device still answers after an SPI transfer");
+
+        /* Pin 13 is SCK. The same write was accepted before SPI came on. */
+        const uint8_t setting[3] = { 0u, 3u, 0u };  /* mode 0, slowest clock, MSB first */
+        const uint8_t low[2]     = { 13u, 0u };
+        ok = exchange(0x34, TFW_CMD_SPI_CONFIG, setting, 3, &status, out, &outlen);
+        check(ok && status == TFW_OK, "SPI_CONFIG is accepted once SPI is on");
+        ok = exchange(0x35, TFW_CMD_DIGITAL_WRITE, low, 2, &status, out, &outlen);
+        check(ok && status == TFW_ERR_RESERVED_PIN,
+              "SPI_CONFIG, then DIGITAL_WRITE on SCK, answers TFW_ERR_RESERVED_PIN");
     }
 
     /* I2C_CONFIG against the REAL TWBR register, on real F_CPU. 1 kHz is
@@ -442,6 +512,58 @@ int main(int argc, char **argv)
         check(ok && avr->data[R_TWBR] == 15u,
               "I2C_CONFIG rounds the divisor so the real clock never exceeds the request");
 #undef R_TWBR
+    }
+
+    /* PWM_WRITE must start its timer's clock, or the pin never carries the duty
+     * (#1712). The registers are read and not the pin: no simavr release runs
+     * phase-correct 8-bit mode, so the simulated pin shows neither rate nor
+     * duty. */
+    {
+#define R_TCCR1A 0x80u
+#define R_TCCR1B 0x81u
+#define R_OCR1AL 0x88u
+#define R_OCR1AH 0x89u
+        const uint8_t pwm[2] = { 9u, 64u };
+        uint32_t      t1, t2 = 0u;
+
+        int ok = exchange(0x31, TFW_CMD_PWM_WRITE, pwm, 2, &status, out, &outlen);
+        check(ok && status == TFW_OK, "PWM_WRITE accepted on pin 9");
+        check(ok && avr->data[R_TCCR1A] == 0x81u      /* COM1A1 | WGM10 */
+                 && avr->data[R_TCCR1B] == 0x03u      /* CS11 | CS10 */
+                 && avr->data[R_OCR1AL] == 64u && avr->data[R_OCR1AH] == 0u,
+              "PWM_WRITE on pin 9 runs Timer1 at clk/64 in phase-correct 8-bit mode with the duty asked");
+#undef R_TCCR1A
+#undef R_TCCR1B
+#undef R_OCR1AL
+#undef R_OCR1AH
+
+        /* The PWM clock is Timer1's: Timer0 keeps the system tick. */
+        ok = exchange(0x32, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);
+        t1 = uptime_ms(out);
+        ok = ok && status == TFW_OK && uptime_a_second_later(0x33, &t2);
+        check(ok && tick_is_1khz(t1, t2), "the tick rate is still 1 kHz after PWM_WRITE");
+    }
+
+    /* PULSE_IN and PULSE_CAPTURE count passes of a polling loop, so the widths
+     * are right only if one compiled pass takes the time it is counted as. */
+    {
+        const uint8_t in[6]  = { 2u, 1u, 0x50u, 0xC3u, 0u, 0u };        /* D2, high, 50000 us */
+        const uint8_t cap[7] = { 2u, 1u, 3u, 0x50u, 0xC3u, 0u, 0u };    /* and three levels */
+
+        int ok = exchange_over_train(0x36, TFW_CMD_PULSE_IN, in, 6, &status, out, &outlen);
+        check(ok && status == TFW_OK && outlen == 4u, "PULSE_IN sees the pulse");
+        check(ok && outlen == 4u
+              && width_ok((uint32_t)out[0] | ((uint32_t)out[1] << 8)
+                          | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24), train_us[0]),
+              "PULSE_IN reads a 1000 us pulse as 985 to 1001");
+
+        ok = exchange_over_train(0x37, TFW_CMD_PULSE_CAPTURE, cap, 7, &status, out, &outlen);
+        ok = ok && status == TFW_OK && outlen == 7u && out[0] == 3u;
+        check(ok, "PULSE_CAPTURE records three levels");
+        for (unsigned i = 0; i < 3u; i++) {
+            check(ok && width_ok(interval(out, i), train_us[i]),
+                  "PULSE_CAPTURE reads the level within -5 us - 1 % and +1 us");
+        }
     }
 
     printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);

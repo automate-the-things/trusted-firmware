@@ -1,6 +1,6 @@
 # ATmega328P (Arduino Nano)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > A summary of what the board files in `boards/atmega328p/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
@@ -56,15 +56,15 @@ crypto tier and `ATTEST` answers `TFW_ERR_NOT_PROVISIONED`
 `TestE2EElementImageWithNoElementRunsAndIsNotProvisioned`, and the simavr
 harness, which runs this image with nothing on the TWI).
 
-Two things are off on this board. Each answers `TFW_ERR_UNKNOWN_CMD` with its
-`CAPS` bit clear:
+One thing is off on this board: the operator-signature auth session
+(`AUTH_CHALLENGE`/`AUTH_RESPONSE`), `TFW_FEATURE_AUTH_SESSION 0` in
+`board_profile.h`. It answers `TFW_ERR_UNKNOWN_CMD` with its `CAPS` bit clear.
 
-- the operator-signature auth session (`AUTH_CHALLENGE`/`AUTH_RESPONSE`),
-  `TFW_FEATURE_AUTH_SESSION 0` in `board_profile.h`;
-- `ATTEST_CSR`, so the Nano cannot prove possession at ACME finalize,
-  `TFW_FEATURE_ATTEST_CSR 0`. The alias certificate stays on
-  (`test_the_element_image_carries_the_alias_certificate_but_not_attest_csr`
-  in `test/unit/test_board_328p.c`).
+The element image carries `ATTEST_CSR`, the possession signature ACME finalize
+needs, beside the alias certificate whose template it reads, and sets `CAPS`
+bit 15 (`test_the_element_image_carries_the_alias_certificate_and_attest_csr`
+in `test/unit/test_board_328p.c`). No Nano has yet run `ATTEST_CSR` or enrolled
+on hardware.
 
 ## Board id
 
@@ -102,7 +102,7 @@ The pins are stated in `board_profile.h`; `board.c` flags the shield's pins
 | WIZnet chip select | D10 | PB2 | `TFW_ETH_CS_IO`; `board.c` pin 10 |
 | SD socket select (held high) | D4 | PD4 | `TFW_SD_CS_IO`; `board.c` pin 4 |
 | SPI MOSI / MISO / SCK | D11 / D12 / D13 | PB3 / PB4 / PB5 | `TFW_SPI_BIT_MOSI`, `TFW_SPI_BIT_SCK`; `board.c` pins 11–13 |
-| OTA store chip select (proposed, ADR open question 2) | D8 | PB0 | `TFW_OTA_STORE_CS_PIN`, `TFW_OTA_STORE_CS_IO`; `board.c` pin 8 |
+| OTA store chip select (ADR open question 2, decided) | D8 | PB0 | `TFW_OTA_STORE_CS_PIN`, `TFW_OTA_STORE_CS_IO`; `board.c` pin 8 |
 | Element SDA / SCL | A4 / A5 | PC4 / PC5 | `TFW_ELEMENT_PIN_SDA`, `TFW_ELEMENT_PIN_SCL`; `board.c` pins 18, 19 |
 
 Pin 13 carries both the LED and SCK, and pin 11 both MOSI and the tone
@@ -130,7 +130,7 @@ The row that ships is `atmega328p:atecc608a:atecc608a:atecc608a:0:0` in
 `BOOT_SUPPORTED` in `mk/boot.mk`: the element tier, no boot-side OTA session
 and no store driver in the bootloader. The measured sizes and margin are in
 [`../secure-boot/cli.md`](../secure-boot/cli.md) and
-[`../ota/`](../ota/architecture.md#atmega328p-and-atmega32u4-store-staged-one-internal-slot);
+[`../ota/`](../ota/architecture.md#atmega32u4-store-row-unsupported-candidate-and-the-atmega328p);
 this page does not copy them.
 
 ## EEPROM regions

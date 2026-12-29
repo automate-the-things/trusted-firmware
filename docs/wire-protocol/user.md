@@ -1,6 +1,6 @@
 # Wire protocol — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Task-oriented usage of the wire protocol from a host. For the reference
@@ -40,8 +40,8 @@ tfwctl <port> ping hello
 `CAPS` with a one-byte pin index returns that pin's flags, port/bit, ADC
 channel and PWM state, so a host discovers a board instead of hardcoding
 one. Check `PWM` before assuming a pin can carry a duty cycle: a pin whose
-compare unit was spent on the millisecond tick reports only the digital flag
-and a distinct `PWMSystemTick` value — not the same as "no compare unit at
+compare unit was spent on the millisecond tick reports no PWM flag and a
+distinct `PWMSystemTick` value — not the same as "no compare unit at
 all," and not something a different pin can fix.
 
 ```sh
@@ -55,25 +55,32 @@ duration — the deadline is owned by the device so a host that crashes with a
 load energised does not leave it energised.
 
 ```sh
-tfwctl <port> timer 13 1 5s     # drive pin 13 high for 5s, then release
-tfwctl <port> timer-query 13    # active? held level? time remaining?
-tfwctl <port> timer-cancel 13   # stop it early
+tfwctl <port> timer 13 1 5s            # drive pin 13 high for 5s, then low
+tfwctl <port> timer-query 13           # active? held level? time remaining?
+tfwctl <port> timer-cancel 13 apply    # end it now: drive pin 13 low
+tfwctl <port> timer-cancel 13          # drop the timer, leave the pin as it is
 ```
+
+Without `apply` the pin stays at the held level and nothing reverts it later, so
+a load that must not stay energised needs `apply`.
 
 ## Stage an image, then activate it
 
 `OTA_END` finishes the stream and checks the image's trailer and SHA-256 in
 the external store; the signature and the floor are checked by tfw-boot;
-the session keeps its measurement in RAM, and it takes nothing. `OTA_ACTIVATE` is the separate step that does: the device re-verifies
-the staged image, writes the store's `MARK`, and takes the image at the next
-reset, or resets now. Activating is the control plane's call, so the two are
-separate verbs (`../ota/user.md`). The device answers
+the session keeps its measurement in RAM, and it takes nothing. `OTA_ACTIVATE`
+is the separate step that does: the device re-verifies the staged image, writes
+the store's `MARK`, and takes the image at the next reset, or resets now.
+Activating is the control plane's call, so the two are separate verbs
+(`../ota/user.md`). The device answers
 `OTA_ACTIVATE` with `TFW_ERR_AUTH_REQUIRED` unless an `OTA_AUTH` carrying the
 row key's ES256 signature (64 bytes r||s; `../ota/api.md`, "Authorization by
-the row key") immediately precedes it, or an activation is already pending.
-tfwctl sends that `OTA_AUTH` from `--sig=<128 hex digits>` or
-`--sig-file=<path>` (raw bytes or hex) and signs nothing; without one it sends
-nothing and exits 1.
+the row key") immediately precedes it. While an activation is pending, the same
+request repeated is accepted without one, and a request with the other mode
+answers `TFW_ERR_BAD_STATE`. On an image that links the operator session,
+`OTA_ACTIVATE` needs that session open too. tfwctl sends the `OTA_AUTH` from
+`--sig=<128 hex digits>` or `--sig-file=<path>` (raw bytes or hex) and signs
+nothing; without one it sends nothing and exits 1.
 
 ```sh
 tfwctl <port> ota-stage image.bin              # stage only

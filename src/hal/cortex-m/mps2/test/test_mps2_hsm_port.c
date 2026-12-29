@@ -2,8 +2,8 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The tamper-response engine's port on mps2-an505 (src/hal/cortex-m/mps2/
- * hsm_port.c, row cortex-m, #628), unchanged, on the host. The mps2 boot test
- * directory's cm_regs.h sends every TFW_CM_REG to tfw_cm_model_reg, which this
+ * hsm_port.c, row cortex-m, #628), unchanged, on the host. The stand-in
+ * boot/hal/cortex-m/test/cm_regs.h sends every TFW_CM_REG to tfw_cm_model_reg, which this
  * suite defines as a register file of two words, the FPGA I/O LED word
  * (+0x00) and its button word (+0x08); any other address fails the test.
  *

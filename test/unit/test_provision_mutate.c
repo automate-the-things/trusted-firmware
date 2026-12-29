@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* test_provision_mutate.c -- the provisioning handlers fed mutated requests
  * and requests out of order, against the ATECC608A model, with
  * test_provision's link.
@@ -436,10 +438,12 @@ static void test_info_with_no_element_awake_is_nack_and_answers_nothing(void)
     info_refused(TFW_ERR_NACK);
 }
 
+/* Not UNSUPPORTED, the status of a refusal in the commands below: in answer to
+ * PROV_INFO that one says the UDS is an eFuse key. */
 static void test_info_whose_revision_read_is_refused_answers_nothing(void)
 {
     tfw_model_force_status(0x0Fu);
-    info_refused(TFW_ERR_UNSUPPORTED);
+    info_refused(TFW_ERR_CRYPTO);
 }
 
 static void test_info_whose_config_block_read_is_dropped_answers_nothing(void)

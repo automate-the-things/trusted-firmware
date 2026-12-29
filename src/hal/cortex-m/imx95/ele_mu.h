@@ -24,7 +24,7 @@
  * drivers/mailbox/imx-mailbox.c ("fsl,imx95-mu-ele"), a secondary source;
  * they are unconfirmed against IMX95RM, which this project does not hold.
  * Which MU, if any, joins the M7 to the enclave is question 3 of
- * docs/multi-arch/imx95-design.md, so the channel is the caller's data.
+ * docs/imx95/architecture.md, so the channel is the caller's data.
  */
 #ifndef TFW_CM_IMX95_ELE_MU_H
 #define TFW_CM_IMX95_ELE_MU_H
@@ -90,7 +90,7 @@
 
 /* The flags this client sends (include/hsm/internal/hsm_key_store.h lines
  * 35 to 41): LOAD opens a store created before, CREATE makes a new one. No
- * other flag is sent; docs/multi-arch/imx95-design.md section 9.9 says why. */
+ * other flag is sent; docs/imx95/engineering.md section 9.9 says why. */
 #define TFW_ELE_KEY_STORE_LOAD   0x00u
 #define TFW_ELE_KEY_STORE_CREATE 0x01u
 
@@ -131,7 +131,7 @@
 /* The one key this client generates: NIST P-256, its public key the 64
  * bytes x then y (include/hsm/internal/hsm_key.h lines 112 and 173;
  * test/common/test_key_generate.c line 57), held in the enclave for the
- * life of its key store, never persistent (docs/multi-arch/imx95-design.md
+ * life of its key store, never persistent (docs/imx95/engineering.md
  * section 9.11 says why). The usage bits and the algorithm are hsm_key.h
  * lines 50 and 54 and hsm_common_def.h line 35. */
 #define TFW_ELE_KEY_TYPE_ECC_NIST     0x7112u       /* HSM_KEY_TYPE_ECC_NIST */
@@ -251,7 +251,8 @@ uint32_t tfw_ele_header(uint32_t command, uint32_t size, uint32_t tag);
 /* Send `cmd` and read the response into `rsp`. The response must carry
  * version 0x06, the response tag, the command's id and `rsp_words` as its
  * size, and the status word must say success; `status`, when set, gets the
- * status word whenever one was read. Returns 0 or a TFW_ELE_E_ code. */
+ * status word whenever one was read. The words after a refused header are
+ * read and dropped, for the next call's sake. Returns 0 or a TFW_ELE_E_ code. */
 int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd,
                      uint32_t rsp_words, struct tfw_ele_msg *rsp, uint32_t *status);
 

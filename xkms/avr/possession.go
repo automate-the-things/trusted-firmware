@@ -10,7 +10,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/x509"
 	"encoding/asn1"
 	"io"
 	"math/big"
@@ -43,8 +42,8 @@ import (
 // another identity -- is refused with ErrPossessionMismatch, never answered
 // with a signature over something else.
 //
-// The public key is the alias certificate's subject key, which in this profile
-// is the DeviceID key itself.
+// The public key is the alias certificate's subject key: the DeviceID key
+// itself on a one-key device, the per-boot alias key behind the TF-M partition.
 func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	if b.closed.Load() {
 		return nil, ErrBackendClosed
@@ -75,40 +74,17 @@ func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	return s, nil
 }
 
-// possessionKey is the key ATTEST_CSR signs with: the DeviceID key. On the
-// one-key tiers (soft, element) the alias certificate's subject IS that key,
-// and the certificate is self-signed. On the TrustZone tier the DICE partition
-// keeps a per-boot alias key (#608): the certificate's subject is the alias
-// key and its issuer the DeviceID key, which signs the CSR. For that two-key
-// chain the key is the verified issuer: the chain entry dice.Verify checked
-// whose key verifies the leaf's signature. A leaf alone, or one that verifies
-// under its own key, keeps the subject key.
+// possessionKey is the key ATTEST_CSR signs with: the alias certificate's
+// subject key, whoever signed that certificate. On the one-key tiers (soft,
+// element) it is the DeviceID key. The TrustZone tier's DICE partition keeps a
+// per-boot alias key and signs its request with that; the
+// DeviceID key is there the certificate's issuer and signs no request.
 func possessionKey(att *Attestation) (*ecdsa.PublicKey, error) {
-	leaf := att.Certificate
-	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
 	if !ok || pub.Curve != elliptic.P256() {
 		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "the attested key is not P-256"}
 	}
-	if len(att.Chain) < 2 || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
-		return pub, nil
-	}
-	for _, der := range att.Chain[1:] {
-		issuer, err := x509.ParseCertificate(der)
-		if err != nil {
-			continue
-		}
-		key, ok := issuer.PublicKey.(*ecdsa.PublicKey)
-		if !ok || key.Curve != elliptic.P256() {
-			continue
-		}
-		if issuer.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
-			return key, nil
-		}
-	}
-	return nil, &errs.Detail{
-		Err:    ErrInvalidAttestation,
-		Detail: "the alias certificate's issuer, the DeviceID key that signs the possession request, is not in the chain",
-	}
+	return pub, nil
 }
 
 // possessionSigner is the crypto.Signer PossessionSigner returns.
@@ -137,11 +113,13 @@ func (s *possessionSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOp
 		}
 	}
 
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), b.config.RequestTimeout)
 	raw, err := b.device.AttestCSR(ctx, s.nonce)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}

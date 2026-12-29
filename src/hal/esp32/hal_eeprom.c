@@ -11,9 +11,11 @@
  *
  *   tfw_eeprom  the host-visible EEPROM (TFW_EEPROM_SIZE bytes of it)
  *   tfw_plat    the platform block (TFW_BOOT_EE_*), READ ONLY here; it is
- *               written once by the provisioning jig and never by this image,
- *               which is the AVR's rule for the same block for the same
- *               reason -- see include/tfw/hal.h at tfw_hal_nvm_read
+ *               written by the provisioning jig and never by a production
+ *               image, which is the AVR's rule for the same block for the
+ *               same reason -- see include/tfw/hal.h at tfw_hal_nvm_read. The
+ *               PROVISION=1 image writes one field, the operator key's tag
+ *               (prov_bind.c)
  *
  * A write rewrites each 4 KB sector it touches: read, erase, write back. NOR
  * flash wears where an EEPROM does not, by roughly two orders of magnitude,

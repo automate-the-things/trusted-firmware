@@ -8,7 +8,7 @@
  * application linked): alias_tmpl_v3.h's counterpart, read the same way and
  * by the same template file, alias_tmpl_v3.c.
  *
- * The claims set (220 bytes with a five-character version) takes the SEQUENCE OF Extension past 255 bytes, so
+ * The claims set (215 bytes with a five-character version) takes the SEQUENCE OF Extension past 255 bytes, so
  * it and the extensions [3] around it move from the 81 to the 82 form: the
  * prefix is two bytes longer than the one-layer set's, 266. A longer version
  * can move the inner heads too (alias_tmpl_v3_der.h).
@@ -34,6 +34,9 @@
 
 /* The layer set: 1, "fw" and "app". */
 #define TFW_ALIAS_V3_LAYER_APP     1u
+/* The security-event record: 0, the image keeps none. An image that keeps it
+ * names alias_tmpl_v3_app_hsm.h instead. */
+#define TFW_ALIAS_V3_HSM           0u
 
 /* The DER heads' forms, this layer set's from alias_v3_layout.h, and the
  * lengths they move. */

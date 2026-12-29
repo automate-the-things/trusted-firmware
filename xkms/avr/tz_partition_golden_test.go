@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
+	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,7 @@ import (
 var updateDICEPSAGolden = flag.Bool("update-dice-psa", false,
 	"rewrite testdata/dice-psa/ from test_dice_client_psa in TFWSIM_DIR")
 
-// The DICE PSA token is a public surface (row #1547, docs/public-surfaces.md):
+// The DICE PSA token is a public surface (row #1547, docs/public-surface-stability/):
 // the evidence the TF-M partition path returns (include/tfw/dice_psa.h,
 // TFW_DICE_PSA_VERSION 1) must stay readable by a verifier after the
 // firmware that minted it is replaced. testdata/dice-psa/ keeps one token per
@@ -37,6 +38,8 @@ var updateDICEPSAGolden = flag.Bool("update-dice-psa", false,
 //	                     --emit-alias-cert wrote for the challenge
 //	                     DICENonce(recKeyAuth)
 //	<release>-deviceid.pub  the DeviceID public key it returned, X||Y on P-256
+//	<release>-csr.sig    the r||s ATTEST_CSR returned for the same challenge,
+//	                     made with the alias key (#608 slice 9g)
 //
 // v0.4.0-alpha stands for release 0.4.0-alpha (the VERSION file): it was
 // built in a host run of the DICE code at that version, not from a release
@@ -59,12 +62,16 @@ func readDICEPSAGolden(t *testing.T, release string) tzEvidence {
 		require.NoError(t, os.MkdirAll(dir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, release+"-alias.der"), ev.cert, 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, release+"-deviceid.pub"), pub, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, release+"-csr.sig"), ev.csr, 0o600))
 	}
 	cert, err := os.ReadFile(filepath.Join(dir, release+"-alias.der"))
 	require.NoError(t, err)
 	pub, err := os.ReadFile(filepath.Join(dir, release+"-deviceid.pub"))
 	require.NoError(t, err)
 	require.Len(t, pub, 64, "%s: the DeviceID key is X||Y on P-256", release)
+	csr, err := os.ReadFile(filepath.Join(dir, release+"-csr.sig"))
+	require.NoError(t, err)
+	require.Len(t, csr, tfw.CSRSigLen, "%s: ATTEST_CSR answers r||s", release)
 	alias, err := x509.ParseCertificate(cert)
 	require.NoError(t, err, release)
 	key := &ecdsa.PublicKey{
@@ -72,7 +79,7 @@ func readDICEPSAGolden(t *testing.T, release string) tzEvidence {
 		X:     new(big.Int).SetBytes(pub[:32]),
 		Y:     new(big.Int).SetBytes(pub[32:]),
 	}
-	return tzEvidence{cert: cert, alias: alias, key: key}
+	return tzEvidence{cert: cert, alias: alias, key: key, csr: csr}
 }
 
 func TestDICEPSAGoldenTokenIsAccepted(t *testing.T) {
@@ -88,6 +95,8 @@ func TestDICEPSAGoldenTokenIsAccepted(t *testing.T) {
 		// go-xkms v0.68.0-alpha (go-xkms#2933): the attested key is the
 		// alias key the registered DeviceID certificate issued.
 		assert.Equal(t, ev.alias.RawSubjectPublicKeyInfo, verified.AttestedSPKI, "%s: the attested key is the alias key", release)
+		csr := ev.possessionRequest(t, recKeyAuth)
+		require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(tzUeidHex), ev.applicationReference(t)), release)
 	}
 }
 

@@ -51,6 +51,28 @@ static void test_the_envelope_is_the_vectors(void)
     TEST_ASSERT_EQUAL_MEMORY(SUIT_ENVELOPE, out, sizeof SUIT_ENVELOPE);
 }
 
+/* draft-ietf-suit-manifest-38 §5.2, §8.3: the detached payload is the contents
+ * of the first bstr of SUIT_Authentication, the SUIT_Digest array, under the
+ * Sig_structure's own bstr head and no other; the COSE object carries nil. */
+static void test_the_signed_payload_is_the_envelopes_digest_array(void)
+{
+    static const uint8_t digest_head[4] = { 0x82, 0x2f, 0x58, 0x20 };   /* [-16, bstr(32)] */
+    uint8_t tbs[128];
+    uint8_t e[320];
+    size_t  t = tfw_suit_emit_tbs(tbs, sizeof tbs, SUIT_MANIFEST, sizeof SUIT_MANIFEST);
+    size_t  n = tfw_suit_emit_envelope(e, sizeof e, SUIT_MANIFEST, sizeof SUIT_MANIFEST,
+                                       &SUIT_ENVELOPE[SIG_OFFSET]);
+
+    TEST_ASSERT_EQUAL_size_t(19u + 36u, t);
+    TEST_ASSERT_EQUAL_size_t(sizeof SUIT_ENVELOPE, n);
+    TEST_ASSERT_EQUAL_HEX8(0x58u, tbs[17]);
+    TEST_ASSERT_EQUAL_HEX8(36u, tbs[18]);
+    TEST_ASSERT_EQUAL_MEMORY(digest_head, &tbs[19], sizeof digest_head);
+    TEST_ASSERT_EQUAL_HEX8(36u, e[8]);
+    TEST_ASSERT_EQUAL_MEMORY(&e[9], &tbs[19], 36u);
+    TEST_ASSERT_EQUAL_HEX8(0xf6u, e[SIG_OFFSET - 3u]);
+}
+
 /* The CBOR heads wider than one byte (RFC 8949 §3): seq 0x0100 takes the
  * two-byte form 19 01 00, image size 0x01020304 the four-byte 1A 01 02 03 04.
  * Every other byte is the vector's, with the three bstr lengths each grown by
@@ -139,6 +161,7 @@ int main(void)
     RUN_TEST(test_the_manifest_is_the_vectors);
     RUN_TEST(test_the_tbs_is_the_vectors);
     RUN_TEST(test_the_envelope_is_the_vectors);
+    RUN_TEST(test_the_signed_payload_is_the_envelopes_digest_array);
     RUN_TEST(test_wide_heads_are_the_vectors_spliced);
     return UNITY_END();
 }

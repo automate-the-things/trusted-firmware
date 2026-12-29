@@ -1,10 +1,38 @@
 # Building and testing
 
-> **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Nothing here requires an AVR toolchain on your machine. `make docker-build`
 produces the devcontainer with all of it, and every other target runs inside it.
+
+## Layout
+
+```
+Makefile, mk/    the build: CI runs the same targets a developer runs; mk/arch/ per architecture
+include/tfw/     the contracts: status, protocol, config, HAL, board
+src/proto/       CRC, framing, transport, the UART and Ethernet links
+src/core/        bounded cursors, command dispatch
+src/caps/        capability modules, one per command group
+src/crypto/      the firmware's cryptography
+src/net/         the WIZnet drivers, network configuration, DHCP
+src/store/       persistent storage
+src/tz/          the TrustZone secure side
+src/hal/<arch>/  the firmware's HAL, the only firmware code that touches a register (avr, cortex-m, esp32; per-SoC directories under cortex-m)
+src/third_party/ vendored cryptography (micro-ecc, ed25519-donna)
+boot/            tfw-boot, the bootloader; its own HAL in boot/hal/<arch>/
+boards/          per-board descriptors: data, not code
+sdk/go/          the host SDK, tfwctl and tfwprov
+xkms/            the go-xkms device adapter (its own Go module)
+optee/           the OP-TEE trusted application and vault
+tools/           tfwsim (the firmware, built for the host), image-seal, suit-emit, platform-bake
+test/            unit, integration, model, bench and hardware tests
+testdata/        the wire vectors, shared with sdk/go
+third_party/     vendored sources (lwIP)
+docs/            the specification and every feature's documents
+scripts/         the checks CI runs
+docker/, build/  the toolchain images
+```
 
 ## The image
 
@@ -117,6 +145,17 @@ upstream, so they run in `.github/workflows/scans.yml`, never in the CI Gate.
 
 `make help` lists every target.
 
+The scaffold's common names run the targets above and below:
+
+| Name | Runs |
+|---|---|
+| `make all` | `build` |
+| `make fmt` | `gofmt -w` over `sdk/go`, `test/integration/esp32` and `xkms/`; the C sources are left alone |
+| `make vet` | `go-vet`: gofmt and `go vet` on `test/integration/esp32`; `sdk-lint` does the same for `sdk/go` |
+| `make gosec` | `go-gosec`: `sdk/go` and `test/integration/esp32`; `xkms-security` scans `xkms/` |
+| `make bench` | `bench-run`: one board's image measured under simavr against its budget ([performance.md](performance.md)) |
+| `make coverage-report` | `coverage`, `sdk-coverage` and `xkms-coverage`, one after another, each with its own floor |
+
 ## Host tests
 
 ```sh
@@ -147,8 +186,8 @@ Boards: every directory under `boards/`; each one's id is in
 [`board-id-registry.md`](../boards/board-id-registry.md#allocated-ids)
 "Allocated ids". Of the four AVR boards, the ATmega328P builds only at
 `CRYPTO=atecc608a` and refuses `CRYPTO=soft` (`BOARD_REFUSED_TIERS`); the ATmega2560 builds at `soft`, `atecc608a` and `auto`, its
-default; the ATmega32u4 at `soft` and `atecc608a`, the default in
-`mk/firmware.mk`; and the ATtiny85 only at `CRYPTO=none`, because neither of
+default; the ATmega32u4 at `soft`, its default, and `atecc608a`; and the
+ATtiny85 only at `CRYPTO=none`, because neither of
 the others is possible on a part with no I2C and no boot section. `BOARD_TIERS`
 in a board's `profile.mk`, or the `soft atecc608a` default in `mk/firmware.mk`,
 is where that is recorded, and `firmware-matrix` reads it

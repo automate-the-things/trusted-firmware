@@ -1,4 +1,11 @@
-# toolchain-image: v2 (ci-template v1.81, 2026-12-04, Tenant Agent order
+# toolchain-image: v2.2 -- a push to main that changes documentation only
+# starts no run: it changes no image input.
+# v2.1: the scan before the push takes one exception, npm's bundled tar in a
+# web toolchain image (scripts/npm-tar-exception.json, read by
+# ci-image-cache.sh through trivy-npm-tar-exception.py), and it fails once an
+# npm release declares a fixed tar. This repository has no such file, so
+# every fixed CRITICAL or HIGH finding refuses the push.
+# v2 (ci-template v1.81, 2026-12-04, Tenant Agent order
 # 12:40Z): every publish run on main calls failure-issue.yml v1 from the new
 # `failure-issue` job: a failed publish opens or updates the workflow's ONE
 # issue, labelled `main-fix` and `task:ready`, on the milestone "Dev
@@ -40,6 +47,9 @@ name: Toolchain image
 on:
   push:
     branches: [main]
+    # v2.2: the same rule as ci.yml's DOCS_ONLY_PATTERN; a test compares the
+    # two (scripts/test_ci_v190.py).
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 concurrency:

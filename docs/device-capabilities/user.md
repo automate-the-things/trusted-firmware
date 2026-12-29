@@ -1,6 +1,6 @@
 # Device capabilities: user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -111,7 +111,8 @@ free address starts at `0x160`.
 Writes and reads are capped at 8 bytes per call — chunk larger payloads
 yourself. Addresses `0x000`-`0x13F` belong to the platform (bootloader hash,
 serial, boot counter, operator key, OTA state, and on the ATmega2560 the swap
-journal at `0x0E0`-`0x0E9`). A write touching any of those bytes is
+journal at `0x0E0`-`0x0E9`; the MPS2 two-slot builds keep their swap record
+at `0x0E0` too). A write touching any of those bytes is
 refused with `TFW_ERR_PROTECTED_REGION`; a read of them needs an authenticated
 session on a build that has one.
 
@@ -123,9 +124,13 @@ reply, err  = dev.SPITransfer(ctx, csPin, []byte{0xAA, 0x00})
 present, err := dev.OneWireReset(ctx, pin)
 ```
 
-Both buses work out of the box: the device applies a sane default at boot
-(I2C 100 kHz; SPI mode 0, slowest divider, MSB-first) without being asked.
-Reconfigure either one if a device's datasheet wants something else:
+Both buses work out of the box: the device starts I2C at boot (100 kHz) and SPI
+at the first SPI command (mode 0, slowest divider, MSB-first). From then until
+reset, SPI holds MOSI, SCK and SS: driving one of them as a pin answers
+`TFW_ERR_RESERVED_PIN`, and reading it still works.
+Reconfigure either one if a device's datasheet wants something else. A
+secure-element build refuses `SetI2CClock` with `TFW_ERR_PROTECTED_REGION`: the
+element's wake pulse needs the bus at 100 kHz.
 
 ```go
 err = dev.SetI2CClock(ctx, 400_000)                              // Fast-mode
@@ -133,8 +138,9 @@ err = dev.ConfigureSPI(ctx, tfw.SPIMode3, tfw.SPIClockDiv16, false) // an SD car
 ```
 
 Address `0x60` on I2C, the board's element address (`0x36` on the Nano and
-Mega), and a chip-select the board has claimed for its own
-secure element or TPM are refused — that hardware is not reachable through
+Mega), `0x30` on a build that links the OPTIGA Trust M driver, and a
+chip-select the board has reserved, a TPM's among them, are refused — that
+hardware is not reachable through
 these generic commands, by design, so a compromised host cannot go around the
 device's own root of trust. See `../dice-attestation/architecture.md` for why.
 

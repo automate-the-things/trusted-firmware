@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * boot/boot_store.c under the faults its callers cannot see (#163): the floor
  * one step up, an EEPROM write the cell refuses, an element that stops part

@@ -29,7 +29,7 @@
 #              the genuine image and no platform block, neither the factory
 #              copy nor the home (#542): tfw-boot refuses, and says why, an
 #              EVENT carrying TFW_ERR_NOT_PROVISIONED (15)
-#   hsm-*      the tamper-response engine and its loop (m7-design.md slice 3),
+#   hsm-*      the tamper-response engine and its loop (engineering.md slice 3),
 #              on the sets hsm_sets.c wrote:
 #                noset      no set, S5 reported: lockdown, LED 0 lit
 #                forged     a set under another key: refused, counted
@@ -69,19 +69,9 @@ wait=${CM_WAIT:-60s}
 # shellcheck source=/dev/null
 . "$dir/addrs.env"
 
-# The sockets in a short directory of their own: a Unix socket's path is
-# limited to about a hundred bytes, which a CI checkout's build path can pass.
-sockdir=$(mktemp -d)
-pid=
-
-stop() {
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        timeout 10 tail --pid="$pid" -f /dev/null || true
-    fi
-    pid=
-}
-trap 'stop; rm -rf "$sockdir"' EXIT
+# $sockdir, $pid and stop.
+# shellcheck source=test/integration/cortex-m/qemu_common.sh
+. "$(dirname "$0")/qemu_common.sh"
 
 # start <name> <application> [noplatform]: a QEMU booting tfw-boot with
 # <application> in the slot, its UART at $sockdir/<name>.sock, its pid in $pid.

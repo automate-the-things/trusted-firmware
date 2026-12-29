@@ -7,7 +7,9 @@
 # identity get different tag-ids; a failing generator or measurement fails the
 # build; make firmware writes the reference with the image, and images that
 # cannot carry version 3 (v1, TF-M, ESP-IDF) are refused. Builds the
-# ATmega2560 in a temporary build directory, so it needs make and avr-gcc.
+# ATmega2560 in a temporary build directory, so it needs make and avr-gcc, and
+# links one MPS2 image with the Arm toolchain: without a tool its tests fail in
+# CI (CI set) and skip elsewhere (_need).
 
 import fcntl
 import glob
@@ -27,19 +29,37 @@ import ref_coswid  # noqa: E402
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _MAKE = shutil.which("make")
 _AVR = shutil.which("avr-gcc")
+_TOOLS = ("make", "avr-gcc")
+_ARM_TOOLS = ("arm-none-eabi-gcc", "arm-none-eabi-gcc-nm")
 _BOARD = "BOARD=atmega2560"
 
 
 def _env():
     env = dict(os.environ)
     for name in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR", "ALIAS_UCCS_V3",
-                 "VERSION", "FWHASH", "ETH"):
+                 "VERSION", "FWHASH", "ETH", "HSM"):
         env.pop(name, None)
     return env
 
 
-@unittest.skipUnless(_MAKE and _AVR, "make and avr-gcc are needed")
+def _need(tools):
+    """Stop the caller where one of tools is absent. The toolchain image CI
+    runs this in has them all, so there an absent one is a broken image and
+    fails: a skip would leave version 3's build untested on a green run. A
+    host without them skips."""
+    missing = [t for t in tools if shutil.which(t) is None]
+    if missing:
+        why = "not on PATH: " + ", ".join(missing)
+        if os.environ.get("CI"):
+            raise AssertionError(why)
+        raise unittest.SkipTest(why)
+
+
 class AliasV3BuildTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _need(_TOOLS)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -54,10 +74,10 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p
 
-    def _release(self, *args):
+    def _release(self, *args, board=_BOARD):
         """The release files' path, without an extension, that make names
         for this board and args (mk/release.mk's REL_NAME)."""
-        p = self._make(_BOARD, *args, "--eval", "tfw-rel: ; @echo '$(SUIT_OUT)'", "tfw-rel")
+        p = self._make(board, *args, "--eval", "tfw-rel: ; @echo '$(SUIT_OUT)'", "tfw-rel")
         return p.stdout.strip().splitlines()[-1]
 
     def _v3_dirs(self):
@@ -975,6 +995,25 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(seen[0], seen[1], "an edited --add-section file left the old conversion")
         self.assertNotEqual(seen[1], seen[2], "an edited response file left the old conversion")
 
+    def test_the_hex_follows_a_file_behind_a_launchers_terminator(self):
+        # Review #1682: "env -- objcopy" ended the option scan at env's "--",
+        # so an edited payload left the old conversion.
+        data = os.path.join(self.build, "extra.bin")
+        args = ("ARCH_OBJCOPY=env -- " + shutil.which("avr-objcopy"),
+                "FW_HEX_FLAGS=-O ihex -R .eeprom --add-section .tfwx=%s "
+                "--set-section-flags .tfwx=alloc,load,contents "
+                "--change-section-address .tfwx=0xff00" % data)
+        hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
+                                "trusted-firmware.hex")
+        seen = []
+        for body in ("one", "two"):
+            with open(data, "w") as f:
+                f.write(body)
+            self._make("firmware", _BOARD, *args)
+            with open(hex_path) as f:
+                seen.append(f.read())
+        self.assertNotEqual(seen[0], seen[1], "an edited payload left the old conversion")
+
     def test_the_hex_follows_a_quoted_file_in_a_response_file(self):
         # Review #1659 round 13: objcopy splits an @FILE's text as binutils
         # does, quotes and backslashes included, so a payload whose name
@@ -1263,6 +1302,39 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertTrue(names[0].endswith("-app-demo-uecc0"), names[0])
         self.assertTrue(names[1].endswith("-uecc0-app-demo"), names[1])
 
+    def test_the_event_record_names_the_variant(self):
+        # HSM=1 and HSM=0 are two version 3 images of one board and tier, one
+        # with the security-event record's digest and one without: they share
+        # neither a build directory nor a release name. HSM is the board's own
+        # default here (0 on the ATmega2560, 1 on the MPS2) or the command line's.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        mega = (_BOARD, "MEASURE_SOFT_CSR=1")
+        for (board, *flags), without, with_record in (
+                (mega, (), ("HSM=1",)), (mega, ("HSM=0",), ("HSM=1",)),
+                (("BOARD=mps2-an505",), ("HSM=0",), ())):
+            for extra in ((), (app,)):
+                with self.subTest(board=board, without=without, app=bool(extra)):
+                    args = ("CRYPTO=soft", *flags, *extra)
+                    dirs, names = [], []
+                    for hsm in (without, with_record):
+                        dirs.append(self._make("firmware-dir", board, *args, *hsm,
+                                               "ALIAS_UCCS_V3=1").stdout.strip())
+                        names.append(self._release(*args, *hsm, "ALIAS_UCCS_V3=1", board=board))
+                    for plain, record in (dirs, names):
+                        self.assertNotIn("-hsm", plain)
+                        self.assertIn("-hsm", record)
+                        self.assertEqual(plain, record.replace("-hsm", ""))
+
+    def test_the_event_record_is_named_only_where_it_is_linked(self):
+        def name(*args):
+            return os.path.basename(self._make("firmware-dir", *args).stdout.strip())
+        # A tier without the engine is one image under either value.
+        self.assertEqual(name(_BOARD, "CRYPTO=auto", "ALIAS_UCCS_V3=1"),
+                         name(_BOARD, "CRYPTO=auto", "ALIAS_UCCS_V3=1", "HSM=1"))
+        # An image without version 3 keeps the name it has.
+        for hsm in ("HSM=0", "HSM=1"):
+            self.assertEqual("soft", name("BOARD=mps2-an505", hsm))
+
     @unittest.skipUnless(shutil.which("go"), "no Go toolchain: platform-bake's block is tfwprov's")
     def test_the_bake_image_is_flashed_under_the_lock(self):
         # Review #1645 round 7: outside the lock platform-bake-flash runs
@@ -1452,6 +1524,74 @@ class AliasV3BuildTest(unittest.TestCase):
         d, base = os.path.split(rel)
         return sorted(n for n in os.listdir(d)
                       if n.startswith(base + ".") and n not in (base + ".bin", base + ".json"))
+
+    # FW_HEX_FLAGS that add a payload inside the slot.
+    _PAYLOAD = ("-O ihex -R .eeprom --add-section .tfwx=%s "
+                "--set-section-flags .tfwx=alloc,load,contents "
+                "--change-section-address .tfwx=0xff00")
+
+    def test_the_hex_rules_own_flags_publish(self):
+        # Review #1705: FW_HEX_FLAGS set for the HEX alone is what converted
+        # it; provenance-one takes the pair, though the variable reads
+        # otherwise in its own recipe, and the image is the one built.
+        data = os.path.join(self.build, "extra.bin")
+        with open(data, "w") as f:
+            f.write("target-specific payload")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                v = "ALIAS_UCCS_V3=" + v3
+                rel = self._release(v)
+                self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, "--eval",
+                           "%.hex: FW_HEX_FLAGS = " + self._PAYLOAD % data)
+                with open(rel + ".bin", "rb") as f:
+                    self.assertIn(b"target-specific payload", f.read())
+
+    def test_provenance_never_writes_a_dumped_section_again(self):
+        # Review #1705: --dump-section's file is the conversion's output; one
+        # changed since the build is left as it is, and still publishes.
+        dump = os.path.join(self.build, "text.bin")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                args = (_BOARD, "ALIAS_UCCS_V3=" + v3, "SOURCE_COMMIT=" + "1" * 40,
+                        "FW_HEX_FLAGS=-O ihex -R .eeprom --dump-section .text=" + dump)
+                rel = self._release("ALIAS_UCCS_V3=" + v3)
+                self._make("firmware", *args)
+                self.assertTrue(os.path.getsize(dump), "the conversion dumped nothing")
+                with open(dump, "w") as f:
+                    f.write("signed since")
+                self._make("provenance-one", *args)
+                with open(dump) as f:
+                    self.assertEqual("signed since", f.read())
+                self.assertTrue(os.path.exists(rel + ".json"))
+
+    def test_another_builds_elf_or_hex_publishes_nothing_until_rebuilt(self):
+        # Review #1705: another build's ELF that converts to the same HEX, or
+        # its HEX, is not the recorded pair, whatever the files' times say.
+        # The refusal removes the record, so the next make converts the ELF
+        # that is there and publishes that pair.
+        args = (_BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        rel = self._release("ALIAS_UCCS_V3=0")
+        d = self._make("firmware-dir", *args).stdout.strip()
+        elf, hex_ = (os.path.join(d, "trusted-firmware" + e) for e in (".elf", ".hex"))
+        for path, extra in ((elf, b"\0"), (hex_, b"\n")):
+            with self.subTest(path=os.path.basename(path)):
+                self._make("firmware", *args)
+                st = os.stat(path)
+                with open(path, "ab") as f:
+                    f.write(extra)
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                p = self._make("provenance-one", *args, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("are not one build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".json"))
+                self._make("provenance-one", *args)
+                with open(rel + ".json") as f:
+                    got = json.load(f)
+                for name, field in ((elf, "elf_sha256"), (hex_, "hex_sha256")):
+                    with open(name, "rb") as f:
+                        self.assertEqual(hashlib.sha256(f.read()).hexdigest(), got[field])
+                os.remove(rel + ".json")
+        self.assertEqual([], [n for n in os.listdir(d) if n.startswith("trusted-firmware.hex.")])
 
     def test_a_failed_or_malformed_digest_publishes_nothing(self):
         # Review #1661 round 9: a digest reading that fails, or gives
@@ -2139,10 +2279,62 @@ class AliasV3BuildTest(unittest.TestCase):
                 with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
                     self.assertIn(version.encode(), f.read())
 
+    def test_an_image_with_the_event_record_builds_version_3(self):
+        # HSM=1 keeps the security-event record, whose digest version 3
+        # carries. The ATmega2560's RAM holds no HSM=1 image, so its objects
+        # are built by name; the test below links the MPS2's.
+        hsm = (_BOARD, "CRYPTO=soft", "MEASURE_SOFT_CSR=1", "HSM=1", "VERSION=0.5.1")
+        example = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for app in ((), (example,)):
+            with self.subTest(app=bool(app)):
+                d = self._make("firmware-dir", *hsm, "ALIAS_UCCS_V3=1", *app).stdout.strip()
+                objs = [os.path.join(d, "src", *n) for n in (
+                    ("caps", "alias_tmpl_v3.o"), ("caps", "uccs_v3.o"), ("caps", "alias.o"),
+                    ("caps", "csr.o"), ("core", "hsm_digest.o"))]
+                self._make(*hsm, "ALIAS_UCCS_V3=1", *app, *objs)
+                with open(self._layout(d), encoding="ascii") as f:
+                    self.assertEqual(
+                        ref_coswid.layout_header("0.5.1", bool(app), has_hsm=True), f.read())
+                # The objects hold link-time code, which gcc's own nm reads.
+                syms = subprocess.run(["avr-gcc-nm", "-u", objs[0]], capture_output=True, text=True,
+                                      check=True).stdout.split()
+                self.assertIn("tfw_hsm_claims_dsd", syms, "the mint takes no record digest")
+        # The sources each image links: one template, and the record's digest.
+        for v3, tmpl, other in (("1", "v3", "v2"), ("0", "v2", "v3")):
+            with self.subTest(ALIAS_UCCS_V3=v3):
+                srcs = self._make(*hsm, "ALIAS_UCCS_V3=" + v3,
+                                  "--eval", "tfw-srcs: ; @echo '$(FW_SRCS)'", "tfw-srcs").stdout.split()
+                self.assertEqual(1, srcs.count(f"src/caps/alias_tmpl_{tmpl}.c"))
+                self.assertEqual(1, srcs.count("src/core/hsm_digest.c"))
+                self.assertNotIn(f"src/caps/alias_tmpl_{other}.c", srcs)
+                self.assertNotIn("src/caps/alias_tmpl_v1.c", srcs)
+
+    def test_the_mps2_image_with_the_event_record_links_version_3(self):
+        _need(_ARM_TOOLS)
+        example = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for app in ((), (example,)):
+            with self.subTest(app=bool(app)):
+                args = ("BOARD=mps2-an505", "CRYPTO=soft", "ALIAS_UCCS_V3=1", "VERSION=0.5.1", *app)
+                d = self._make("firmware-dir", *args).stdout.strip()
+                self._make("firmware", *args)
+                with open(self._layout(d), encoding="ascii") as f:
+                    self.assertEqual(
+                        ref_coswid.layout_header("0.5.1", bool(app), has_hsm=True), f.read())
+                obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+                syms = subprocess.run(["arm-none-eabi-gcc-nm", "-u", obj], capture_output=True,
+                                      text=True, check=True).stdout.split()
+                self.assertIn("tfw_hsm_claims_dsd", syms, "the mint takes no record digest")
+                tag_id, version = ref_coswid.read_id_header(self._header(d))
+                self.assertEqual("0.5.1", version)
+                with open(os.path.join(d, "trusted-firmware.elf"), "rb") as f:
+                    self.assertIn(tag_id, f.read(), "the image does not carry its tag-id")
+                with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+                    self.assertIn(tag_id, f.read())
+
     def test_a_version_the_template_cannot_carry_is_refused(self):
-        # 256 characters pass the claims set's text string's 255; 26 put the
+        # 256 characters pass the claims set's text string's 255; 31 put the
         # software root's [3] in another form than the element's.
-        for version in ("v" * 256, "v" * 26):
+        for version in ("v" * 256, "v" * 31):
             h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, ok=False)
             self.assertNotEqual(0, p.returncode, version)
             self.assertFalse(os.path.exists(h))
@@ -2161,7 +2353,7 @@ class AliasV3BuildTest(unittest.TestCase):
         for args, why in ((("BOARD=mps2-an505", "TFM_NS=1", "TFM_NS_INCLUDE=" + psa, "TFM_NS_CODE_START=0x00100000",
                             "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000",
                             "TFM_NS_DATA_SIZE=0x00040000"), "secure DICE partition"),
-                          (("BOARD=esp32-qemu",), "ESP-IDF"),
+                          (("BOARD=esp32-qemu", "CRYPTO=none"), "no alias certificate builder"),
                           # Review #1644 item 7: refused while make parses, so
                           # no Cortex-M toolchain is needed to see it.
                           (("BOARD=nucleo-h563zi", "TZ=1"), "the TZ=1 split build"),
@@ -2194,6 +2386,55 @@ class AliasV3BuildTest(unittest.TestCase):
                 # Cortex-M toolchain, which this host may not have).
                 p = self._make("-n", goal, *tz, ok=False)
                 self.assertNotIn("ALIAS_UCCS_V3", p.stdout + p.stderr)
+
+
+class AliasV3ToolsTest(unittest.TestCase):
+    """AliasV3BuildTest where a tool is absent: CI fails, and a host skips
+    (#1555). The class, or the one test named, runs in its own interpreter on
+    a PATH holding only the tools a row names; _need ends it before any build."""
+
+    _ARM_TEST = ".test_the_mps2_image_with_the_event_record_links_version_3"
+
+    def _run(self, tools, ci, test=""):
+        with tempfile.TemporaryDirectory() as path:
+            for name in tools:
+                os.symlink("/bin/true", os.path.join(path, name))
+            env = dict(_env(), PATH=path)
+            env.pop("CI", None)
+            if ci is not None:
+                env["CI"] = ci
+            return subprocess.run(
+                [sys.executable, "-B", "-m", "unittest",
+                 "test_alias_v3_build.AliasV3BuildTest" + test],
+                cwd=os.path.dirname(os.path.abspath(__file__)), env=env,
+                capture_output=True, text=True, timeout=120)
+
+    def test_a_missing_tool_fails_in_ci(self):
+        for tools, missing in ((("make",), "avr-gcc"), (("avr-gcc",), "make"),
+                               ((), "make, avr-gcc")):
+            with self.subTest(missing=missing):
+                p = self._run(tools, "true")
+                self.assertNotEqual(0, p.returncode, p.stderr)
+                self.assertIn("not on PATH: " + missing + "\n", p.stderr)
+
+    def test_a_missing_tool_skips_outside_ci(self):
+        # in-toolchain-image.sh passes CI on as "" where the host has none.
+        for ci in (None, ""):
+            with self.subTest(ci=ci):
+                p = self._run(("make",), ci)
+                self.assertEqual(0, p.returncode, p.stderr)
+                self.assertIn("OK (skipped=", p.stderr)
+
+    def test_a_missing_arm_tool_follows_the_same_rule(self):
+        for tools, missing in ((_TOOLS, ", ".join(_ARM_TOOLS)),
+                               (_TOOLS + _ARM_TOOLS[:1], _ARM_TOOLS[1])):
+            with self.subTest(missing=missing):
+                p = self._run(tools, "true", self._ARM_TEST)
+                self.assertNotEqual(0, p.returncode, p.stderr)
+                self.assertIn("not on PATH: " + missing + "\n", p.stderr)
+                p = self._run(tools, None, self._ARM_TEST)
+                self.assertEqual(0, p.returncode, p.stderr)
+                self.assertIn("OK (skipped=1)", p.stderr)
 
 
 if __name__ == "__main__":

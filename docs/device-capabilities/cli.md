@@ -1,6 +1,6 @@
 # Device capabilities: CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -75,8 +75,9 @@ output is the default.
 
 ## The rule this CLI is measured against
 
-Every command on the wire is reachable from `tfwctl`; a command that is not
-is a gap in `tfwctl` (`../host-sdk/architecture.md`).
+Every command a production image answers is reachable from `tfwctl`; one that is
+not is a gap in `tfwctl`. The provisioning commands (`PROV_*`), which only a
+provisioning image has, are `tfwprov`'s.
 
 The peripheral verbs below are dispatched in `runPeripheral` in
 `sdk/go/cmd/tfwctl/peripherals.go`, which `run()` falls through to; `netcfg`
@@ -98,7 +99,7 @@ is dispatched in `run()` to `runNetcfg` in `sdk/go/cmd/tfwctl/netcfg.go`.
 | `i2c` | `<addr7> <hex\|-> <read-count>` | `-` writes nothing |
 | `i2c-config` | `<clock hz>` | reconfigure the bus clock; boots at 100 kHz |
 | `spi` | `<cs pin> <hex>` | full duplex; the reply is the same length |
-| `spi-config` | `<mode 0-3> <clkdiv 0-3> <msb\|lsb>` | boots at mode 0, slowest divider, MSB-first |
+| `spi-config` | `<mode 0-3> <clkdiv 0-3> <msb\|lsb>` | without it, the first `spi` runs at mode 0, slowest divider, MSB-first |
 | `1wire-reset` | `<pin>` | presence pulse |
 | `1wire-write` | `<pin> <hex>` | |
 | `1wire-read` | `<pin> <count>` | |
@@ -111,6 +112,6 @@ The other verbs `tfwctl` has (`app-cmd`, `ota-*`, `hsm-*`, `attest`,
 
 `TestEveryPeripheralVerbIsDispatched` in `sdk/go/cmd/tfwctl/sim_test.go`
 (built with `-tags tfwsim`) holds the regression: it drives every
-verb against `tfwsim` and fails on `unknown command "<verb>"`, which is what a
+verb of `runPeripheral` against `tfwsim` and fails on `unknown command "<verb>"`, which is what a
 verb silently losing its dispatch would otherwise look like — the SDK method
 keeps working and only the CLI loses it.

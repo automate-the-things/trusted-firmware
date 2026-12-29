@@ -31,7 +31,7 @@ $(TFWPROV_BIN): FORCE
 	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(abspath $@) ./cmd/tfwprov
 
 # Outside the image directory's lock, under ALIAS_UCCS_V3=1, the generated block and every bake
-# object asked for by its file name are built by a make under the lock (review #1659 round 13),
+# object asked for by its file name are built by a make under the lock,
 # as the bake image is: a make of block.c for another SERIAL outside it could replace the source
 # between a locked bake's generation and its compile, and the image it flashes would carry the
 # other serial. Their own rules (below) are the locked make's, and a build without version 3's.
@@ -82,8 +82,8 @@ $(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
 endif
 
-# Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it (review
-# #1645 round 7): the bake image is built and then read (sized, or programmed) by one make holding
+# Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it:
+# the bake image is built and then read (sized, or programmed) by one make holding
 # the lock, so another build for other provisioning inputs cannot replace it between the two.
 ifeq ($(ALIAS_V3_OUTER),)
 ## platform-bake: build the bench image that bakes a platform identity block (BOARD=, SERIAL=)
@@ -108,6 +108,7 @@ platform-bake-srcs:
 	@echo $(PLATBAKE_SRCS) $(PLATBAKE_GEN)/block.c
 
 ## platform-bake-no-link-check: fail if any bake object is in any application image's object list
+# A tier whose provision-backend is "none" has no jig image: the build refuses its PROVISION=1, so only that is not listed.
 platform-bake-no-link-check:
 	@own=$$($(MAKE) -s --no-print-directory platform-bake-srcs BOARD=atmega328p); \
 	 for p in $(PLATBAKE_SRC_DIR)/main.c $(PLATBAKE_SRC_DIR)/bake.c gen/block.c; do \
@@ -117,7 +118,10 @@ platform-bake-no-link-check:
 	 fail=0; n=0; \
 	 while read -r b t x; do \
 	   chip=$$($(MAKE) -s --no-print-directory board-eth-chip BOARD=$$b); \
-	   vs=("PROVISION=0 ETH=0" "PROVISION=1 ETH=0" $${chip:+"PROVISION=0 ETH=1" "PROVISION=1 ETH=1"}); \
+	   jig=$$($(MAKE) -s --no-print-directory provision-backend BOARD=$$b CRYPTO=$$t $$x) && [ -n "$$jig" ] || { \
+	     echo "platform-bake-no-link-check: provision-backend gave no answer for $$b $$t"; fail=1; continue; }; \
+	   vs=("PROVISION=0 ETH=0" $${chip:+"PROVISION=0 ETH=1"}); \
+	   [ "$$jig" = none ] || vs+=("PROVISION=1 ETH=0" $${chip:+"PROVISION=1 ETH=1"}); \
 	   [ -z "$$x" ] || vs=("$$x"); \
 	   for v in "$${vs[@]}"; do \
 	     srcs=$$($(MAKE) -s --no-print-directory firmware-srcs BOARD=$$b CRYPTO=$$t $$v) || { \

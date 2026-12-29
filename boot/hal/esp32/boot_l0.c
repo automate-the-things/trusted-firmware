@@ -19,7 +19,7 @@
  * trailer v1, which the build appends after the image's digest and inside the
  * span secure boot v2 signs, bound to this board, at or above the floor,
  * naming that measurement, signed by the image key whose hash tfw_plat pins
- * (docs/multi-arch/esp32-p4-design.md section 2.2). The CDI is HMAC(UDS, measurement)
+ * (docs/esp32-p4/architecture.md section 2.2). The CDI is HMAC(UDS, measurement)
  * computed by the HMAC peripheral from the eFuse key block whose purpose is
  * HMAC_UP; the UDS never reaches software. The result goes into the handoff
  * block (boot/boot_handoff.c, the AVR's encoder) in RTC-retained memory, where
@@ -42,9 +42,9 @@
  * ESP-IDF's choice keeps the image; else nothing is written and ESP-IDF marks
  * it ABORTED and falls back, as before. tfw_auth is erased either way: the
  * trial ends at this reset. The application never confirms through ESP-IDF.
- * Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK the trailer's
- * image_version must also equal the secure version ESP-IDF read from the
- * image, so the two floors are one number.
+ * Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK the secure version ESP-IDF read
+ * from the image must also be no higher than the trailer's image_version, and
+ * no lower than the eFuse's.
  *
  * A refusal is never a handoff. A slot that fails either check gets no CDI
  * and no tier and is not given to the loader; the next slot in ESP-IDF's own
@@ -333,9 +333,8 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
                  pos->offset);
         return TFW_ERR_RANGE;
     }
-    /* The floor is the one in tfw_floor, raised only at a verified confirm,
-     * and with TFW_L0_FUSE_FLOOR the higher of it and the eFuse secure
-     * version. A floor that cannot be read boots nothing (decision 8). */
+    /* The floor is the one in tfw_floor, raised only at a verified confirm.
+     * A floor that cannot be read boots nothing (decision 8). */
     st = tfw_l0_floor_now(&floor);
     if (st != TFW_OK) {
         ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused: the rollback floor is unreadable (status %d), no CDI",
@@ -345,12 +344,11 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
     }
     st = tfw_l0_gate(pos->offset, pos->size, len, data.image_digest, floor, &tr);
 #if CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK
-    /* One number, two places: the trailer's signed image_version and the
-     * secure_version ESP-IDF's anti-rollback holds against the same eFuse
-     * floor. The build stamps both from ESP_IMAGE_VERSION; an image where they
-     * differ would have the two floors disagree, and is refused. */
-    if (st == TFW_OK && tr.image_version != data.secure_version) {
-        st = TFW_ERR_PROTECTED_REGION;
+    /* Two numbers, two floors: the gate held image_version against tfw_floor;
+     * secure_version, which ESP-IDF burns into the eFuse once the image is
+     * VALID, is held against the eFuse and bounded by image_version. */
+    if (st == TFW_OK) {
+        st = tfw_l0_secure_version_check(data.secure_version, tr.image_version);
     }
 #endif
     if (st != TFW_OK) {

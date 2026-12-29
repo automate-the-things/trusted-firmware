@@ -6,7 +6,7 @@
 SUIT_EMIT_BIN  := $(BUILD_DIR)/tools/suit-emit-$(BOARD)
 SUIT_EMIT_SRCS := tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c
 # The release files of this image (mk/release.mk's REL_NAME): a version 3 image's are its variant's
-# own, so two variants never sign one another's .bin (review #1645 round 7).
+# own, so two variants never sign one another's .bin.
 SUIT_OUT       := $(REL_DIR)/$(REL_NAME)
 
 $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
@@ -19,16 +19,16 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 # (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
 # The release name's lock (mk/release.mk's provenance-one) is another lock: two builds with two
 # BUILD_DIRs but one REL_DIR hold two image locks, and one can publish its .bin between the
-# other's provenance-one and its signing step (review #1659). A version 1 or 2 build holds no
+# other's provenance-one and its signing step. A version 1 or 2 build holds no
 # image lock at all, so another build with other flags can replace the HEX itself in that
-# interval (review #1659 round 13): an image read again from the HEX would be the other
+# interval: an image read again from the HEX would be the other
 # build's. So each publication names the make that made it: provenance-one writes REL_MAKE_ID
 # (mk/release.mk, a random id this make drew) to its publisher file, kept in the image's build
-# directory and never in REL_DIR (review #1688), under the release name's lock with the digest
+# directory and never in REL_DIR, under the release name's lock with the digest
 # of the .bin it published, and a step takes that lock and
 # signs the published .bin only while the file names this make and that digest; one another build published since fails the step, which writes
 # nothing. The lock is held until the step's outputs are written, so no publication lands
-# between the check and them. Nothing is copied for a step (review #1686): no copy outlives
+# between the check and them. Nothing is copied for a step: no copy outlives
 # a step that failed, never ran, or whose prerequisite failed, and no step removes what
 # another step reads.
 SUIT_REL_BIN_LOCKED = set -e; \
@@ -37,7 +37,7 @@ SUIT_REL_BIN_LOCKED = set -e; \
   [ -n '$(REL_MAKE_ID)' ] && [ "$$pub" = "$(REL_MAKE_ID) $${sum%% *}" ] || \
     { echo "$@: $(SUIT_OUT).bin is not this build's image: another build published or wrote it after this make's provenance-one, or provenance-one did not run in this make; run make $@ again"; exit 1; }
 # Both signing steps asked for in one make run one after the other, in the order asked for, also
-# under -j (review #1688): each depends only on provenance-one and its tool, so in parallel the
+# under -j: each depends only on provenance-one and its tool, so in parallel the
 # step whose tool built first would sign first. Serial, make takes its goals in order and -k
 # still runs the second after the first failed.
 ifeq ($(ALIAS_V3_OUTER),)
@@ -66,24 +66,36 @@ suit-envelope: $(SUIT_EMIT_BIN)
 
 .PHONY: suit-tbs suit-envelope
 
-# The trailer's to-be-signed bytes, and the signed images (row ota; ADR decision 2): what every tfw-boot row reads before it measures.
+# The trailer's to-be-signed bytes, and the signed images (row ota; ADR decision 2): what every tfw-boot row reads before it measures,
+# and what the application of a board that names TFM_OTA_SRCS in its profile.mk checks before MCUboot takes the image.
 IMAGE_SEAL_BIN  := $(BUILD_DIR)/tools/image-seal-$(BOARD)
 IMAGE_SEAL_SRCS := tools/image-seal/main.c tools/image-seal/seal.c \
                    boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
                    src/proto/crc16.c src/proto/crc16_update.c
 IMAGE_SEAL_ROW  := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
+# The bytes a board's stager takes: its store's staging area, or with no store the application region.
+IMAGE_SEAL_STAGE := $(if $(OTA_STORE),TFW_OTA_STORE_STAGE_LEN,TFW_BOOT_APP_SIZE)
+# Only a tfw-boot row is sealed here (image-seal-row): a board TF-M starts takes MCUboot's signed image, which make tfm-ota-image seals.
+IMAGE_SEAL_REGION = $(SUIT_OUT).region
+IMAGE_SEAL_SUIT   = $(MANIFEST_SRCS)
 
 $(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) tools/image-seal/seal.h boot/boot_image.h include/tfw/boot.h \
                    src/core/suit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Iboot -Isrc/core -Isrc/crypto -Isrc/proto -Itools/image-seal -I$(BOARD_DIR) \
-	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(IMAGE_SEAL_SRCS)
+	   -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_SEAL_STAGE_LEN=$(IMAGE_SEAL_STAGE) \
+	   -o $@ $(IMAGE_SEAL_SRCS)
 
 image-seal-row:
 	@if [ -z "$(IMAGE_SEAL_ROW)" ]; then \
-	  echo "image-seal: $(BOARD) has no tfw-boot row in mk/boot.mk's BOOT_SUPPORTED;"; \
-	  echo "  nothing on it reads a trailer, so no image is sealed for it."; \
+	  echo "image-seal: $(BOARD) has no tfw-boot row in mk/boot.mk's BOOT_SUPPORTED."; \
+	  if [ -n "$(TFM_OTA_SRCS)" ]; then \
+	    echo "  It takes its update through TF-M, whose BL2 refuses the raw image: run make tfm-ota-image."; \
+	  else \
+	    echo "  It names no TFM_OTA_SRCS in its profile.mk either; nothing on it reads a trailer, so no"; \
+	    echo "  image is sealed for it."; \
+	  fi; \
 	  exit 1; \
 	fi
 
@@ -103,15 +115,15 @@ image-seal: image-seal-row $(IMAGE_SEAL_BIN)
 	  echo "image-seal: name go-xkms's signature over $(SUIT_OUT).tbs: IMAGE_SIG=<file>"; \
 	  exit 1; \
 	fi
-	@if [ -n "$(MANIFEST_SRCS)" ] && [ ! -f "$(SUIT_OUT).suit" ]; then \
+	@if [ -n "$(IMAGE_SEAL_SUIT)" ] && [ ! -f "$(SUIT_OUT).suit" ]; then \
 	  echo "image-seal: $(BOARD) $(CRYPTO) checks the SUIT manifest at OTA_ACTIVATE (ruling 121),"; \
 	  echo "  and refuses a stream without one: make suit-tbs and suit-envelope first."; \
 	  exit 1; \
 	fi
 	@$(IMAGE_SEAL_BIN) seal $(SUIT_OUT).bin $(SUIT_OUT).tbs $(IMAGE_SIG) \
-	   $(SUIT_OUT).stream $(SUIT_OUT).region $(if $(MANIFEST_SRCS),$(SUIT_OUT).suit)
+	   $(SUIT_OUT).stream $(IMAGE_SEAL_REGION) $(if $(IMAGE_SEAL_SUIT),$(SUIT_OUT).suit)
 	@echo "  $(SUIT_OUT).stream"
-	@echo "  $(SUIT_OUT).region"
+	@echo "  $(IMAGE_SEAL_REGION)"
 
 # The sealer's test, test/unit/test_image_seal.c: its trailer, signed as go-xkms signs, through tfw-boot's own tfw_boot_evaluate with the p256-soft backend.
 $(HOST_DIR)/test_image_seal: test/unit/test_image_seal.c tools/image-seal/seal.c \
@@ -127,7 +139,7 @@ $(HOST_DIR)/test_image_seal_cli: test/unit/test_image_seal_cli.c tools/image-sea
         boot/verify/verify_p256_soft.c src/crypto/sha256.c src/proto/crc16.c src/proto/crc16_update.c \
         test/mock/boot_hal_mock.c $(BOOT_TEST_DIR)/uecc.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) $(UECC_HOST_DEFS) -Itools/image-seal \
-	   -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ \
+	   -DTFW_SEAL_STAGE_LEN=TFW_OTA_STORE_STAGE_LEN -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ \
 	   $(filter-out %image-seal/main.c,$^) $(EXTRA_LDFLAGS)
 
 .PHONY: image-seal-row image-tbs image-seal

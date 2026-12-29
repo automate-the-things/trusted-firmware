@@ -1,6 +1,6 @@
 # STM32H573I-DK
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
 SPEC rows: `stm32h5`, `cortex-m`. Scope: `boards/stm32h573i-dk/`,
 `src/hal/cortex-m/stm32h5/` and `boot/hal/cortex-m/stm32h5/`.
@@ -64,7 +64,7 @@ What `boards/stm32h573i-dk/` and `src/hal/cortex-m/stm32h5/` set, and why.
 | Console interrupt | USART1 is interrupt 58 (`TFW_H5_USART1_IRQ`, `src/hal/cortex-m/stm32h5/soc_regs.h`); the shared Cortex-M vector table holds 80 external interrupts (`TFW_CM_IRQ_COUNT`, `src/hal/cortex-m/hal_early.c`) | CMSIS header: `USART1_IRQn` |
 | Watchdog | the IWDG on the LSI, 32 kHz typical, a 4 s period (prescaler /32, reload 3999). It cannot be stopped once started, so an image's reset handler pets it rather than disarming it | HAL: `stm32h5xx_hal_conf_template.h` (`LSI_VALUE`); the LSI's spread and the IWDG's state across a system reset are **not confirmed** against RM0481 |
 | I2C | **verified on the board**: `make firmware BOARD=stm32h573i-dk I2C=1`, image sha256 `1d89e98b03f1996af0d82cd7ed719226f49c5927e7adee1f42f7c567dc68d228`; CAPS lists `i2c`, a read at 0x50, 0x3C and 0x68 and a write at 0x50 answer NACK on the bare bus, `i2c-config 400000` is taken and the link answers after. No element was on the bus, so no ACK path ran: I2C4, SCL PB8 and SDA PB9, alternate function 6, open drain with the pull-up on, the bus ST's BSP drives. That these pins reach the Arduino header's SCL/SDA is **not confirmed** against UM3143. A polled master (`src/hal/cortex-m/stm32h5/hal_bus.c`): START, address, data, a repeated START into a read, and a software STOP on every return that reached the bus; a NACK on the address or a byte is `TFW_ERR_NACK`, a bus that stays busy or a flag that never comes is `TFW_ERR_TIMEOUT`. The kernel clock is PCLK3, 64 MHz; TIMINGR is `0x60702729` at 100 kHz and `0x10A11626` at 400 kHz, the analog filter on. Off by default (`I2C ?= 0`); the `soft:I2C=1` row builds it. SPI and 1-Wire refuse with `TFW_ERR_UNSUPPORTED`. Tested against a register model, `test/unit/test_stm32h5_i2c.c`; no element has been on the bus | BSP: `stm32h573i_discovery_bus.h` (`BUS_I2C4`, `BUS_I2C4_SCL_PIN`, `BUS_I2C4_SDA_PIN`, `BUS_I2C4_SCL_AF`, `BUS_I2C4_SDA_AF`), `stm32h573i_discovery_bus.c` (`I2C4_MspInit`, `I2C_GetTiming` and its `I2C_Charac` table, which gives both TIMINGR values for 64 MHz); CMSIS header: `I2C4_BASE_NS`, `I2C_TypeDef`, `I2C_CR1_*`, `I2C_CR2_*`, `I2C_ISR_*`, `I2C_ICR_*`, `RCC_APB3ENR_I2C4EN`, `GPIO_TypeDef`; HAL: `stm32h5xx_hal_gpio_ex.h` (`GPIO_AF6_I2C4`), `stm32h5xx_ll_rcc.h` (`LL_RCC_I2C4_CLKSOURCE_PCLK3`), `stm32h5xx_hal_i2c.c` (`I2C_IsErrorOccurred`, the STOP after a NACK), `stm32h5xx_ll_i2c.h` |
-| Writing the board | **verified on the board** with pyOCD (`CM_FLASH_TOOL=pyocd CM_PROBE_TARGET=stm32h573iikxq`, pack Keil.STM32H5xx_DFP 2.3.1): `make board-record` read the whole 2 MB and its sha256 file checks; `make boot-flash` and `make flash` read back equal: the recipe halts the core before pyOCD's read-back (a running core read back zeros). That run's pyOCD record held no option bytes (its extra file was empty). The profile now sets `CM_PROBE_TARGET := stm32h573iitx` (pack `stm32h573iitx`) and `CM_PYOCD_OB_REGS`: `make board-record BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>` reads the option-byte registers read-only and writes a `NAME : 0xVALUE` line for each, with `TZEN` and `PRODUCT_STATE`, to the record's `.extra.txt`, the form `make tfm-flash` reads ([the factory record](../development/bench/stm32h573i-dk.md)). STM32CubeProgrammer was not used. The STM32CubeProgrammer path: CLI (`STM32_Programmer_CLI`, ST UM2237) over the STLINK-V3EC. `make board-record BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>` reads the whole 2 MB flash at `0x08000000` and the option bytes (`-ob displ`); `make flash` and `make boot-flash` refuse until that record exists; `make board-restore` with `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes it back and compares. The recipes write no option byte. TZEN and the secure watermark may be set and regressed on this development board; every other change stays forbidden: no RDP, WRP, HDP, OTP, product state change or boot lock. Steps: [`../cortex-m/README.md`](../cortex-m/README.md) | `mk/arch/cortex-m.mk`, `boards/stm32h573i-dk/profile.mk` |
+| Writing the board | **verified on the board** with pyOCD (`CM_FLASH_TOOL=pyocd CM_PROBE_TARGET=stm32h573iikxq`, pack Keil.STM32H5xx_DFP 2.3.1): `make board-record` read the whole 2 MB and its sha256 file checks; `make boot-flash` and `make flash` read back equal: the recipe halts the core before pyOCD's read-back (a running core read back zeros). That run's pyOCD record held no option bytes (its extra file was empty). The profile now sets `CM_PROBE_TARGET := stm32h573iitx` (pack `stm32h573iitx`) and `CM_PYOCD_OB_REGS`: `make board-record BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>` reads the option-byte registers read-only and writes a `NAME : 0xVALUE` line for each, with `TZEN` and `PRODUCT_STATE`, to the record's `.extra.txt`, the form `make tfm-flash` reads ([the factory record](../development/bench/stm32h573i-dk.md)). STM32CubeProgrammer was not used. The STM32CubeProgrammer path: CLI (`STM32_Programmer_CLI`, ST UM2237) over the STLINK-V3EC. `make board-record BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>` reads the whole 2 MB flash at `0x08000000` and the option bytes (`-ob displ`); `make flash` and `make boot-flash` refuse until that record exists; `make board-restore` with `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes it back and compares. The recipes write no option byte. TZEN, the secure watermarks and the secure boot address may be set and set back on this development board, as step 2 of the TF-M bench run below says; every other change stays forbidden: no RDP, WRP, HDP, OTP, product state change or boot lock. Steps: [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first) | `mk/arch/cortex-m.mk`, `boards/stm32h573i-dk/profile.mk` |
 | tfw-boot's flash writes | **not runnable on the board**: the board's one tfw-boot row has no OTA, so tfw-boot never writes the slot, and it writes the platform block only on a trial. The shared programming sequence (`h5_flash.c`) did run from the application, in the EEPROM row below: tfw-boot writes the slot and the platform block through the flash interface's Non-secure registers. It unlocks with `FLASH_KEY1` then `FLASH_KEY2` in NSKEYR. It programs a quad-word (16 bytes) at a time with PG. It erases one 8 KiB sector with SER, SNB and STRT, plus BKSEL for bank 2. It waits on BSY, WBNE and DBNE in NSSR, and clears NSSR's error flags 17 to 23 and EOP through NSCCR. A write that matches the flash is skipped. One whose quad-words are all erased is programmed only. Any other rewrites each 8 KiB sector it touches through a RAM copy, then reads the whole sector back against the copy. The four stores of each quad-word run with PRIMASK set, saved and put back, so tfw-boot stays masked and the application's EEPROM writes (below) are not split by SysTick or USART1. The offsets, bits and keys are **not confirmed** against RM0481 | CMSIS header: `FLASH_TypeDef`, `FLASH_SR_*`, `FLASH_CR_*`, `FLASH_CCR_*`; HAL: `stm32h5xx_hal_flash.h` (`FLASH_KEY1`, `FLASH_KEY2`). The sequences follow the HAL's `FLASH_Program_QuadWord`, `FLASH_Erase_Sector` and `FLASH_WaitForLastOperation`, **not confirmed** at the pinned commit; `boot/hal/cortex-m/stm32h5/h5_flash.c`, tested by `test/unit/boot/test_boot_stm32h5_flash.c` |
 | EEPROM | **verified on the board**: the bench image, sha256 `b7775ed0a97e0d4fcca7ca9fff099a30999fcf4d01b3640a82bd6ef93ecc7167`; write and read at 0x140 (8 bytes) and 0x2138 (the last 8); a 2-byte write at 0x144 over programmed bytes reads back with its neighbours kept (the sector rewrite); the values survive a reset and are in flash at 0x081FE000 and 0x081FFFF8; writes at 0x000 and 0x13F are refused as platform-reserved, 0x213C with 5 bytes and 0x2140 as out of range, more than 8 bytes as outside 1..8; a read at 0x000 returns the platform block: `TFW_EEPROM_SIZE` 0x2140. Addresses 0x000 to 0x13F are tfw-boot's span, read from the platform block; a write there is `TFW_ERR_RANGE` except the OTA confirm request, which keeps the generic Cortex-M store into the platform block's RAM alias, so a confirm does not reach flash. Addresses 0x140 to 0x213F are the user sector, the 8 KiB at `0x081FE000` (bank 2's last sector), written through the application's one flash write, `src/hal/cortex-m/stm32h5/ee_flash.c`, which refuses any span outside the user sector and runs the programming sequence above (`h5_flash.c`). tfw-boot's flash-interface driver, `boot_flash.c`, stays boot-only: no application links it (`scripts/test_stm32h5_boot_only_flash.py`). It is in bank 2 so its erase is read-while-write: the application keeps fetching from bank 1 and SysTick keeps counting, where an erase in bank 1 would stall every fetch and lose the stall's ticks. Power loss: a write that must change a programmed quad-word rewrites the whole sector, so a reset between its erase and the last restored quad-word loses every value in the user sector, not only the one written; a rewrite that does not read back whole is `TFW_ERR_INTERNAL` | `boards/stm32h573i-dk/board_profile.h` (`TFW_CM_USER_EE_BASE`, `TFW_CM_USER_EE_SIZE`); `src/hal/cortex-m/stm32h5/hal_eeprom.c`, host-tested by `test/unit/test_stm32h5_eeprom.c` |
 | PWM | **verified on the board**: the bench image, sha256 `b7775ed0a97e0d4fcca7ca9fff099a30999fcf4d01b3640a82bd6ef93ecc7167`; measured on the pin by `PULSE_IN`, no jumper: duty 128 on D6 high 502 µs and low 498 µs, duty 64 high 251 µs, duty 192 on D5 high 753 µs, low 247 µs, so 999.9 Hz with 8-bit duty and the 64 MHz timer clock hold; duty 0 and 255 give no edge: TIM5, a general-purpose timer nothing else in the port drives, on the Arduino header's D6 (PH10, TIM5_CH1) and D5 (PH11, TIM5_CH2), alternate function 2. Eight-bit duty at about 1 kHz, as the AVR and the ESP32 give: ARR 254, PSC 250 from 64 MHz (999.9 Hz), PWM mode 1 with preload, so duty 0 is never high and 255 always is. The timer is set up on the first write, not at boot; a channel's pin goes to the timer on that channel's first write, and stop disables the channel and drives the pin low as an output. TIM5's clock is APB1's, 64 MHz with its prescaler at 1 | CMSIS header: `TIM5_BASE_NS`, `TIM_TypeDef`, `TIM_CR1_*`, `TIM_EGR_UG`, `TIM_CCMR1_OC1M*`/`OC1PE`/`OC2M`/`OC2PE`, `TIM_CCER_CC1E`/`CC2E`, `RCC_APB1LENR_TIM5EN`; HAL: `stm32h5xx_ll_tim.h` (`LL_TIM_OCMODE_PWM1`), `stm32h5xx_hal_gpio_ex.h` (`GPIO_AF2_TIM5`); the pins: ST's board configuration for the kit (STM32_open_pin_data, `PH10 ARD_D6 S_TIM5_CH1`, `PH11 ARD_D5 S_TIM5_CH2`). The timer clock equal to PCLK1 at prescaler 1 is **not confirmed** against RM0481. `src/hal/cortex-m/stm32h5/hal_pwm.c`, `h5_calc.h`, host-tested by `test/unit/test_stm32h5_pwm.c` |
@@ -178,8 +178,8 @@ upstream TF-M platform at **v2.3.1**; the NUCLEO-H563ZI is not.
 
 The secure image is TF-M Profile Medium with our DICE partition
 (`src/tz/tfm`, #608), built by `make tfm-secure BOARD=stm32h573i-dk`; nothing of
-it has been flashed. In that build tfw-boot has no row: "none; BL2 is MCUboot"
-(ADR #15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
+it has been flashed. In that build BL2 is MCUboot and tfw-boot has no row (ADR
+#15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
 Footprint, `scripts/tfm-measure.sh`:
 
 | Partition | flash | RAM |
@@ -198,8 +198,9 @@ RAM; BL2 and the secure image with the partition together are 135232 B
 
 ## Bench run
 
-The board runs with TrustZone off (OPTSR2 TZEN `0xC3`, the factory state), no
-option byte written (#535). Its factory record is taken first and kept on the
+At the #535 bench run the board ran with TrustZone off (OPTSR2 TZEN `0xC3`, the
+factory state), no option byte written; the current state is the
+"Security state" row above. Its factory record is taken first and kept on the
 bench, not in the repository.
 
 - **The plain build leaves the board silent.** `make boot-flash` then `make
@@ -208,15 +209,18 @@ bench, not in the repository.
   BOARD=stm32h573i-dk` (`mk/arch/cortex-m-targets.mk`, with
   `cortex-m-dk-sign`) builds the signed set: tfw-boot with the bench key
   pinned, the signed application and the platform block, packed for `make
-  boot-flash BOOT_FLASH_HEX=`; it ran on the board (the attestation row
-  below). The plain `make boot-flash` then `make flash` path writes no
+  bench-flash`; it ran on the board (the attestation row below). The plain `make boot-flash` then `make flash` path writes no
   pinned key and no platform block, so it halts.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
   application and writes the platform block. The three, packed into one image
-  at `0x08000000`, are written by `make boot-flash BOOT_FLASH_HEX=<image>`,
-  which keeps the record check and the read-back. tfw-boot's P-256 check takes
+  at `0x08000000`, were written by `make boot-flash BOOT_FLASH_HEX=<image>`.
+  `make boot-flash` now holds its image to the 32 KiB boot region and refuses
+  a packed one; `make bench-flash BENCH_FLASH_HEX=<image>` writes it, with the
+  same record check, as its boot, application and platform block (at
+  `0x080FE000`), each written and read back on its own; the user EEPROM is
+  left as it was. tfw-boot's P-256 check takes
   about 10 s at 64 MHz, then the application sends its boot frame.
 - **The Ethernet probe (#579).** The bench image again, its
   application built with `ETH_PROBE=1`. The signer needs the board's load
@@ -252,57 +256,104 @@ bench, not in the repository.
 
 ## TF-M bench run (slice 9)
 
-Not run: no TF-M image has been written to the board, and none can be yet:
-`make tfm-flash` refuses the pinned TF-M's set (step 5). The decision that
-unblocks it is open in [#608](https://github.com/automate-the-things/trusted-firmware/issues/608).
+Not run: no TF-M image has been written to the board.
 The run is the commands below, in this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
+
+**This BL2 is a development build.** It runs without the write protection
+(WRP) and the hide protection (HDP) of its own flash: nothing stops the secure
+world from writing BL2's pages, or from reading them after BL2 has handed over.
+TF-M's own build programs both on the first boot; `scripts/tfm-build.sh`
+builds this board's to program no option byte
+(`src/tz/tfm/bl2_no_option_bytes.h`). It is never for a shipped board.
 
 1. **The board record.** `make board-record BOARD=stm32h573i-dk
    CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>` reads the whole flash into
    `build/records/` and the option-byte registers into the record's
-   `.extra.txt`, with `TZEN` and `PRODUCT_STATE` as `NAME : 0xVALUE` lines,
-   the form `make tfm-flash` reads; it writes nothing.
-2. **TZEN and the secure watermark.** These two may be set and regressed on
-   this development board; every other option byte stays as it is: no RDP,
-   WRP, HDP, OTP, product state change or boot lock. No file here carries a
-   command for the write. Then step 1 again: `make tfm-flash` reads TZEN from
-   the newest record (`0xB4` on, the factory `0xC3` off) and refuses while it
-   shows off. TF-M's `regression.sh` also sets SECBOOTADD, which is not one of
-   the two; no recipe here writes it (step 5).
-3. **The secure image.** `make tfm-secure BOARD=stm32h573i-dk` builds BL2
-   (MCUboot) and TF-M v2.3.1 with our DICE partition.
+   `.extra.txt`, with `TZEN`, `PRODUCT_STATE` and `SECBOOTR_CUR` as
+   `NAME : 0xVALUE` lines, the form `make tfm-flash` reads; it writes nothing.
+2. **TZEN, the secure boot address and the secure watermarks.** These may be
+   set on this development board, by hand: no file here carries a command for
+   the write. Each is read and recorded first (step 1), and set back from the
+   record at the end of the run. While TZEN is off `SECBOOTR_CUR` reads 0, so
+   the record to set SECBOOTADD back from is one taken after TZEN is on and
+   before SECBOOTADD is changed.
+
+   | Option byte | Set it to | In the record |
+   |---|---|---|
+   | TZEN | on | `TZEN : 0xB4` (`0xC3` is off, as delivered) |
+   | SECBOOTADD | 0xC0100, BL2's start at 0x0C010000 | `SECBOOTR_CUR : 0x0C0100C3` (0x0C0000C3 as delivered) |
+   | Secure watermark, bank 1 | start page 0, end page 0x43 | `SECWM1R_CUR : 0x00430000` |
+   | Secure watermark, bank 2 | no secure page: start page 0x7F, end page 0 | `SECWM2R_CUR : 0x0000007F` |
+
+   BL2 checks all four and stops at one that differs; it sets none of them.
+   Bank 1 is secure to the end of the secure image's slot: `make tfm-layout`
+   puts the non-secure slot after it, at offset 0x88000 of the flash, and a
+   page is 8 KiB (0x88000 / 0x2000 = 0x44 pages). The secure slot ends in
+   bank 1, so BL2 wants bank 2 without a secure page, that is a start above
+   its end. As delivered both banks read 0 to 0x7F, which does not pass.
+
+   No other option byte changes: SECBOOT_LOCK, the boot address's lock in the
+   low byte of `SECBOOTR_CUR`, is never set, and there is no WRP, HDP, RDP,
+   product state change, OTP or fuse. BL2 also checks SWAP_BANK, BOOT_UBE,
+   SRAM2_RST and SRAM2_ECC, which are not among the four: if the board's
+   values do not pass, the run stops there.
+
+   Then step 1 again: `make tfm-flash` reads TZEN and `SECBOOTR_CUR` from the
+   newest record and refuses while either is not what this step sets.
+3. **The secure image.** `make tfm-secure-dev BOARD=stm32h573i-dk
+   TFM_WORK=<dir>` builds BL2 (MCUboot) and TF-M v2.3.1 with our DICE
+   partition on fixed test inputs: a development image, never for a shipped
+   board, and the one whose DeviceID key the host can derive for step 6. `make
+   tfm-secure` builds the same without the test inputs.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
    reads the non-secure code and data region from the TF-M build
    (`scripts/tfm-ns-layout.sh`), links our application there with
    `TFM_NS=1`, and signs it with TF-M's development non-secure key
    (`scripts/tfm-ns-sign.sh`) to `TFM_WORK/tfw-ns/tfw_ns_signed.bin`;
-   `make tfm-image-set BOARD=stm32h573i-dk TFM_NS_IMAGE=<signed image>` gathers BL2, the secure
+   `make tfm-image-set BOARD=stm32h573i-dk TFM_WORK=<dir>
+   TFM_NS_IMAGE=<signed image>`, with step 3's `<dir>`, gathers BL2, the secure
    image and it with their addresses from the build's `flash_layout.h`
    (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. The layout also
-   carries `BL2_SETS_OB`, 1 when the build's `boot_hal_cfg.h` defines
-   `TFM_ENABLE_SET_OB`, that is when BL2 programs option bytes on its first
-   boot, and 0 otherwise. CI's tfm-secure job runs the same layout (`make
-   tfm-layout`) on the v2.3.1 checkout and shows it in its summary.
-5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
-   writes the three and reads each back. It refuses without a whole record,
-   when the record does not show TZEN on, or when the set does not match its
-   list (not one build). It writes no option byte, RDP, watermark, OTP or key,
-   and it refuses a set whose BL2 programs option bytes on its first boot
-   (`BL2_SETS_OB` not 0). The pinned TF-M's BL2 does (its `boot_hal_cfg.h`
-   defines `TFM_DEV_MODE`, and with it `TFM_ENABLE_SET_OB`: the secure
-   watermarks, WRP and HDP), so this step refuses today. That BL2 also stops
-   unless the secure boot address (SECBOOTADD) is 0xC0100, its own start at
-   0x0C010000, and no recipe writes SECBOOTADD. Which of the two is allowed
-   is open: [#608](https://github.com/automate-the-things/trusted-firmware/issues/608),
-   [plan 608](../plans/608.md) slice 9.
+   carries `BL2_SETS_OB`, 1 when the file of BL2 that programs option bytes
+   was compiled with `TFM_ENABLE_SET_OB` (read from the build's compile
+   commands), that is when BL2 programs option bytes on its first boot, and 0
+   otherwise: 0 for this board's build. CI's tfm-secure job runs the same
+   layout (`make tfm-layout`) on the v2.3.1 checkout and shows it in its
+   summary; it fails when the build's `BL2_SETS_OB` is not the
+   `TFM_BL2_SETS_OB` this board's `profile.mk` expects at the pin.
+5. **The write.** `make tfm-flash BOARD=stm32h573i-dk TFM_WORK=<dir>
+   CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>`, with the same `<dir>` and
+   step 1's tool, whose record it reads,
+   copies the set into a directory of its own, checks the copy, writes the
+   three from it and reads each back. It refuses without a whole record,
+   when the record does not show TZEN on, when the copy does not match its
+   list (not one build) or its `layout.env` fails the layout check, when
+   the set's BL2 programs option bytes on its first boot (`BL2_SETS_OB` not
+   0), or when bits 31 to 8 of the record's `SECBOOTR_CUR` are not that BL2's
+   address (step 2); the low byte, the lock, is not compared. It does not
+   check the watermarks. It writes no option byte, RDP, watermark, OTP or key.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
-   CM_PROBE_SERIAL=<serial> HW_TFM=1 APP_REFERENCE=<hex 32 bytes>` runs the
-   tfwctl suite, then
+   CM_PROBE_SERIAL=<serial> HW_TFM=1 DEVICEID=<hex X||Y>
+   APP_REFERENCE=<hex 32 bytes> [CRI_DIGEST=<hex 32 bytes>]` runs the tfwctl
+   rows a TF-M image answers
+   ([a TF-M board](../development/hardware-enrollment.md#a-tf-m-board)), then
    `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
    the wire, and the enrolment through device-attest-01 accepted by go-xkms.
-   `APP_REFERENCE` is the approved image's reference, read over serial as for
-   `make hw-enroll` (`docs/development/hardware-enrollment.md`); `HW_TFM=1`
-   refuses without it.
+   `HW_TFM=1` needs `DEVICEID` and `APP_REFERENCE`, and refuses to start
+   without either:
+   - `DEVICEID` is the board's 64-byte DeviceID public key, 128 hex digits.
+     The board sends its alias certificate alone, and that key signs it
+     without being in it, so the run cannot take the key from the wire. Step
+     3's development image has the key `make tfm-smoke-expected` derives on
+     the host, `TFW_DICE_SMOKE_DEVICEID_PUB` in the header it names.
+   - `APP_REFERENCE` is the approved image's reference, read over serial as
+     for `make hw-enroll`
+     ([the application reference](../development/hardware-enrollment.md#the-application-reference)).
+     For the development image it is also the last 32 bytes of the header's
+     `TFW_DICE_SMOKE_ATTEST_HEAD`.
+   - `CRI_DIGEST` is optional and adds the two rows that check the request's
+     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` for the
+     development image.
 
 What the run shows and what it does not:
 
@@ -339,8 +390,9 @@ only the owner makes: option bytes or provisioning).
 - tfw-boot's flash writes: not runnable, no OTA row for this board; the shared
   sequence ran from the application's EEPROM.
 - Cortex-M33 with TrustZone: TF-M's non-secure build (`TFM_NS=1`) is built
-  on the host, not run on the board; TZEN and the secure watermark may be set
-  and regressed on this development board.
+  on the host, not run on the board; TZEN, the secure boot address and the
+  secure watermarks may be set and set back on this development board
+  ("TF-M bench run", step 2).
 - Hardware crypto: the default image is the soft tier (CAPS offers it only);
   the `CRYPTO=stm32h5` tier drives the HASH and the PKA (#544) and is built in
   CI (#596).
@@ -491,7 +543,8 @@ only the owner makes: option bytes or provisioning).
   the NUCLEO-H563ZI.
 - **The `stm32h5` row's "enrolling over Ethernet"**: this board has Ethernet on
   board, so no W5x00 module is needed for it. With no hardware TCP/IP stack,
-  an IP stack runs on the MCU; which one is the Ethernet ADR's open question 1
+  an IP stack runs on the MCU: the `ETH_MAC=1` image builds lwIP 2.2.1, and the
+  choice is still the Ethernet ADR's open question 1
   ([`../multi-arch/adr-stm32h5-ethernet.md`](../multi-arch/adr-stm32h5-ethernet.md)).
 
 ## Owner question
@@ -563,7 +616,8 @@ that row passing in the whole-list run, 385 s, every row from a probe reset.
   There `bench-unprovisioned.hex` packs `boot-unprovisioned.bin`, `app.bin`
   and `platform.bin` at the addresses in `addrs.env`, and `bench.hex` the
   same with `boot.bin`, the bench boot. Write the first with `make
-  boot-flash BOARD=stm32h573i-dk BOOT_FLASH_HEX=<bench>/bench-unprovisioned.hex`
+  bench-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>
+  BENCH_FLASH_HEX=<bench>/bench-unprovisioned.hex`
   (the packed HEX carries one start-address record, so it loads directly;
   the three blobs with `pyocd load -t stm32h573iikxq -e sector` also work), and
   run the row by name. On that boot
