@@ -1,6 +1,6 @@
 # Device provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Provisioning is what turns a blank part into a device with an identity: fuses
@@ -10,9 +10,11 @@ device serial. It happens once, on a bench or a jig, never over the network
 and never from the production firmware.
 
 The boards take the ATECC608C (MIKROE-6774 Click board), which ships
-pre-provisioned with its zones already locked. Until a slot map is chosen for
-it, `tfwprov --commit` refuses it; see
-[`engineering.md`](engineering.md#the-atecc608c-mikroe-6774-click-board).
+pre-provisioned with its zones already locked. Its
+[slot map](#the-slot-map-of-the-pre-provisioned-atecc608c) is decided and not
+built yet: `tfwprov --commit` refuses the part. Everything else on this page
+describes a blank element or an eFuse-UDS part, except where it names the
+pre-provisioned one.
 
 See also: [`engineering.md`](engineering.md) (exported surface, invariants,
 tests), [`cli.md`](cli.md) (`tfwprov` verbs and flags), [`api.md`](api.md)
@@ -86,6 +88,29 @@ the bake modes `--bake-eeprom` and `--bake-netblock`) are described in full in
 [`cli.md`](cli.md); the exact `--commit` sequence of each tier, matching
 `runCommit` in `sdk/go/cmd/tfwprov/steps.go` and `runUDSCommit` in `uds.go`, is
 in [`engineering.md`](engineering.md).
+
+## The slot map of the pre-provisioned ATECC608C
+
+Microchip locks this part's two zones, so there is no configuration to write and
+no zone to lock. Each role takes a slot whose shipped policy fits it, and a lock
+of that one slot takes the place of the data-zone lock:
+
+| Role | Slot | Fixed by |
+|---|---|---|
+| DeviceID private key | 0, the key Microchip generated | the manufacturer |
+| UDS | 6, seeded from the element's own random source and checked | a slot lock, irreversible |
+| Image-signing public key | 15, written and checked | a slot lock, irreversible |
+| Boot counter | counter 0 | — |
+
+The slot numbers belong to the board's profile: the ATmega328P and the
+ATmega2560, which carry the part, name slots 0, 6 and 15, and every other board
+keeps 0, 1 and 2. The provisioning image gains two commands, a slot lock
+(`0x7D`) and a configuration read (`0x7E`), and `tfwprov` a plan for the part.
+
+None of that is built yet, and no real part has been read or locked:
+[`engineering.md`](engineering.md#the-slot-map) lists what is left. The options
+and the reasons are in
+[the decision record](adr-trustflex-608c-slot-map.md#decision).
 
 ## Trust boundaries
 

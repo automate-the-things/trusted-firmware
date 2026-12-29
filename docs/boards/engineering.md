@@ -95,9 +95,8 @@ Pico 2 W. It ends in `make cm-dk-verify`, which splits both packed HEX files as
 - `addrs.env` gives the parts' addresses and the DeviceID of tfw-boot's UDS.
 
 A set is not a board write. `make bench-flash` takes the boards of
-`CM_BENCH_BOARDS` and refuses the Pico 2 W
-(`scripts/test_cortex_m_flash.py` holds that): writing its set is part of row
-`rp2350`'s first bench run.
+`CM_BENCH_BOARDS`, the same three, and refuses any other board and a board
+with no factory record (`scripts/test_cortex_m_flash.py` holds that).
 
 ## Row status
 

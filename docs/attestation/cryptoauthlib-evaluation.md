@@ -1,6 +1,6 @@
 # CryptoAuthLib evaluation — decision record
 
-> **Status: REFERENCE** · Last verified: 2026-12-27
+> **Status: REFERENCE** · Last verified: 2026-12-29
 
 Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
 ATECC608A, or writes a minimal purpose-built driver (`src/crypto/atecc608a/`).

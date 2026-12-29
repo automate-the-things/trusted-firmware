@@ -61,12 +61,15 @@ same run without one, against the soft-root ATmega2560 under simavr.
 - A backend per accepted connection: go-quicbaas's (R3).
 - The verifier and CSR builder themselves: go-xkms's (R5); the E2E runs them
   at the go-xkms version `xkms/go.mod` pins.
+- The pre-provisioned ATECC608C: `tfwsim-prov` starts with a blank element, so
+  the record test above covers a blank part's steps only (T4, below).
 
 ## Gaps and their owners
 
 | Gap | Owner | State |
 |---|---|---|
 | T3 — the ATmega328P on hardware: its element image carries `ATTEST_CSR` (`boards/atmega328p/board_profile.h`), but no Nano has run it or enrolled | the bench | open: needs hardware ([hardware enrollment](../development/hardware-enrollment.md)) |
-| T4 — the ATECC608C slot map for the pre-provisioned part | the owner | ruling pending ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md)) |
+| T4 — the pre-provisioned ATECC608C provisioned to its slot map: DeviceID in slot 0 as shipped, the UDS in slot 6, the image-signing key in slot 15, counter 0 | this repo | the map is decided ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md#decision)). Not built: the slot lock (`0x7D`), the configuration read (`0x7E`) and `tfwprov`'s plan for the part ([what is left](../device-provisioning/engineering.md#the-slot-map)) |
+| T4 on hardware: a read of a real part's configuration zone, with no write, then one part slot-locked and enrolled with `make hw-enroll` | the bench | open: not read yet; the slot locks are permanent and wait for the version 1 release candidate |
 | T5 — application measurements beside the firmware's in the evidence | go-xkms (go-xkms#2933), then this repo's `manifest-device-layers` row; matching the profile from claim 273 is go-trusted-platform's | in a default image claim 273, in the alias certificate and in `ATTEST_CSR`, carries the application's 32-byte measurement where one runs, and the firmware's then stays in `ATTEST`'s `FWHash` (`src/caps/attest.c`), outside the DICE evidence, so SPEC requirement 5 (both measurements) is unmet; pinned by `TFWV_APPEV_WITH_UCCS` (`testdata/vectors.h`, `test/unit/test_uccs.c`; [application-sdk](../application-sdk/architecture.md)). An `ALIAS_UCCS_V3=1` image carries both, pinned by `test/unit/test_uccs_v3.c`, and go-xkms does not appraise it yet ([architecture.md](architecture.md#this-repositorys-own-open-items)) |
 | R4 — a DICE device seam for go-xkms's ACME client; in its place, `diceElement` test glue in `xkms/e2e` | go-xkms | requirement ([architecture.md](architecture.md#requirements-on-other-repositories)) |

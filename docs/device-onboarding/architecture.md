@@ -62,7 +62,7 @@ here.
 | 11 | T1: `tfwprov --record` writes the provisioning record, `ueid` joined to the DeviceID point as a `cnf` `jwk`, and refuses a record of another serial or point | this | met | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record_test.go`; `sdk/go/cmd/tfwprov/e2e_record_test.go` |
 | 12 | go-trusted-platform's, go-quicbaas's and go-xkms's SPECs name the same seam | the three other projects | theirs; not checkable from this repository | none | none |
 | 13 | T3: the ATmega328P's element image carries `ATTEST_CSR`, so the Nano can enrol | this | met in the image, within the 28 672-byte budget; no Nano has run `ATTEST_CSR` or enrolled on hardware | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR` follows `TFW_FEATURE_ALIAS_CERT`) | `test_the_element_image_carries_the_alias_certificate_and_attest_csr` in `test/unit/test_board_328p.c`; `test_attest_csr_is_present_in_a_328p_build_and_caps_says_so` in `test/unit/test_dispatch.c` |
-| 14 | T4 (the ATECC608C slot map) waits on the owner | the owner | open: `tfwprov --commit` refuses the pre-locked part | `sdk/go/cmd/tfwprov/template.go`; [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md) | `sdk/go/cmd/tfwprov/template_test.go` (the current map only) |
+| 14 | T4: the pre-provisioned ATECC608C is provisioned to its slot map | this | **unmet**: the map is decided ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md#decision)) and not built; `tfwprov --commit` refuses the pre-locked part | `sdk/go/cmd/tfwprov/steps.go` (`runCommit`, a blank part's steps only) | `sdk/go/cmd/tfwprov/steps_test.go` (a blank part only) |
 | 15 | T2: `tfwctl netcfg set` and `get` write and read the network configuration | this | met | `sdk/go/cmd/tfwctl/netcfg.go` | `TestE2ENetcfgSetPointsTheDeviceAtTheWrittenEndpoint` in `sdk/go/cmd/tfwctl/e2e_netcfg_test.go` |
 
 ### Remaining slices
@@ -79,11 +79,14 @@ here.
    Proof: `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c`,
    `sdk/go/appevidence_test.go`, and `xkms/e2e/soft_enroll_test.go` at that
    go-xkms release. Needs another project.
-2. **T4: the ATECC608C slot map.** The owner's ruling on the
-   [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md).
-   Files: `sdk/go/cmd/tfwprov/template.go`, `sdk/go/cmd/tfwprov/steps.go`.
-   Proof: `sdk/go/cmd/tfwprov/template_test.go`, then `make hw-enroll` on a
-   MIKROE-6774 board. Needs an owner decision and hardware.
+2. **T4: the ATECC608C slot map.** The map is decided
+   ([below](#this-repositorys-own-open-items)). Left: the slot numbers as board
+   data, the two provisioning commands, `tfwprov`'s plan for the part and the
+   bench read, sliced in [the plan](../plans/1895.md). Proof: the whole
+   procedure on a simulated part in the state it ships in, then `make hw-enroll`
+   on a MIKROE-6774 board at the version 1 release candidate, the first run that
+   locks a slot. Needs the owner's answers to the plan's open questions, and
+   hardware for the last two steps.
 3. **T1's open item: the serial bound to the element.** An authenticated read
    of the platform block, so the record's `ueid` is not the operator's word.
    Files: `sdk/go/cmd/tfwprov/record.go`, `sdk/go/cmd/tfwprov/steps.go`.
@@ -151,8 +154,9 @@ the commands that do it are absent from a production image
    `PROV_LOCK` (`0x72`), `PROV_GENKEY` (`0x73`) and `PROV_SEED_UDS` (`0x75`), and
    `PROV_PUBKEY` (`0x74`, `Device.ProvPubKey`) reads back the DeviceID public
    point. The ATECC608C on the MIKROE-6774 Click board ships with its zones
-   locked, and `--commit` refuses it until the owner chooses a slot map
-   ([device-provisioning engineering](../device-provisioning/engineering.md#the-atecc608c-mikroe-6774-click-board)).
+   locked, and `--commit` refuses it: the plan for that part's decided slot map
+   is not built yet
+   ([device-provisioning engineering](../device-provisioning/engineering.md#the-slot-map)).
    This repo.
 4. **The provisioning record.** The pair (UEID, DeviceID SPKI) is what the device
    registry anchors enrolment in. Writing that entry, from the bench and never
@@ -367,8 +371,17 @@ around one.
   within the flash budget
   ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
   Open: no Nano has run `ATTEST_CSR` or enrolled on hardware.
-- **T4 — the ATECC608C slot map.** Step 3 waits on the owner's slot map for the
-  pre-provisioned part.
+- **T4 — the ATECC608C slot map.** On the pre-provisioned part the DeviceID is
+  the key Microchip generated in slot 0, the UDS is seeded into slot 6 and the
+  image-signing key is written into slot 15; slots 6 and 15 are checked, then
+  slot-locked. Counter 0 is unchanged. So the record of step 4 names a DeviceID
+  key that this project's bench did not generate; its form does not change.
+  Open: none of it is built. Step 3 on this part needs the slot lock (`0x7D`)
+  and the configuration read (`0x7E`) in the provisioning image, and `tfwprov`'s
+  plan for the part. No real part's configuration zone has been read, and the
+  slot locks, which are permanent, wait for the version 1 release candidate
+  ([what is left](../device-provisioning/engineering.md#the-slot-map),
+  [decision](../device-provisioning/adr-trustflex-608c-slot-map.md#decision)).
 - **T5 — application measurements.** The SPEC row has the evidence carry the
   application's measurement beside the firmware's, and the device profile is
   matched from it. In a default image the alias certificate carries one
