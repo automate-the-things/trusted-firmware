@@ -1,8 +1,8 @@
 # OP-TEE on QEMU `virt` — engineering
 
-> **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
+> **Status: NORMATIVE** · Issue: [#253](../../../../issues/253) · SPEC row:
 > `optee-trustzone` (in progress, #430) · Scope: trusted-firmware; go-enclave (seam only,
-> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-11-12
+> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 What this project builds and how it is proven. The composition, the pin, the
@@ -11,45 +11,25 @@ UUIDs and command tables are in [api.md](api.md).
 
 ## What is proven
 
-Slice 2 is proven: the pin (OP-TEE 4.11.0) and `make optee-tools`,
-`optee-qemu` and `optee-run` are in `mk/optee.mk`. From an
-empty `OPTEE_CACHE` on a 24-thread host, `make optee-qemu` fetched the release
-and its toolchains and built the stack in 1154 s (19 min 14 s). `make optee-run
-OPTEE_GUEST_CMD='xtest -l 0'` booted TF-A v2.14.0, U-Boot 2025.07, Linux and
-OP-TEE OS on QEMU `virt` and ran `xtest -l 0` in 320 s: 149 test cases and
-43508 subtests, 0 failed, 0 skipped, guest status 0. `make optee-tools` names
-every missing host package before it fetches anything.
+Built: the pin (OP-TEE 4.11.0) and its targets (`mk/optee.mk`), the TA
+(`optee/ta/`, with `GET_INFO`, `GET_RANDOM`, `SEAL` and `UNSEAL`), the vault TA
+(`optee/vault/`), `tfw-ta-check` (`optee/check/`), the vectors
+(`optee/testdata/`), the host tests and the [CI jobs](#ci). Not built:
+go-enclave's `backendtest` run against the vault.
 
-Slices 3 to 5 are built and proven in the guest: the TA (`optee/ta/`, with
-`GET_INFO`, `GET_RANDOM`, `SEAL` and `UNSEAL`), `tfw-ta-check`
-(`optee/check/`), `optee/testdata/vectors.h` and `make integration-test-optee`.
+From an empty `OPTEE_CACHE`, `make optee-qemu` fetches the release and its
+toolchains and builds the stack. `make optee-run OPTEE_GUEST_CMD='xtest -l 0'`
+boots TF-A, U-Boot, Linux and OP-TEE OS on QEMU `virt`, runs `xtest -l 0` and
+exits with the guest's status. `make optee-tools` names every missing host
+package before it fetches anything.
+
 On the host, the TA's dispatch and the check pass `test_optee_ta`
 (`make host-test`). In the guest, `make integration-test-optee` boots the
 pinned stack, runs `xtest -l 0` and then `tfw-ta-check`, and fails unless the
 guest exits 0 and the log carries `tfw-ta-check: ok` for `get-info`,
 `get-random`, `seal-unseal`, `unseal-mac-invalid`, `seal-max`, `seal-over` and
-`unseal-over`, and `tfw-ta-check: PASS, 21 of 21 passed`. Main's CI run 138, at
-commit `ec7d341d`, passed it in that run's `OP-TEE [optee-qemu, integration-test-optee]`
-job.
-
-The CI jobs (slice 4) are in `.github/workflows/ci.yml`, in the `optee`
-image, with `OPTEE_CACHE` cached under the key `optee-` and the stack key
-`make -s optee-stack-key` prints: the release and a hash of every pin and build
-flag ([open question 6](architecture.md#open-questions-for-the-owner) as
-proposed). `OP-TEE stack [optee-tools, optee-qemu]` builds and saves the stack
-when the cache misses, and the `OP-TEE [<leg>, optee-qemu, <targets>]` legs,
-after it, only restore the stack and run the tests: five legs run
-`integration-test-optee-xtest`, one xtest group each, and the `rest` leg also
-runs `integration-test-optee-tachk`, which fails unless the guest's log carries
-every `tfw-ta-check` line `make integration-test-optee` requires. In run 138 the
-stack job hit the cache and finished in seconds; the test job ran in 30
-minutes.
-
-Since #1594 the stack job also runs `make optee-qemu` once per run for the
-commit's TAs. It hands the rebuilt root filesystem to the five `OP-TEE [<leg>,
-...]` legs as the artifact `optee-qemu`, packed by `make optee-qemu-pack`.
-Each leg restores the stack, runs `make optee-qemu-unpack` and then its xtest
-group; it no longer runs `optee-qemu` itself.
+`unseal-over`, `tfw-ta-check: PASS, 21 of 21 passed`, and the vault's lines
+([below](#the-vault-in-the-guest)).
 
 ## What this project contributes
 
@@ -65,14 +45,22 @@ group; it no longer runs `optee-qemu` itself.
 
 | Target | Does |
 |---|---|
-| `make optee-pin` | Prints the pinned release tag (`make -s optee-pin`). CI's cache key is `make -s optee-stack-key`, the release and a hash of every pin and build flag |
+| `make optee-pin` | Prints the pinned release tag (`make -s optee-pin`) |
+| `make optee-stack-key` | Prints the built stack's cache key (`make -s optee-stack-key`): the release and a hash of every pin and flag the stack build reads |
 | `make optee-tools` | Checks every tool the build needs (list under "[CI](#ci)"), then fetches the pinned release and its toolchains into `OPTEE_CACHE`. A missing tool fails with its name and what to install, then exits non-zero. No skip |
 | `make optee-qemu` | `optee-tools` (which fetches the pinned manifest), then builds the stack, builds the TA, the vault TA and `tfw-ta-check` and installs them into the guest image (TAs into tee-supplicant's TA directory, `/lib/optee_armtz/`). `OPTEE_VAULT_DATA_SIZE` (default 65536) is the vault TA's heap in bytes; the check is built with the same value |
-| `make optee-run` | Boots QEMU `virt` with the stack, headless. `OPTEE_SHARE=<dir>` mounts a host directory in the guest over virtio-9p (with no `OPTEE_SHARE`, an empty share is mounted); `OPTEE_GUEST_CMD=<cmd>`, required (an empty one is refused), runs a command there after `tee-supplicant` starts, and the target exits with that command's status |
+| `make optee-qemu-pack` | After `optee-qemu`, writes to stdout a tar of what it rebuilt over the stack (the root filesystem and the overlay), with its stamp. Refuses a stack `optee-qemu` did not build from this tree |
+| `make optee-qemu-unpack` | Puts `OPTEE_PREBUILT`, the tar of `optee-qemu-pack`, over the restored stack, so the integration tests boot it with no `optee-qemu`. Refuses a stack of other pins, a tar of other TA sources and one short of the payload |
+| `make optee-run` | Boots QEMU `virt` with the stack, headless. Runs `optee-qemu` first when its output is missing or not from the present sources and build settings. `OPTEE_SHARE=<dir>` mounts a host directory in the guest over virtio-9p (with no `OPTEE_SHARE`, an empty share is mounted); `OPTEE_GUEST_CMD=<cmd>`, required (an empty one is refused), runs a command there after `tee-supplicant` starts, and the target exits with that command's status |
 | `make integration-test-optee` | `optee-run` with `xtest` (upstream's smoke subset) and then `tfw-ta-check`, the first TA's cases and the vault TA's. Fails on any failure of either |
+| `make integration-test-optee-xtest` | One leg of that `xtest` run on its own guest: `OPTEE_XTEST_LEG`, one of `OPTEE_XTEST_LEGS`. The legs together run all of `xtest -l 0` |
+| `make integration-test-optee-tachk` | That `tfw-ta-check` run alone on its own guest, every line it requires |
 
-The TA reaches the guest through a second Buildroot rootfs overlay, chosen in
-slice 3 because the pinned `build` supports it without a patch: `qemu_v8.mk`
+The `integration-test-optee*` targets build first under the same condition as
+`optee-run`.
+
+The TA reaches the guest through a second Buildroot rootfs overlay, chosen
+because the pinned `build` supports it without a patch: `qemu_v8.mk`
 sets `BR2_ROOTFS_OVERLAY` with a plain `=` and `common.mk` hands every `BR2_*`
 variable to Buildroot, so `mk/optee.mk` passes upstream's overlay and then
 `$(OPTEE_CACHE)/<release>/tfw/overlay`. `make optee-qemu` runs upstream's `all`
@@ -86,12 +74,12 @@ marker is `.tfw-built-vault`, so a cache built before it rebuilds.
 
 ## The vault in the guest
 
-**Status: built** (#1389, PR #1424). The CI job
+**Status: built** (#1389). The CI job
 `OP-TEE stack [optee-tools, optee-qemu]` builds the vault TA into the guest,
 and the `rest` leg of `OP-TEE [<leg>, optee-qemu, <targets>]`
 (`integration-test-optee-tachk`) proves it there: the job
 fails unless every `tfw-ta-check: ok vault-<case>` line below and
-`tfw-ta-check: vault PASS, 11 of 11 passed` are in the guest's log. On the
+`tfw-ta-check: vault PASS, 12 of 12 passed` are in the guest's log. On the
 host, `test_optee_vault_ta` (`make host-test`) runs the access rules, the
 TA's entry points and the check's cases. go-enclave #549 pins interface
 version 1 at the trusted-firmware tag named in the
@@ -102,8 +90,8 @@ runs its `backendtest` against the vault; then it flips to shipped.
 **In the guest.** Linux's TEE driver does not support the application logins,
 so `tfw-ta-check` opens the vault with `TEEC_LOGIN_GROUP` and its effective
 group id. It prints the heap and maintenance login the vault was built with,
-then runs eleven cases, each a `tfw-ta-check: ok vault-<case>` line that
-`make integration-test-optee` requires, and `tfw-ta-check: vault PASS, 11 of 11
+then runs twelve cases, each a `tfw-ta-check: ok vault-<case>` line that
+`make integration-test-optee` requires, and `tfw-ta-check: vault PASS, 12 of 12
 passed`:
 
 | Case | Checks |
@@ -118,6 +106,7 @@ passed`:
 | `vault-bad-types` | another command's `paramTypes` to `STORE`, `FETCH`, `WIPE` and `GET_INFO` answers `TEE_ERROR_BAD_PARAMETERS` |
 | `vault-unknown-id` | ids 0, `0x103` and `0xFFFFFFFF` answer `TEE_ERROR_NOT_SUPPORTED` |
 | `vault-maint-refused` | `MAINT_STATS` and `MAINT_WIPE_ALL` answer `TEE_ERROR_ACCESS_DENIED` to the check |
+| `vault-kept-alive` | an item stored through the only open session fetches back byte for byte through a new session, after the first is closed |
 | `vault-public-refused` | a `TEEC_LOGIN_PUBLIC` session is refused with `TEE_ERROR_ACCESS_DENIED` |
 
 An item larger than the heap cannot be asked for, since `STORE` takes at most
@@ -154,7 +143,17 @@ test of the TA's internals.
 
 ## CI
 
-The lane image has none of these; the CI job needs them all.
+The jobs are in `.github/workflows/ci.yml` and run in the `optee` image.
+`OP-TEE stack [optee-tools, optee-qemu]` restores the stack from the cache under
+`optee-<stack key>`, or builds and saves it, runs `make optee-qemu` once for the
+commit's TAs, packs the result with `make optee-qemu-pack` and uploads it as the
+artifact `optee-qemu`. Five legs, `OP-TEE [<leg>, optee-qemu, <targets>]`,
+restore the stack, unpack the artifact with `make optee-qemu-unpack` and each run
+one group of `integration-test-optee-xtest`. The `rest` leg also runs
+`integration-test-optee-tachk`, which fails unless the guest's log carries every
+`tfw-ta-check` line `make integration-test-optee` requires.
+
+The `optee` image carries what the build needs:
 
 | Need | Why |
 |---|---|
@@ -166,24 +165,3 @@ The lane image has none of these; the CI job needs them all.
 The QEMU binary is the one the manifest builds, not a distribution package, so
 the pin covers it. When a tool is missing, `make optee-tools` names it and the
 install step, and the job fails. A test that cannot run is a failure.
-
-## Slices
-
-One PR each.
-
-1. **Design** (these pages, #253): the row's design, its SPEC link and the
-   standards to file.
-2. **Pin and boot:** `mk/optee.mk` with the release pin, `make optee-tools`,
-   `make optee-qemu`, `make optee-run`; `xtest`'s smoke subset passes on QEMU
-   `virt`. The GP specifications and the upstream sources are entered in
-   `docs/reference/README.md`, RFC 9562 is copied there.
-3. **The TA, v1** (done): `optee/ta/` with `GET_INFO` and `GET_RANDOM`,
-   `optee/testdata/vectors.h`, `tfw-ta-check`, and
-   `make integration-test-optee`.
-4. **CI and the hand-off:** the CI job with the toolchain and the cached stack,
-   running `make integration-test-optee`; the tag go-enclave pins; these pages'
-   status to the built state. The CI jobs and these pages are done; `v0.5.2-alpha` carries
-   the target and the vault TA. The never-reused handle guarantee (the 64-bit
-   handle serial) is newer than that tag.
-5. **`SEAL` and `UNSEAL`** (#288, done): go-xkms's blob format and key
-   derivation, their vectors, and HKDF-SHA-256 over the GP HMAC.
