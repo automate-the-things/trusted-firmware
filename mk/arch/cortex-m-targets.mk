@@ -232,8 +232,8 @@ $(CM_QEMU_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c 
 
 ## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot, each checked against the build (BOARD=stm32h573i-dk, frdm-mcxn947 or rp2350-pico2w)
 CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
-# The boards bench-flash writes a set to. The Pico 2 W's first set is written by row rp2350's first bench run.
-CM_BENCH_BOARDS := stm32h573i-dk frdm-mcxn947
+# The boards bench-flash writes a set to, each with its profile's CM_FLASH_TOOL.
+CM_BENCH_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
 CM_DK_DIR    := $(BOOT_INT_DIR)/bench
 CM_DK_DEFS   := -DTFW_CM_LOAD_APP_AT=TFW_APP_REGION_BASE -DTFW_CM_LOAD_PLATFORM_AT=TFW_CM_PLATFORM_BASE \
                 -DTFW_OTA_STORE_STAGE_LEN=0x020000ul
@@ -298,7 +298,7 @@ cm-dk-pack-test:
 	@echo "cm-dk-pack-test: one start-address and one end-of-file record"
 	@rm -rf $(CM_DK_DIR)
 
-## bench-flash: write the packed bench set cortex-m-dk-image left through the debug probe, its boot, application and platform block each on its own, the user EEPROM left as it was (needs a board-record; BENCH_FLASH_HEX picks the hex)
+## bench-flash: write the packed bench set cortex-m-dk-image left with the board's write tool (a debug probe, or picotool over USB), its boot, application and platform block each on its own, the user EEPROM left as it was (needs a board-record; BENCH_FLASH_HEX picks the hex)
 # The set is one HEX of three parts, which boot-flash refuses past BOOT_SECTION. fwhash.py reads it once and splits it (review of #1727): every record in the boot region [BOOT_BASE, + BOOT_SECTION), the slot [APP_BASE, + FWHASH_SIZE) or the platform block [TFW_CM_PLATFORM_BASE, + TFW_CM_PLATFORM_SIZE), each part at its region's base, no region reaching the user EEPROM, every region whole sectors (TFW_CM_PLATFORM_SIZE, the one-sector block, scripts/test_cortex_m_flash.py holds it to the flash driver's sector), or nothing is written. Each part is then written, read back and compared on its own: no byte between them reaches the probe, so the probe's sector erase never touches the user EEPROM. The record and probe checks are boot-flash's.
 BENCH_FLASH_HEX ?= $(CM_DK_DIR)/bench.hex
 bench-flash: $(BENCH_FLASH_HEX)
