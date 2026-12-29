@@ -51,7 +51,8 @@ def trim(bom, keep, shipped):
     for c in bom["components"]:
         if c["name"] == "std" or c["name"] in keep:
             scope = "required" if c["name"] == "std" or c["name"] in shipped else "excluded"
-            # The tool gives a module replaced by a directory no version.
+            # The tool takes the version of a module replaced by a directory from git, and
+            # gives none when it cannot.
             kept.append({**c, "version": c.get("version") or keep[c["name"]], "scope": scope})
     refs = {c["bom-ref"] for c in (*kept, bom["metadata"]["component"])}
     dependencies = [{**d, "dependsOn": [r for r in d.get("dependsOn", ()) if r in refs]}

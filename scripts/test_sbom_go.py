@@ -12,14 +12,16 @@ import subprocess
 import tempfile
 import unittest
 
+import sbom_go
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The name of each module's SBOM files, and the module's directory.
 MODULES = {"sdk-go": "sdk/go", "xkms": "xkms",
            "test-integration-esp32": "test/integration/esp32"}
-# One "path version" line for each package of another module.
+# One "path version" line for each package of another module, or the path alone
+# when a directory replaces the module.
 MODULE_OF = ("{{with .Module}}{{if not .Main}}{{with .Replace}}{{if .Version}}{{.Path}} {{.Version}}"
-             "{{else}}{{$.Module.Path}} {{$.Module.Version}}{{end}}{{else}}{{.Path}} {{.Version}}"
-             "{{end}}{{end}}{{end}}")
+             "{{else}}{{$.Module.Path}}{{end}}{{else}}{{.Path}} {{.Version}}{{end}}{{end}}{{end}}")
 
 
 def run(cmd, **kwargs):
@@ -37,8 +39,11 @@ def make_value(var):
     return make("--eval", f"tfw-print-value: ; @echo '$({var})'", "tfw-print-value").strip()
 
 
-def components(bom):
-    return {(c["name"], c.get("version")) for c in bom["components"]}
+def versions(components, linked):
+    """The (name, version) of each component, with no version for the modules
+    linked has none for: theirs is the commit's, if git can tell it."""
+    unversioned = {path for path, version in linked if not version}
+    return {(c["name"], "" if c["name"] in unversioned else c["version"]) for c in components}
 
 
 class SbomGo(unittest.TestCase):
@@ -61,7 +66,7 @@ class SbomGo(unittest.TestCase):
         flags += (f"-tags={self.tags}",) if directory == "xkms" else ()
         out = run(["go", "list", "-mod=readonly", "-deps", *flags, "-f", MODULE_OF, "./..."],
                   cwd=os.path.join(ROOT, directory), env=self.env)
-        return ({tuple(line.split()) for line in out.splitlines() if line}
+        return ({tuple(line.partition(" ")[::2]) for line in out.splitlines() if line}
                 | {("std", run(["go", "env", "GOVERSION"], env=self.env).strip())})
 
     def test_each_module_gets_a_valid_bom(self):
@@ -80,7 +85,8 @@ class SbomGo(unittest.TestCase):
         for name, directory in MODULES.items():
             with self.subTest(name):
                 bom = self.boms[f"{name}.cdx.json"]
-                self.assertEqual(components(bom), self.linked(directory))
+                linked = self.linked(directory)
+                self.assertEqual(versions(bom["components"], linked), linked)
                 self.assertEqual({c["scope"] for c in bom["components"]}, {"required"})
                 refs = {c["bom-ref"] for c in (*bom["components"], bom["metadata"]["component"])}
                 self.assertEqual({d["ref"] for d in bom["dependencies"]}, refs)
@@ -90,15 +96,22 @@ class SbomGo(unittest.TestCase):
         for name, bom in self.boms.items():
             with self.subTest(name):
                 self.assertEqual([c["name"] for c in bom["components"] if not c.get("version")], [])
+        # The tool gives a module replaced by a directory no version when git cannot tell it.
+        bom = self.boms["test-integration-esp32.cdx.json"]
+        path = "github.com/jeremyhahn/trusted-firmware/sdk/go"
+        bare = [{k: v for k, v in c.items() if k != "version"} for c in bom["components"] if c["name"] == path]
+        self.assertEqual(len(bare), 1)
+        filled = sbom_go.trim({**bom, "components": bare}, {path: "v0.0.0"}, {path: "v0.0.0"})
+        self.assertEqual(filled["components"][0]["version"], "v0.0.0")
 
     def test_the_test_bom_adds_only_test_dependencies(self):
         for name, directory in MODULES.items():
             with self.subTest(name):
                 bom = self.boms[f"{name}.test.cdx.json"]
-                shipped = self.linked(directory)
-                self.assertEqual(components(bom), self.linked(directory, "-test"))
-                self.assertEqual({(c["name"], c["version"]) for c in bom["components"]
-                                  if c["scope"] != "excluded"}, shipped)
+                linked, shipped = self.linked(directory, "-test"), self.linked(directory)
+                self.assertEqual(versions(bom["components"], linked), linked)
+                self.assertEqual(versions([c for c in bom["components"] if c["scope"] != "excluded"], shipped),
+                                 shipped)
 
 
 if __name__ == "__main__":
