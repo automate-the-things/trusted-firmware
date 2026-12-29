@@ -50,6 +50,7 @@ OPTEE_IMAGE_CACHE_FROM = $(call cache_from,$(OPTEE_IMAGE) $(OPTEE_IMAGE_TRUSTED)
 # IMAGE_PULL=1 lets scripts/ensure-image.sh pull from IMAGE_REGISTRY, and IMAGE_PUSH=1 push what it built (CI sets both only once it has logged in).
 IMAGE_PULL        ?= 0
 IMAGE_PUSH        ?= 0
+# IMAGE_BUILD=never in the environment makes scripts/ensure-image.sh, and so every docker-image-<family> target, fail on an image it cannot reuse or pull instead of building it: a CI job that uses an image another job of its run builds sets it.
 
 # The integration image bakes the source in, so it is tagged by its whole build context: the commit's tree, on a dirty checkout the diff and every untracked file .gitignore keeps (the pins are in scripts/tool-pins.sh; the module proxy reaches the build as a secret and changes no layer).
 IT_TAG             = $(eval IT_TAG := $(shell { git rev-parse 'HEAD^{tree}'; \

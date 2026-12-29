@@ -15,6 +15,7 @@ build), and hold the script to that order through the one log every fake
 writes its argv to.
 """
 
+import fcntl
 import os
 import shutil
 import stat
@@ -96,7 +97,8 @@ class EnsureImageTest(unittest.TestCase):
             k: v
             for k, v in os.environ.items()
             if k not in ("IMAGE_PULL", "IMAGE_PUSH", "IMAGE_CACHE_REF", "GITHUB_SERVER_URL", "GHCR_TOKEN",
-                         "IMAGE_REF", "IMAGE_TAR", "IMAGE_ID")
+                         "IMAGE_REF", "IMAGE_TAR", "IMAGE_ID", "IMAGE_BUILD", "IMAGE_LOCK_WAIT",
+                         "CI_CACHE_CLASS", "CI_HOST_CACHE", "GITHUB_ACTIONS")
             and not k.startswith("FAKE_")
         }
         clean.update(
@@ -107,6 +109,7 @@ class EnsureImageTest(unittest.TestCase):
             FAKE_PUSH=" ".join(push),
             FAKE_MAKE_RC=str(make_rc),
             FAKE_HAVE_FILE=self.have_file,
+            CI_HOST_CACHE=self._tmp.name,
         )
         clean.update(env)
         proc = subprocess.run(
@@ -306,6 +309,107 @@ class EnsureImageTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(calls, [f"docker image inspect {IMAGE}", "make --no-print-directory docker-build-it"])
+
+    # IMAGE_BUILD=never: a job that uses an image another job builds.
+    def never(self, *args, **kw):
+        for path in (self.log, self.have_file):
+            if os.path.exists(path):
+                os.remove(path)
+        proc, calls = self.run_script("docker-build-esp32", *args, IMAGE_BUILD="never", **kw)
+        self.assertFalse([c for c in calls if c.startswith("make")], "the job built the image")
+        self.assertFalse([c for c in calls if c.startswith("docker push")])
+        return proc, calls
+
+    def refused(self, proc, *words):
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+        for word in (IMAGE, "this job does not build it, the job esp32-image does", *words):
+            self.assertIn(word, proc.stderr)
+
+    def test_never_build_miss_fails_and_names_the_builder(self):
+        github = {"GITHUB_SERVER_URL": "https://github.com", "GHCR_TOKEN": "<stub>"}
+        for env in ({}, {"IMAGE_PULL": "1"}, github, {**github, "IMAGE_PULL": "1"}, {"IMAGE_PUSH": "1"}):
+            with self.subTest(env=env):
+                proc, _ = self.never(IMAGE, TRUSTED, **env)
+                self.refused(proc)
+        proc, _ = self.never(IMAGE, GITHUB_ACTIONS="true")
+        self.assertTrue(proc.stderr.startswith("::error::"), proc.stderr)
+
+    def test_never_build_still_takes_every_copy(self):
+        github = {"GITHUB_SERVER_URL": "https://github.com", "GHCR_TOKEN": "<stub>"}
+        for name, kw in {
+            "daemon": {"have": (IMAGE,)},
+            "trusted": {"have": (TRUSTED,)},
+            "ghcr": {**github, "FAKE_GHCR": "1", "FAKE_GHCR_IMAGE": IMAGE},
+            "registry": {"pull": (IMAGE,), "IMAGE_PULL": "1"},
+        }.items():
+            with self.subTest(copy=name):
+                proc, _ = self.never(IMAGE, TRUSTED, **kw)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_unknown_build_switch_is_refused(self):
+        proc, calls = self.run_script(TARGET, IMAGE, IMAGE_BUILD="no")
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(calls, [])
+
+    def handover(self, **kw):
+        return self.never(IMAGE, TRUSTED, GITHUB_SERVER_URL="https://github.com", GHCR_TOKEN="<stub>", **kw)
+
+    def test_handed_over_id_on_the_daemon_is_tagged_and_not_loaded(self):
+        tar = os.path.join(self._tmp.name, "image.tar.gz")
+        _write_exec(tar, "image")
+        proc, calls = self.handover(have=("sha256:1", IMAGE), IMAGE_ID="sha256:1", IMAGE_TAR=tar)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, ["docker image inspect sha256:1", f"docker-tag.sh sha256:1 {IMAGE}"])
+
+    def test_handed_over_file_is_loaded_whatever_the_tag_names(self):
+        tar = os.path.join(self._tmp.name, "image.tar.gz")
+        _write_exec(tar, "image")
+        proc, calls = self.handover(have=(IMAGE, TRUSTED), IMAGE_ID="sha256:1", IMAGE_TAR=tar, FAKE_GHCR="1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            calls, ["docker image inspect sha256:1", f"ci-image-cache.sh pull esp32 ref= tar={tar} id=sha256:1"]
+        )
+        proc, _ = self.handover(IMAGE_ID="sha256:1", IMAGE_TAR=tar)
+        self.refused(proc, "sha256:1", "did not load")
+
+    def test_handover_that_did_not_arrive_fails(self):
+        for tar in ("", os.path.join(self._tmp.name, "absent.tar.gz")):
+            with self.subTest(tar=tar):
+                proc, calls = self.handover(have=(IMAGE, TRUSTED), IMAGE_ID="sha256:1", IMAGE_TAR=tar)
+                self.refused(proc, "sha256:1", "download did not arrive")
+                self.assertEqual(calls, ["docker image inspect sha256:1"])
+
+    def test_resolved_digest_is_pulled(self):
+        ref = "ghcr.io/x/y/esp32@sha256:2"
+        pull = f"ci-image-cache.sh pull esp32 ref={ref} tar= id="
+        proc, calls = self.handover(IMAGE_REF=ref, CI_CACHE_CLASS="pr", FAKE_GHCR="1", FAKE_GHCR_IMAGE=IMAGE)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(pull, calls)
+        proc, _ = self.handover(IMAGE_REF=ref, CI_CACHE_CLASS="pr")
+        self.refused(proc, ref)
+        proc, calls = self.handover(have=(IMAGE,), IMAGE_REF=ref, CI_CACHE_CLASS="pr")
+        self.assertEqual((proc.returncode, calls), (0, [f"docker image inspect {IMAGE}"]))
+
+    def test_main_and_queue_jobs_do_not_trust_a_tag_on_the_daemon(self):
+        ref = "ghcr.io/x/y/esp32@sha256:2"
+        for cls in ("main", "mq", ""):
+            with self.subTest(cls=cls):
+                proc, calls = self.handover(have=(IMAGE, TRUSTED), IMAGE_REF=ref, CI_CACHE_CLASS=cls, FAKE_GHCR="1")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(calls[0], f"ci-image-cache.sh pull esp32 ref={ref} tar= id=")
+
+    def test_jobs_of_one_host_take_turns_within_a_bound(self):
+        lock = os.path.join(self._tmp.name, "tfw-image-esp32-h-abc.lock")
+        with open(lock, "w", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            proc, _ = self.handover(have=("sha256:1",), IMAGE_ID="sha256:1", IMAGE_LOCK_WAIT="0")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("no turn at", proc.stdout)
+        proc, _ = self.handover(have=("sha256:1",), IMAGE_ID="sha256:1", IMAGE_LOCK_WAIT="0")
+        self.assertNotIn("no turn at", proc.stdout)
+        proc, _ = self.handover(have=("sha256:1",), IMAGE_ID="sha256:1", CI_HOST_CACHE="/nonexistent")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":
