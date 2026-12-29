@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package xkms_test
 
 // The exported API of every public package of this module, compared with the

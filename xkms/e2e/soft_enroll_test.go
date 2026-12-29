@@ -201,19 +201,20 @@ func startSoftEthernet(t *testing.T) *tfw.Device {
 // key crosses into the registry.
 func softFactoryDeviceID(t *testing.T) *ecdsa.PublicKey {
 	t.Helper()
-	return deviceIDFromAttestation(t, newDiceElementOn(t, startSoftSerial(t), softRootPermitted, nil))
+	return deviceIDFromAttestation(t, newDiceElementOn(t, startSoftSerial(t), notSecurePermitted, nil))
 }
 
-// softRootPermitted is the relying party's policy that accepts a software
-// root: the device reports notSecure truthfully, and the default refuses it.
-var softRootPermitted = dice.OperationalFlags{NotSecure: true}
+// notSecurePermitted is the relying party's policy that accepts a device
+// reporting notSecure, which the default refuses: a software root, and a TF-M
+// board's development evidence (a BL2 on test keys, no DICE layer 0 in ROM).
+var notSecurePermitted = dice.OperationalFlags{NotSecure: true}
 
 func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 	deviceID := softFactoryDeviceID(t)
 	require.False(t, deviceID.Equal(tfwsim.TestDeviceIDPublicKey()), "the soft root answered with the element's DeviceID")
 	spki, err := x509.MarshalPKIXPublicKey(deviceID)
 	require.NoError(t, err)
-	appReference := factoryApplicationReference(t, startSoftSerial, softRootPermitted, deviceID)
+	appReference := factoryApplicationReference(t, startSoftSerial, notSecurePermitted, deviceID)
 
 	for _, link := range []struct {
 		name  string
@@ -224,8 +225,8 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 	} {
 		t.Run(link.name, func(t *testing.T) {
 			device := link.start(t)
-			element := newDiceElementOver(t, device, link.name == "tcp", softRootPermitted, deviceID)
-			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, appReference), softRootPermitted)
+			element := newDiceElementOver(t, device, link.name == "tcp", notSecurePermitted, deviceID)
+			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, appReference), notSecurePermitted)
 
 			// (a) The enrolment completes and the production verifier accepted it.
 			cert, err := deviceAttest(local.client, element)
