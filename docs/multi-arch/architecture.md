@@ -50,7 +50,10 @@ Wire changes extend; ids and status codes never renumber.
 - The HAL is substituted at link time, never through a vtable. A vtable costs RAM and
   keeps every entry live, defeating `--gc-sections`. A function added to the HAL
   header must be implemented by the mock, or `make test` fails to link.
-- Features are gated by including or excluding whole `.c` files, not `#if`.
+- Features are gated by including or excluding whole `.c` files, not `#if`. The
+  places where `#if` is allowed, board data (`boards/*/board_profile.h`) among
+  them, are listed in [the reference-part
+  ADR](../cortex-m/adr-reference-part-and-emulation.md#context).
 
 ## 5. Board-id registry
 
