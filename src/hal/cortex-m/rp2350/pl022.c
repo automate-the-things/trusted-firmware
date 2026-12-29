@@ -9,8 +9,8 @@
  * arithmetic is soc_calc.h's. test_rp2350_spi.c runs this file over a register
  * model.
  *
- * The select is a GPIO that tfw_hal_spi_xfer drives, not SPI0's own: in modes
- * 0 and 2 the block raises its select between two frames (§12.3.4.10), and a
+ * The select is a GPIO that tfw_hal_spi_xfer drives, not SPI0's own: in mode 0
+ * the block raises its select between two frames (§12.3.4.10), and a
  * W5x00 or an SPI flash ends its command there. Init gives GPIO17 to SPI0,
  * whose idle select is high; a transfer takes it back before its first frame.
  *
