@@ -447,11 +447,13 @@ static void test_a_lock_word_of_another_use_is_refused(void)
 
 static void test_a_failed_read_back_is_reported_and_locked(void)
 {
-    uint32_t i, before;
+    uint32_t i;
     uint8_t  uds[32];
 
     drawn_after(0u, uds);
     for (i = 0u; i < PAGE_ROWS; i++) {
+        uint32_t before;
+
         new_part();
         rom.disturb_row = PAGE_FIRST + i;
         rom.disturb_call = CALL_WRITE_COMPLEMENTS;

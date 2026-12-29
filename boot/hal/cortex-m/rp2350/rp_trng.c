@@ -28,7 +28,7 @@
  * 1376). */
 static tfw_status_t draw_block(void)
 {
-    uint32_t i, isr;
+    uint32_t i;
 
     TFW_RP_SET(TFW_RP_RESETS_RESET) = TFW_RP_RESET_TRNG;
     TFW_RP_CLR(TFW_RP_RESETS_RESET) = TFW_RP_RESET_TRNG;
@@ -40,7 +40,8 @@ static tfw_status_t draw_block(void)
     TFW_RP_TRNG_SAMPLE_CNT1 = SAMPLE_CYCLES;
     TFW_RP_TRNG_SOURCE_ENABLE = TFW_RP_TRNG_SOURCE_ON;
     for (i = 0u; i < BLOCK_POLLS; i++) {
-        isr = TFW_RP_TRNG_ISR;
+        uint32_t isr = TFW_RP_TRNG_ISR;
+
         if ((isr & TFW_RP_TRNG_ISR_FAILED) != 0u) {
             return TFW_ERR_CRYPTO;
         }

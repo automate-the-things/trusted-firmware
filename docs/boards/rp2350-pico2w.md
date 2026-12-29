@@ -59,10 +59,11 @@ The list keeps its slice numbers, which the rest of this page cites.
    `xkms/e2e/soft_enroll_test.go`; the go-trusted-platform side is that
    project's.
 5. **DICE on OTP** (owner decision, ADR open questions 1-3; an OTP write needs
-   hardware and possibly a sacrificial board): the OTP read and page lock under
-   `boot/hal/cortex-m/rp2350/` are built and proven by a host test over an OTP
-   model; still to do are the write of the page, a new `BOOT_SUPPORTED` row in
-   `mk/boot.mk` that links the read and, on silicon, a bench run.
+   hardware and possibly a sacrificial board): the write of the page, its read
+   and its lock under `boot/hal/cortex-m/rp2350/` are built and proven by host
+   tests over an OTP model; still to do are a new `BOOT_SUPPORTED` row in
+   `mk/boot.mk` that links the read, an image that links the write and, on
+   silicon, a bench run.
 6. **Boot-ROM secure boot** (owner decision, ADR open question 1; an OTP write,
    needs hardware): room for the signed IMAGE_DEF in
    `mk/arch/cortex-m/rp2350.ld` and the signing step in the board's
@@ -213,6 +214,7 @@ tfw-boot rp2350-pico2w flash   7536 / 32768    ram  4420 / 524288 (soft tier, p2
 | Host test | `rp_flash_rom.c` whole over a model of the ROM's function table and a 4 MiB flash: the six functions looked up by the codes as literals (`0x4649` `0x5845` `0x4552` `0x5052` `0x4346` `0x5843`); one sector erased (4096 bytes, block 4096, `0x20`) and programmed in 256-byte pages in the order `IF EX RE RP FC CX`, every ROM call with interrupts masked and erase and program only with XIP off; the last sector written; a misaligned offset, one past the flash and a ROM missing each function in turn refused with nothing called; XIP on and the interrupt mask restored after every path | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c` |
 | Host test | the OTP constants and arithmetic (`rp_otp_calc.h`) over a model of the part's OTP block: ECC and raw rows, the read aliases, the lock words and SW_LOCK, `otp_access` and a power cut between two bits. No image reads or writes the OTP | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_otp_calc.c`, `test/model/cortex-m/rp2350/otp_model.c` |
 | Host test | tfw-boot's read and lock of the device secret's page, page 60 (`rp_otp.c`, `boot_otp.c`), over the same model: the CDI and the device seed equal the soft tier's from one UDS; page 60 is closed to both security states after `tfw_boot_cdi_init`, also when the read failed; a blank page, one torn at any bit, one with a wrong complement, a row that is not ECC or another row written boots without an identity; no byte of the secret is left on the stack. No image links these files | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_otp.c` |
+| Host test | the write of that page (`rp_otp_prov.c`) and the generator it draws from (`rp_trng.c`), over the same model and one of the generator: a power cut after each bit of the run leaves the page blank, whole or refused, and a page that is not blank closed to the Non-secure and bootloader states; a run cut before the last lock is finished by the next one with the same secret; a page that is not blank, or whose lock word has another use, is refused with nothing drawn; a failed read-back is reported and the page locked; a failed health check or a generator that does not answer writes nothing; no byte of the secret or its complement is left on the stack. No image links these files | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_otp_prov.c`, `test/model/cortex-m/rp2350/trng_model.h` |
 
 The I2C master (row `rp2350`) is host-tested over a register model of I2C0
 (`test/unit/test_rp2350_i2c.c`, through the same stand-in `cm_regs.h`): a
@@ -321,6 +323,7 @@ each group in the source as well.
 | I2C0 `0x40090000`; IC_CON, IC_TAR, IC_DATA_CMD (CMD 8, STOP 9, RESTART 10), FS_SCL_HCNT/LCNT, RAW_INTR_STAT (TX_ABRT 6, STOP_DET 9), the CLR_ registers, ENABLE (ABORT 1), STATUS, TX_ABRT_SOURCE, ENABLE_STATUS, FS_SPKLEN; RESETS I2C0 bit 4; GPIO4/5 F3 I2C0 | §12.2.17 tables 1108-1146; §7.5.3 table 566; §9.4 table 677 | read for row `rp2350` |
 | The SCL counts: LCNT > SPKLEN+7, HCNT > SPKLEN+5, low LCNT+1 and high HCNT+SPKLEN+7 cycles; fast mode 1300 ns low, 600 ns high; spikes 50 ns, SPKLEN at least 1 | §12.2.14.1, figure 94; §12.2.14.2.1; §12.2.11 | read for row `rp2350`; literals in `test_rp2350_soc.c` |
 | OTP `0x40120000`: SW_LOCKn `+4n`, SEC 1:0, NSEC 3:2; guarded reads, ECC `0x40138000`, raw `0x4013C000`; a page's lock words from row `0xF80 + 2n`; `otp_access` code `OA`, IS_WRITE `0x10000`, IS_ECC `0x20000`; the parity masks of an ECC row; pages 3 to 60 free for the user | §2.2 table 13; §13.1; §13.5.3; §13.6.2; §13.7; §13.9 table 1452; §5.4.8.21 | read for row `rp2350`; literals in `test_boot_rp2350_otp_calc.c` |
+| TRNG `0x400F0000`: RNG_ISR `+0x104` (EHR_VALID 0, AUTOCORR_ERR 1, CRNGT_ERR 2, VN_ERR 3), EHR_DATA0-5 `+0x114`, RND_SOURCE_ENABLE `+0x12C`, SAMPLE_CNT1 `+0x130`; RESETS TRNG bit 25; the boot ROM leaves the checks bypassed, so each block starts from a reset | §12.12.2-§12.12.5 tables 1374-1380; §7.5.3 table 567 | read for row `rp2350`; literals in `trng_model.h`. The clock at which §12.12.2 measured its "about 2 ms" is not stated there; the wait's bound takes 150 MHz |
 | Pico 2 W pins: GPIO23 radio power, 24 SPI data/IRQ, 25 SPI CS, 29 SPI CLK/ADC3; GPIO26-28 ADC-capable | [DS] §2.1 | matched |
 
 **Not in the datasheets.** Each is looked up in pico-sdk tag 2.1.1
