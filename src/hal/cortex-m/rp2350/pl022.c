@@ -55,16 +55,16 @@ static uint8_t wait_sr(uint32_t mask, uint32_t want)
 /* The PL022 shifts the most significant bit first only. */
 static uint8_t wire_order(uint8_t b)
 {
-    uint8_t r = 0u;
-    uint8_t i;
+    uint32_t r = 0u;
+    uint32_t i;
 
     if (!s_lsb_first) {
         return b;
     }
     for (i = 0u; i < 8u; i++) {
-        r = (uint8_t)((r << 1) | ((b >> i) & 1u));
+        r = (r << 1) | (((uint32_t)b >> i) & 1u);
     }
-    return r;
+    return (uint8_t)r;
 }
 
 /* A GPIO output at high, set before the pin drives. */
