@@ -321,6 +321,15 @@ $(HOST_DIR)/test_i2c_pins_32u4: $(filter-out src/caps/tone.c,$(I2C_PINS_SRCS)) \
 	@$(HOST_CC) $(I2C_PINS_32U4_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
+# TONE on those pins, on the two of the boards that have it. The pattern rule
+# builds test_i2c_pins_tone for the ATmega328P.
+$(HOST_DIR)/test_i2c_pins_tone_2560: test/unit/test_i2c_pins_tone.c \
+                                     $(filter-out test/unit/test_i2c_pins.c,$(I2C_PINS_SRCS)) \
+                                     boards/atmega2560/board.c \
+                                     $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(I2C_PINS_2560_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The ATECC608A driver against the software element. A separate link because
 # the model IS the I2C HAL here -- linking it beside the mock would be two
 # definitions of tfw_hal_i2c_xfer, and choosing between them with a flag would
@@ -2207,6 +2216,7 @@ $(HOST_DIR)/test_tfwsim_boot_option: test/unit/main/test_tfwsim_boot_option.c to
 	  -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4
+HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_tone_2560
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
 HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate

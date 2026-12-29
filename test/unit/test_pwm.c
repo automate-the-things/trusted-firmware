@@ -23,8 +23,9 @@
  *
  * TONE is [pin:1][hz:2 little-endian]; NO_TONE takes an optional pin byte and
  * ignores it. Its oracle is a model of the one tone generator, written as
- * literals: tone plays only on pin 11 (OC2A) and every other pin byte is
- * unsupported, before any range check; a frequency of zero stops it; a
+ * literals: tone plays only on pin 11 (OC2A); pins 0 and 1 are reserved, 22 and
+ * up are beyond the board, and every other pin is unsupported, all before any
+ * range check; a frequency of zero stops it; a
  * frequency below 490 Hz is out of the AVR prescaler's reach, which the mock
  * models, and is refused leaving what was playing alone; a second start retunes
  * the generator. After every request the frequency is compared with the model
@@ -407,6 +408,32 @@ static void test_tone_starts_and_stops(void)
     TEST_ASSERT_EQUAL_UINT16(0u, tfw_mock_tone_hz());
 }
 
+/* 1000 Hz, a rate the tone pin takes, on each of `n` pins: `want`, in silence. */
+static void expect_tone_refused(const uint8_t *pins, size_t n, tfw_status_t want)
+{
+    for (size_t i = 0u; i < n; i++) {
+        TEST_ASSERT_EQUAL(want,
+            run(TFW_CMD_TONE, (const uint8_t[]){ pins[i], 0xE8u, 0x03u }, 3u));
+        TEST_ASSERT_EQUAL_UINT16(0u, tfw_mock_tone_hz());
+    }
+}
+
+/* The UART's two. The host is told the pin is taken, not that it has no tone. */
+static void test_tone_on_a_reserved_pin_that_is_not_the_tone_pin_is_reserved(void)
+{
+    static const uint8_t uart[] = { 0u, 1u };
+
+    expect_tone_refused(uart, sizeof uart, TFW_ERR_RESERVED_PIN);
+}
+
+/* A pin with no compare unit, and pin 3, on the tone's own timer. */
+static void test_tone_on_an_ordinary_pin_that_is_not_the_tone_pin_is_unsupported(void)
+{
+    static const uint8_t ordinary[] = { 2u, 3u };
+
+    expect_tone_refused(ordinary, sizeof ordinary, TFW_ERR_UNSUPPORTED);
+}
+
 /* Every frequency on the tone pin, each started over the one before. A
  * frequency below what the prescaler can express is refused rather than
  * producing a tone at some other pitch entirely. */
@@ -586,6 +613,8 @@ int main(void)
     RUN_TEST(test_a_refused_pin_keeps_its_gpio_state);
     RUN_TEST(test_pwm_random_requests_with_a_fixed_seed);
     RUN_TEST(test_tone_starts_and_stops);
+    RUN_TEST(test_tone_on_a_reserved_pin_that_is_not_the_tone_pin_is_reserved);
+    RUN_TEST(test_tone_on_an_ordinary_pin_that_is_not_the_tone_pin_is_unsupported);
     RUN_TEST(test_every_frequency_on_the_tone_pin);
     RUN_TEST(test_every_pin_byte_while_a_tone_plays);
     RUN_TEST(test_start_restart_stop_on_a_busy_pin);
