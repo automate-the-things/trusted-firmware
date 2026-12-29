@@ -446,7 +446,7 @@ ADR decision 5. It advances only at settle, never on a trial boot.
 | AVR element (ATECC608C), every shipped AVR board | the element's monotonic counter 0, `TFW_ATECC_COUNTER_BOOT` |
 | AVR soft | `rollback_floor`, 4 bytes at platform-block offset 40 (`0x028`–`0x02B`, `TFW_BOOT_EE_O_ROLLBACK_FLOOR`), inside tfw-boot's `[0x000, 0x140)` ([../secure-boot/api.md](../secure-boot/api.md#reserved-eeprom)); it holds against a replayed image, not against code on the device |
 | ESP32 (ESP32-P4 board, QEMU) | layer 0's software floor: a two-copy record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), written only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`); it holds against a remote downgrade, not against someone who can write the flash ([user.md](user.md#the-esp32-floor)). ESP-IDF's eFuse anti-rollback runs on the esp32c3 QEMU machine only (`ESP_ANTI_ROLLBACK_TARGETS`, `boards/esp32-qemu/profile.mk`), where `TFW_L0_FUSE_FLOOR` holds the fuse against the image's `secure_version` and the record against its `image_version` (`mk/arch/esp32-targets.mk`); the flag is off on every other target and both boards |
-| Cortex-M33 under TF-M | MCUboot's security counter in TF-M's non-volatile counters |
+| Cortex-M33 under TF-M | MCUboot's security counter in TF-M's non-volatile counters, which BL2 alone reads and raises; the update partition refuses an image below the last confirmed one's number before the install ([plan 1692](../plans/1692.md#the-floor-and-the-report)) |
 
 No new EEPROM byte is needed. Every OTA record (`boot_state` at offset 48, the
 swap journal, the confirm request) is already inside `[0x000, 0x140)`
