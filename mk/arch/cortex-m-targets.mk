@@ -53,6 +53,10 @@ CM_QEMU_PULSE_BUILD  := $(BUILD_DIR)/qemu-pulse
 CM_QEMU_ONEWIRE_BOARDS := mps2-an505 mps2-an500
 CM_QEMU_ONEWIRE_BUILD  := $(BUILD_DIR)/qemu-onewire
 
+# The version-3 row (#1555): the base row's image built with ALIAS_UCCS_V3=1, so its certificate names the firmware layer beside the security-event record's digest (sdk/go/cmd/tfwctl/device_layers_qemu_test.go). mps2-an505 alone: the other board's image issues no certificate.
+CM_QEMU_V3_BOARDS := mps2-an505
+CM_QEMU_V3_BUILD  := $(BUILD_DIR)/qemu-v3
+
 ## cm-frame-bound-check: the Cortex-M build refuses a frame past TFW_CM_FRAME_MAX, and a VLA (row 482)
 CM_FRAME_PROBE_BOARD ?= mps2-an500
 cm-frame-bound-check:
@@ -109,6 +113,7 @@ $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS)): integration-test
 	@$(if $(filter $*,$(CM_QEMU_PULSE_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-pulse-wire BOARD=$*,true)
 	@$(if $(filter $*,$(CM_QEMU_ONEWIRE_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-onewire-wire BOARD=$*,true)
 	@$(if $(filter $*,$(CM_QEMU_PWM_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-pwm-wire BOARD=$*,true)
+	@$(if $(filter $*,$(CM_QEMU_V3_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-v3-wire BOARD=$*,true)
 	@echo "$@: green"
 
 # The store row's run, after the base row's, whose application it stages.
@@ -177,6 +182,14 @@ cortex-m-qemu-onewire-wire:
 	@$(MAKE) --no-print-directory cortex-m-qemu-wire-run BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
 	   SOFT_ID=$(CM_QEMU_SOFT_ID) ONEWIRE=1 $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_ONEWIRE_BUILD) CM_QEMU_ONEWIRE=1
 
+# The version-3 row's run, after the PWM row's: the base row's tfw-boot and the ALIAS_UCCS_V3=1 application, every path under CM_QEMU_V3_BUILD.
+cortex-m-qemu-v3-wire:
+	@$(MAKE) --no-print-directory firmware BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
+	   SOFT_ID=$(CM_QEMU_SOFT_ID) ALIAS_UCCS_V3=1 BUILD_DIR=$(CM_QEMU_V3_BUILD)
+	@$(MAKE) --no-print-directory bootloader BOARD=$(BOARD) $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_V3_BUILD)
+	@$(MAKE) --no-print-directory cortex-m-qemu-wire-run BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
+	   SOFT_ID=$(CM_QEMU_SOFT_ID) ALIAS_UCCS_V3=1 $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_V3_BUILD) CM_QEMU_V3=1
+
 # One OTA test against a boot qemu_wire_test.sh started for it, as it starts hw-test: PORT and HW_RESET are that boot's pty and QMP socket, STAGED the directory cm_image wrote the staged images and their authorizations into.
 CYCLE_TEST ?= TestQEMUOTACycle
 cortex-m-qemu-cycle:
@@ -197,7 +210,7 @@ cortex-m-qemu-wire-run: cortex-m-qemu-image
 	   echo "$@: python3 is not on PATH: qmp_pty.py reads the pty's path over QMP"; exit 1; }
 	@MAKE='$(MAKE)' QEMU_RAM='$(RAM_BASE) $(RAM_BUDGET)' QEMU_UART='$(QEMU_UART)' \
 	   QEMU_ELF='$(abspath $(TARGET).elf)' test/integration/cortex-m/qemu_wire_test.sh $(CM_QEMU_DIR) $(QEMU_MACHINE) $(BOARD) \
-	   $(if $(filter 1,$(CM_QEMU_AB)),ab,$(if $(CM_QEMU_STAGED),store,$(if $(filter 1,$(CM_QEMU_SPI)),spi,$(if $(filter 1,$(CM_QEMU_I2C)),i2c,$(if $(filter 1,$(CM_QEMU_TONE)),tone,$(if $(filter 1,$(CM_QEMU_PWM)),pwm,$(if $(filter 1,$(CM_QEMU_ONEWIRE)),onewire,$(if $(filter 1,$(CM_QEMU_PULSE)),pulse))))))))
+	   $(if $(filter 1,$(CM_QEMU_AB)),ab,$(if $(CM_QEMU_STAGED),store,$(if $(filter 1,$(CM_QEMU_SPI)),spi,$(if $(filter 1,$(CM_QEMU_I2C)),i2c,$(if $(filter 1,$(CM_QEMU_TONE)),tone,$(if $(filter 1,$(CM_QEMU_PWM)),pwm,$(if $(filter 1,$(CM_QEMU_ONEWIRE)),onewire,$(if $(filter 1,$(CM_QEMU_PULSE)),pulse,$(if $(filter 1,$(CM_QEMU_V3)),v3)))))))))
 
 # The signed image both runs boot.
 cortex-m-qemu-image: $(CM_QEMU_DIR)/cm_image
@@ -671,7 +684,7 @@ integration-test-tfm-wire: tfm-smoke-expected
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
-        cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire \
+        cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire cortex-m-qemu-v3-wire \
         cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-set cm-dk-verify cm-dk-pack-test bench-flash \
         $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)) \
         $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS))
