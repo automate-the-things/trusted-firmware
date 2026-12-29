@@ -1,6 +1,6 @@
 # DICE attestation — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 See `architecture.md` for design and boundaries; not restated here.
@@ -51,7 +51,7 @@ Symmetric Identity Based Device Attestation*.
 | `tfw_crypto_pubkey` | `tfw_status_t(uint8_t out[64])` | `TFW_ERR_NOT_PROVISIONED` or `TFW_ERR_UNSUPPORTED` (symmetric tier) |
 | `tfw_crypto_counter` | `tfw_status_t(uint8_t idx, uint32_t *out)` | monotonic; backs `BootCount` and rollback |
 | `tfw_crypto_verify_operator` | `tfw_status_t(const uint8_t digest[32], const uint8_t sig[64], const uint8_t pubkey[64])` | implemented by the ATECC608 element (`src/crypto/atecc608a/provider.c`, and `auto` when the element answers), the STM32H5 PKA (`src/crypto/stm32h5/provider.c`), the i.MX 95 enclave (`src/crypto/ele/provider.c`), the OPTIGA (`src/crypto/optiga/optiga_crypto.c`) and the ESP32 provider (`src/hal/esp32/crypto_hmac_p256.c`); `TFW_ERR_UNSUPPORTED` on the soft tier (`src/crypto/soft/provider.c`, though an HSM board's soft image links `src/crypto/soft/verify_p256.c` instead) and the MCX N94x ELS tier; `TFW_ERR_CRYPTO` on a bad signature |
-| `tfw_crypto_verify_image` | `tfw_status_t(const uint8_t digest[32], const uint8_t sig[64])` | implemented only by the ATECC608 element (and `auto` when the element answers); `TFW_ERR_UNSUPPORTED` on every other tier, tfw-boot verifying the image there; `TFW_ERR_CRYPTO` on a bad signature |
+| `tfw_crypto_verify_image` | `tfw_status_t(const uint8_t digest[32], const uint8_t sig[64])` | implemented by the ATECC608 element (and `auto` when the element answers), under its stored key, and by the i.MX 95 enclave (`src/crypto/ele/provider.c`), under the image's own key slot once its hash is the platform block's `pubkey_hash`; `TFW_ERR_UNSUPPORTED` on every other tier, tfw-boot verifying the image there; `TFW_ERR_CRYPTO` on a bad signature |
 
 ### `src/caps/attest.h` / `src/caps/alias.h` / `src/caps/csr.h` / `src/caps/tmpl.h` / `src/caps/uccs.h`
 

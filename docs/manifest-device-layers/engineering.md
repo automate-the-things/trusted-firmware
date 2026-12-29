@@ -1,6 +1,6 @@
 # Per-layer device evidence — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 SPEC row `manifest-device-layers` (status `in progress`): the device's evidence,

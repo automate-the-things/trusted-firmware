@@ -1,6 +1,6 @@
 # ESP32-P4 port: design
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: [#48](../../../../issues/48). ADR:
@@ -190,7 +190,7 @@ OTA composes ESP-IDF's (`docs/SPEC.md` row `ota`;
 | `OTA_STATUS` (`0x6B`) | The session's own counters. |
 | `OTA_INFO` (`0x6C`) | Each slot's state and description; `image_version` is the slot's trailer's. `floor` is the floor in force (`floor_now`); a floor that cannot be read answers an error, never 0. `ESP_OTA_IMG_PENDING_VERIFY` maps to `TRIAL`. `flags`: bit 0 fell back, bit 1 a trial layer 0 refused is still pending, bit 2 on trial. |
 | `OTA_AUTH` (`0x6F`) | Holds the 64-byte ES256 signature (r‖s over the COSE_Sign1 Sig_structure, `boot/boot_cose.c`) for the next command only. |
-| `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial (`tfw_stage_authorize`): the application checks the trailer as layer 0 will (binding, the floor from `floor_now`, `image_len` and the measurement, and under anti-rollback the `secure_version` as in 2.2, step 9), blanks any earlier confirm request, writes the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`) to `tfw_auth` at offset 0, then `esp_ota_set_boot_partition`; mode 1 resets. While that activation is pending, the same command with no new `OTA_AUTH` is a retry that answers success and changes nothing; any other is `TFW_ERR_BAD_STATE`. At that reset layer 0 checks the record with the image key (2.2, step 10). Refused: the fallback boots the previous slot, and ESP-IDF marks the entry `ABORTED` at the next reset. |
+| `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial (`tfw_stage_authorize`): the application checks the trailer as layer 0 will (binding, the floor from `floor_now`, `image_len` and the measurement, and under anti-rollback the `secure_version` as in 2.2, step 9). `check_staged` also answers `TFW_ERR_RANGE` for an image or trailer that ends past the bytes this session uploaded, for an `image_version` more than `TFW_BOOT_FLOOR_MAX_STEP` above the `tfw_floor` record, which no confirm could settle, and, under anti-rollback, for a `secure_version` above 16; on a table with no `tfw_floor`, anti-rollback also needs the two versions equal (`TFW_ERR_PROTECTED_REGION`). It then blanks any earlier confirm request, writes the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`) to `tfw_auth` at offset 0, then `esp_ota_set_boot_partition`; mode 1 resets. While that activation is pending, the same command with no new `OTA_AUTH` is a retry that answers success and changes nothing; any other is `TFW_ERR_BAD_STATE`. At that reset layer 0 checks the record with the image key (2.2, step 10). Refused: the fallback boots the previous slot, and ESP-IDF marks the entry `ABORTED` at the next reset. |
 | `OTA_CONFIRM` (`0x6E`) | After `OTA_AUTH`, on trial only: writes the confirm request (`TFW_BOOT_CONFIRM_*`: magic, the running image's measurement prefix, the signature, CRC16) to `tfw_auth` at offset 128 (`TFW_BOOT_AUTH_CONFIRM_AT`). It does not verify the signature, and the entry stays `PENDING_VERIFY`. |
 
 **Why `tfw_auth` and not `tfw_plat`.** `tfw_plat` is read-only to the
@@ -244,8 +244,10 @@ image carries a higher secure version. A release that keeps the number burns
 nothing; only one that closes a security hole raises it. **Each advance
 burns eFuse bits and the supply is finite.** The P4 board does not turn it on:
 its rollback and software floor run, its eFuse floor does not. Nothing is
-burned on any chip before the first v1 production release candidate, and a
-fuse simulation tier comes first ([`engineering.md`](engineering.md), section 3).
+burned on any chip before the first v1 production release candidate. The host's
+fuse simulation (`test/mock/esp32/efuse_sim.c`) runs the UDS burn
+(`test_efuse_sim_uds`) and layer 0's reads of the secure version
+(`test_boot_hal_esp32_fuse`); what stays for the bench is in [`engineering.md`](engineering.md), section 3.
 
 **Geometry.** `esp_ota` owns the slot writes, so the AVR page and counter
 widths never reach flash. `OTA_BEGIN`'s size and `OTA_DATA`'s offset are
