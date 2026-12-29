@@ -209,10 +209,13 @@ class Platform:
             raise unknown("`%s` in %s" % (match.group(), source.name))
 
     def sau_opens(self, base, limit):
-        """The SAU table holds base..limit as Non-secure, not callable."""
+        """The SAU table holds base..limit as Non-secure, not callable.
+
+        Which of the SAU's regions holds it does not matter.
+        """
         self.called(self.isolation, SPE_ENTRY, "sau_and_idau_cfg")
         entry = next(self.target.find(
-            r"\{\s*\w+\s*,\s*%s\s*,\s*%s\s*,\s*TFM_FALSE\s*,"
+            r"(?<=,)\s*%s\s*,\s*%s\s*,\s*TFM_FALSE\s*,"
             % (base, limit)), None)
         if not entry or self.target.conditional[entry.start()]:
             raise unknown("the SAU region of %s in %s"

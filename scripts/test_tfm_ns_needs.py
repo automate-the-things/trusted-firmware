@@ -62,6 +62,8 @@ static void gtzc_loader_cfg(void)
 #define PERIPHERALS_BASE_NS_END   (0x4FFFFFFF)
 #define FLAG_NPRIV (1)
 #define FLAG_NSEC (1<<1)
+#define TFM_NS_REGION_DATA_1 1
+#define TFM_NS_REGION_PERIPH_1 4
 
 const struct sau_cfg_t sau_init_cfg[] = {
     {
