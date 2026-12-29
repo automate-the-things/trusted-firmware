@@ -184,7 +184,7 @@ CRYPTO ?= soft
 
 # A tier a board's profile refuses (BOARD_REFUSED_TIERS) is not built, not even on request: the ATmega328P is supported only with a secure element, so CRYPTO=soft there, or CRYPTO=auto with the soft root linked beside the element, is an image nobody supports.
 ifneq ($(filter $(CRYPTO),$(BOARD_REFUSED_TIERS)),)
-$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with its $(BOARD_TIERS) tier (owner ruling 2026-10-17, m522))
+$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with a secure element, its $(BOARD_TIERS) tier)
 endif
 
 # MEASURE_SOFT_CSR=1 (the soft tier, below) measures the one soft AVR row left, the ATmega2560's.
@@ -192,7 +192,7 @@ MEASURE_SOFT_CSR       ?= 0
 MEASURE_SOFT_CSR_BOARD := atmega2560
 ifeq ($(MEASURE_SOFT_CSR),1)
 ifneq ($(BOARD),$(MEASURE_SOFT_CSR_BOARD))
-$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures the $(MEASURE_SOFT_CSR_BOARD) soft row only (owner ruling 2026-10-17, m522))
+$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures what ATTEST_CSR costs a soft image on the $(MEASURE_SOFT_CSR_BOARD)'s budget only)
 endif
 ifneq ($(CRYPTO),soft)
 $(error MEASURE_SOFT_CSR=1 measures CRYPTO=soft, not CRYPTO=$(CRYPTO))
@@ -335,7 +335,7 @@ endif
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
 ifeq ($(OTA_MANIFEST),1)
-$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the manifest check stays off the ATmega328P and ATmega32U4 (owner queue 176, option (a)); the image is left to tfw-boot's signature. See docs/ota/engineering.md)
+$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the ATmega328P and ATmega32U4 link no manifest reader: tfw-boot checks the signature in the image's trailer at every boot. See docs/ota/engineering.md)
 endif
 endif
 ifneq ($(filter $(CRYPTO)$(OTA_MANIFEST),atecc608a1 auto1),)
