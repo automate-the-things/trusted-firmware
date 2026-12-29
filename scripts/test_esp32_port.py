@@ -520,6 +520,27 @@ class SecureVersion(unittest.TestCase):
         self.assertNotEqual(0, rc, "esp32-build took a secure version that is no number")
         self.assertIn("ESP_SECURE_VERSION two is not a number", err)
 
+    def test_a_version_that_is_not_decimal_stops_the_build(self):
+        for name in ("ESP_IMAGE_VERSION", "ESP_SECURE_VERSION"):
+            for value in ("", "two", "-1", "+1", "0x1", "01", "1 1", "1.0"):
+                with self.subTest(name=name, value=value):
+                    rc, out, err = build_dry_run("%s=%s" % (name, value))
+                    self.assertNotEqual(0, rc, "esp32-build took it")
+                    self.assertIn("%s %s is not a number" % (name, value), err)
+
+    def test_no_shell_runs_a_command_in_a_version(self):
+        # "$$" is a "$" once make has expanded the value. Each form, run, creates the file.
+        forms = ('1" ]; touch %s; [ "1', "1; touch %s", "$$(touch %s)", "`touch %s`")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("ESP_IMAGE_VERSION", "ESP_SECURE_VERSION"):
+                for i, form in enumerate(forms):
+                    with self.subTest(name=name, form=form):
+                        ran = os.path.join(tmp, "%s-%d" % (name, i))
+                        rc, out, err = build_dry_run("%s=%s" % (name, form % ran))
+                        self.assertFalse(os.path.exists(ran), "a shell ran the version")
+                        self.assertNotEqual(0, rc, "esp32-build took it")
+                        self.assertIn("is not a number", err)
+
 
 # A driver that answers what a compiler is asked before the build runs, its
 # programs and archives beside it: enough of a toolchain for the tag-id.

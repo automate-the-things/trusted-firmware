@@ -273,17 +273,12 @@ static void test_a_kid_in_the_unprotected_header_reads(void)
     TEST_ASSERT_EQUAL_UINT32(7u, m.seq);
 }
 
-/* Re-digest the manifest at env[122..221] and re-sign that digest with a key
- * the test holds, so a manifest edit reaches the manifest reader. */
-static void resign(void)
+/* Sign `n` to-be-signed bytes with a key the test holds, whose public half
+ * takes the board's image slot, and put the signature in env. */
+static void sign_over(const uint8_t *tbs, uint16_t n)
 {
-    static const uint8_t prefix[19] = {
-        0x84u, 0x6Au, 'S', 'i', 'g', 'n', 'a', 't', 'u', 'r', 'e', '1',
-        0x43u, 0xA1u, 0x01u, 0x26u, 0x40u, 0x58u, 0x24u
-    };
     uint8_t priv[32];
     uint8_t pub[64];
-    uint8_t tbs[sizeof prefix + 36u];
     uint8_t h[32];
     uint8_t i;
 
@@ -293,11 +288,29 @@ static void resign(void)
     TEST_ASSERT_EQUAL_INT(1, tfw_model_p256_public(priv, pub));
     tfw_model_set_stored_pubkey(TFW_ATECC_SLOT_IMAGE, pub);
 
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(&env[122], (uint16_t)(sizeof SUIT_ENVELOPE - 122u), &env[13]));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(tbs, n, h));
+    TEST_ASSERT_EQUAL_INT(1, tfw_model_p256_sign(priv, h, &env[SIG_OFFSET]));
+}
+
+/* Re-digest the manifest at env[122..len) and re-sign that digest, so a
+ * manifest edit reaches the manifest reader. */
+static void resign_to(uint16_t len)
+{
+    static const uint8_t prefix[19] = {
+        0x84u, 0x6Au, 'S', 'i', 'g', 'n', 'a', 't', 'u', 'r', 'e', '1',
+        0x43u, 0xA1u, 0x01u, 0x26u, 0x40u, 0x58u, 0x24u
+    };
+    uint8_t tbs[sizeof prefix + 36u];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(&env[122], (uint16_t)(len - 122u), &env[13]));
     memcpy(tbs, prefix, sizeof prefix);
     memcpy(&tbs[sizeof prefix], &env[9], 36u);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(tbs, sizeof tbs, h));
-    TEST_ASSERT_EQUAL_INT(1, tfw_model_p256_sign(priv, h, &env[57]));
+    sign_over(tbs, sizeof tbs);
+}
+
+static void resign(void)
+{
+    resign_to(sizeof SUIT_ENVELOPE);
 }
 
 /* suit.c common, the components branch: a component identifier that is a
@@ -464,9 +477,302 @@ static void test_a_size_the_trailer_disagrees_with_is_refused(void)
     assert_refused_before_activation();
 }
 
+/* ---- the signed bytes (draft-ietf-suit-manifest-38 §5.2, §8.3) ----
+ *
+ * SUIT_ENVELOPE's Sig_structure, spelled byte for byte. The payload is the
+ * CBOR encoding of the SUIT_Digest array; the one byte-string head before it
+ * is the Sig_structure's own. */
+static const uint8_t one_wrap[55] = {
+    0x84,                                                   /* array(4) */
+    0x6a, 0x53, 0x69, 0x67, 0x6e, 0x61, 0x74, 0x75, 0x72, 0x65, 0x31,  /* "Signature1" */
+    0x43, 0xa1, 0x01, 0x26,                                 /* protected: {1: -7} */
+    0x40,                                                   /* external_aad: h'' */
+    0x58, 0x24,                                             /* payload: bstr(36) */
+    0x82, 0x2f, 0x58, 0x20,                                 /* [-16, bstr(32)] */
+    0xcf, 0x53, 0x7a, 0x14, 0x37, 0x58, 0xb5, 0x1f, 0x50, 0xb8, 0x05, 0x46,
+    0xb7, 0x79, 0x4d, 0x97, 0x37, 0xac, 0xad, 0xd9, 0xf5, 0x83, 0x8d, 0x1c,
+    0xa0, 0x6c, 0xf9, 0xa6, 0xc7, 0xc2, 0x38, 0xa5,
+};
+
+/* The same with the array wrapped once more: a payload of bstr(bstr(36)). */
+static const uint8_t two_wraps[57] = {
+    0x84,
+    0x6a, 0x53, 0x69, 0x67, 0x6e, 0x61, 0x74, 0x75, 0x72, 0x65, 0x31,
+    0x43, 0xa1, 0x01, 0x26,
+    0x40,
+    0x58, 0x26,                                             /* payload: bstr(38) */
+    0x58, 0x24,                                             /* the additional wrapper */
+    0x82, 0x2f, 0x58, 0x20,
+    0xcf, 0x53, 0x7a, 0x14, 0x37, 0x58, 0xb5, 0x1f, 0x50, 0xb8, 0x05, 0x46,
+    0xb7, 0x79, 0x4d, 0x97, 0x37, 0xac, 0xad, 0xd9, 0xf5, 0x83, 0x8d, 0x1c,
+    0xa0, 0x6c, 0xf9, 0xa6, 0xc7, 0xc2, 0x38, 0xa5,
+};
+
+static void test_a_signature_over_the_digest_array_reads(void)
+{
+    tfw_suit_manifest_t m;
+
+    sign_over(one_wrap, sizeof one_wrap);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_suit_read(env, sizeof SUIT_ENVELOPE, &m));
+    TEST_ASSERT_EQUAL_UINT32(7u, m.seq);
+}
+
+static void test_the_vectors_signature_is_over_the_digest_array(void)
+{
+    uint8_t h[TFW_SHA256_LEN];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(one_wrap, sizeof one_wrap, h));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_image(h, &SUIT_ENVELOPE[SIG_OFFSET]));
+}
+
+static void test_a_signature_over_a_wrapped_digest_array_is_refused(void)
+{
+    sign_over(two_wraps, sizeof two_wraps);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, gate(env, sizeof SUIT_ENVELOPE, SUIT_IMAGE_DIGEST,
+                                           sizeof SUIT_IMAGE));
+    assert_refused_before_activation();
+}
+
+/* ---- unsupported functions (draft-ietf-suit-manifest-38 §6.1) ----
+ *
+ * A command, a condition or a parameter the profile lacks is refused, whether
+ * the draft defines it or not, and whether soft failure is set or not. Each
+ * case is a whole manifest, built here and validly signed, so the refusal is
+ * the manifest reader's. */
+typedef struct {
+    uint8_t  b[TFW_SUIT_ENVELOPE_MAX];
+    uint16_t n;
+} bytes_t;
+
+typedef struct {
+    const char *what;
+    uint8_t     label;      /* the bytes of b that are the label */
+    uint8_t     n;
+    uint8_t     b[20];      /* the label, then its argument or value */
+} item_t;
+
+/* Conditions and directives share one namespace (§6.1). */
+static const item_t commands[] = {
+    { "unknown command 99",             2u, 3u, { 0x18, 0x63, 0x0f } },
+    { "unknown custom condition -257",  3u, 4u, { 0x39, 0x01, 0x00, 0x0f } },
+    { "condition vendor-identifier",    1u, 2u, { 0x01, 0x0f } },
+    { "condition class-identifier",     1u, 2u, { 0x02, 0x0f } },
+    { "condition image-match",          1u, 2u, { 0x03, 0x0f } },
+    { "condition component-slot",       1u, 2u, { 0x05, 0x0f } },
+    { "condition check-content",        1u, 2u, { 0x06, 0x0f } },
+    { "condition abort",                1u, 2u, { 0x0e, 0x0f } },
+    { "condition device-identifier",    2u, 3u, { 0x18, 0x18, 0x0f } },
+    { "directive set-component-index",  1u, 2u, { 0x0c, 0x00 } },
+    /* [h'<soft failure, then command 99>', nil] */
+    { "directive try-each",             1u, 13u, { 0x0f, 0x82, 0x49, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
+                                                   0x18, 0x63, 0x0f, 0x00, 0xf6 } },
+    { "directive write",                1u, 2u, { 0x12, 0x0f } },
+    { "directive fetch",                1u, 2u, { 0x15, 0x0f } },
+    { "directive copy",                 1u, 2u, { 0x16, 0x0f } },
+    { "directive invoke",               1u, 2u, { 0x17, 0x0f } },
+    { "directive swap",                 2u, 3u, { 0x18, 0x1f, 0x0f } },
+    { "directive run-sequence",         2u, 11u, { 0x18, 0x20, 0x48, 0x84, 0x14, 0xa1, 0x0d, 0xf5,
+                                                   0x18, 0x63, 0x0f } },
+};
+
+static const item_t parameters[] = {
+    { "unknown parameter 99",           2u, 3u, { 0x18, 0x63, 0x00 } },
+    { "unknown custom parameter -257",  3u, 4u, { 0x39, 0x01, 0x00, 0x00 } },
+    { "parameter component-slot",       1u, 2u, { 0x05, 0x00 } },
+    { "parameter strict-order",         1u, 2u, { 0x0c, 0xf5 } },
+    { "parameter soft-failure",         1u, 2u, { 0x0d, 0xf5 } },
+    { "parameter content",              1u, 2u, { 0x12, 0x40 } },
+    { "parameter uri",                  1u, 4u, { 0x15, 0x62, 0x23, 0x61 } },
+    { "parameter source-component",     1u, 2u, { 0x16, 0x00 } },
+    { "parameter invoke-args",          1u, 2u, { 0x17, 0x40 } },
+    { "parameter device-identifier",    2u, 19u, { 0x18, 0x18, 0x50 } },
+    { "parameter fetch-arguments",      2u, 3u, { 0x18, 0x19, 0x40 } },
+};
+
+#define COUNT(a) ((uint8_t)(sizeof (a) / sizeof (a)[0]))
+
+/* SUIT_MANIFEST's parameters: vendor id, class id and digest, then the size. */
+#define PARAM_IDS      22u
+#define PARAM_IDS_LEN  75u
+#define PARAM_SIZE     97u
+#define PARAM_SIZE_LEN 3u
+
+static void put(bytes_t *o, const uint8_t *d, uint16_t n)
+{
+    TEST_ASSERT_TRUE((uint32_t)o->n + n <= sizeof o->b);
+    memcpy(&o->b[o->n], d, n);
+    o->n = (uint16_t)(o->n + n);
+}
+
+static void put1(bytes_t *o, uint8_t v)
+{
+    put(o, &v, 1u);
+}
+
+static void put_bstr(bytes_t *o, const bytes_t *s)
+{
+    TEST_ASSERT_TRUE(s->n <= 0xFFu);
+    put1(o, 0x58u);
+    put1(o, (uint8_t)s->n);
+    put(o, s->b, s->n);
+}
+
+/* The profile's parameters with soft failure set or not, and `item`, when
+ * there is one, beside the image size or in its place. */
+static void put_parameters(bytes_t *o, uint8_t soft, const item_t *item, uint8_t in_place)
+{
+    static const uint8_t soft_failure[2] = { 0x0du, 0xf5u };   /* 13: true */
+    uint8_t              members = 4u;
+
+    if (soft != 0u) { members++; }
+    if (item != NULL && in_place == 0u) { members++; }
+    put1(o, (uint8_t)(0xA0u | members));
+    put(o, &SUIT_MANIFEST[PARAM_IDS], PARAM_IDS_LEN);
+    if (soft != 0u) { put(o, soft_failure, sizeof soft_failure); }
+    if (item != NULL) { put(o, item->b, item->n); }
+    if (item == NULL || in_place == 0u) { put(o, &SUIT_MANIFEST[PARAM_SIZE], PARAM_SIZE_LEN); }
+}
+
+/* env: SUIT_ENVELOPE with `seq` as its shared sequence and, when there is one,
+ * `extra` as a fourth manifest member under `key`; re-signed. */
+static uint16_t build_env(const bytes_t *seq, uint8_t key, const bytes_t *extra)
+{
+    bytes_t  common = { { 0u }, 0u };
+    bytes_t  man    = { { 0u }, 0u };
+    bytes_t  wrap   = { { 0u }, 0u };
+    uint16_t n;
+
+    put(&common, &SUIT_MANIFEST[10], 7u);        /* {2: [[h'00']], 4: */
+    put_bstr(&common, seq);
+    put1(&man, extra != NULL ? 0xA4u : 0xA3u);
+    put(&man, &SUIT_MANIFEST[3], 5u);            /* 1: 1, 2: 7, 3: */
+    put_bstr(&man, &common);
+    if (extra != NULL) {
+        put1(&man, key);
+        put_bstr(&man, extra);
+    }
+    put_bstr(&wrap, &man);
+
+    n = (uint16_t)(122u + wrap.n);
+    TEST_ASSERT_TRUE(n <= TFW_SUIT_ENVELOPE_MAX);
+    memcpy(env, SUIT_ENVELOPE, 122u);
+    memcpy(&env[122], wrap.b, wrap.n);
+    resign_to(n);
+    return n;
+}
+
+static void assert_unsupported(const char *what, uint16_t n)
+{
+    tfw_suit_manifest_t m;
+    uint8_t             untouched[sizeof m];
+
+    memset(&m, 0xA5, sizeof m);
+    memset(untouched, 0xA5, sizeof untouched);
+    TEST_ASSERT_EQUAL_MESSAGE(TFW_ERR_UNSUPPORTED, tfw_suit_read(env, n, &m), what);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(untouched, &m, sizeof m, what);
+}
+
+/* The builder itself: without an unsupported item it is the vector's
+ * manifest, and it reads. */
+static void test_the_built_manifest_is_the_vectors_and_reads(void)
+{
+    bytes_t             seq = { { 0u }, 0u };
+    tfw_suit_manifest_t m;
+
+    put1(&seq, 0x82u);
+    put1(&seq, 0x14u);
+    put_parameters(&seq, 0u, NULL, 0u);
+    TEST_ASSERT_EQUAL_UINT16(sizeof SUIT_ENVELOPE, build_env(&seq, 0u, NULL));
+    TEST_ASSERT_EQUAL_MEMORY(SUIT_MANIFEST, &env[122], sizeof SUIT_MANIFEST);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_suit_read(env, sizeof SUIT_ENVELOPE, &m));
+}
+
+static void test_an_unsupported_command_in_the_shared_sequence_is_refused(void)
+{
+    uint8_t i, soft;
+
+    for (i = 0u; i < COUNT(commands); i++) {
+        for (soft = 0u; soft < 2u; soft++) {
+            const item_t *c     = &commands[i];
+            bytes_t       after = { { 0u }, 0u };
+            bytes_t       alone = { { 0u }, 0u };
+
+            /* After override-parameters. */
+            put1(&after, 0x84u);
+            put1(&after, 0x14u);
+            put_parameters(&after, soft, NULL, 0u);
+            put(&after, c->b, c->n);
+            assert_unsupported(c->what, build_env(&after, 0u, NULL));
+
+            /* In its place. */
+            put1(&alone, 0x82u);
+            put(&alone, c->b, c->label);
+            put_parameters(&alone, soft, NULL, 0u);
+            assert_unsupported(c->what, build_env(&alone, 0u, NULL));
+        }
+    }
+}
+
+static void test_an_unsupported_parameter_in_the_shared_sequence_is_refused(void)
+{
+    uint8_t i, soft, in_place;
+
+    for (i = 0u; i < COUNT(parameters); i++) {
+        for (soft = 0u; soft < 2u; soft++) {
+            for (in_place = 0u; in_place < 2u; in_place++) {
+                bytes_t seq = { { 0u }, 0u };
+
+                put1(&seq, 0x82u);
+                put1(&seq, 0x14u);
+                put_parameters(&seq, soft, &parameters[i], in_place);
+                assert_unsupported(parameters[i].what, build_env(&seq, 0u, NULL));
+            }
+        }
+    }
+}
+
+/* The image profile has no command sequence but the shared one: a manifest
+ * that carries another is refused, whatever the sequence holds. */
+static void test_a_command_sequence_the_image_profile_lacks_is_refused(void)
+{
+    static const struct { uint8_t key; const char *what; } members[] = {
+        { 0x07u, "suit-validate" }, { 0x08u, "suit-load" },    { 0x09u, "suit-invoke" },
+        { 0x10u, "suit-payload-fetch" }, { 0x14u, "suit-install" },
+    };
+    static const uint8_t soft_failure[5] = { 0x84u, 0x14u, 0xa1u, 0x0du, 0xf5u };
+    uint8_t              i, k, soft;
+
+    for (k = 0u; k < COUNT(members); k++) {
+        for (i = 0u; i < COUNT(commands); i++) {
+            for (soft = 0u; soft < 2u; soft++) {
+                bytes_t shared = { { 0u }, 0u };
+                bytes_t seq    = { { 0u }, 0u };
+
+                put1(&shared, 0x82u);
+                put1(&shared, 0x14u);
+                put_parameters(&shared, 0u, NULL, 0u);
+                if (soft != 0u) {
+                    put(&seq, soft_failure, sizeof soft_failure);
+                } else {
+                    put1(&seq, 0x82u);
+                }
+                put(&seq, commands[i].b, commands[i].n);
+                assert_unsupported(members[k].what, build_env(&shared, members[k].key, &seq));
+            }
+        }
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_signature_over_the_digest_array_reads);
+    RUN_TEST(test_the_vectors_signature_is_over_the_digest_array);
+    RUN_TEST(test_a_signature_over_a_wrapped_digest_array_is_refused);
+    RUN_TEST(test_the_built_manifest_is_the_vectors_and_reads);
+    RUN_TEST(test_an_unsupported_command_in_the_shared_sequence_is_refused);
+    RUN_TEST(test_an_unsupported_parameter_in_the_shared_sequence_is_refused);
+    RUN_TEST(test_a_command_sequence_the_image_profile_lacks_is_refused);
     RUN_TEST(test_the_vectors_are_what_the_signature_offset_says);
     RUN_TEST(test_a_valid_envelope_reads);
     RUN_TEST(test_a_valid_envelope_passes_the_gate_and_activates);

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_AUTH's hold (src/core/ota_auth.c, #163): the signature an OTA_AUTH
  * leaves for the OTA_ACTIVATE or OTA_CONFIRM right after it, alone, with the

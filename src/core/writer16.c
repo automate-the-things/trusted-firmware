@@ -23,7 +23,8 @@ uint16_t tfw_writer16_len(const tfw_writer16_t *w)
 
 /* Reserves n bytes and returns where to put them, or NULL if they do not fit.
  * The single place the bound is tested; cap - pos never wraps, since pos only
- * grows by what passed this check. */
+ * grows by what passed this check. writer.c has the same check at 8 bits: a
+ * change to one goes into both. */
 static uint8_t *give(tfw_writer16_t *w, uint16_t n)
 {
     uint8_t *p;

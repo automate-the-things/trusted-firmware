@@ -287,7 +287,7 @@ static void capture_loop_back(unsigned want)
     TEST_ASSERT_EQUAL_UINT(want, mock_rmt.cfg.flags.io_loop_back);
 }
 
-/* The Codex P1 on #561: MODE input after TONE leaves no tone behind. */
+/* #561: MODE input after TONE leaves no tone behind. */
 static void test_mode_input_after_tone_ends_the_loop_back(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 1000u));
@@ -387,7 +387,7 @@ static void test_a_tone_moved_to_another_pin_is_released_only_there(void)
 
 /* MODE OUTPUT on 21, a tone on 21, then the tone moved to 22: the move
  * resets 21 to an input, so a capture there must not loop it back and drive
- * it again (#48, Codex P1). */
+ * it again (#48). */
 static void test_a_mode_output_pin_a_moved_tone_resets_is_not_looped_back(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT));
@@ -399,7 +399,7 @@ static void test_a_mode_output_pin_a_moved_tone_resets_is_not_looped_back(void)
 
 /* MODE OUTPUT on GPIO20, then an analog read on ADC1 channel 4, its pad: the
  * ADC takes the pad for analog input, so a capture there must be input-only
- * and not drive the sensor it measures (#48, Codex P1). */
+ * and not drive the sensor it measures (#48). */
 static void test_a_mode_output_pin_an_adc_read_takes_is_not_looped_back(void)
 {
     static const rmt_symbol_word_t f[] = { SYM(1, 80, 0, 0) };
@@ -445,7 +445,7 @@ static void test_a_mode_output_pin_a_1wire_reset_takes_is_not_looped_back(void)
 
 /* The I2C bus init takes SDA and SCL open-drain: a capture on either after
  * it must not select the RMT loop back that drives the pad push-pull
- * against a slave (#48, Codex P1). The first and only bus made here. */
+ * against a slave (#48). The first and only bus made here. */
 static void test_a_mode_output_pin_the_i2c_bus_takes_is_not_looped_back(void)
 {
     static const rmt_symbol_word_t f[] = { SYM(1, 80, 0, 0) };
@@ -483,7 +483,7 @@ static void test_mode_over_a_refused_stop_releases_the_pin_and_a_retry_stops_the
 /* The edges a capture after NOTONE reads on the pin: the LEDC waveform when
  * the channel still toggles and the capture kept the pad's output
  * (io_loop_back); none otherwise, since an input-only RMT pad disables the
- * output -- the measurement would silence the pin itself (Codex P1, #561). */
+ * output -- the measurement would silence the pin itself (#561). */
 static uint8_t edges_after_notone(void)
 {
     static const rmt_symbol_word_t wave[] = {

@@ -3,7 +3,7 @@
 /*
  * The RP2350 I2C0 register model test_rp2350_i2c.c runs the I2C master over,
  * as test_imx95_hal.c runs the i.MX 95 files over test/model/imx95_model.c.
- * The stand-in cm_regs.h (boot/hal/cortex-m/rp2350/test/) sends every
+ * The stand-in cm_regs.h (boot/hal/cortex-m/test/) sends every
  * TFW_CM_REG to tfw_cm_model_reg below. One device sits on the modelled bus;
  * the model logs what reaches the wire (S, Sr, the address byte, data, r for
  * a byte read, P), so each test checks the transaction the part would put out.

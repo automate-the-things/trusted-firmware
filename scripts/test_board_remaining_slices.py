@@ -105,7 +105,7 @@ class RemainingSlicesTest(unittest.TestCase):
 
 class MatcherTest(unittest.TestCase):
     """The matcher over a scratch tree, so a planned test file landing in this
-    repository never changes these cases (Codex P2 on #622)."""
+    repository never changes these cases."""
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The serial link under mutation (issue #163): src/proto/link_serial.c fed
  * mutated, truncated, split and interleaved byte streams through the mock UART
  * and read back the way src/proto/transport.c reads it -- one byte at a time

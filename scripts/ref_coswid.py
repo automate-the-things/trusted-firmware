@@ -678,9 +678,13 @@ def reference(tag_id, version, layers):
     if not layers:
         raise ValueError("an image has at least one layer")
     entries = b""
+    named = set()
     for fs_name, digest in layers:
         if fs_name not in LAYERS:
             raise ValueError(f"fs-name {fs_name!r} is not one of the ADR's layers {LAYERS}")
+        if fs_name in named:
+            raise ValueError(f"layer {fs_name!r} is given twice: a reference names each layer once")
+        named.add(fs_name)
         if len(digest) != 32:
             raise ValueError(f"a sha-256 digest is 32 bytes, not {len(digest)}")
         if digest == MISSING:

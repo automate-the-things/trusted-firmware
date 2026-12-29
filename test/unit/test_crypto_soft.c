@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The software crypto provider, src/crypto/soft/provider.c, driven directly --
  * issue #130. The key, the hash, init's fallback and handoff, and signing, with

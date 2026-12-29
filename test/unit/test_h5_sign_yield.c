@@ -173,7 +173,7 @@ static void test_a_scheduled_output_is_released_on_time_during_a_sign(void)
     TEST_ASSERT_EQUAL_MEMORY(quiet, sig, sizeof sig);
 }
 
-/* Codex round 2 P1: a deadline late in the sign is released on time. Since
+/* A deadline late in the sign is released on time. Since
  * #55 the sign derives d by compares and hashes, no multiplication, so the
  * signing ladder is the only one: the release falls inside it and the sign
  * ends one ladder later, not two. */

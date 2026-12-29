@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include "esp_system.h"
+#include "tfw/config.h"
 #include "tfw/status.h"
 #include "tfw/types.h"
 
@@ -47,9 +48,9 @@ tfw_status_t tfw_esp_part_read(const char *label, uint32_t off, uint8_t *buf, ui
 /* Writes `len` bytes at `off`, rewriting the 4 KB sectors it touches. */
 tfw_status_t tfw_esp_part_write(const char *label, uint32_t off, const uint8_t *buf, uint32_t len);
 
-/* The GPIO the LEDC tone is driving, or -1 with no tone running (hal_tone.c,
- * linked when TFW_FEATURE_TONE is 1). The RMT capture loops a pin's output
- * back only on this pin (hal_pulse_rmt.c, #573). */
+/* The GPIO the tone's LEDC channel owns, running or stopped, or -1 only when
+ * it owns none (hal_tone.c, linked when TFW_FEATURE_TONE is 1). The RMT
+ * capture loops this pin's output back (hal_pulse_rmt.c). */
 int tfw_esp_tone_gpio(void);
 /* Ends the tone if it drives gpio: hal_gpio.c's MODE reconfigures the pin. */
 void tfw_esp_tone_release(int gpio);
@@ -61,6 +62,20 @@ void tfw_esp_pwm_release(int gpio);
 int tfw_esp_gpio_drives(int gpio);
 /* Forgets gpio as a MODE output: hal_tone.c's moved tone resets the pin. */
 void tfw_esp_gpio_release(int gpio);
+
+/* Records that gpio's pad is off LEDC: a tone there ends, and the pin is not
+ * PWM-driven. A MODE output record stays; a caller that ends the output too
+ * also calls tfw_esp_gpio_release. */
+static inline void tfw_esp_pad_release(int gpio)
+{
+#if TFW_FEATURE_TONE
+    tfw_esp_tone_release(gpio);
+#endif
+#if TFW_FEATURE_PWM
+    tfw_esp_pwm_release(gpio);
+#endif
+    (void)gpio;
+}
 
 /* The partitions this HAL owns, by label. Each board's partitions.csv names
  * them; a table without one makes the capability behind it refuse. */

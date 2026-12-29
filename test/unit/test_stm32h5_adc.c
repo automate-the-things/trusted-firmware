@@ -378,7 +378,7 @@ static void test_each_channel_is_one_conversion_of_its_12_bits(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
 }
 
-/* (Codex P1, board.c:34) The GPIO commands reach the analog-only pins: an
+/* The GPIO commands reach the analog-only pins (board.c): an
  * output or a pull-up left on one would drive or bias the input. Each read
  * puts its pin back to analog, no pull, and leaves the bank's other pins. */
 static void test_a_read_puts_its_pin_back_to_analog_no_pull(void)

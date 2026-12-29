@@ -3,7 +3,7 @@
 /*
  * src/hal/cortex-m/mps2/hal_gpio.c on the host, against the FPGAIO register
  * file test/model/cortex-m/mps2_fpgaio_model.c holds (the stand-in cm_regs.h
- * in boot/hal/cortex-m/rp2350/test/ sends TFW_CM_REG there), on mps2-an505's
+ * in boot/hal/cortex-m/test/ sends TFW_CM_REG there), on mps2-an505's
  * profile. The MPS2 digital pins are the FPGA I/O
  * block's LED register at FPGAIO +0x00 (AN505 Table 4-5, AN500 Table 3-6),
  * bit n user LED n, two LEDs, port index 0; the port drives no CMSDK GPIO.

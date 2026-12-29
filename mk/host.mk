@@ -773,13 +773,13 @@ $(HOST_DIR)/test_mps2_uart: test/unit/test_mps2_uart.c src/hal/cortex-m/mps2/hal
 
 # The MPS2 digital pins (#161): src/hal/cortex-m/mps2/hal_gpio.c on mps2-an505's
 # profile, its FPGAIO LED register in test/model/cortex-m/mps2_fpgaio_model.c.
-# The rp2350 boot test directory's cm_regs.h, ahead of src/hal/cortex-m, sends
+# The stand-in cm_regs.h in boot/hal/cortex-m/test, ahead of src/hal/cortex-m, sends
 # TFW_CM_REG to that model; src/hal/cortex-m ahead of test/mock gives the port's
 # hal_types.h.
 $(HOST_DIR)/test_mps2_gpio: test/unit/test_mps2_gpio.c src/hal/cortex-m/mps2/hal_gpio.c \
                             test/model/cortex-m/mps2_fpgaio_model.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/rp2350/test \
+	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/test \
 	   -Isrc/hal/cortex-m -Itest/model/cortex-m $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 TONE=1 row: hal_tone.c, included by the suite, its registers
@@ -1251,9 +1251,11 @@ $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_mo
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The crypto provider over the enclave (#1440 slice 3), against the model
-# enclave: in no image and no tier until slice 6.
+# enclave. The image key slot and tfw_hal_nvm_read are the test's own; the
+# platform block's parser is the firmware's.
 $(HOST_DIR)/test_ele_crypto_provider: test/unit/test_ele_crypto_provider.c \
                         src/crypto/ele/provider.c src/crypto/sha256.c \
+                        boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/model/imx95_model.c test/model/imx95_ele_model.c \
                         src/hal/cortex-m/imx95/ele_mu.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2237,16 +2239,19 @@ $(HOST_DIR)/test_esp_adc_nounit_mutate: test/unit/test_esp_adc_nounit_mutate.c s
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/adc -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_adc_mutate $(HOST_DIR)/test_esp_adc_nounit_mutate
 
-# The PWM output over a stand-in LEDC driver (#163).
+# The PWM output over a stand-in LEDC driver (#163), with the original ESP32's
+# two speed modes.
 $(HOST_DIR)/test_esp_pwm_mutate: test/unit/test_esp_pwm_mutate.c src/hal/esp32/hal_pwm.c \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/pwm -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32 \
+	    -DSOC_LEDC_SUPPORT_HS_MODE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_pwm_mutate
 
-# The tone over a stand-in LEDC driver (#163).
+# The tone over a stand-in LEDC driver (#163), as the PWM output's.
 $(HOST_DIR)/test_esp_tone_mutate: test/unit/test_esp_tone_mutate.c src/hal/esp32/hal_tone.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/tone -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32 \
+	    -DSOC_LEDC_SUPPORT_HS_MODE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_tone_mutate
 
 # #561: TONE, MODE on the same pin, then PULSE_CAPTURE: the three ESP32 units
@@ -2259,7 +2264,6 @@ $(HOST_DIR)/test_esp_tone_mode_pulse: test/unit/test_esp_tone_mode_pulse.c src/h
 	@$(HOST_CC) -Isrc/hal/esp32 -Itest/mock/esp32 -Itest/mock/esp32/bus -DTFW_MOCK_ADC_CHANNEL_TO_IO \
 	    -DTFW_ESP_I2C_SDA_GPIO=30 -DTFW_ESP_I2C_SCL_GPIO=31 -DTFW_ESP_SPI_MOSI_GPIO=32 \
 	    -DTFW_ESP_SPI_MISO_GPIO=33 -DTFW_ESP_SPI_SCK_GPIO=34 \
-	    -DESP_ERR_TIMEOUT=0x107 -DESP_ERR_INVALID_RESPONSE=0x108 \
 	    $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_tone_mode_pulse
 
@@ -2458,18 +2462,19 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_dhcp_robust_w5100 $(HOST_DIR)/test_dhcp_robu
 
 # The ESP32 UDS provisioning unit (src/hal/esp32/prov_uds.c) over stand-in
 # eFuse, HMAC, RNG, entropy, ADC lock and log headers, which the suite
-# implements (test/mock/esp32/prov/).
+# implements (test/mock/esp32/prov/, then test/mock/esp32/).
 $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/hal/esp32/prov_uds.c \
                                       $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/prov \
-	    -o $@ $^ $(EXTRA_LDFLAGS)
+	    -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
-# The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
-# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
-# operator key's tag from the burned block to tfw_crypto_verify_operator, with the
-# HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
-# floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
+# The host eFuse simulation tier: its own rules, then
+# src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the operator
+# key's tag from the burned block to tfw_crypto_verify_operator, with the ADC
+# lock stand-in of test/mock/esp32/prov/ and the HMAC, RNG and log ones of
+# test/mock/esp32/. The fuse floor over it is mk/boot.mk's
+# test_boot_hal_esp32_fuse.
 $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
                             $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -2563,13 +2568,13 @@ $(HOST_DIR)/boot/test_boot_rows_2560: test/unit/boot/test_boot_rows_2560.c \
 HOST_EXTRA_BINS += $(HOST_DIR)/boot/test_boot_rows_2560
 
 # The response engine's port on mps2-an505 (row cortex-m, #628): hsm_port.c,
-# unchanged, on mps2-an505's profile. The mps2 boot test directory's cm_regs.h,
+# unchanged, on mps2-an505's profile. The stand-in cm_regs.h in boot/hal/cortex-m/test,
 # ahead of src/hal/cortex-m, sends TFW_CM_REG to tfw_cm_model_reg(), which the
 # suite defines as the FPGA I/O LED and button words.
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mps2_hsm_port
 $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c \
                                 src/hal/cortex-m/mps2/hsm_port.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/mps2/test \
+	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Iboot/hal/cortex-m/test \
 	   -Isrc/hal/cortex-m $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 ## host-test: build and run the host unit tests
@@ -2712,7 +2717,7 @@ coverage:
 	@# src/third_party/ is out: vendored code, measured by its own upstream.
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
-	       --filter 'boot/recovery/recovery_ota\.c' \
+	       --filter 'boot/boot_le\.h' --filter 'boot/recovery/(recovery_ota|session_none)\.c' \
 	       --filter 'src/crypto/(sha256|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
@@ -2720,7 +2725,7 @@ coverage:
 	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|tier_atecc608a|image_key)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
-	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
+	       --filter 'boot/verify/((verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c|p256_key\.h)' \
 	       --filter 'boot/boot_prev\.c' --filter 'src/crypto/sha256_small\.c' \
 	       --filter 'tools/(suit-emit/emit|platform-bake/bake)\.c' \
 	       --filter 'optee/(ta/tfw_ta|check/check|vault/tfw_vault_core|vault/tfw_vault_ta)\.c' \
@@ -2785,7 +2790,7 @@ lint-actionlint:
 	@command -v $(SHELLCHECK) >/dev/null 2>&1 || { echo "lint-actionlint: shellcheck ($(SHELLCHECK)) is not on PATH; actionlint would skip its shellcheck rules" >&2; exit 1; }
 	@$(ACTIONLINT) -shellcheck=$(SHELLCHECK) -config-file .github/actionlint.yaml $(ACTIONLINT_WORKFLOWS)
 
-lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-actionlint
+lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-no-vtable lint-actionlint
 	@$(LINT_CPPCHECK) -Isrc/hal/avr -Iboards/atmega328p -Iboot \
 	          -i src/third_party \
 	          $(addprefix -i ,$(sort $(foreach r,$(LINT_ARCH_RUNS),$(call lint-arch-dirs,$(call lint-field,$(r),1),$(call lint-field,$(r),2))))) \
@@ -2892,10 +2897,12 @@ lint-test-sleep:
 # never passes as no hits (scripts/test_lint_no_delay.py); boards/ and include/
 # are swept when present.
 LINT_NO_DELAY_ID := (delay|_delay_ms|delayMicroseconds|vTaskDelay)
-LINT_NO_DELAY_AWK := \
+# LINT_C_AWK hands each line of a C file, spliced and blanked as above, to the
+# gate's scan(line, file), and calls its start() at the top of each file.
+# phys(o) is the physical line of column o.
+LINT_C_AWK := \
 	function phys(o,   k) { for (k = ns; k > 1 && so[k] > o; k--) ; return sl[k] } \
-	function ident(s) { return RSTART + (substr(s, RSTART, 1) ~ /[A-Za-z0-9_]/ ? 0 : 1) } \
-	function scan(s, f,   n, i, c, d, q, out) { out = ""; q = ""; n = length(s); \
+	function blank(s,   n, i, c, d, q, out) { out = ""; q = ""; n = length(s); \
 	  for (i = 1; i <= n; i++) { c = substr(s, i, 1); d = substr(s, i, 2); \
 	    if (inc) { if (d == "*/") { inc = 0; i++; out = out "  " } else out = out " "; continue } \
 	    if (q != "") { if (c == "\\") { i++; out = out "  " } else if (c == q) { q = ""; out = out c } else out = out " "; continue } \
@@ -2903,18 +2910,23 @@ LINT_NO_DELAY_AWK := \
 	    if (d == "//") break; \
 	    if (c == "\"" || c == "\047") q = c; \
 	    out = out c } \
+	  return out } \
+	FNR == 1 { if (ns) scan(blank(jb), jf); inc = 0; ns = 0; jb = ""; start() } \
+	{ s = $$0; n = length(s); sp = (n > 0 && substr(s, n, 1) == "\\"); if (sp) s = substr(s, 1, n - 1); \
+	  ns++; so[ns] = length(jb) + 1; sl[ns] = FNR; jb = jb s; jf = FILENAME; \
+	  if (sp) next; \
+	  scan(blank(jb), jf); ns = 0; jb = "" } \
+	END { if (ns) scan(blank(jb), jf) }
+LINT_NO_DELAY_AWK := $(LINT_C_AWK) \
+	function start() { pend = "" } \
+	function ident(s) { return RSTART + (substr(s, RSTART, 1) ~ /[A-Za-z0-9_]/ ? 0 : 1) } \
+	function scan(out, f) { \
 	  if (pend != "" && out ~ /^[[:space:]]*[(]/) print pend; \
 	  if (out !~ /^[[:space:]]*$$/) pend = ""; \
 	  if (match(out, call)) { print f ":" phys(ident(out)) ": delay-call"; return } \
 	  if (match(out, tail)) pend = f ":" phys(ident(out)) ": delay-call" } \
 	BEGIN { call = "(^|[^A-Za-z0-9_])" id "[[:space:]]*[(]"; \
-	        tail = "(^|[^A-Za-z0-9_])" id "[[:space:]]*$$" } \
-	FNR == 1 { if (ns) scan(jb, jf); inc = 0; pend = ""; ns = 0; jb = "" } \
-	{ s = $$0; n = length(s); sp = (n > 0 && substr(s, n, 1) == "\\"); if (sp) s = substr(s, 1, n - 1); \
-	  ns++; so[ns] = length(jb) + 1; sl[ns] = FNR; jb = jb s; jf = FILENAME; \
-	  if (sp) next; \
-	  scan(jb, jf); ns = 0; jb = "" } \
-	END { if (ns) scan(jb, jf) }
+	        tail = "(^|[^A-Za-z0-9_])" id "[[:space:]]*$$" }
 lint-no-delay:
 	@cd $(LINT_GREP_ROOT) || exit 1; \
 	hits=$$(find src boot $$(for d in boards include; do [ -d $$d ] && echo $$d; done) -name third_party -prune -o -type f \
@@ -2931,20 +2943,89 @@ lint-no-delay:
 	fi
 	@echo "no delay calls in the firmware"
 
+## lint-no-vtable: the HAL is linked, never reached through function pointers
+# The device-capabilities SPEC row: "The HAL is substituted at link time, never
+# through a vtable" (include/tfw/hal.h says why). The HAL's functions are the
+# tfw_hal_* and tfw_boot_* that LINT_HAL_CONTRACT declares. In every .c and .h
+# under src/, boot/, boards/ and include/, bar third_party, the gate refuses:
+#   hal-pointer  a function pointer, as a struct member, a variable, an array or
+#                a typedef, that carries a HAL function's name, whole or without
+#                its prefix (tfw_hal_gpio_write or gpio_write), and any function
+#                pointer in the contract headers themselves;
+#   hal-address  a HAL function's name outside parentheses that is not a call:
+#                its address kept in a table or a variable.
+# A parameter is neither, so a callback parameter of any name, and a HAL
+# function passed as an argument, stay legal, and so does a table of anything
+# else: the ROM entry points and the DICE core's crypto provider are not the
+# HAL. A one-word name (reset, init) counts only with its prefix. Preprocessor
+# lines are not read. A finding names the line of the identifier. The gate fails
+# closed, as lint-no-delay does, and on a contract that declares no function.
+LINT_HAL_CONTRACT := include/tfw/hal.h boot/boot_hal.h
+LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
+	function start() { depth = 0; level = 0; group = 0; name = ""; kept = ""; prev = ""; \
+	  contract = (index(" " contracts " ", " " FILENAME " ") > 0) } \
+	function token(t, at) { \
+	  if (kept != "" && t != "(") print kept; \
+	  kept = ""; \
+	  if (contract && t == "(" && depth == 0 && prev ~ /^tfw_(hal|boot)_/) { \
+	    hal[prev] = 1; found = 1; bare = prev; sub(/^tfw_(hal|boot)_/, "", bare); if (bare ~ /_/) hal[bare] = 1 } \
+	  if (group == 4) { if (t != "]") return; group = 3; return } \
+	  if (group == 5 && t == "(" && (contract || (name in hal))) print where ": hal-pointer"; \
+	  if (t == "(") { group = (depth == 0 && (prev == "*" || prev ~ /^[A-Za-z_]/) && prev !~ /^(return|else|do)$$/) ? 1 : 0 } \
+	  else if (t == "*" && (group == 1 || group == 2)) group = 2; \
+	  else if (t ~ /^[A-Za-z_]/ && (group == 2 || group == 3)) { group = 3; name = t; where = at } \
+	  else if (t == "[" && group == 3) group = 4; \
+	  else if (t == ")" && group == 3) group = 5; \
+	  else group = 0; \
+	  if (t ~ /^tfw_/ && (t in hal) && depth == 0) kept = at ": hal-address"; \
+	  if (t == "(") depth++; \
+	  else if (t == ")") { if (depth > 0) depth-- } \
+	  else if (t == "{") { outer[level++] = depth; depth = 0 } \
+	  else if (t == "}") depth = level > 0 ? outer[--level] : 0; \
+	  else if (t == ";" && level == 0) depth = 0; \
+	  prev = t } \
+	function scan(out, f,   o) { \
+	  if (out ~ /^[[:space:]]*\#/) return; \
+	  o = 0; \
+	  while (match(out, /[A-Za-z0-9_]+|[^A-Za-z0-9_[:space:]]/)) { \
+	    token(substr(out, RSTART, RLENGTH), f ":" phys(o + RSTART)); \
+	    o += RSTART + RLENGTH - 1; out = substr(out, RSTART + RLENGTH) } } \
+	END { if (!found) { print "lint-no-vtable: no HAL function in " contracts > "/dev/stderr"; exit 1 } }
+lint-no-vtable:
+	@cd $(LINT_GREP_ROOT) || exit 1; \
+	hits=$$(find src boot boards include -name third_party -prune -o -type f \
+	     \( -name '*.c' -o -name '*.h' \) \
+	     -exec awk -v contracts='$(LINT_HAL_CONTRACT)' '$(LINT_NO_VTABLE_AWK)' $(LINT_HAL_CONTRACT) {} +); rc=$$?; \
+	if [ $$rc -ne 0 ]; then \
+	  echo "lint-no-vtable: the scan could not read the tree (exit $$rc), so it is not clean"; \
+	  exit 1; \
+	fi; \
+	if [ -n "$$hits" ]; then \
+	  printf '%s\n' "$$hits" | sort -u; \
+	  echo "a HAL function is called by its name and chosen by the link, never through a pointer (SPEC device-capabilities)"; \
+	  exit 1; \
+	fi
+	@echo "no HAL function behind a pointer"
+
 ## lint-grep-selftest: the grep gates fail on a plant and print path and line only
 # Plants go into a throwaway tree, never into this one. Each plant must fail its
 # gate with `path:line: ` and without the planted text; an include guard, an
-# exempt HAL directory, a sleep outside a test file, a microsecond bus delay
-# and a comment that names delay() must not.
+# exempt HAL directory, a sleep outside a test file, a microsecond bus delay,
+# a comment that names delay(), a callback parameter and a table of functions
+# that are not the HAL's must not. The plant in the HAL contract is last: a
+# plant's file is removed after it.
 lint-grep-selftest:
 	@t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
-	mkdir -p $$t/src/core $$t/src/hal/avr $$t/boot $$t/tools $$t/optee/ta $$t/boards $$t/include $$t/sdk $$t/scripts && \
+	mkdir -p $$t/src/core $$t/src/hal/avr $$t/boot $$t/tools $$t/optee/ta $$t/boards $$t/include/tfw $$t/sdk $$t/scripts && \
 	printf '#ifndef TFW_OK_H\n#define TFW_OK_H\n#endif\n' > $$t/src/core/ok.h && \
 	printf '#if 1\n#endif\n' > $$t/src/hal/avr/exempt.c && \
 	printf 'time.Sleep(1)\n' > $$t/sdk/exempt.go && \
 	printf '/*\n * delay() is banned\n */\n// vTaskDelay(1) too\n/*\n  prose with no asterisks: delay(10)\n  and _delay_ms(5) too\n*/\n' > $$t/src/core/comment.c && \
 	printf '_delay_us(1);\ntfw_hal_delay_us(1);\n/* there is no delay() */\n/* nor _delay_ms(), vTaskDelay() */\n// nor delayMicroseconds()\nputs("delay(1)"); x = f(); /* delay(2) */ y = 1;\n' > $$t/src/core/ok.c && \
-	$(MAKE) --no-print-directory lint-conditionals lint-timestamps lint-test-sleep lint-no-delay LINT_GREP_ROOT=$$t > /dev/null || \
+	printf 'void tfw_hal_reset(void);\nuint8_t tfw_hal_gpio_read(uint8_t pin);\nvoid tfw_hal_each(void (*cb)(uint8_t));\n' > $$t/include/tfw/hal.h && \
+	printf 'void tfw_boot_flash_read(uint32_t addr, uint8_t *buf, uint8_t len);\n' > $$t/boot/boot_hal.h && \
+	printf 'uint8_t any(uint8_t (*gpio_read)(uint8_t), uint8_t pin) { return (*gpio_read)(pin); }\nuint8_t f(void) { return any(tfw_hal_gpio_read, 1) + tfw_hal_gpio_read(2); }\nstruct rom { void (*reset)(void); uint8_t (*sha256)(uint8_t); };\n' > $$t/src/core/callback.c && \
+	$(MAKE) --no-print-directory lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-no-vtable LINT_GREP_ROOT=$$t > /dev/null || \
 	  { echo "selftest: clean tree was rejected"; exit 1; }; \
 	for plant in 'conditionals:src/core/plant.c:#if TFW_PLANTED_TEXT' \
 	             'conditionals:optee/ta/plant.c:#ifdef TFW_PLANTED_TEXT' \
@@ -2958,7 +3039,12 @@ lint-grep-selftest:
 	             'no-delay:src/core/plant.c:delay /* milliseconds */ (10); /* TFW_PLANTED_TEXT */' \
 	             'no-delay:src/core/plant.c:s = "/*"; delay(1); /* TFW_PLANTED_TEXT */' \
 	             'no-delay:boards/plant.h:{ delayMicroseconds (10); } /* TFW_PLANTED_TEXT */' \
-	             'no-delay:include/plant.h:if (x) vTaskDelay(1); /* TFW_PLANTED_TEXT */'; do \
+	             'no-delay:include/plant.h:if (x) vTaskDelay(1); /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:include/tfw/plant.h:struct ops { void (*reset)(void); uint8_t (*gpio_read)(uint8_t); }; /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:src/core/plant.c:static void (*const tfw_hal_reset[2])(void); /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:boot/plant.c:static const struct ops o = { .read = tfw_boot_flash_read }; /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:boards/plant.c:void f(void) { g = tfw_hal_gpio_read; } /* TFW_PLANTED_TEXT */' \
+	             'no-vtable:boot/boot_hal.h:struct ops { void (*any)(void); }; /* TFW_PLANTED_TEXT */'; do \
 	  gate=$${plant%%:*}; rest=$${plant#*:}; f=$${rest%%:*}; printf '%s\n' "$${rest#*:}" > $$t/$$f; \
 	  if out=$$($(MAKE) --no-print-directory lint-$$gate LINT_GREP_ROOT=$$t 2>&1); then \
 	    echo "selftest: lint-$$gate passed a plant"; exit 1; \
@@ -3199,7 +3285,8 @@ TFWSIM_SOFT_SRCS := $(filter-out src/core/app_runner.c test/mock/app_mock.c src/
 TFWSIM_BOOT_SRCS := tools/tfwsim/boot_host.c boot/hal/host/boot_hal_host.c \
                     boot/boot_store.c boot/boot_entry.c boot/boot_policy.c boot/boot_stage.c \
                     boot/boot_cose.c boot/boot_swap_none.c boot/tier/cdi_soft.c \
-                    boot/measure/measure_soft.c boot/verify/verify_p256_soft.c
+                    boot/measure/measure_soft.c boot/verify/verify_p256_soft.c \
+                    boot/recovery/session_none.c
 TFWSIM_SOFT_SRCS += $(TFWSIM_BOOT_SRCS)
 TFWSIM_BOOT_MAIN := $(HOST_DIR)/tfwsim-boot/boot_main.o
 TFWSIM_BOOT_DEFS := -Iboot/hal/host -I$(UECC_DIR)
@@ -3479,7 +3566,7 @@ host-dir:
 -include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d)
 
 .PHONY: host-test test-asan test-asan-host test-asan-boot coverage clean-host host-dir tfwsim tfwsim-atecc608a tfwsim-manifest tfwsim-prov tfwsim-auto tfwsim-otaboot lint \
-        lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-grep-selftest lint-actionlint
+        lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-no-vtable lint-grep-selftest lint-actionlint
 
 # ---------------------------------------------------------------- board sweep
 #
@@ -3976,18 +4063,19 @@ $(HOST_DIR)/test_rp2350_reset: test/unit/test_rp2350_reset.c src/hal/cortex-m/rp
 $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350/hal_bus.c \
                              test/model/cortex-m/rp2350/i2c_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
-	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/rp2350/test \
+	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/test \
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the
-# host's.
+# host's. The model's cells are regfile_model.c's.
 HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
                      -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
                              src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
-                             test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+                             test/model/cortex-m/rp2350/rp2350_model.c test/model/cortex-m/regfile_model.c \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -DTFW_CM_MODEL_REGFILE $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes

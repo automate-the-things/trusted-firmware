@@ -11,7 +11,7 @@
  * GPIO5 and TPM bases; the SCMI channel below cites its sources.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
- * GPIO_IO36/37 at ALT2 (owner ruling 1243, #474; PR #449 bench record
+ * GPIO_IO36/37 at ALT2 (#474; PR #449 bench record
  * section 14). The pins are four RGPIO
  * lines, GPIO2_IO00 to GPIO2_IO03 (board.c): two GPIO pins and the two that
  * carry the TPM's PWM channels. Pulse timing and attestation (the soft root)
@@ -27,7 +27,7 @@
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
-#define TFW_BOARD_ID   0x41u   /* confirmed, owner ruling 1881 TF-1 */
+#define TFW_BOARD_ID   0x41u   /* confirmed, docs/boards/board-id-registry.md */
 #define TFW_HWMODEL_BOARD 0x0007u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* No tfw-boot (AHAB alone, docs/plans/1440.md slice 8): OTA_ACTIVATE's manifest
@@ -244,7 +244,7 @@
 /* LPUART7's pads, which the SM owns: the M7 asks it, over the channel above,
  * to mux them before the console starts (console_pins.c). Port 2 of the
  * FRDM-IMX95-PRO is wired to GPIO_IO36 (TX) and GPIO_IO37 (RX), LPUART7 at
- * ALT2 (owner ruling 1243, #474; PR #449 bench record section 14: the vendor
+ * ALT2 (#474; PR #449 bench record section 14: the vendor
  * M7 demo's mux; imx-sm devices/MIMX95/drivers/fsl_iomuxc.h at 44f76dcb,
  * lines 328 and 331, IOMUXC_PAD_GPIO_IO36__LPUART7_TX and
  * IOMUXC_PAD_GPIO_IO37__LPUART7_RX). The SM's pin ids are 40 and 41: the id
@@ -303,9 +303,9 @@
 /* The key store A4 opens and the keys it deletes are go-xkms's (architecture
  * H18, question 19), and the enclave binds a store to the domain and MU that
  * created it (question 4), so the M7 may be refused it. A4 here is
- * unsupported until go-xkms defines the seam (the owner's answer to #50 plan
- * question 5, ruling 1873, item 459), and the key-group delete waits on an
- * NXP source for its request (RM00284 does not give it, A Q5). */
+ * unsupported until go-xkms defines the seam (#50 plan question 5), and the
+ * key-group delete waits on an NXP source for its request (RM00284 does not
+ * give it, A Q5). */
 #ifndef TFW_IMX95_HSM_KEY_STORE
 #define TFW_IMX95_HSM_KEY_STORE  0u             /* the store's id */
 #endif
@@ -485,7 +485,7 @@
  * src/crypto/soft/verify_p256.c), uncompressed P-256 X || Y. ALL ZERO until
  * go-trusted-platform names the key and how it enters the build
  * (adr-response-policy-format.md D3 and question 11; docs/plans/50.md
- * question 2, its recommended answer, which the owner may overrule). The
+ * question 2, its recommended answer, not yet final). The
  * zero point is off the curve, so every load is refused and the default,
  * lockdown, stands. The test vectors' key (testdata/suit_vectors.h
  * SUIT_TENANT_PUB, whose private scalar is public) is never this board's:

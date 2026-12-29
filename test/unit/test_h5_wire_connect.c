@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The STM32H5 wire's outbound TCP connection (hal_eth_wire_tcp.c) with the
  * link (hal_eth_wire.c) and the real transport and framer above it, over a

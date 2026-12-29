@@ -74,7 +74,7 @@ class TestFirmwareFlags(unittest.TestCase):
         self.assertEqual("build/atmega2560/auto-eth-w5100-hmac", fw("BOARD=atmega2560", "SOFT_ID=hmac"))
 
     def test_the_328p_refuses_the_soft_tier(self):
-        # The 328P is element-only (m522).
+        # The 328P is element-only: atecc608a is its one tier (BOARD_TIERS).
         with self.assertRaisesRegex(AssertionError, "CRYPTO=soft is refused on atmega328p"):
             fw("CRYPTO=soft")
 

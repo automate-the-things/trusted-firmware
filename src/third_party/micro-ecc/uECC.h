@@ -135,6 +135,18 @@ Returns the function that will be used to generate random bytes.
 */
 uECC_RNG_Function uECC_get_rng(void);
 
+/* uECC_set_yield() function.
+trusted-firmware local change (patches/0002-ladder-yield-hook.patch).
+Set the function that a scalar multiplication calls after every step of its ladder, at
+positions that do not depend on the scalar, so that a single-threaded caller can service
+deadlines during a long multiplication. uECC_verify() does not call it.
+
+Inputs:
+    yield_function - The function to call, or 0 (the default) to call none. It must not
+                     start another multiplication, which would call it again.
+*/
+void uECC_set_yield(void (*yield_function)(void));
+
 /* uECC_curve_private_key_size() function.
 
 Returns the size of a private key for the curve in bytes.
@@ -339,6 +351,34 @@ int uECC_sign_deterministic(const uint8_t *private_key,
                             const uECC_HashContext *hash_context,
                             uint8_t *signature,
                             uECC_Curve curve);
+
+/* uECC_sign_with_k() function.
+trusted-firmware local change (patches/0005-declare-sign-with-k.patch).
+Generate an ECDSA signature for a given hash value, using the caller's k.
+
+Usage: Derive k from the private key and the hash as RFC 6979 section 3.2 does, and pass it to
+this function. k must be secret, and a k used for two different hashes reveals the private key.
+
+Inputs:
+    private_key  - Your private key.
+    message_hash - The hash of the message to sign.
+    hash_size    - The size of message_hash in bytes.
+    k            - The per-signature secret, as long as the curve order, in the byte order of
+                   the private key.
+
+Outputs:
+    signature - Will be filled in with the signature value.
+
+Returns 1 if the signature generated successfully, 0 if an error occurred. A k outside
+[1, n-1], where n is the curve order, is an error, and so is a k that gives r = 0: the caller
+derives the next k and calls again.
+*/
+int uECC_sign_with_k(const uint8_t *private_key,
+                     const uint8_t *message_hash,
+                     unsigned hash_size,
+                     const uint8_t *k,
+                     uint8_t *signature,
+                     uECC_Curve curve);
 
 /* uECC_verify() function.
 Verify an ECDSA signature.

@@ -110,6 +110,15 @@ class BenchSet(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertIn("%s: bench.hex and bench-unprovisioned.hex are the build's" % board, r.stdout)
 
+    def test_a_missing_slot_names_the_symbol_listing(self):
+        d = self.copy()
+        nm = os.path.join(d, "tfw-boot.nm")
+        with open(nm, "w", encoding="ascii") as f:
+            f.write("%08x R tfw_boot_p256_key\n" % (BOOT + KEY))
+        r = self.goal("cm-dk-set", d)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("cm_image: %s has no slot uds_slot to provision" % nm, r.stderr)
+
     def test_an_unchanged_copy_verifies(self):
         r = self.goal("cm-dk-verify", self.copy())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

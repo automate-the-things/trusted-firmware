@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A mutation test for the soft DICE layer 0, cdi_soft.c (#163).
  *

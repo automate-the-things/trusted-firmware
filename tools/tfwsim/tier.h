@@ -13,6 +13,8 @@
 #ifndef TFWSIM_TIER_H
 #define TFWSIM_TIER_H
 
+#include "tfw/types.h"
+
 /*
  * Offers argv[0..argc) to the tier. Returns how many entries it consumed, or
  * 0 if argv[0] is not an option this tier has. A malformed value is reported
@@ -38,5 +40,14 @@ void tfwsim_tier_seed(void);
  * tfwsim-prov's object list only, answers 1.
  */
 int tfwsim_reboot_on_reset(void);
+
+/*
+ * Lays the handoff block the options select, naming `cause`, as tfw-boot does
+ * at every boot: the firmware wipes the block as it reads it, so a restart in
+ * place needs it again. tfwsim_tier_seed() lays the first. main.c's weak
+ * definition lays nothing; tier_atecc608a.c, the tier of the one binary that
+ * restarts in place, defines it.
+ */
+void tfwsim_tier_handoff(tfw_reset_cause_t cause);
 
 #endif /* TFWSIM_TIER_H */
