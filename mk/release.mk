@@ -95,6 +95,18 @@ coswid-ref:
 	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1
 endif
 
+## sbom-go: a CycloneDX SBOM of each Go module (<name>.cdx.json, and <name>.test.cdx.json with what only its tests link) in build/release/sbom
+# Offline, from the module cache the image pre-fetched. The tags are the module's own, never
+# GO_BUILD_TAGS: a stage's test tags do not change what a release links.
+sbom-go-run = GOFLAGS='-mod=readonly$(2)' GOPROXY=off GOMODCACHE=$(DEPS_SEED_GOMODCACHE) \
+	  python3 -B scripts/sbom_go.py $(1) $(REL_DIR)/sbom/$(subst /,-,$(1))
+.PHONY: sbom-go
+sbom-go:
+	$(call require-tools,$(GO) cyclonedx-gomod cyclonedx python3)
+	@$(call sbom-go-run,$(SDK_DIR))
+	@$(call sbom-go-run,$(XKMS_DIR), -tags=$(subst $(go_tags_space),$(go_tags_comma),$(strip $(XKMS_TAGS))))
+	@$(call sbom-go-run,test/integration/esp32)
+
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's rule runs this one
 # again under it, so the HEX it measures, the ELF and HEX it hashes and the manifest it writes are
 # one build's (review #1645 round 5).
