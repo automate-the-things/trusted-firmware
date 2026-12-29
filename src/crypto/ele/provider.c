@@ -5,12 +5,11 @@
  *
  * init opens a session, a key store and key management, generates one
  * volatile P-256 key and one volatile HMAC key, and exports the P-256 key's
- * public half once. sign takes a digest
- * (crypto.h's contract) and asks the enclave to sign it; verify_operator
- * hands the operator key to the enclave in the call, and verify_image the
- * image's own key slot, once its hash is the platform block's pin; hmac and
- * random come from the enclave. SHA-256 is the soft one. counter is not
- * offered. Every enclave error fails closed.
+ * public half once. sign takes a digest (crypto.h's contract) and asks the
+ * enclave to sign it; verify_operator hands the operator key to the enclave
+ * in the call, and verify_image the image's own key slot, once its hash is
+ * the platform block's pin; hmac and random come from the enclave. SHA-256 is
+ * the soft one. counter is not offered. Every enclave error fails closed.
  */
 #include <stdint.h>
 #include <string.h>

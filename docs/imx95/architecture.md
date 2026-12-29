@@ -139,9 +139,8 @@ question 5). The provider is `src/crypto/ele/provider.c`, host-tested
 `ele` row (`profile.mk`'s `BOARD_TIERS`). It speaks RM00284's services through
 a session: "The session establishes a route (MU, DomainID...) between the
 requester and the HSM" (RM00284 §2.1). Whether the M7 has such a route is
-question 3; every row below waits on it. The provider answers
-`TFW_ERR_UNSUPPORTED` for `tfw_crypto_hmac`: its row is the design, not
-built.
+question 3; every row below waits on it. Whether the enclave's firmware offers
+the M7 HMAC-SHA256 is read on the board with the rest.
 
 | `crypto.h` function | RM00284 service | Notes |
 |---|---|---|
@@ -150,7 +149,7 @@ built.
 | `tfw_crypto_algorithms` | — | ES256 only |
 | `tfw_crypto_random` | `hsm_get_random` / `hsm_do_rng` (§3.6) | the enclave's TRNG |
 | `tfw_crypto_sha256` | — | `src/crypto/sha256.c`: the input is public, so no round trip to the enclave |
-| `tfw_crypto_hmac` | `hsm_mac_one_go` (§3.10) under an `HSM_KEY_TYPE_HMAC` key permitted `HMAC_SHA256` (§3.2) | the DICE one-way function with the UDS as a key generated in the enclave; which measurement it takes is question 5 |
+| `tfw_crypto_hmac` | `hsm_mac_one_go` (§3.10) under an `HSM_KEY_TYPE_HMAC` key permitted `HMAC_SHA256` (§3.2) | slot 0 is one 256-bit key the enclave generates at init, volatile and never exported, so a MAC does not repeat after a reset; another slot is `TFW_ERR_RANGE` with no message sent. The design's use is the DICE one-way function with the UDS as a key generated in the enclave, which is not built; which measurement it takes is question 5 |
 | `tfw_crypto_sign` | signature generation, `HSM_SIGNATURE_SCHEME_ECDSA_SHA256` (§3.4), under an `HSM_KEY_TYPE_ECC_NIST` key of 256 bits permitted `ECDSA_SHA256` (§3.2) | the DeviceID key, generated in the enclave |
 | `tfw_crypto_pubkey` | exported at generation, or `hsm_pub_key_recovery` (§2.4, §3.21) | only symmetric and private keys are stored (§2.4) |
 | `tfw_crypto_counter` | none | RM00284 offers no general monotonic counter to software (d12, by absence across §3); `TFW_ERR_UNSUPPORTED` |
@@ -271,7 +270,9 @@ Each names the document that answers it; none is guessed here.
    or fuse data? IMX95RM (AHAB chapter), IMX95SRM; the owner (ref ADR Q7).
    Answered: a value inside the AHAB-signed span. The key is the image's own
    slot, pinned by its hash in the platform block (the row's plan,
-   [`docs/plans/1440.md`](../plans/1440.md), Decisions).
+   [`docs/plans/1440.md`](../plans/1440.md), Decisions). The container must
+   therefore carry the platform block and load it at `0x3F000`, the board
+   profile's `TFW_CM_PLATFORM_BASE`.
 7. **The fuse version.** Which fuse word backs the OEM container's fuse
    version, how many steps it has, and how many monotonic-counter fuse words
    the i.MX 95 has. IMX95SRM, the fuse map.

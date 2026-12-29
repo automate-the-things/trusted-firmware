@@ -403,8 +403,8 @@ void tfw_ele_key_generate_cmd(struct tfw_ele_msg *m, uint32_t mgmt, const struct
  * (src/common/hsm_api/hsm_key_generate.c line 36); a key type other than
  * NIST P-256 or HMAC or a lifetime other than volatile, TFW_ELE_E_KEY_TYPE;
  * a buffer smaller than TFW_ELE_P256_PUB_LEN for a P-256 key, or any buffer
- * for an HMAC key, TFW_ELE_E_BUFFER. The enclave's failure
- * with the unknown-handle rating, a service closed, is TFW_ELE_E_KEY_MGMT.
+ * for an HMAC key, TFW_ELE_E_BUFFER. The enclave's failure with the
+ * unknown-handle rating, a service closed, is TFW_ELE_E_KEY_MGMT.
  * On 0, `key_id` gets the enclave's key id and the public key is in the
  * caller's buffer; on any refusal `key_id` is left as it was. Every other
  * refusal is tfw_ele_call's. */
