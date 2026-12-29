@@ -24,9 +24,10 @@ override TFW_HW_CRI_DIGEST := $(value TFW_HW_CRI_DIGEST)
 override BOOT_PUBKEY := $(value BOOT_PUBKEY)
 export BOOT_PUBKEY
 # BENCH_KEY and BENCH_PUBKEY (mk/boot-bench.mk) and TMPDIR, where that file puts the image with the
-# UDS in it, are paths and data the same way. One that is not given stays unset, for its default.
+# UDS in it, are paths and data the same way; ESP_IMAGE_VERSION and ESP_SECURE_VERSION are numbers
+# mk/arch/esp32-targets.mk checks as text. One that is not given stays unset, for its default.
 # One that is given is exported by name: make exports a command-line variable, but not one an override has set again.
-$(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR,$(if $(filter undefined,$(origin $(v))),,$(eval override $(v) := $$(value $(v)))$(eval export $(v))))
+$(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR ESP_IMAGE_VERSION ESP_SECURE_VERSION,$(if $(filter undefined,$(origin $(v))),,$(eval override $(v) := $$(value $(v)))$(eval export $(v))))
 
 # VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
 # same way: one from the command line or the environment is pinned to its literal text here,
