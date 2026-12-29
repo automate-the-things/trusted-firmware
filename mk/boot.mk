@@ -365,7 +365,7 @@ $(BOOT_TEST_DIR)/donna_shim.o: boot/verify/donna_shim.c | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -c -o $@ $<
 
 $(BOOT_TEST_DIR)/donna.o: src/third_party/ed25519-donna/ed25519.c | $(BOOT_TEST_DIR)
-	@$(CC) -std=gnu11 -g -O1 $(BOOT_DONNA_HOST) \
+	@$(HOST_CC) -std=gnu11 -g -O1 $(BOOT_DONNA_HOST) \
 	   -Isrc/third_party/ed25519-donna $(EXTRA_CFLAGS) -c -o $@ $<
 
 # The element-backed backends, against the software element.
@@ -443,7 +443,7 @@ $(BOOT_TEST_DIR)/test_sha256_small_mutate: test/unit/boot/test_sha256_small_muta
 UECC_WORD ?= 1
 UECC_HOST_DEFS := $(UECC_DEFS) $(if $(UECC_WORD),-DuECC_WORD_SIZE=$(UECC_WORD))
 $(BOOT_TEST_DIR)/uecc.o: src/third_party/micro-ecc/uECC.c | $(BOOT_TEST_DIR)
-	@$(CC) -std=gnu11 -g -O1 $(UECC_HOST_DEFS) $(EXTRA_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) -std=gnu11 -g -O1 $(UECC_HOST_DEFS) $(EXTRA_CFLAGS) -c -o $@ $<
 
 # Every Wycheproof P-256 P1363 vector against micro-ecc, and the shipping backend's contract, and a trailer v1 signed as the element tier signs.
 $(BOOT_TEST_DIR)/test_boot_p256_soft: test/unit/boot/test_boot_p256_soft.c \
@@ -596,6 +596,15 @@ $(BOOT_TEST_DIR)/test_rp2350_hal_soc: $(RP2350_BOOT_TEST_DIR)/test_rp2350_hal_so
         src/hal/cortex-m/rp2350/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m \
 	  -Isrc/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The OTP's constants, rp_otp_calc.h, over the model of the block every OTP suite of this part links, test/model/cortex-m/rp2350/otp_model.c. That directory has a cm_regs.h of its own, so it comes after $(CM_BOOT_TEST_DIR).
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc
+$(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_otp_calc.c \
+        test/model/cortex-m/rp2350/otp_model.c test/model/cortex-m/rp2350/otp_model.h \
+        boot/hal/cortex-m/rp2350/rp_otp_calc.h src/hal/cortex-m/rp2350/soc_regs.h \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
+	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
+	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 # Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
@@ -653,7 +662,7 @@ $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_
 
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
 BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DIR)/test_boot_rp2350_rom \
-                           $(BOOT_TEST_DIR)/test_rp2350_hal_soc \
+                           $(BOOT_TEST_DIR)/test_rp2350_hal_soc $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc \
                            $(BOOT_TEST_DIR)/test_boot_nrf54l_uart $(BOOT_TEST_DIR)/test_boot_nrf54l_rram \
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
@@ -1419,6 +1428,8 @@ $(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c test/integr
 $(BOOT_INT_DIR)/uECC.o: src/third_party/micro-ecc/uECC.c
 	@mkdir -p $(BOOT_INT_DIR)
 	@$(HOST_CC) -std=gnu11 -O1 $(UECC_DEFS) -Isrc/third_party/micro-ecc -c -o $@ $<
+# The headers the two read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(BOOT_INT_DIR)/boot_harness.d $(BOOT_INT_DIR)/uECC.o.d
 
 ## integration-test-boot: run tfw-boot under simavr
 BOOT_INT_SOFT_ROW := BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 \
@@ -1537,6 +1548,7 @@ endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -DP256_STAGES_UECC_OPT=$(FW_UECC_OPT)u -o $@ $< -lsimavr -lelf
+-include $(P256_STAGES_DIR)/p256_stages_harness.d
 # The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
 p256-stages-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-hang-exec p256-stages-exec
@@ -1560,19 +1572,17 @@ UECC_VECTORS_DIR  := $(BUILD_DIR)/bench/uecc-avr-vectors
 UECC_VECTORS_SRCS := test/bench/uecc_avr_vectors.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
                      src/core/secure_zero.c
 UECC_VECTOR_LEVELS := 1 2
-UECC_VECTORS_INC  := -Isrc/crypto -Isrc/core -Iinclude
-# The compiler lists the headers the sources include (-MM -MP) in <image>.d, read back below, as for p256_stages.elf above.
 ifeq ($(BOARD),atmega2560)
 $(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
-	   $(UECC_VECTORS_INC) -o $@ $(UECC_VECTORS_SRCS)
-	@t=$$(mktemp $@.d.XXXXXX) && $(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) $(UECC_VECTORS_INC) -MM -MP -MT $@ $(UECC_VECTORS_SRCS) > "$$t" && mv -f "$$t" $@.d
--include $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf.d)
+	@sh mk/ccdeps.sh $(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
+	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
+-include $(wildcard $(UECC_VECTORS_DIR)/*.elf.d)
 endif
 $(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+-include $(UECC_VECTORS_DIR)/uecc_vectors_harness.d
 uecc-avr-vectors-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 uecc-avr-vectors-exec
 uecc-avr-vectors-exec: $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf) \

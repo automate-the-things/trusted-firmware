@@ -1,6 +1,6 @@
 # Wire protocol — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 The framed binary protocol between a host and the device: framing, the codec,

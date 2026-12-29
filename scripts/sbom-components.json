@@ -1,0 +1,48 @@
+[
+  {
+    "name": "micro-ecc",
+    "tree": "src/third_party/micro-ecc",
+    "pin_file": "test/third_party/MANIFEST.md",
+    "pin_section": "micro-ecc",
+    "version_key": "tag",
+    "commit_key": "commit",
+    "licence": "BSD-2-Clause",
+    "licence_file": "src/third_party/micro-ecc/LICENSE.micro-ecc.txt"
+  },
+  {
+    "name": "ed25519-donna",
+    "tree": "src/third_party/ed25519-donna",
+    "pin_file": "test/third_party/MANIFEST.md",
+    "pin_section": "ed25519-donna",
+    "version_key": "commit",
+    "commit_key": "commit",
+    "licence": "public domain",
+    "licence_file": "src/third_party/ed25519-donna/ed25519.c"
+  },
+  {
+    "name": "lwIP",
+    "tree": "third_party/lwip",
+    "pin_file": "third_party/lwip/VERSION",
+    "version_key": "lwIP",
+    "commit_key": "commit",
+    "licence": "BSD-3-Clause",
+    "licence_file": "third_party/lwip/COPYING"
+  },
+  {
+    "name": "Unity",
+    "tree": "test/third_party/unity",
+    "pin_file": "test/third_party/MANIFEST.md",
+    "pin_section": "unity",
+    "version_key": "unity",
+    "licence": "MIT",
+    "licence_file": "test/third_party/unity/LICENSE.txt"
+  },
+  {
+    "name": "avr-libc",
+    "package": "avr-libc"
+  },
+  {
+    "name": "newlib-nano",
+    "package": "libnewlib-arm-none-eabi"
+  }
+]

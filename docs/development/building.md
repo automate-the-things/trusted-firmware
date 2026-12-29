@@ -65,6 +65,20 @@ make integration-test               # stage 3 in the integration image, under co
 secret, never a build argument or a layer; without them `xkms/`'s modules do
 not resolve and the build fails.
 
+On github.com a CI run builds the `esp32` image at most once. Its tag is the
+hash of its inputs (`make -s esp32-hash`). `toolchain-image.yml` publishes it
+from `main`, and Preflight looks for that build. When there is none, the
+`esp32-image` job builds the image and hands it to the run's ESP32 jobs as an
+artifact. Those jobs run with `IMAGE_BUILD=never`:
+
+| `IMAGE_BUILD` | `make docker-image-<family>` when no copy of the image is found |
+|---|---|
+| unset | builds it |
+| `never` | fails, naming the image and the job that builds it |
+
+Jobs that share a machine take turns over one image, so it is loaded or pulled
+once. A turn is awaited for at most `IMAGE_LOCK_WAIT` seconds (900).
+
 ## The gate
 
 The five stages of handbook ci-standard.md §1, each a target in `mk/stages.mk`,
@@ -72,7 +86,7 @@ wired as the fleet template wires them:
 
 | Stage | Gates |
 |---|---|
-| `make build` | `firmware-matrix` (size budgets), `bootloader-check`, `sdk-build`, `tfwsim`, `tfwsim-atecc608a`, `tfwsim-app-example`, `reproducible-check` (and again for the example application on the ATmega2560), `bootloader-reproducible-check`, `provenance`, `app-firmware-check` (ATmega2560 and `mps2-an505`), `platform-bake-no-link-check`, `platform-bake-build-check`, `header-deps-check` |
+| `make build` | `firmware-matrix` (size budgets), `bootloader-check`, `sdk-build`, `tfwsim`, `tfwsim-atecc608a`, `tfwsim-app-example`, `reproducible-check` (and again for the example application on the ATmega2560), `bootloader-reproducible-check`, `provenance`, `sbom`, `app-firmware-check` (ATmega2560 and `mps2-an505`), `platform-bake-no-link-check`, `platform-bake-build-check`, `header-deps-check` |
 | `make test` | `TEST_GATES`: `host-test`, `boot-test`, `board-sweep`, `coverage`, `test-asan-host-1`, `test-asan-host-2`, `test-asan-boot`, `verify-vectors`, `xkms-coverage`, `sdk-coverage`, `scripts-test` |
 | `make integration-test` | `integration-test-host` in the integration image: `integration-test-simavr`, `integration-test-boot`, `sdk-test` (with the cross-implementation suite), `app-sdk-check`, `xkms-test`, `xkms-test-v1`, `xkms-e2e-soft` |
 | `make security` | `security-novuln`: `lint` (cppcheck, the `#if`, `__DATE__`, test-sleep and delay-call greps, arch-leak, actionlint), `lint-arch-leak-selftest`, `lint-grep-selftest`, `go-tags-selftest`, `esp32-overlay-selftest`, `verify-vendor`, `releasability`, `releasability-test`, `sdk-lint`, `sdk-verify`, `go-vet`, `go-mod-verify`, `go-gosec`, `go-golangci` (`.golangci.yml`), `xkms-security`, `secrets-scan`; then `vuln`: `go-govulncheck`, `xkms-vuln` |
@@ -199,9 +213,15 @@ toolchain, flag or HAL path — pick up `mk/arch/$(ARCH).mk` (toolchain, flags,
 size, programmer, linker placement) and `src/hal/$(ARCH)/`. A second architecture
 is a directory, not an edit to those files. `BOARD=` is unchanged.
 
-`make provenance` records `arch`, `compiler` and `toolchain` for each image, and
-`make sbom` the same for the toolchain, using whatever the architecture file
-names — nothing in `mk/release.mk` says `avr`.
+`make provenance` records `arch`, `compiler` and `toolchain` for each image, using
+whatever the architecture file names — nothing in `mk/release.mk` says `avr`.
+
+`make sbom` writes one CycloneDX SBOM for each board and tier,
+`build/release/<board>-<tier>.cdx.json`, and `cyclonedx validate` checks it. It
+lists the vendored trees that the `.d` files of the image's objects name, each at
+the version and commit of its pin file, then the compiler and the C library as
+installed. A vendored source that `scripts/sbom-components.json` does not name
+fails the target. `make sbom-one BOARD=<board> CRYPTO=<tier>` writes one file.
 
 ## The simulator
 

@@ -92,7 +92,7 @@ RECORD_HINT = "make board-record BOARD={board} CM_FLASH_TOOL={tool} CM_PROBE_SER
 
 # The boards cortex-m-dk-image signs a set for, and those bench-flash writes one to.
 DK_BOARDS = ("stm32h573i-dk", "frdm-mcxn947", "rp2350-pico2w")
-BENCH_BOARDS = ("stm32h573i-dk", "frdm-mcxn947")
+BENCH_BOARDS = ("stm32h573i-dk", "frdm-mcxn947", "rp2350-pico2w")
 
 
 PRINT = "tfw-print-%: ; @echo $($*)"
@@ -313,6 +313,8 @@ class TestBenchFlash(Bench):
                           "platform": (0x080FE000, 0x2000), "ee": (0x081FE000, 0x2000)},
         "frdm-mcxn947": {"boot": (0x10000000, 32768), "app": (0x10008000, 131072),
                          "platform": (0x101FE000, 0x2000), "ee": (0x101FC000, 0x2000)},
+        "rp2350-pico2w": {"boot": (0x10000000, 32768), "app": (0x10008000, 131072),
+                          "platform": (0x103FF000, 0x1000), "ee": (0x103FE000, 0x1000)},
     }
     DATA = {"boot": b"B" * 64, "app": b"A" * 80, "platform": b"P" * 48}
 
@@ -384,13 +386,14 @@ class TestBenchFlash(Bench):
                     base, size = regions[name]
                     self.assertIn(f"--part {name}:0x{base:08X}:{size}:", r.stdout)
                 base, size = regions["ee"]
-                self.assertIn(f"--keep-out 0x{base:08X}:{size} --sector 8192", r.stdout)
+                self.assertIn(f"--keep-out 0x{base:08X}:{size} --sector {regions['platform'][1]} ", r.stdout)
 
     def test_the_platform_block_is_one_flash_sector(self):
         # bench-flash takes TFW_CM_PLATFORM_SIZE as the erase unit: it must be
         # the flash driver's sector.
         drivers = {"stm32h573i-dk": ("src/hal/cortex-m/stm32h5/soc_regs.h", "TFW_H5_FLASH_SECTOR"),
-                   "frdm-mcxn947": ("boot/hal/cortex-m/mcxn94x/mcxn_flash.h", "TFW_MCXN_FLASH_SECTOR")}
+                   "frdm-mcxn947": ("boot/hal/cortex-m/mcxn94x/mcxn_flash.h", "TFW_MCXN_FLASH_SECTOR"),
+                   "rp2350-pico2w": ("boot/hal/cortex-m/rp2350/rp_flash.h", "TFW_RP_FLASH_SECTOR")}
         for board, (header, name) in drivers.items():
             with self.subTest(board=board):
                 with open(os.path.join(REPO, header), encoding="utf-8") as f:
@@ -454,13 +457,40 @@ class TestBenchFlash(Bench):
         self.assertIn("bench-flash: REFUSED. No whole factory record of frdm-mcxn947 with probe SN1", r.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_bench_flash_writes_the_pico_set_at_the_flash_base(self):
+        # picotool over USB: each part a `load -v` at its own address, the boot
+        # at the flash base, and a `save` of the same range before the next.
+        board = "rp2350-pico2w"
+        path = self.bench_set(board)
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = len(self.calls())
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = [re.sub(r"\S*/(\w+\.bin)", r"\1", c) for c in self.calls()[before:]]
+        self.assertEqual(calls, [
+            "picotool load -v boot.bin -t bin -o 0x10000000 --ser SN1",
+            "picotool save -r 0x10000000 0x10000040 boot.bin.readback -t bin --ser SN1",
+            "picotool load -v app.bin -t bin -o 0x10008000 --ser SN1",
+            "picotool save -r 0x10008000 0x10008050 app.bin.readback -t bin --ser SN1",
+            "picotool load -v platform.bin -t bin -o 0x103FF000 --ser SN1",
+            "picotool save -r 0x103FF000 0x103ff030 platform.bin.readback -t bin --ser SN1"])
+        self.assertIn("each read back equal", r.stdout)
+
+    def test_bench_flash_on_the_pico_without_a_record_is_refused(self):
+        board = "rp2350-pico2w"
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={self.bench_set(board)}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"bench-flash: REFUSED. No whole factory record of {board} with probe SN1 in {self.records}/", r.stderr)
+        self.assertIn(RECORD_HINT.format(board=board, tool="picotool", records=self.records), r.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_a_board_without_a_bench_set_is_refused(self):
         path = self.bench_set("frdm-mcxn947")
-        for board in ("rp2350-pico2w", "mps2-an505", "atmega2560"):
+        for board in ("nucleo-h563zi", "mps2-an505", "atmega2560"):
             with self.subTest(board=board):
                 r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn(f"bench-flash: BOARD={board} is not one of stm32h573i-dk frdm-mcxn947", r.stderr)
+                self.assertIn(f"bench-flash: BOARD={board} is not one of {' '.join(BENCH_BOARDS)}", r.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_a_gated_board_is_refused(self):

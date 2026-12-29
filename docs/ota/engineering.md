@@ -1,6 +1,6 @@
 # OTA — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Covers the code on main; the open work is in #618. The design, the state
@@ -26,16 +26,16 @@ CI runs. "none" means no test that proves it.
 | 8 | ATmega328P: one internal slot, the backup in the store (row limit: no restore, option (a)) | partial | `boot/boot_swap_none.c`, `boards/atmega328p/profile.mk` (`BOOT_PREV`) | none: the store row overflows its boot section by 1 484 B and is not in `BOOT_SUPPORTED` (remaining 1) |
 | 9 | ATmega32U4: one internal slot with the restore from the store | partial | `boot/boot_prev.c` (written, on no supported row: 1 710 B over its 4 096-byte boot section, [below](#the-32u4-measured)) | none on a supported row (remaining 2) |
 | 10 | ATtiny85: no OTA | done | nothing linked | none: a decision |
-| 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | not started | none | none (remaining 5) |
+| 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | partial | `src/tz/ota_fwu_psa.c` (`OTA_BEGIN` to `OTA_STATUS` and `OTA_ACTIVATE` over PSA Firmware Update), `src/tz/mcuboot_image.c`; `make tfm-ota-image` builds the update. No image links them, and no board names `TFM_OTA_SRCS` | `test/unit/test_ota_fwu_psa.c: test_activate_installs_only_after_the_gate`; `test/unit/test_ota_fwu_psa.c: test_end_accepts_a_trailer_that_describes_the_image`; `scripts/test_tfm_ota_image_mk.py`; the trial, the confirm, `OTA_INFO` and a run on a target: none (remaining 5) |
 | 12 | Generic Cortex-M port: the same swap-move as boot-HAL data | done | `boot/boot_swap.c`, `boot/hal/cortex-m/boot_slots.h` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABRollback`; `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABFloor` |
 | 13 | ESP32-P4: ESP-IDF's OTA composed (#48) | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_info_reports_the_running_slot_and_the_session`; `test/unit/test_esp_ota.c: test_auth_activate_and_confirm_are_on_the_wire` |
 | 14 | i.MX 95 M7: AHAB composed (#15) | partial | `src/core/ota_gate_imx95.c`: the application's check of the trailer, the manifest and the floor; no image links it yet, because the board names no `OTA_STORE` | `test/unit/test_imx95_ota_gate.c: test_a_sequence_below_the_floor_is_refused`; the composition itself: none (remaining 6) |
 | 15 | Trailer v1 with the board id; tfw-boot refuses another board's image | done | `boot/boot_image.c`, `boot/boot_policy.c` | `test/unit/boot/test_boot_policy.c: test_a_signed_image_for_another_board_is_refused`; `test/unit/boot/test_boot_policy.c: test_a_relabelled_board_id_is_refused` |
 | 16 | ESP32-P4: the trailer inside the signed image | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32.c: test_another_boards_image_is_refused` |
-| 17 | Composed platforms: the trailer beside the vendor's signature | partial | the i.MX 95's gate reads the trailer and verifies its signature (`src/core/ota_gate_imx95.c`); the Cortex-M33 under TF-M: none | `test/unit/test_imx95_ota_gate.c: test_a_signed_trailer_and_envelope_pass`; `test/unit/test_imx95_ota_gate.c: test_a_trailer_for_another_board_is_refused`; the Cortex-M33: none (remaining 5, 6) |
+| 17 | Composed platforms: the trailer beside the vendor's signature | partial | the i.MX 95's gate reads the trailer and verifies its signature (`src/core/ota_gate_imx95.c`); the Cortex-M33's session does the same at `OTA_ACTIVATE` (`src/core/ota_gate_trailer.c`, called by `src/tz/ota_fwu_psa.c`). No image links either | `test/unit/test_imx95_ota_gate.c: test_a_signed_trailer_and_envelope_pass`; `test/unit/test_imx95_ota_gate.c: test_a_trailer_for_another_board_is_refused`; `test/unit/test_ota_fwu_psa.c: test_activate_refuses_a_bad_trailer_signature_and_installs_nothing` (remaining 5, 6) |
 | 18 | SUIT-subset manifest (ES256, SHA-256) checked before activation: ATmega2560 element tier, in the application at `OTA_ACTIVATE` | done | `src/core/ota_manifest.c`, `src/core/suit.c` (`tfw_suit_gate`) | `test/unit/test_ota_manifest.c: test_a_good_manifest_activates`; `test/unit/test_ota_manifest.c: test_another_boards_class_id_is_refused`; `sdk/go/cmd/tfwctl/e2e_ota_manifest_test.go: TestE2EOTAManifestAcceptsAnImageItNames` |
 | 19 | The same, ESP32 layer 0 | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32.c: test_a_manifest_sequence_below_the_floor_is_refused` |
-| 20 | The same, soft tier | not started | none: no stored key ([architecture.md](architecture.md#open-questions-for-the-owner), open question 2) | none (remaining 4) |
+| 20 | The same, soft tier | not started | none: `tfw-boot` reads no manifest yet. It is to check it on the Cortex-M boards, under the image key it links ([plan 1807](../plans/1807.md), slices 6 and 8); the ATmega2560's soft row takes no update | none (remaining 4) |
 | 21 | The 4 KB parts (328P, 32U4) trailer-only; `make` refuses `OTA_MANIFEST=1` there | done | `mk/firmware.mk`, `src/core/ota_manifest_none.c` | `scripts/test_manifest_refused.py` |
 | 22 | The envelope travels after the image, a u16 length first, counted in `OTA_BEGIN`'s total | done | `tools/image-seal/` | `test/unit/test_image_seal.c: test_the_envelope_follows_the_image_with_its_length`; `test/unit/test_image_seal.c: test_an_envelope_counts_in_the_stream_length` |
 | 23 | A sequence below the rollback floor refused at `OTA_ACTIVATE` | done | `src/core/ota_manifest.c` | `test/unit/test_ota_manifest.c: test_a_sequence_below_the_floor_is_refused` |
@@ -127,7 +127,10 @@ main, each with where; every other item is unmet (the table above).
     geometry as boot-HAL data. Met: `boot/boot_swap.c` under QEMU, the
     geometry in `boot/hal/cortex-m/boot_slots.h` (the table above).
 12. The Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update
-    and checked in our update partition ([plan 1692](../plans/1692.md)).
+    and checked in our update partition ([plan 1692](../plans/1692.md)). The
+    session for `0x68`–`0x6B` and `0x6D` is written and host-tested
+    (`src/tz/ota_fwu_psa.c`); no image links it, and the partition, the trial,
+    the confirm and `OTA_INFO` are not written.
 13. The i.MX 95 M7 under AHAB (with #15). The check of the trailer, the
     manifest and the floor is written (`tfw_imx95_ota_gate`,
     `src/core/ota_gate_imx95.c`); the staging it runs behind and the AHAB
@@ -145,9 +148,9 @@ main, each with where; every other item is unmet (the table above).
 
 1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#618); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
 2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 710 B ([below](#the-32u4-measured)) or a decision (#618).
-3. ATmega32U4 `ETH=1` stager: 18 522 / 14 336, 4 186 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
+3. ATmega32U4 `ETH=1` stager: 18 626 / 14 336, 4 290 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
 4. Manifest check on the soft tier: in `tfw-boot` on the Cortex-M boards, under the image key it links ([plan 1807](../plans/1807.md), slices 6 and 8); the ATmega2560's soft row takes no update and checks none.
-5. Cortex-M33 under TF-M (#1692): `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature, the authorization, the trailer and the manifest checked in our update partition; the slices are in [plan 1692](../plans/1692.md).
+5. Cortex-M33 under TF-M (#1692): the staging and install session is written and host-tested (row 11). Left: an image that links it, our update partition in the secure world, which holds the authorization, trailer and manifest checks, the trial, `OTA_CONFIRM` and `OTA_INFO`; the slices are in [plan 1692](../plans/1692.md).
 6. i.MX 95 M7 under AHAB, the trailer beside the container signature: an image that stages and links `src/core/ota_gate_imx95.c`, and the AHAB container; with #15 and trusted-imx95.
 7. ESP32-P4 eFuse anti-rollback on the board, with `ESP_SECURE_VERSION` as its number: hardware, with no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` before it (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). No fuse is burnt on a board before the v1 release candidate.
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
@@ -239,13 +242,13 @@ dropped or weakened to save bytes.
 
 | Image | Command | Flash | RAM | Result |
 |---|---|---|---|---|
-| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 870 / 14 336 | 779 / 1 280 | fits |
-| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 15 044 / 14 336 | 806 / 1 280 | 708 B over |
-| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 522 / 14 336 | 920 / 1 280 | 4 186 B over |
+| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 974 / 14 336 | 780 / 1 280 | fits |
+| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 15 150 / 14 336 | 807 / 1 280 | 814 B over |
+| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 626 / 14 336 | 921 / 1 280 | 4 290 B over |
 | tfw-boot, row `:0:1` with the `PREV` restore | `make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1` | ld: `text` overflowed by 1 710 B; core 5 972 / 4 096 | 639 | 1 710 B over |
 
-The W5100 driver and the network stack alone take the application 708 bytes
-past its line; the stager adds 3 478 more.
+The W5100 driver and the network stack alone take the application 814 bytes
+past its line; the stager adds 3 476 more.
 
 **The boot overrun.** The `:0:1` core (`measure/core.elf` of the candidate
 build) is 5 860 bytes of text and 112 of initialised data, against the `:0:0`
@@ -313,12 +316,12 @@ measure the application.
 | `atmega328p:atecc608a:atecc608a:atecc608a:0:0` | 3 698 / 4 096, rec. (`make bootloader`, avr-gcc 14.2.0) | ≤ 300, rec. (avr-gcc 14.2.0), one call site | ≥ 3 398 | ≤ 698 | no OTA in boot, nothing to stage: n/a | full, fits |
 | `atmega32u4:atecc608a:atecc608a:atecc608a:0:0` | 3 700 / 4 096, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 400 | ≤ 696 | n/a, as the 328P | full, fits |
 | `atmega2560:atecc608a:atecc608a:atecc608a:0:0` | 3 756 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 456 | ≤ 4 736 | n/a | full, fits |
-| `atmega2560:atecc608a:atecc608a:atecc608a:1:0` | 8 138 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 7 838 | ≤ 354 | ≤ 100, est.; app 29 384 / 65 536 with the manifest check, rec. ([below](#the-manifest-check-on-the-atmega2560)) | full, fits |
+| `atmega2560:atecc608a:atecc608a:atecc608a:1:0` | 8 138 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 7 838 | ≤ 354 | ≤ 100, est.; app 29 522 / 65 536 with the manifest check, rec. ([below](#the-manifest-check-on-the-atmega2560)) | full, fits |
 | `atmega2560:atecc608a:atecc608a:atecc608a:0:1` | 7 056 / 8 192, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 6 456 | ≤ 1 736 | ≤ 100, est.; app as above | full, fits |
 | `atmega2560:soft:soft:p256-soft:0:0` | 8 164 / 8 192, rec. (as above) | ≤ 304, rec. (avr-gcc 14.2.0) | not built: the soft row keeps the full gate | 28 with the full gate, rec. | n/a | full, by the split gate |
 | `mps2-an505:soft:soft:p256-soft:0:0` | 6 956 / 32 768, rec. (`make bootloader-check`, arm-none-eabi-gcc 14.2.1); ram 324 / 32 768 | not measured | not built: soft row | 25 812 with the full gate, rec. | n/a | full, by the split gate |
-| `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (measured with the `PREV` restore, `BOOT_PREV=1`; the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1 484 bytes over without it) | 5 816 / 4 096: 1 720 over, rec. (`make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 216 | ≥ 1 120 over | ≤ 100, est.; app 22 964 / 28 672 with `ETH=1` and the stager, rec. (`make firmware BOARD=atmega328p ETH=1`) | does not fit either way |
-| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 806 / 4 096: 1 710 over, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 206 | ≥ 1 110 over | ≤ 100, est.; app with `ETH=1` and the stager 18 522 / 14 336, 4 186 over, rec. (`make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
+| `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (measured with the `PREV` restore, `BOOT_PREV=1`; the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1 484 bytes over without it) | 5 816 / 4 096: 1 720 over, rec. (`make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 216 | ≥ 1 120 over | ≤ 100, est.; app 23 072 / 28 672 with `ETH=1` and the stager, rec. (`make firmware BOARD=atmega328p ETH=1`) | does not fit either way |
+| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 806 / 4 096: 1 710 over, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 206 | ≥ 1 110 over | ≤ 100, est.; app with `ETH=1` and the stager 18 626 / 14 336, 4 290 over, rec. (`make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
 
 The table leaves out the supported Cortex-M rows other than the `mps2-an505`
 base row.
@@ -372,6 +375,8 @@ the "est." figures stand.
 | `src/core/ota_stage.c`, `src/core/ota_stage.h` | Application stager: `OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS` into the external store's `STAGE` area; checks the trailer, board id and SHA-256 at `OTA_END`; `OTA_ACTIVATE` writes `MARK` (`tfw_stage_activate`) |
 | `src/core/ota_manifest.c`, `src/core/ota_manifest_none.c` | `OTA_ACTIVATE`'s manifest check: reads the envelope after the staged image and holds it to the staged trailer through `tfw_suit_gate`. The stub, which answers `TFW_OK`, on every stager that does not link the reader |
 | `src/core/ota_gate_imx95.c` | The i.MX 95 M7's gate behind that check (`BOARD_OTA_GATE_SRCS`, `TFW_OTA_INSTALL_GATE`): the trailer and its signature, the board id, the manifest and the floor, on a board with no tfw-boot. No image links it yet |
+| `src/core/ota_gate_trailer.c` | The install gate the i.MX 95 M7 and the TF-M session share: the trailer's signature, the board id, the floor and the manifest |
+| `src/tz/ota_fwu_psa.c`, `src/tz/mcuboot_image.c` | The staging commands and `OTA_ACTIVATE` over PSA Firmware Update, for a board under TF-M, and the read of MCUboot's image header the trailer is held to. No image links them yet |
 | `src/core/ota_activate.c` | `OTA_ACTIVATE`, on every stager over an external store |
 | `src/core/ota_auth.c` | `OTA_AUTH`: holds the authorization for the next command only, an activate or a confirm. On every stager, and on every image for a two-slot tfw-boot (`BOOT_AB=1`), with or without the stager |
 | `src/core/ota_ctl.c` | `OTA_INFO` and `OTA_CONFIRM`, on every image for a two-slot tfw-boot (`BOOT_AB=1`), with or without the stager; `ota_floor_auto.c` beside it reads the floor from `ota_floor_atecc.c` or `ota_floor_eeprom.c` by the tier in tfw-boot's handoff, and a board with no element tier links `ota_floor_eeprom.c` alone |
@@ -465,8 +470,8 @@ in [wiznet-probe.md](../development/wiznet-probe.md), "Toolchain".
 
 | Image | Flash | RAM |
 |---|---|---|
-| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 29 384 / 65 536 | 1 198 / 2 048 |
-| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 600 / 65 536 | 1 180 / 2 048 |
+| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 29 522 / 65 536 | 1 199 / 2 048 |
+| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 738 / 65 536 | 1 181 / 2 048 |
 | The check's cost | 3 784 | 18 |
 
 The ADR's estimate is about 3 086 bytes: 2 886 for the reader, linked against

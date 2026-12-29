@@ -225,18 +225,18 @@ class TestP256StagesSettings(unittest.TestCase):
         self.assertTrue(line[-1].rstrip().endswith("p256_stages.elf"), line[-1])
 
 
-    def check_a_recorded_header_rebuilds(self, goal, image):
-        """image's rule records the headers its sources include (-MM) and
-        reads them back: an image older than such a header is out of date, so
-        goal never runs a stale image."""
+    def test_a_header_the_probe_includes_rebuilds_the_image(self):
+        """The probe's ELF rule records the headers its sources include
+        (-MM, #1607) and reads them back: an image older than such a header
+        is out of date, so p256-stages-run never times a stale image."""
         env = {k: v for k, v in os.environ.items() if k not in SCRUB}
         with tempfile.TemporaryDirectory() as tmp:
             build = os.path.join(tmp, "build")
             show = subprocess.run(["make", "-n", "--no-print-directory", "BOARD=atmega2560",
-                                   goal, "BUILD_DIR=" + build],
+                                   "p256-stages-exec", "BUILD_DIR=" + build],
                                   cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(0, show.returncode, show.stdout + show.stderr)
-            deps = [ln for ln in show.stdout.splitlines() if " -MM " in ln and image in ln]
+            deps = [ln for ln in show.stdout.splitlines() if " -MM " in ln and "p256_stages.elf" in ln]
             self.assertTrue(deps, "the ELF rule records no header dependencies:\n" + show.stdout)
             elf = deps[-1].split(" -MT ", 1)[1].split(" ", 1)[0]
             os.makedirs(os.path.dirname(elf))
@@ -259,13 +259,28 @@ class TestP256StagesSettings(unittest.TestCase):
                                cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
 
-    def test_a_header_the_probe_includes_rebuilds_the_image(self):
-        self.check_a_recorded_header_rebuilds("p256-stages-exec", "p256_stages.elf")
-
     def test_a_header_the_vectors_include_rebuilds_each_image(self):
-        for image in ("uecc_avr_vectors-1.elf", "uecc_avr_vectors-2.elf"):
-            with self.subTest(image=image):
-                self.check_a_recorded_header_rebuilds("uecc-avr-vectors-exec", image)
+        """Each vector image is built with the AVR compiler; make then holds it
+        up to date, and out of date once src/crypto/p256_scalar.h is newer
+        (-W), so uecc-avr-vectors-exec never runs a stale image."""
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        with tempfile.TemporaryDirectory() as tmp:
+            build = os.path.join(tmp, "build")
+            for level in ("1", "2"):
+                with self.subTest(level=level):
+                    elf = os.path.join(build, "bench", "uecc-avr-vectors", "uecc_avr_vectors-%s.elf" % level)
+
+                    def make(*args):
+                        return subprocess.run(["make", "--no-print-directory", "BOARD=atmega2560",
+                                               "BUILD_DIR=" + build, *args, elf],
+                                              cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
+
+                    run = make()
+                    self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+                    q = make("-q")
+                    self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
+                    q = make("-q", "-W", "src/crypto/p256_scalar.h")
+                    self.assertEqual(1, q.returncode, "an image older than a header it includes is up to date: " + q.stdout + q.stderr)
 
 
 class TestBootHarnessLauncher(unittest.TestCase):

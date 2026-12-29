@@ -1,6 +1,6 @@
 # Device provisioning — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 `tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives a

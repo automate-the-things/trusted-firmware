@@ -1,6 +1,6 @@
 # OTA — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 What is on the wire and in `sdk/go` on main (issues #75, #52, #48). The frames,
@@ -144,7 +144,10 @@ there. A device with no valid block there is provisioned with
 | `OTA_CONFIRM` | `TFW_ERR_BAD_STATE` (19) | no trial is running, or no running image was handed off by tfw-boot |
 | any | `TFW_ERR_BAD_ARGC` (5) | the payload length is wrong for the command |
 
-A store or EEPROM failure returns the driver's status.
+An EEPROM failure, or a store failure while `OTA_ACTIVATE` writes the held
+signature, returns the driver's status. On an external store, a failure of the
+re-read or of the `MARK` write in `OTA_ACTIVATE` answers `TFW_ERR_BAD_STATE`
+(`src/core/ota_activate.c`).
 
 ### EEPROM_WRITE on the network block (#233)
 

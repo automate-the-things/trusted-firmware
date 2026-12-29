@@ -1,6 +1,6 @@
 # Wire protocol — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 No CLI surface of its own: the protocol is exercised through `tfwctl` (and,

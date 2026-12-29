@@ -3,10 +3,10 @@
 
 Codex round 1 on #613 found two P1s:
 
-- the image job's docs-only path builds only the toolchain image but passed
-  the esp32 and integration images to scripts/ci-image-history.sh, which
-  exits 1 on an image it cannot inspect; on the docs-only path the step
-  checks the toolchain image alone;
+- the image job builds only the toolchain image but passed the esp32 and
+  integration images to scripts/ci-image-history.sh, which exits 1 on an
+  image it cannot inspect; the step checks the toolchain image alone, and
+  the jobs that build or take the esp32 image check that one;
 - the integration and soak jobs leased (and so checked) only an integration
   image already on the daemon: a cold daemon took no lease, skipped the
   check, and `make integration-test` then built and ran the image unchecked.
@@ -110,10 +110,10 @@ def executable(path, text):
 
 
 class ImageJobDocsOnly(unittest.TestCase):
-    """P1: the docs-only path checks only the toolchain image it built."""
+    """P1: each job checks the images it has, and no other."""
 
-    def checked(self, docs_only):
-        script = run_script(step("image", CHECK))
+    def checked(self, docs_only, job="image", name=CHECK):
+        script = run_script(step(job, name))
         with tempfile.TemporaryDirectory() as d:
             os.mkdir(os.path.join(d, "scripts"))
             log = os.path.join(d, "args.log")
@@ -132,16 +132,28 @@ class ImageJobDocsOnly(unittest.TestCase):
     def test_docs_only_checks_the_toolchain_image_alone(self):
         self.assertEqual(self.checked("true"), ["tf-ci-toolchain:t"])
 
-    def test_code_path_checks_the_toolchain_and_esp32_images(self):
+    def test_code_path_checks_the_toolchain_image(self):
         # ci-template v1.85.0: the integration image is the integration-image
         # job's (built once per run and checked there), not the image job's.
-        want = ["tf-ci-toolchain:t", "tf-ci-esp32:e"]
-        self.assertEqual(self.checked(None), want)
-        self.assertEqual(self.checked("false"), want)
+        # The esp32 image is the esp32-image job's, in the same way.
+        self.assertEqual(self.checked(None), ["tf-ci-toolchain:t"])
+        self.assertEqual(self.checked("false"), ["tf-ci-toolchain:t"])
 
-    def test_step_reads_docs_only_from_preflight(self):
-        self.assertRegex(step("image", CHECK),
-                         r"\n          DOCS_ONLY: \$\{\{ needs\.preflight\.outputs\.docs_only \}\}")
+    def test_image_job_has_no_esp32_image_to_check(self):
+        # So its check needs no docs-only case.
+        for name, text in steps("image"):
+            script = run_script(text) if "run:" in text else ""
+            self.assertNotRegex(script, r"docker-(build|image)-esp32", name)
+
+    def test_the_esp32_image_is_checked_before_a_job_gets_it(self):
+        # The builder's `save` checks the image before it writes the file.
+        save = step_index("esp32-image", "Hand the esp32 image to the run's jobs")
+        self.assertIn("scripts/ci-image-cache.sh save esp32", run_script(steps("esp32-image")[save][1]))
+        self.assertLess(step_index("esp32-image", "Build the esp32 image once"), save)
+        # The build job checks the image it took, whichever way it came.
+        name = "Check the esp32 image carries no private address"
+        self.assertEqual(self.checked(None, "esp32-build", name), ["tf-ci-esp32:e"])
+        self.assertLess(step_index("esp32-build", "Reuse the esp32 image"), step_index("esp32-build", name))
 
 
 class IntegrationImageBuiltBeforeCheck(unittest.TestCase):
