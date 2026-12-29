@@ -1,0 +1,7 @@
+$ tfwctl i2c 0x50 - 2
+dead
+$ tfwctl -json i2c 0x50 - 2
+{
+  "addr": 80,
+  "hex": "dead"
+}

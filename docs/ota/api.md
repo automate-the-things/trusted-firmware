@@ -62,8 +62,10 @@ next reset ([architecture.md](architecture.md)).
 
 ### Activate, confirm and info
 
-ADR decision 8's three control commands (`src/core/commands.def`). They are
-serial only: none is on the Ethernet allow-list. `OTA_ACTIVATE` is linked on
+ADR decision 8's three control commands (`src/core/commands.def`). `OTA_INFO` is
+serial only; `OTA_ACTIVATE` and `OTA_CONFIRM`, with the `OTA_AUTH` before them,
+are on the Ethernet allow-list too (ruling 1881 TF-1), and an authorization
+holds only on the connection that sent it. `OTA_ACTIVATE` is linked on
 every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
 `OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`). An image
 without one answers `TFW_ERR_UNKNOWN_CMD` (4).
@@ -292,8 +294,10 @@ are a file. There the build stamps `ESP_IMAGE_VERSION` into both the trailer's
 refuse an image where they differ (`TFW_ERR_PROTECTED_REGION`, 16), and
 ESP-IDF's bootloader raises the eFuse floor to the image's `secure_version` as it
 loads the entry layer 0 wrote `ESP_OTA_IMG_VALID` (`test/integration/esp32/qemu_test.py`,
-step 11). No application code raises it. Which releases advance the floor on a real board is the owner's
-decision; no board's eFuses are burned until it is made.
+step 11). No application code raises it. On a real board no release advances the eFuse
+floor before the first v1 production release candidate, and a fuse simulation
+tier comes first (owner ruling 1881, 2026-12-09); no board's eFuses are burned
+until then, and the floor is the software record in `tfw_floor`.
 
 **Layer 0's floor.** Layer 0 keeps its own rollback floor in the `tfw_floor`
 partition (data subtype `0x44`, 8 KB, not encrypted; both `partitions.csv`).

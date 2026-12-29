@@ -1,0 +1,7 @@
+$ tfwctl eeprom-write 0x10 dead
+wrote 2 bytes at 0x010
+$ tfwctl -json eeprom-write 0x10 dead
+{
+  "addr": 16,
+  "bytes": 2
+}

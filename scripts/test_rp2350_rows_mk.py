@@ -12,6 +12,7 @@ lifted the AVR gate for rp2350 (ruling 697), so `make flash` refuses no row.
 Make variables and recipes only: nothing is compiled, so no cross toolchain is
 needed."""
 
+import importlib.util
 import os
 import subprocess
 import tempfile
@@ -122,16 +123,17 @@ class Rp2350RowSwitches(unittest.TestCase):
                     self.assertNotIn(src, srcs)
 
 
-def flash(*row, picotool=True):
-    """`make flash` on a row, with its image taken as built (-o): the recipe
-    only, so nothing is compiled. Stand-ins first on PATH, picotool and the
+def flash(fw_dir, *row, picotool=True):
+    """`make flash` on a row, FW_DIR=fw_dir, with the stand-in image there
+    taken as built (-o): only the ELF size-check reads is compiled, and the
+    stand-in is Intel HEX inside the slot, which size-check holds it to
+    (stand_in below). Stand-ins first on PATH, picotool and the
     toolchain's objcopy, log any call and fail; with picotool=False there is no
     picotool stand-in, and PATH is one directory of links to every other tool
     on the host's PATH, so no picotool is found and make, sh and the rest are. Either way the result does not
     depend on whether the host has the real one, and with no record in an
     empty record directory nothing could reach a board. Returns the exit
     code, stderr and the stand-in's call log."""
-    fw_dir = var("FW_DIR", *row)[0]
     with tempfile.TemporaryDirectory() as tmp:
         tools = os.path.join(tmp, "bin")
         records = os.path.join(tmp, "records")
@@ -161,7 +163,7 @@ def flash(*row, picotool=True):
         env = dict(os.environ, PATH=tools)
         p = subprocess.run(
             ["make", "-s", "--no-print-directory", "-o", fw_dir + "/trusted-firmware.hex",
-             "flash", *BOARD, *row, "CM_PROBE_SERIAL=modelprobe", "CM_RECORD_DIR=" + records],
+             "flash", *BOARD, *row, "FW_DIR=" + fw_dir, "CM_PROBE_SERIAL=modelprobe", "CM_RECORD_DIR=" + records],
             cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             check=False)
         log = ""
@@ -171,24 +173,42 @@ def flash(*row, picotool=True):
     return p.returncode, p.stderr, log
 
 
+def stand_in(fw_dir, *row):
+    """1 KiB of Intel HEX at the start of the row's application slot, as the
+    row's trusted-firmware.hex in fw_dir."""
+    # The Cortex-M flash tests' writer, loaded by path: one HEX writer for both.
+    spec = importlib.util.spec_from_file_location(
+        "cortex_m_flash_stand_in", os.path.join(REPO, "scripts", "test_cortex_m_flash.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    base = int(var("FWHASH_BASE", *row)[0], 0)
+    with open(os.path.join(fw_dir, "trusted-firmware.hex"), "w", encoding="ascii") as f:
+        f.write(mod.intel_hex(base, bytes(range(256)) * 4))
+
+
 class Rp2350FlashRows(unittest.TestCase):
 
     def test_every_row_reaches_the_write_path(self):
         for row in ((), ("I2C=1",), ("PERIPH=1",), ("I2C=0",), ("PERIPH=0",)):
-            with self.subTest(row=row, picotool=True):
-                rc, err, calls = flash(*row)
-                self.assertNotEqual(rc, 0)
-                self.assertIn("flash: REFUSED. No whole factory record of rp2350-pico2w", err)
-                self.assertNotIn("host-test only", err)
-                self.assertNotIn("AVR gate", err)
-                self.assertEqual(calls, "")  # the guard stops before any picotool call
-            with self.subTest(row=row, picotool=False):
-                rc, err, calls = flash(*row, picotool=False)
-                self.assertNotEqual(rc, 0)
-                self.assertIn("flash: picotool is not on PATH", err)
-                self.assertNotIn("host-test only", err)
-                self.assertNotIn("AVR gate", err)
-                self.assertEqual(calls, "")
+            with tempfile.TemporaryDirectory() as fw_dir:
+                stand_in(fw_dir, *row)
+                self.write_path(fw_dir, row)
+
+    def write_path(self, fw_dir, row):
+        with self.subTest(row=row, picotool=True):
+            rc, err, calls = flash(fw_dir, *row)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("flash: REFUSED. No whole factory record of rp2350-pico2w", err)
+            self.assertNotIn("host-test only", err)
+            self.assertNotIn("AVR gate", err)
+            self.assertEqual(calls, "")  # the guard stops before any picotool call
+        with self.subTest(row=row, picotool=False):
+            rc, err, calls = flash(fw_dir, *row, picotool=False)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("flash: picotool is not on PATH", err)
+            self.assertNotIn("host-test only", err)
+            self.assertNotIn("AVR gate", err)
+            self.assertEqual(calls, "")
 
 
 if __name__ == "__main__":

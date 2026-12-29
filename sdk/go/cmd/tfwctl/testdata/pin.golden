@@ -1,0 +1,33 @@
+$ tfwctl pin 3
+pin         3
+flags       (none)
+port.bit    2.5
+pwm         available
+$ tfwctl -json pin 3
+{
+  "Pin": 3,
+  "Flags": 0,
+  "HasPort": true,
+  "Port": 2,
+  "Bit": 5,
+  "HasADC": false,
+  "ADCChannel": 0,
+  "PWM": 1
+}
+$ tfwctl pin 14
+pin         14
+flags       (none)
+port.bit    none -- analog input, readable but never driven
+adc channel 6
+pwm         none
+$ tfwctl -json pin 14
+{
+  "Pin": 14,
+  "Flags": 0,
+  "HasPort": false,
+  "Port": 0,
+  "Bit": 0,
+  "HasADC": true,
+  "ADCChannel": 6,
+  "PWM": 0
+}

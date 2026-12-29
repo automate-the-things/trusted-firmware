@@ -4,8 +4,10 @@
 
 Before every CI job that needs a devcontainer image, ensure-image.sh decides
 whether to build it: the image on the daemon wins, then a trusted image on the
-daemon (tagged as the image), then with IMAGE_PULL=1 the registry (the image,
-then the trusted one), and `make <target>` last; with IMAGE_PUSH=1 a built
+daemon (tagged as the image), then on github.com with GHCR_TOKEN set main's
+build of the same content hash from ghcr.io (scripts/ci-image-cache.sh pull
+<family>), then with IMAGE_PULL=1 the registry (the image, then the trusted
+one), and `make <target>` last; with IMAGE_PUSH=1 a built
 image and its cache tag are pushed, and a refused push only warns. These
 tests copy the real script into a temporary directory beside a fake
 docker-tag.sh, put a fake docker and a fake make first on PATH (no daemon, no
@@ -38,7 +40,7 @@ FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
 listed() { local r; for r in $2; do [ "$r" = "$1" ] && return 0; done; return 1; }
 case "$1 $2" in
-  "image inspect") listed "$3" "${FAKE_HAVE:-}" ;;
+  "image inspect") listed "$3" "${FAKE_HAVE:-} $(cat "${FAKE_HAVE_FILE:-/dev/null}" 2>/dev/null)" ;;
   "pull -q") listed "$3" "${FAKE_PULL:-}" ;;
   "push -q") listed "$3" "${FAKE_PUSH:-}" ;;
   *) exit 99 ;;
@@ -52,6 +54,15 @@ exit "${FAKE_MAKE_RC:-0}"
 
 FAKE_TAG = r"""#!/usr/bin/env bash
 echo "docker-tag.sh $*" >> "$FAKE_LOG"
+"""
+
+# The fake ci-image-cache.sh: `pull <family>` logs its argv and the handover
+# variables it sees, and succeeds (leaving $FAKE_GHCR_IMAGE on the fake
+# daemon by appending it to the have list file) when $FAKE_GHCR is 1.
+FAKE_CACHE = r"""#!/usr/bin/env bash
+echo "ci-image-cache.sh $* ref=${IMAGE_REF:-} tar=${IMAGE_TAR:-} id=${IMAGE_ID:-}" >> "$FAKE_LOG"
+[ "${FAKE_GHCR:-0}" = 1 ] || exit 1
+[ -z "${FAKE_GHCR_IMAGE:-}" ] || echo "$FAKE_GHCR_IMAGE" >> "$FAKE_HAVE_FILE"
 """
 
 
@@ -75,6 +86,8 @@ class EnsureImageTest(unittest.TestCase):
         self.script = os.path.join(self.scripts, "ensure-image.sh")
         shutil.copyfile(SCRIPT, self.script)
         _write_exec(os.path.join(self.scripts, "docker-tag.sh"), FAKE_TAG)
+        _write_exec(os.path.join(self.scripts, "ci-image-cache.sh"), FAKE_CACHE)
+        self.have_file = os.path.join(root, "have")
         _write_exec(os.path.join(self.bin, "docker"), FAKE_DOCKER)
         _write_exec(os.path.join(self.bin, "make"), FAKE_MAKE)
 
@@ -82,7 +95,8 @@ class EnsureImageTest(unittest.TestCase):
         clean = {
             k: v
             for k, v in os.environ.items()
-            if k not in ("IMAGE_PULL", "IMAGE_PUSH", "IMAGE_CACHE_REF")
+            if k not in ("IMAGE_PULL", "IMAGE_PUSH", "IMAGE_CACHE_REF", "GITHUB_SERVER_URL", "GHCR_TOKEN",
+                         "IMAGE_REF", "IMAGE_TAR", "IMAGE_ID")
             and not k.startswith("FAKE_")
         }
         clean.update(
@@ -92,6 +106,7 @@ class EnsureImageTest(unittest.TestCase):
             FAKE_PULL=" ".join(pull),
             FAKE_PUSH=" ".join(push),
             FAKE_MAKE_RC=str(make_rc),
+            FAKE_HAVE_FILE=self.have_file,
         )
         clean.update(env)
         proc = subprocess.run(
@@ -225,6 +240,72 @@ class EnsureImageTest(unittest.TestCase):
         self.assertEqual(
             calls, [f"docker image inspect {IMAGE}", f"make --no-print-directory {TARGET}"]
         )
+
+    # On github.com with GHCR_TOKEN: main's build of the content hash from
+    # ghcr.io, after the daemon and before the forge registry and the build;
+    # the family comes from the target, and the toolchain handover variables
+    # never reach the lookup.
+    def test_ghcr_hit_is_used_and_nothing_built(self):
+        for family in ("toolchain", "esp32", "optee"):
+            with self.subTest(family=family):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                if os.path.exists(self.have_file):
+                    os.remove(self.have_file)
+                proc, calls = self.run_script(
+                    f"docker-build-{family}", IMAGE, pull=(IMAGE,), IMAGE_PULL="1",
+                    GITHUB_SERVER_URL="https://github.com", GHCR_TOKEN="<stub>",
+                    IMAGE_REF="ghcr.io/x/y@sha256:0", IMAGE_TAR="/t.tar", IMAGE_ID="sha256:1",
+                    FAKE_GHCR="1", FAKE_GHCR_IMAGE=IMAGE,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(
+                    calls,
+                    [
+                        f"docker image inspect {IMAGE}",
+                        f"ci-image-cache.sh pull {family} ref= tar= id=",
+                        f"docker image inspect {IMAGE}",
+                    ],
+                )
+                self.assertIn("main's build from ghcr.io, not built", proc.stdout)
+
+    def test_ghcr_miss_builds(self):
+        proc, calls = self.run_script(
+            "docker-build-esp32", IMAGE, GITHUB_SERVER_URL="https://github.com", GHCR_TOKEN="<stub>"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            calls,
+            [
+                f"docker image inspect {IMAGE}",
+                "ci-image-cache.sh pull esp32 ref= tar= id=",
+                "make --no-print-directory docker-build-esp32",
+            ],
+        )
+
+    def test_ghcr_pull_that_leaves_no_image_fails(self):
+        proc, calls = self.run_script(
+            "docker-build-optee", IMAGE, GITHUB_SERVER_URL="https://github.com", GHCR_TOKEN="<stub>", FAKE_GHCR="1"
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse([c for c in calls if c.startswith("make")])
+
+    def test_no_ghcr_without_token_or_off_github(self):
+        for env in ({"GITHUB_SERVER_URL": "https://github.com"},
+                    {"GITHUB_SERVER_URL": "https://forge.invalid", "GHCR_TOKEN": "<stub>"}):
+            with self.subTest(env=env):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                proc, calls = self.run_script("docker-build-esp32", IMAGE, FAKE_GHCR="1", **env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(calls, [f"docker image inspect {IMAGE}", "make --no-print-directory docker-build-esp32"])
+
+    def test_ghcr_not_asked_for_the_integration_image(self):
+        proc, calls = self.run_script(
+            "docker-build-it", IMAGE, GITHUB_SERVER_URL="https://github.com", GHCR_TOKEN="<stub>", FAKE_GHCR="1"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [f"docker image inspect {IMAGE}", "make --no-print-directory docker-build-it"])
 
 
 if __name__ == "__main__":

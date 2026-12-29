@@ -59,7 +59,7 @@ env:
   FUZZ_PKGS: './...'     # customized: kept; listed per Go module (FUZZ_MODULES)
   FUZZ_ROW_ISSUE: ''     # customized: kept empty, no testing SPEC row (ruling 573)
   FUZZ_MODULES: 'sdk/go xkms'  # customized: no root go.mod; targets are listed and run in each Go module
-  GO_VERSION: '1.27.4'   # customized: as nightly.yml (no root go.mod for go-version-file); keep in lockstep with it
+  GO_VERSION: '1.27.5'   # customized: as nightly.yml (no root go.mod for go-version-file); keep in lockstep with it
   FUZZ_BUDGET_S: '600'
   FUZZ_MIN_S: '30'
 

@@ -403,6 +403,17 @@ class TestBudgets(FixtureTree):
         errors = self.assertFails("BOOT_BASE 0x7000 + BOOT_SECTION 2048 is not the top of flash 32768")
         self.assertNotIn("boot region", "\n".join(errors))
 
+    def test_imx95_m7_reserves_no_tfw_boot_region(self):
+        # AHAB alone (#1440 slice 8): the System Manager starts the M7 image
+        # from ITCM 0, so the part has no boot_end and the board no BOOT_*.
+        part = bc.PARTS["mimx9596-m7"]
+        self.assertNotIn("boot_end", part)
+        self.assertTrue(part["boot"])
+        mk = bc.read_mk(os.path.join(REPO, "boards", "frdm-imx95-m7", "profile.mk"))
+        for name in ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET"):
+            self.assertNotIn(name, mk)
+        self.assertEqual(int(mk["APP_BASE"], 0), 0)
+
     def test_no_boot_part_with_a_soft_tier_fails(self):
         self.edit("boards/tiny/profile.mk", "BOARD_TIERS    := none", "BOARD_TIERS := soft none")
         self.assertFails("the attiny85 has no boot section, so BOARD_TIERS must be none, not soft none")

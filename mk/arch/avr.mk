@@ -10,7 +10,7 @@ ARCH_NM      := avr-nm
 ARCH_LIBC    := avr-libc
 
 # Static RAM an image occupies: every section the ELF places in SRAM, read from the section table by address.
-ARCH_RAM_USED = $(ARCH_SIZE) -A -d $(1) | awk '$$3 >= 8388608 && $$3 < 8454144 { s += $$2 } END { if (NR) print s + 0 }'
+ARCH_RAM_USED = $(call SIZE_RAM_IN,$(1),8388608,8454144)
 
 # Link-time optimisation (-flto) and --gc-sections together drop an unused peripheral's code entirely.
 ARCH_MACH_CFLAGS := -mmcu=$(MCU) -DF_CPU=$(F_CPU)UL

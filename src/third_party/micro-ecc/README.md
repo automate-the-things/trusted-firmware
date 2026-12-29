@@ -9,7 +9,7 @@
 - Pinned by hash in `test/third_party/MANIFEST.md`. This one copy also serves the
   host ATECC608A model (`test/model/atecc608a.c`, `mk/host.mk`).
 
-Files are copied from that commit, byte for byte except the local change below: `uECC.c`, `uECC.h`,
+Files are copied from that commit, byte for byte except the local changes below: `uECC.c`, `uECC.h`,
 `uECC_vli.h`, `types.h`, `curve-specific.inc`, `platform-specific.inc`,
 `asm_avr.inc`. The unrolled `asm_avr_mult_square.inc` (930 KB, only used at
 `uECC_OPTIMIZATION_LEVEL` 3) is not vendored.
@@ -43,3 +43,24 @@ it.
   every build but the signer's) is upstream's loop. `src/crypto/deviceid_p256.c`
   sets it to `tfw_sign_yield` for the length of a sign; the STM32H5 ETH_MAC
   image runs the scheduler's deadline sweep there.
+- `patches/0003-avr-asm-add-sub-one-curve.patch`, in `asm_avr.inc`
+  `uECC_vli_add` and `uECC_vli_sub` (`uECC_OPTIMIZATION_LEVEL` >= 2, #55).
+  Each loads Z, its result pointer, only in the computed-jump table, and the
+  table is compiled only when more than one curve is built
+  (`uECC_MAX_WORDS != uECC_MIN_WORDS`). With secp256r1 alone, as every build
+  here is, Z is whatever the caller left in r30:r31 and the sum is stored
+  there: on the 2560 the first public-key multiplication overwrote its own
+  return address (found with `make p256-stages-run`). The patch
+  loads Z from the result in the one-curve branch.
+- `patches/0004-avr-asm-memory-clobber.patch`, in `asm_avr.inc` (#55): the
+  clobber list of every block the build compiles (level 2's clear, set,
+  right shift, add and subtract; the "small" add, subtract, multiply and
+  square every level links) gains `"memory"`. Each block loads and stores
+  through pointers it receives in registers, which tells the compiler nothing
+  about the bytes behind them, so with `-flto` it kept values in registers
+  across a call that had rewritten them and moved stores past one that read
+  them. On the 2560 level 2's and level 1's signatures did not verify and
+  their public points were wrong; `make uecc-avr-vectors-run` checks the add
+  and subtract edges and RFC 6979 A.2.5's key and signature at both levels,
+  and failed at its first check before the patch. Level 3's blocks and the
+  other curves' reductions are not compiled here and are left as upstream.

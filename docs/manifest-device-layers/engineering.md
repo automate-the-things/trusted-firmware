@@ -111,7 +111,8 @@ The owner answered these in owner ruling 2040 (2026-12-17) through the ADR
 (ACCEPTED, owner ruling 2040); only the profile identifier is left, to
 go-xkms#2933. The ADR gives an answer to each on standard formats, with its alternatives: the
 EAT profile go-xkms#2933 is asked to publish, one evidence file per layer in
-the one CoSWID of measurements (273), short fs-names, oemid and hwmodel with
+the one CoSWID of measurements (273), short fs-names, oemid (the IANA Private
+Enterprise Number 29377, a CBOR unsigned integer) and hwmodel with
 the tier in a CoRIM endorsement, a fixed layer set per image and a wider
 length cap. It replaces question 1 (no new home-made version) and lists
 what in the shipped versions 1 and 2 is this project's own format.
@@ -143,12 +144,15 @@ what in the shipped versions 1 and 2 is this project's own format.
 Each slice is one lane. Slices 2 and 3 need only the profile identifier
 from go-xkms#2933, for eat_profile, and start without it.
 
-2. **Claims-set layout and vectors.** Files: `src/caps/uccs.h`,
-   `src/caps/uccs.c` (or a new `src/caps/uccs_v3.c`), `testdata/uccs_vectors.h`.
-   First edit: the length and offset constants in `src/caps/uccs.h` (or the
-   new version's header) for the decided layout. Test: a new
-   `test/unit/test_uccs_v3.c` (or `test_uccs_v2.c` extended) pinning the new
-   vector byte for byte, and `test/unit/test_uccs.c` unchanged.
+2. **Claims-set layout and vectors.** Files: a new `src/caps/uccs_v3.h` and
+   `src/caps/uccs_v3.c` (the version-3 encoder, its own translation unit like
+   version 2), `testdata/uccs_vectors.h`. The set holds eat_nonce, ueid,
+   oemid (PEN 29377, unsigned integer), hwmodel (8 bytes, the caller's) and
+   measurements (273) with one CoSWID and one file per layer (`"fw"`, and
+   `"app"` when the image has one); its length is a `uint16_t`. eat_profile
+   is not written until go-xkms#2933 names the profile identifier. Test: a new
+   `test/unit/test_uccs_v3.c` pinning the `fw` and `fw`+`app` vectors byte for
+   byte; `test/unit/test_uccs.c` and `test/unit/test_uccs_v2.c` unchanged.
 3. **The mint fills the layers and the root type.** Files: `src/caps/alias.c`
    (`tfw_alias_parts_t` gains the per-layer measurements and the tier),
    the certificate template that carries the new set, `src/core/app_runner.c`

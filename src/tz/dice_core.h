@@ -40,6 +40,11 @@ typedef struct {
     const uint8_t    *ueid;     /* TFW_ATTEST_ID_LEN */
     const uint8_t    *fw_hash;  /* 32 bytes, the alias certificate's claim 273 */
     tfw_crypto_tier_t tier;
+    /* Nonzero for fixed, public development inputs (dice_inputs_dev.c): the
+     * alias certificate and the CSR then carry development provenance
+     * (DiceTcbInfo notSecure set, the software root type) whatever tier
+     * holds the key, since a public UDS is no hardware root (SPEC.md). */
+    uint8_t           dev_inputs;
 } tfw_dice_inputs_t;
 
 /* Clears, then derives the DeviceID key from the UDS and the alias key from

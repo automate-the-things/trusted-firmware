@@ -44,6 +44,9 @@ static uint8_t  up;
 static uint8_t  cur = WIRE_SERIAL;
 static uint8_t  peer_changed;   /* for tfw_link_take_reset() */
 static uint8_t  peer_eof;       /* the peer sent FIN: finish, then close */
+static uint8_t  opened;         /* a peer was opened since the last TCP frame's
+                                 * tfw_link_new_conn() */
+static uint8_t  frame_wire = WIRE_SERIAL; /* the wire of the last frame handled */
 static uint8_t  tx_stalled;     /* the last send took nothing ... */
 static tfw_ms_t tx_stall_since; /* ... and since when */
 
@@ -85,7 +88,8 @@ static void wire_reset(void)
 void tfw_h5_wire_open(void)
 {
     wire_reset();
-    up = 1u;
+    up   = 1u;
+    opened = 1u;                        /* a new connection: no id to wrap */
 }
 
 void tfw_h5_wire_drop(void)
@@ -276,5 +280,20 @@ uint8_t tfw_link_take_reset(void)
     uint8_t r = peer_changed;
 
     peer_changed = 0u;
+    return r;
+}
+
+uint8_t tfw_link_new_conn(void)
+{
+    /* Another wire, or a TCP frame after a peer was opened: a new
+     * connection. The latch is the TCP frame's to clear: an open with no
+     * frame on it leaves a serial session alone, and the next TCP frame
+     * changes the wire anyway. */
+    uint8_t r = (uint8_t)(cur != frame_wire || (cur == WIRE_TCP && opened));
+
+    frame_wire = cur;
+    if (cur == WIRE_TCP) {
+        opened = 0u;
+    }
     return r;
 }

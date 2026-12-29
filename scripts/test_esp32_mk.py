@@ -25,7 +25,8 @@ CI = os.path.join(REPO, ".github", "workflows", "ci.yml")
 QEMU_TEST = "test/integration/esp32/qemu_test.py"
 # Every part of qemu_test.py's --part, per machine: the esp32 has no
 # provisioning image (none tier).
-MACHINE_PARTS = {"esp32c3": {"ota", "gate", "prov"}, "esp32": {"ota", "gate"}}
+OTA_PARTS = {"ota", "ota-rounds", "ota-confirm"}
+MACHINE_PARTS = {"esp32c3": OTA_PARTS | {"gate", "prov"}, "esp32": OTA_PARTS | {"gate"}}
 
 
 def make(*args):
@@ -160,6 +161,10 @@ class Esp32QemuParts(unittest.TestCase):
             ("esp32c3", "gate"): [c3],
             ("esp32c3", "prov"): [f"{c3} ESP_APP_EXAMPLE=0", f"{c3} PROVISION=1 ESP_APP_EXAMPLE=0"],
             ("esp32", "ota"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
+            ("esp32c3", "ota-rounds"): [f"{c3} ESP_APP_EXAMPLE=0"],
+            ("esp32c3", "ota-confirm"): [f"{c3} ESP_APP_EXAMPLE=0"],
+            ("esp32", "ota-rounds"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
+            ("esp32", "ota-confirm"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
             ("esp32", "gate"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
         }
         for (machine, part), builds in want.items():

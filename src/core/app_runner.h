@@ -50,7 +50,10 @@ uint16_t tfw_app_runner_overruns(void);
 
 /* The application's evidence, from tfw_app_evidence, but only while it runs:
  * TFW_OK with out filled, else TFW_ERR_UNSUPPORTED and out untouched -- no
- * application, one that is not running, or one that supplies none. */
+ * application, one that is not running, or one that supplies none. Under
+ * claims-set version 3 (#1555) the alias mint reads it once and it is the
+ * "app" layer's measurement, its own layer beside "fw"; under versions 1
+ * and 2 it stands in for the firmware's hash as the one measurement. */
 tfw_status_t tfw_app_runner_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN]);
 
 /* The trial's question (src/core/ota_trial.c, once, after start): while

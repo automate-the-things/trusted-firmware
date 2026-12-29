@@ -69,6 +69,7 @@ tfw_status_t tfw_crypto_init(void)
     uint8_t        measurement[32];
 
     provisioned = 0u;
+    tfw_soft_id_forget();   /* a new handoff may carry another seed */
 
     /*
      * PREFERRED: the CDI tfw-boot derived and handed off -- HMAC(UDS, the

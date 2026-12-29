@@ -6,7 +6,10 @@
 package avr
 
 import (
+	"context"
 	"testing"
+
+	"github.com/jeremyhahn/go-xkms/pkg/types"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,6 +28,36 @@ func TestNewKeyProviderConstructsTheBackendFromTheConfigMap(t *testing.T) {
 	require.True(t, ok, "the factory builds a %T", kp)
 	assert.Equal(t, BackendType, b.Type())
 	assert.Same(t, config, b.config, "the configured Config is the one used")
+}
+
+// The legacy factory builds the same backend under "avr": its Type and the
+// store type of the key it lists are "avr", so a stored "avr:..." Key ID
+// names the backend that holds the key.
+func TestNewLegacyKeyProviderBuildsTheBackendUnderAVR(t *testing.T) {
+	config := testConfig()
+	kp, err := NewLegacyKeyProvider(map[string]interface{}{
+		ConfigKeyDevice: newTestDevice(secureElementLink()),
+		ConfigKeyConfig: config,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = kp.Close() })
+
+	b, ok := kp.(*Backend)
+	require.True(t, ok, "the factory builds a %T", kp)
+	assert.Equal(t, LegacyBackendType, b.Type())
+	assert.Equal(t, types.BackendType("avr"), b.Type())
+	assert.Same(t, config, b.config, "the configured Config is the one used")
+
+	keys, err := b.ListKeys(context.Background())
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	assert.Equal(t, types.StoreType("avr"), keys[0].StoreType)
+}
+
+func TestNewLegacyKeyProviderPassesRefusalsThrough(t *testing.T) {
+	kp, err := NewLegacyKeyProvider(map[string]interface{}{})
+	assert.ErrorIs(t, err, ErrNilDevice)
+	assert.Nil(t, kp)
 }
 
 func TestNewKeyProviderDefaultsTheConfig(t *testing.T) {

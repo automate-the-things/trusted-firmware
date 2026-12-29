@@ -183,18 +183,31 @@ class ShardLists(unittest.TestCase):
                               "the %s step must run on its own leg only" % leg)
 
     def test_a_gate_in_two_shards_is_named_with_its_fix(self):
-        gates, shards = shard_lists("TEST_SHARD_3=test-asan-host coverage")
-        self.assertIn("runs coverage in shard 2 and again in shard 3; fix: delete it "
-                      "from shard 3", shard_errors(gates, shards))
+        gates, shards = shard_lists("TEST_SHARD_4=test-asan-host-2 coverage")
+        self.assertIn("runs coverage in shard 2 and again in shard 4; fix: delete it "
+                      "from shard 4", shard_errors(gates, shards))
 
     def test_a_gate_in_no_shard_is_named_with_its_fix(self):
-        gates, shards = shard_lists("TEST_SHARD_3=")
-        self.assertIn("test-asan-host is in TEST_GATES and in no shard, so CI never runs it; "
+        gates, shards = shard_lists("TEST_SHARD_4=")
+        self.assertIn("test-asan-host-2 is in TEST_GATES and in no shard, so CI never runs it; "
                       "fix: add it to one TEST_SHARD_N in mk/stages.mk",
                       shard_errors(gates, shards))
 
+    def test_the_asan_host_halves_run_every_host_binary_once(self):
+        # #1560: test-asan-host is two gates; together they run what it runs.
+        rc, out = make("--eval", "asan-halves:\n"
+                       "\t@echo ALL $(HOST_TEST_BINS)\n"
+                       "\t@echo H1 $(call asan-host-bins,1)\n"
+                       "\t@echo H2 $(call asan-host-bins,2)\n", "asan-halves")
+        self.assertEqual(rc, 0, out)
+        lists = {l.split(" ", 1)[0]: l.split()[1:] for l in out.splitlines() if l[:2] in ("AL", "H1", "H2")}
+        self.assertTrue(lists["H1"] and lists["H2"], "both halves run binaries")
+        self.assertFalse(set(lists["H1"]) & set(lists["H2"]), "no binary runs in both halves")
+        self.assertEqual(sorted(lists["H1"] + lists["H2"]), sorted(lists["ALL"]),
+                         "the halves together are HOST_TEST_BINS")
+
     def test_an_unknown_gate_is_named_with_its_fix(self):
-        gates, shards = shard_lists("TEST_SHARD_3=test-asan-host no-such-gate")
+        gates, shards = shard_lists("TEST_SHARD_3=test-asan-host-1 sdk-coverage no-such-gate")
         self.assertIn("shard 3 runs no-such-gate, which is not in TEST_GATES; fix: delete "
                       "it from shard 3, or add it to TEST_GATES if it is a new gate",
                       shard_errors(gates, shards))

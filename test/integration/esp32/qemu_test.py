@@ -19,13 +19,17 @@ test/testdata/keys (image_key below). Nothing written here is committed.
 --part=<part>[,<part>...], anywhere among the arguments, runs only those parts
 of the checks below, so CI runs one machine's suite as parallel legs:
 
-  ota   provisioning, boots 1-3, then 8 to 11c (the OTA session and rounds);
-  gate  provisioning, then 4 to 7 (secure boot v2 and the gate's refusals,
-        the example application's image);
-  prov  provisioning, then 12 (needs <prov-build-out>).
+  ota          provisioning, boots 1-3, then 8 (the OTA session, boots 4-5);
+  ota-rounds   provisioning, boots 1-3, then 9, 10 and 11b (OTA rounds);
+  ota-confirm  provisioning, boots 1-3, then 11 and 11c (the confirmed
+               round, then the floor rounds from its flash);
+  gate         provisioning, then 4 to 7 (secure boot v2 and the gate's
+               refusals, the example application's image);
+  prov         provisioning, then 12 (needs <prov-build-out>).
 
-With no --part every part runs, in the order below: the union of the three is
-the whole run. A part the arguments cannot run (prov with no <prov-build-out>)
+The rounds start from 8's flash; run without 8, from boot 3's with the app in
+ota_1, as 8 is checked to leave it. With no --part every part runs, in the
+order below: the union of the parts is the whole run. A part the arguments cannot run (prov with no <prov-build-out>)
 or a name that is no part fails the run, so a leg never passes on nothing.
 
 The UDS is NOT secret here: it is the fixed UDS of test/unit/test_deviceid_p256.c
@@ -210,7 +214,12 @@ class Failure(Exception):
 # side, so a line is written whole and names its machine.
 LOG_LOCK = threading.Lock()
 
-PARTS = ('ota', 'gate', 'prov')
+OTA_PARTS = ('ota', 'ota-rounds', 'ota-confirm')
+PARTS = OTA_PARTS + ('gate', 'prov')
+# 9 to 11b, in round order, and the part each runs in. ota-confirm also runs
+# 11c, from confirmed's flash.
+ROUNDS = (('unauthorized', 'ota-rounds'), ('rollback', 'ota-rounds'),
+          ('confirmed', 'ota-confirm'), ('forged', 'ota-rounds'))
 
 
 def split_parts(argv):
@@ -975,8 +984,10 @@ def main():
     link = r'tfw-eth: link up'
 
     # Boot 1, then the soft reset it ends with: boot 2 in the same QEMU. The
-    # ota part only: boot 1 writes the EEPROM mark boot 5 reads back.
-    if 'ota' in selected:
+    # ota parts only: boot 1 writes the EEPROM mark boot 5 reads back, and
+    # each ota part boots its own device from boot 1.
+    ota_parts = selected & set(OTA_PARTS)
+    if ota_parts:
         boots(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, identity)
 
     # 4: a tampered image, tampered the way an attacker would: one byte of code
@@ -1000,8 +1011,12 @@ def main():
              unsealed, image_key, stranger, sign_key, suit_emit, anti_rollback, app_out)
 
     if 'ota' in selected:
-        ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, sealed, unsealed,
-                    image_key, stranger, sign_key, suit_emit, flash, app, anti_rollback)
+        ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, sealed, flash, app)
+    elif ota_parts:
+        stage_release_1(work, sealed)
+    if ota_parts - {'ota'}:
+        ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unsealed, image_key, stranger,
+                   sign_key, suit_emit, anti_rollback, selected)
 
     # 12: the provisioning image, on fresh eFuses and a flash of its own; last.
     if 'prov' in selected and prov:
@@ -1009,13 +1024,9 @@ def main():
     log('green')
 
 
-def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, sealed, unsealed,
-                image_key, stranger, sign_key, suit_emit, flash, app, anti_rollback):
-    """8 to 11c, the ota part: boots 4 and 5, then the OTA rounds side by side,
-    then the floor rounds on a machine with no eFuse anti-rollback. flash is
-    the tampered flash main() built, app the offset of its ota_0."""
-    from cryptography.hazmat.primitives import serialization
-
+def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, sealed, flash, app):
+    """8, the ota part: boots 4 and 5. flash is the tampered flash main()
+    built, app the offset of its ota_0."""
     # 8: the OTA session (#48), after the tampered boot: with ota_1 holding a
     # good app, the loader would fall back to it from a tampered ota_0. The
     # app streamed is the sealed one, trailer and SUIT envelope both.
@@ -1062,7 +1073,28 @@ def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measur
            == [(f'{o0:x}', measurement.hex())],
            f'boot 5: still ota_0 at 0x{o0:x}, measurement unchanged: nothing activated')
 
-    # 8-10: release 2, what the build makes of ESP_IMAGE_VERSION=2. Each starts
+
+def stage_release_1(work, sealed):
+    """The flash 8 leaves, for a run that rounds without the session: ota_1
+    holding the app, ota_0 and otadata as they were (8's flash check)."""
+    raw = bytearray((work / 'flash.bin').read_bytes())
+    o1 = partitions(bytes(raw[0x10000:0x10c00]))['ota_1'][0]
+    image = sealed.read_bytes()
+    raw[o1:o1 + len(image)] = image
+    (work / 'flash.bin').write_bytes(raw)
+
+
+def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unsealed, image_key, stranger,
+               sign_key, suit_emit, anti_rollback, selected):
+    """9 to 11c: the ota-rounds part's 9, 10 and 11b and the ota-confirm
+    part's 11 side by side, then ota-confirm's floor rounds on a machine with
+    no eFuse anti-rollback, from 11's flash."""
+    from cryptography.hazmat.primitives import serialization
+
+    parts = partitions((work / 'flash.bin').read_bytes()[0x10000:0x10c00])
+    (o0, _), (o1, _) = parts['ota_0'], parts['ota_1']
+
+    # 9-11b: release 2, what the build makes of ESP_IMAGE_VERSION=2. Each starts
     # from boot 5's flash and eFuses, copied, so none sees another's otadata or
     # floor. OTA_INFO's version is the app's secure_version, which the build
     # stamps only under anti-rollback; the esp32c3's first boot set the floor
@@ -1234,13 +1266,15 @@ def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measur
     # each its own QEMU, copies, port and logs, and each streams the whole
     # image. Every round runs to its end, so each stops its own QEMU; then the
     # first failure in round order is raised.
+    by_name = {r.__name__: r for r in (unauthorized, rollback, confirmed, forged)}
+    chosen = [by_name[name] for name, part in ROUNDS if part in selected]
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        rounds = [pool.submit(r) for r in (unauthorized, rollback, confirmed, forged)]
-    for r in rounds:
+        rounds = {r: pool.submit(r) for r in chosen}
+    for r in rounds.values():
         r.result()
-    if not anti_rollback:
+    if 'ota-confirm' in selected and not anti_rollback:
         floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, image_pem,
-                     sign_key, suit_emit, rounds[2].result(), parts, m2)
+                     sign_key, suit_emit, rounds[confirmed].result(), parts, m2)
 
 
 if __name__ == '__main__':
