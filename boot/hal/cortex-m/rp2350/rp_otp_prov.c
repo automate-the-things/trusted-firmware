@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+/* The write of the device secret's OTP page on the RP2350: see rp_otp_prov.h.
+ * The sections named here are [RP-DS] release 8's. */
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/secure_zero.h"
+#include "rp_otp.h"
+#include "rp_otp_prov.h"
+#include "rp_trng.h"
+#include "rp2350/soc_regs.h"
+#include "tfw/config.h"
+
+#define PAGE TFW_RP_OTP_UDS_PAGE
+
+_Static_assert(TFW_RP_OTP_PAGE_IS_FREE(PAGE),
+               "the device secret's OTP page is one the part or its boot ROM uses");
+
+#define UDS_WORDS (TFW_RP_OTP_UDS_LEN / 4u)
+
+typedef int (*rp_otp_access_fn)(uint8_t *buf, uint32_t buf_len, uint32_t row_and_flags);
+
+/* The byte a lock row's three copies vote for (§13.5.1). */
+static uint32_t voted(uint32_t row)
+{
+    uint32_t b = row >> 8, c = row >> 16;
+
+    return ((row & b) | (row & c) | (b & c)) & 0xFFu;
+}
+
+/* Programs all three copies of LOCK1 and reads them back. A write only sets
+ * bits, so a lock word a power loss tore is completed by the same write. */
+static tfw_status_t write_lock(rp_otp_access_fn otp_access, uint32_t lock)
+{
+    uint32_t want = tfw_rp_otp_lock_row_value(lock), row = want;
+
+    if (otp_access((uint8_t *)&row, sizeof row,
+                   tfw_rp_otp_lock1_row(PAGE) | TFW_RP_OTP_IS_WRITE) != 0 ||
+        otp_access((uint8_t *)&row, sizeof row, tfw_rp_otp_lock1_row(PAGE)) != 0) {
+        return TFW_ERR_INTERNAL;
+    }
+    return row == want ? TFW_OK : TFW_ERR_INTERNAL;
+}
+
+/* The raw row otp_access makes of the secret's 16-bit value i: a blank row is
+ * never written inverted (§13.6.1). */
+static uint32_t uds_row(const uint32_t uds[UDS_WORDS], uint32_t i)
+{
+    return tfw_rp_otp_ecc((uint16_t)(uds[i / 2u] >> (16u * (i % 2u))));
+}
+
+/* Writes the 16 rows and their 16 complements, and compares the whole page. */
+static tfw_status_t write_secret(rp_otp_access_fn otp_access, uint32_t uds[UDS_WORDS])
+{
+    uint32_t rows[TFW_RP_OTP_PAGE_ROWS] = { 0u };
+    uint32_t i, wrong = 0u;
+
+    for (i = 0u; i < TFW_RP_OTP_UDS_ROWS; i++) {
+        rows[i] = tfw_rp_otp_complement(uds_row(uds, i));
+    }
+    if (otp_access((uint8_t *)uds, TFW_RP_OTP_UDS_LEN,
+                   tfw_rp_otp_uds_row(PAGE, 0u) | TFW_RP_OTP_IS_WRITE | TFW_RP_OTP_IS_ECC) != 0 ||
+        otp_access((uint8_t *)rows, TFW_RP_OTP_UDS_ROWS * sizeof rows[0],
+                   tfw_rp_otp_complement_row(PAGE, 0u) | TFW_RP_OTP_IS_WRITE) != 0 ||
+        otp_access((uint8_t *)rows, sizeof rows, tfw_rp_otp_page_row(PAGE)) != 0) {
+        wrong = 1u;
+    }
+    for (i = 0u; i < TFW_RP_OTP_UDS_ROWS; i++) {
+        const uint32_t *row = &rows[i];
+
+        wrong |= row[0] ^ uds_row(uds, i);
+        wrong |= row[TFW_RP_OTP_COMPLEMENT_OFFSET] ^ tfw_rp_otp_complement(uds_row(uds, i));
+        wrong |= row[TFW_RP_OTP_UDS_ROWS];
+        wrong |= row[TFW_RP_OTP_COMPLEMENT_OFFSET + TFW_RP_OTP_UDS_ROWS];
+    }
+    tfw_secure_zero(rows, sizeof rows);
+    return wrong == 0u ? TFW_OK : TFW_ERR_INTERNAL;
+}
+
+/* A blank page: the order is the one rp_otp_prov.h gives. */
+static tfw_status_t write_page(rp_otp_access_fn otp_access)
+{
+    uint32_t     uds[UDS_WORDS];
+    tfw_status_t st, lock_st;
+
+    st = rp_trng_draw(uds, UDS_WORDS);
+    if (st == TFW_OK) {
+        /* The lock word closes the page from the next reset (§13.5.1), so a
+         * power loss after this leaves nothing to read; the register closes it
+         * to Non-secure code now. Neither stops this write, which meets the
+         * Secure state's lock. */
+        st = write_lock(otp_access, TFW_RP_OTP_LOCK_NS_BL_CLOSED);
+        TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_LOCK_NS(TFW_RP_OTP_INACCESSIBLE);
+    }
+    if (st == TFW_OK) {
+        st = write_secret(otp_access, uds);
+        lock_st = write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
+        if (st != TFW_OK) {
+            rp_otp_lock_page(PAGE);
+        } else {
+            st = lock_st;
+        }
+    }
+    tfw_secure_zero(uds, sizeof uds);
+    return st;
+}
+
+tfw_status_t rp_otp_provision(void)
+{
+    rp_otp_access_fn    otp_access = (rp_otp_access_fn)tfw_rp_rom_func(TFW_RP_ROM_OTP_ACCESS);
+    rp_otp_page_state_t state;
+    uint32_t            lock[2]; /* LOCK0, LOCK1 */
+
+    if (otp_access == NULL) {
+        return TFW_ERR_UNSUPPORTED;
+    }
+    state = rp_otp_page_state(PAGE);
+    if (state == RP_OTP_PAGE_REFUSED ||
+        otp_access((uint8_t *)lock, sizeof lock, tfw_rp_otp_lock0_row(PAGE)) != 0 ||
+        voted(lock[0]) != 0u) {
+        return TFW_ERR_BAD_STATE;
+    }
+    if (state == RP_OTP_PAGE_BLANK) {
+        /* Any copy's bit outside the first lock would fail that write. */
+        return (lock[1] & ~tfw_rp_otp_lock_row_value(TFW_RP_OTP_LOCK_NS_BL_CLOSED)) == 0u
+                   ? write_page(otp_access)
+                   : TFW_ERR_BAD_STATE;
+    }
+    /* Whole: a power loss can have taken the last lock. Two of its three
+     * copies are enough, and after the reset the part takes no third. */
+    switch (voted(lock[1])) {
+    case TFW_RP_OTP_LOCK_NS_BL_CLOSED:
+        return write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
+    case TFW_RP_OTP_LOCK_FINAL:
+        return TFW_ERR_PROTECTED_REGION;
+    default:
+        return TFW_ERR_BAD_STATE;
+    }
+}

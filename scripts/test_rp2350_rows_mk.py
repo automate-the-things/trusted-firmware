@@ -7,7 +7,9 @@ bus, the converter, PWM, the tone and the RP2350's flash EEPROM with tfw-boot's
 flash helper; the PERIPH=0 row links the core hal_eeprom.c, which keeps
 ota_ctl.c's and app_runner.c's entry points, and no flash helper. The I2C=0
 and PERIPH=0 rows drop their -D switch (TFW_CM_I2C, TFW_CM_PERIPH) and the
-sources it names: the I2C bus for bus_none.c, and PWM and the tone. The AVR
+sources it names: the I2C bus for bus_none.c, and PWM and the tone. No row,
+and no tfw-boot beside one, links the write of the device secret's OTP page or
+the generator it draws from. The AVR
 gate does not hold rp2350, so `make flash` refuses no row.
 Make variables and recipes only: nothing is compiled, so no cross toolchain is
 needed."""
@@ -121,6 +123,26 @@ class Rp2350RowSwitches(unittest.TestCase):
                 srcs = self.srcs(*row)
                 for src in PERIPH_ONLY_SRCS:
                     self.assertNotIn(src, srcs)
+
+
+OTP_WRITE = ("rp_otp_prov.c", "rp_trng.c")
+
+
+class Rp2350OtpWrite(unittest.TestCase):
+
+    def test_no_row_links_the_otp_write(self):
+        for name in OTP_WRITE:  # a renamed file would pass unseen
+            self.assertTrue(os.path.isfile(
+                os.path.join(REPO, "boot/hal/cortex-m/rp2350", name)), name)
+        for row in ((), ("I2C=0",), ("PERIPH=0",), ("I2C=0", "PERIPH=0"),
+                    ("PROVISION=1",)):
+            for srcs, beside in (("FW_SRCS", "src/hal/cortex-m/rp2350/hal_soc.c"),
+                                 ("BOOT_SRCS", "boot/hal/cortex-m/rp2350/boot_flash.c")):
+                with self.subTest(row=row, srcs=srcs):
+                    linked = var(srcs, *row)[0].split()
+                    self.assertIn(beside, linked)
+                    self.assertEqual(
+                        [s for s in linked if os.path.basename(s) in OTP_WRITE], [])
 
 
 def flash(fw_dir, *row, picotool=True):

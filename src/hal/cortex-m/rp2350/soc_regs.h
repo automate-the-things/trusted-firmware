@@ -22,6 +22,7 @@
  *   ADC         the SAR converter, ADC0-2 on GPIO26-28
  *   UART0       an Arm PL011, the byte link, on GPIO0 (TX) and GPIO1 (RX)
  *   OTP         the page locks and the guarded read aliases; no image uses it
+ *   TRNG        the random number generator; no image uses it
  *
  * Every block on the APB has the atomic aliases the datasheet describes at
  * +0x1000 (XOR), +0x2000 (set) and +0x3000 (clear) (§2.1.3); SIO has its own set and
@@ -45,6 +46,7 @@
 #define TFW_RP_RESET_PLL_USB    (1u << 15)      /* table 567, bit 15 */
 #define TFW_RP_RESET_PWM        (1u << 16)
 #define TFW_RP_RESET_TIMER1     (1u << 24)      /* hal_tone.c */
+#define TFW_RP_RESET_TRNG       (1u << 25)      /* table 567, bit 25 */
 #define TFW_RP_RESET_UART0      (1u << 26)
 
 /* ---- XOSC: base §2.2 table 13; CTRL, STATUS, STARTUP §8.2.8 tables 630-634 */
@@ -316,5 +318,19 @@
 #define TFW_RP_OTP_SW_LOCK(page)     TFW_CM_REG(TFW_RP_OTP_BASE + 4u * (page))
 #define TFW_RP_OTP_ECC_GUARDED(row)  TFW_CM_REG(TFW_RP_OTP_BASE + 0x18000u + 2u * (row))
 #define TFW_RP_OTP_RAW_GUARDED(row)  TFW_CM_REG(TFW_RP_OTP_BASE + 0x1C000u + 4u * (row))
+
+/* ---- TRNG: base §12.12.5; RNG_ISR table 1374, EHR_DATA0-5 table 1378,
+ * RND_SOURCE_ENABLE table 1379, SAMPLE_CNT1 table 1380. ISR_FAILED is the three
+ * checks: autocorrelation, two equal blocks, the von Neumann corrector. The
+ * data reads 0 until a block has passed them (§12.12.3). */
+#define TFW_RP_TRNG_BASE          0x400F0000u
+#define TFW_RP_TRNG_ISR           TFW_CM_REG(TFW_RP_TRNG_BASE + 0x104u)
+#define TFW_RP_TRNG_EHR(n)        TFW_CM_REG(TFW_RP_TRNG_BASE + 0x114u + 4u * (n))
+#define TFW_RP_TRNG_SOURCE_ENABLE TFW_CM_REG(TFW_RP_TRNG_BASE + 0x12Cu)
+#define TFW_RP_TRNG_SAMPLE_CNT1   TFW_CM_REG(TFW_RP_TRNG_BASE + 0x130u)
+#define TFW_RP_TRNG_EHR_WORDS     6u
+#define TFW_RP_TRNG_ISR_VALID     (1u << 0)
+#define TFW_RP_TRNG_ISR_FAILED    0xEu
+#define TFW_RP_TRNG_SOURCE_ON     1u
 
 #endif /* TFW_CM_RP2350_REGS_H */

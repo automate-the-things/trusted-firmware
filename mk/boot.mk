@@ -30,8 +30,8 @@ $(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft, atecc608a or enclave)
 endif
 # boot_els.c is the enclave tier's, not the SoC's: off every other tier's link.
 BOOT_SOC_SRCS := $(filter-out %/boot_els.c,$(BOOT_SOC_SRCS))
-# rp2350/boot_otp.c and rp_otp.c take the device secret from OTP: no tier links them yet, and beside cdi_soft.c they would define the CDI functions twice.
-BOOT_SOC_SRCS := $(filter-out %/rp2350/boot_otp.c %/rp2350/rp_otp.c,$(BOOT_SOC_SRCS))
+# rp2350/boot_otp.c and rp_otp.c take the device secret from OTP: no tier links them yet, and beside cdi_soft.c they would define the CDI functions twice. rp_otp_prov.c, with rp_trng.c, writes it there for good: no image links that.
+BOOT_SOC_SRCS := $(filter-out $(addprefix %/rp2350/,boot_otp.c rp_otp.c rp_otp_prov.c rp_trng.c),$(BOOT_SOC_SRCS))
 
 # The signature backend.
 BOOT_MEASURING_GOAL := $(filter bootloader-budget boot-core-size,$(MAKECMDGOALS))
@@ -618,6 +618,20 @@ $(BOOT_TEST_DIR)/test_boot_rp2350_otp: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
 	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
 	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) -Wl,--wrap=tfw_rp_rom_func $(EXTRA_LDFLAGS)
+# The write of that page, rp_otp_prov.c, and the generator it draws from, rp_trng.c, read back with the two files above.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_otp_prov
+$(BOOT_TEST_DIR)/test_boot_rp2350_otp_prov: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_otp_prov.c \
+        boot/hal/cortex-m/rp2350/rp_otp_prov.c boot/hal/cortex-m/rp2350/rp_trng.c \
+        boot/hal/cortex-m/rp2350/rp_otp.c boot/hal/cortex-m/rp2350/boot_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp_prov.h boot/hal/cortex-m/rp2350/rp_trng.h \
+        boot/hal/cortex-m/rp2350/rp_otp.h boot/hal/cortex-m/rp2350/rp_otp_calc.h \
+        test/model/cortex-m/rp2350/otp_model.c test/model/cortex-m/rp2350/otp_model.h \
+        test/model/cortex-m/rp2350/trng_model.h src/hal/cortex-m/rp2350/soc_regs.h \
+        src/crypto/sha256_small.c test/mock/cdi_residue.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
+	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
+	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) -Wl,--wrap=tfw_rp_rom_func $(EXTRA_LDFLAGS)
 
 # Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
@@ -676,7 +690,7 @@ $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
 BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DIR)/test_boot_rp2350_rom \
                            $(BOOT_TEST_DIR)/test_rp2350_hal_soc $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc \
-                           $(BOOT_TEST_DIR)/test_boot_rp2350_otp \
+                           $(BOOT_TEST_DIR)/test_boot_rp2350_otp $(BOOT_TEST_DIR)/test_boot_rp2350_otp_prov \
                            $(BOOT_TEST_DIR)/test_boot_nrf54l_uart $(BOOT_TEST_DIR)/test_boot_nrf54l_rram \
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
