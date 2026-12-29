@@ -434,7 +434,7 @@ the application.
 
 | Setting | Why it is load-bearing |
 |---|---|
-| `BODLEVEL` (brown-out detection) | an EEPROM write on a sagging supply corrupts rather than fails, and this EEPROM holds key material and the platform's trust anchor. With BOD enabled the part halts below the voltage threshold instead of writing garbage. This is a security setting here, not a reliability one. |
+| `BODLEVEL` (brown-out detection) | an EEPROM write on a sagging supply corrupts rather than fails, and this EEPROM holds the platform block: the update trial's state, the device serial, the operator public key and, on the software tier, the rollback floor (`include/tfw/boot.h`). It holds no secret. With BOD enabled the part halts below the voltage threshold instead of writing garbage. This is a security setting here, not a reliability one. |
 | `DWEN` (debugWIRE) | debugWIRE reads SRAM directly and defeats every lock bit below it. It must stay unprogrammed, and — the trap — it can only be cleared over debugWIRE or high-voltage programming once set, never over ISP. A part shipped with `DWEN` on and lock bits set has an open debug channel nobody can close over ISP. |
 | Lock bits (`BLB0`/`BLB1`/`LB`) | they stop **external** access only — ISP, JTAG, debugWIRE, high-voltage programming. They do **not** constrain application code at all. A firmware bug that exposes "read any flash address" gives away everything the lock bits were protecting, and no fuse setting prevents that. |
 

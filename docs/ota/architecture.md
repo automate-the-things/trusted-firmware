@@ -192,9 +192,9 @@ network input.
 
 | Board | Boot | Application | Transports in the shipped image |
 |---|---|---|---|
-| ATmega2560 | serial session, swap-move, trial; or store read, swap-move, trial, with the confirm request. Each fits the 8 192-byte boot section; both together do not ("The 2560 with OTA and the store", below). `make bootloader-check` prints each row's size | `ETH=1`, stager, manifest reader: about 24 445 of 65 536 | both |
-| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. `make bootloader-check` prints the sizes | `ETH=1`, stager: about 19 267. No manifest reader: `mk/firmware.mk` refuses `OTA_MANIFEST=1` on this board | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
-| ATmega32U4 | verify only, the base row: 3 828 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 724 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); stager unmeasured | follow-up |
+| ATmega2560 | serial session, swap-move, trial; or store read, swap-move, trial, with the confirm request. Each fits the 8 192-byte boot section; both together do not ("The 2560 with OTA and the store", below). `make bootloader-check` prints each row's size | `ETH=1`, stager, manifest reader: 29 384 of 65 536 with `CRYPTO=atecc608a`, 39 702 with the default `auto` | both |
+| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. `make bootloader-check` prints the sizes | `ETH=1`, stager: 22 964 (W5100). No manifest reader: `mk/firmware.mk` refuses `OTA_MANIFEST=1` on this board | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
+| ATmega32U4 | verify only, the base row: 3 700 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 710 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); with the stager 18 522 of 14 336, 4 186 over, so no image ships it | follow-up |
 
 ### Slot layout per board class
 
@@ -328,8 +328,8 @@ the image path's key and verifier (`boot/boot_swap.c`, `confirm_requested`).
 
   | Row | Boot flash | Fits | Time at the settling boot |
   |---|---|---|---|
-  | 2560 soft base (UECC_OPT 0) | about 250 B: the Sig_structure prefix, the payload encoding, one SHA-256 and verify call, the signature read | no: the supported soft row, which links no OTA, is 8 064 / 8 192 (`mk/boot.mk`), 128 B short of it | one more P-256 verify, about 303 s more, so about 606 s at the activation boot and 303 s more at the confirm-settling boot; every other boot unchanged |
-  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row ([secure-boot/cli.md](../secure-boot/cli.md#make-boot-flash--write-tfw-boot-to-the-board), 7 832 B) | tens of ms |
+  | 2560 soft base (UECC_OPT 0) | about 250 B: the Sig_structure prefix, the payload encoding, one SHA-256 and verify call, the signature read | no: the supported soft row, which links no OTA, is 8 164 / 8 192 (`make bootloader`, avr-gcc 14.2.0), 28 B free | one more P-256 verify, about 303 s more, so about 606 s at the activation boot and 303 s more at the confirm-settling boot; every other boot unchanged |
+  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: not on the serial row (`BOOT_OTA=1`), 8 138 B, 54 B free; yes on the store row (`BOOT_STORE=1`), 7 056 B ([secure-boot/cli.md](../secure-boot/cli.md#make-boot-flash--write-tfw-boot-to-the-board)) | tens of ms |
   | 328P and 32U4, 4 KB boot (trailer-only) | about 250 B | not established; the 328P has no soft row | as the 2560 at the same UECC_OPT |
 - **One trial.** The trial state is written before the jump, so any reset in
   it, whether the deadline, the watchdog, a crash or a power cut, rolls back.
@@ -764,8 +764,8 @@ once in the secondary and once in the primary.
 - **The 2560 with OTA and the store.** It does not fit, so it is not a row:
   `make bootloader` refuses this configuration before it builds. Built with
   `ARCH_BOOT_OPT_CFLAGS` (`-mcall-prologues -mstrict-X
-  -fno-tree-scev-cprop`), the element tier is several hundred bytes over the
-  8 192-byte section and the soft tier (`soft`, `soft`, `ed25519-donna`; not a
+  -fno-tree-scev-cprop`), the element tier is 9 788 bytes, 1 596 over the
+  8 192-byte section, and the soft tier (`soft`, `soft`, `ed25519-donna`; not a
   row, since the verifier is P-256 on every row) tens of kilobytes over. What
   is left without a change of behaviour is worth tens of bytes, not hundreds.
 
@@ -895,23 +895,24 @@ under simavr only on demand, outside CI (below).
   at reset, and a pending image the gate refuses after the copy, have nothing
   to fall back to: `main()` ends the trial (`TRIAL` or `PENDING` to `FAILED`)
   and the part stops in `recovery_halt.c`; it is recovered by reflash. The row
-  is not in `BOOT_SUPPORTED`: it measured 1498 bytes over its 4096-byte boot
+  is not in `BOOT_SUPPORTED`: it measures 1 484 bytes over its 4096-byte boot
   section (above). The 32U4 and the single-slot MPS2 rows keep
   `boot_prev.c`, the 2560 its swap-move. The 328P application links
   `src/core/ota_prev_none.c` and does not back the running image up in
   `OTA_BEGIN` (#317): with no restore on this part tfw-boot never reads that
   backup, so `boards/atmega328p/profile.mk` sets `OTA_NO_PREV` and
   `mk/firmware.mk` selects the stub as it does for `BOOT_AB=1`.
-On the 328P `OTA_STAGE=1` image this saves 164 bytes of flash (19826 to
-19662) and leaves RAM unchanged at 1101 bytes, measured with avr-gcc by
+On the 328P `OTA_STAGE=1` image this saved 164 bytes of flash (19826 to
+19662) and left RAM unchanged at 1101 bytes when it landed, measured with avr-gcc by
 `make firmware BOARD=atmega328p OTA_STAGE=1`, with the backup (`314d02980`)
 and with the stub.
 
 ### The OTA round under simavr (#75, #77)
 
 `make integration-test-boot` runs the real tfw-boot and the real application
-image under simavr on two 2560 rows: `BOOT_OTA=1` and
-`BOOT_STORE=1`, the store row (`boot_harness ... store`). On the store row the
+image under simavr on three 2560 rows: `BOOT_OTA=1`,
+`BOOT_STORE=1`, the store row (`boot_harness ... store`), and the soft base
+row, which takes no update. On the store row the
 NOR model (`test/model/spi_nor_model.c`) sits on the emulated SPI bus behind
 D8, and the harness lays in it what the stager leaves: the signed image, padded
 to pages, its trailer last, and the `MARK` record. The images are trailer v1
