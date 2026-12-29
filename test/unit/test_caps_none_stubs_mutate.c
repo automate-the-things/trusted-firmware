@@ -91,6 +91,18 @@ static void test_the_bus_stand_in_holds_no_spi_pin(void)
     assert_untouched();
 }
 
+static void test_the_bus_stand_in_holds_no_i2c_pin(void)
+{
+    unsigned pin;
+
+    tfw_mock_bus_init_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_bus_i2c_take());
+    for (pin = 0u; pin < 256u; pin++) {
+        TEST_ASSERT_EQUAL_UINT8(0u, tfw_bus_i2c_holds((uint8_t)pin));
+    }
+    assert_untouched();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -98,5 +110,6 @@ int main(void)
     RUN_TEST(test_the_pwm_stand_in_holds_nothing_and_releases_ok);
     RUN_TEST(test_the_tone_stand_in_holds_nothing_and_releases_ok);
     RUN_TEST(test_the_bus_stand_in_holds_no_spi_pin);
+    RUN_TEST(test_the_bus_stand_in_holds_no_i2c_pin);
     return UNITY_END();
 }

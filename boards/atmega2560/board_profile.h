@@ -319,4 +319,8 @@ _Static_assert(TFW_EEPROM_SIZE == (E2END + 1u), "EEPROM size");
 #define TFW_ELEMENT_PIN_SDA  20u   /* D20, PD1 */
 #define TFW_ELEMENT_PIN_SCL  21u   /* D21, PD0 */
 
+/* The part has one TWI, so what I2C keeps once it is in use are the same two. */
+#define TFW_I2C_PIN_SDA TFW_ELEMENT_PIN_SDA
+#define TFW_I2C_PIN_SCL TFW_ELEMENT_PIN_SCL
+
 #endif /* TFW_BOARD_ATMEGA2560_H */

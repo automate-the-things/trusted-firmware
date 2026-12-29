@@ -294,6 +294,33 @@ $(HOST_DIR)/test_bus: test/unit/test_bus.c $(HOST_LIB_SRCS) $(BUS_DRIVER_SRCS) \
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/net \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The pins I2C keeps from its first command (#1806), on each AVR board with
+# I2C: the suite names them by the profile's macros. It stays in TEST_SRCS; the
+# first rule takes the place of the pattern rule, and the other two boards'
+# binaries join HOST_EXTRA_BINS below. The 32U4 has no TONE.
+I2C_PINS_SRCS         := test/unit/test_i2c_pins.c \
+                         $(filter-out boards/$(HOST_BOARD)/board.c,$(HOST_LIB_SRCS))
+I2C_PINS_2560_CFLAGS  := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/atmega2560 ,\
+                           $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)))
+I2C_PINS_32U4_CFLAGS  := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/atmega32u4 ,\
+                           $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)))
+
+$(HOST_DIR)/test_i2c_pins: $(I2C_PINS_SRCS) boards/$(HOST_BOARD)/board.c \
+                           $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+$(HOST_DIR)/test_i2c_pins_2560: $(I2C_PINS_SRCS) boards/atmega2560/board.c \
+                                $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(I2C_PINS_2560_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+$(HOST_DIR)/test_i2c_pins_32u4: $(filter-out src/caps/tone.c,$(I2C_PINS_SRCS)) \
+                                src/caps/tone_none.c boards/atmega32u4/board.c \
+                                $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(I2C_PINS_32U4_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The ATECC608A driver against the software element. A separate link because
 # the model IS the I2C HAL here -- linking it beside the mock would be two
 # definitions of tfw_hal_i2c_xfer, and choosing between them with a flag would
@@ -2179,6 +2206,7 @@ $(HOST_DIR)/test_tfwsim_boot_option: test/unit/main/test_tfwsim_boot_option.c to
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim -Iboot/hal/host -Iboot -Itest/mock \
 	  -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
+HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
 HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate
