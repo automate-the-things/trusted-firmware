@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Automate The Things, LLC
 //
 // This file is part of trusted-firmware.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 // Package record captures the frames the element simulator answers a
 // device-attest-01 enrolment with, and prints them as the Go literals

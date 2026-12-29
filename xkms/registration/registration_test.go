@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Automate The Things, LLC
 //
 // This file is part of trusted-firmware.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 // Package registration_test pins what a consumer gets from a BLANK import of
 // the adapter module and nothing else: the AVR backend registered with
