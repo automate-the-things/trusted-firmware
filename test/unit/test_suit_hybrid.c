@@ -104,10 +104,11 @@ typedef struct {
     const uint8_t *sig;
     uint16_t       sig_len;
     uint8_t        kid_len;    /* 0: an empty unprotected header */
+    uint8_t        tail;       /* zero bytes behind the signature */
 } block_t;
 
-#define ES_BLOCK(from)    { ES256, sizeof ES256, &(from)[OLD_SIG_AT], TFW_SIG_LEN, 0u }
-#define PQ_BLOCK(sig, n)  { HSS_LMS, sizeof HSS_LMS, (sig), (n), 0u }
+#define ES_BLOCK(from)    { ES256, sizeof ES256, &(from)[OLD_SIG_AT], TFW_SIG_LEN, 0u, 0u }
+#define PQ_BLOCK(sig, n)  { HSS_LMS, sizeof HSS_LMS, (sig), (n), 0u, 0u }
 
 static const block_t ES = ES_BLOCK(SUIT_ENVELOPE);
 static const block_t PQ = PQ_BLOCK(&SUIT_HYBRID_ENVELOPE[PQ_SIG_AT], PQ_SIG_LEN);
@@ -156,6 +157,8 @@ static uint16_t put_block(uint8_t *at, const block_t *b)
     cose[n++] = 0xF6u;                                   /* nil */
     n = (uint16_t)(n + put_bstr_head(&cose[n], b->sig_len));
     n = (uint16_t)(n + put(&cose[n], b->sig, b->sig_len));
+    memset(&cose[n], 0, b->tail);
+    n = (uint16_t)(n + b->tail);
 
     return (uint16_t)(put_bstr_head(at, n) + put(&at[put_bstr_head(at, n)], cose, n));
 }
@@ -316,9 +319,10 @@ static void test_another_post_quantum_algorithm_is_refused(void)
     static const uint8_t next[]     = { 0xA1u, 0x01u, 0x38u, 0x2Eu };          /* {1: -47} */
     static const uint8_t positive[] = { 0xA1u, 0x01u, 0x18u, 0x2Du };          /* {1: 45} */
     static const uint8_t longer[]   = { 0xA1u, 0x01u, 0x39u, 0x00u, 0x2Du };   /* -46 in three bytes */
+    static const uint8_t behind[]   = { 0xA1u, 0x01u, 0x38u, 0x2Du, 0x00u };   /* -46, and a byte */
     static const struct { const uint8_t *prot; uint16_t len; } other[] = {
         { next, sizeof next }, { positive, sizeof positive }, { longer, sizeof longer },
-        { HSS_LMS, 0u }, { HSS_LMS, sizeof HSS_LMS - 1u },
+        { behind, sizeof behind }, { HSS_LMS, 0u }, { HSS_LMS, sizeof HSS_LMS - 1u },
     };
     block_t both[] = { ES, PQ };
     uint8_t i;
@@ -379,6 +383,15 @@ static void test_a_signature_past_the_boards_longest_is_refused(void)
     assert_refused(TFW_ERR_RANGE, "one byte too many");
 }
 
+static void test_a_byte_behind_the_second_signature_is_refused(void)
+{
+    block_t both[] = { ES, PQ };
+
+    both[1].tail = 1u;
+    build(both, 2u);
+    assert_refused(TFW_ERR_UNSUPPORTED, "inside the second block");
+}
+
 /* Each key alone does not carry the image. */
 static void test_an_unset_key_of_either_kind_is_refused(void)
 {
@@ -409,6 +422,7 @@ int main(void)
     RUN_TEST(test_every_prefix_is_refused);
     RUN_TEST(test_an_envelope_past_the_bound_is_refused);
     RUN_TEST(test_a_signature_past_the_boards_longest_is_refused);
+    RUN_TEST(test_a_byte_behind_the_second_signature_is_refused);
     RUN_TEST(test_an_unset_key_of_either_kind_is_refused);
     return UNITY_END();
 }
