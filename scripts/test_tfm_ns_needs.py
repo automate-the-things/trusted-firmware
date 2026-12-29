@@ -58,6 +58,11 @@ static void gtzc_loader_cfg(void)
 #endif
 """,
     TARGET: """\
+#define PERIPHERALS_BASE_NS_START (PERIPH_BASE_NS)
+#define PERIPHERALS_BASE_NS_END   (0x4FFFFFFF)
+#define FLAG_NPRIV (1)
+#define FLAG_NSEC (1<<1)
+
 const struct sau_cfg_t sau_init_cfg[] = {
     {
         TFM_NS_REGION_DATA_1,
@@ -229,6 +234,13 @@ class NsNeeds(unittest.TestCase):
                 "pa1", (TARGET, pinmux, helper % "GPIOA->SECCFGR = 0x2;")),
             "the port's clock is off at the write": (
                 "pa1", (TARGET, "  __HAL_RCC_GPIOA_CLK_ENABLE();\n", "")),
+            "the port's clock enable is defined away": (
+                "pa1", (TARGET, pinmux,
+                        "#define __HAL_RCC_GPIOA_CLK_ENABLE()\n" + pinmux)),
+            "a macro writes the pin's register": (
+                "pa1", (TARGET, pinmux,
+                        "#define LOCK_A() \\\n  GPIOA_S->SECCFGR = 0x2\n"
+                        + pinmux)),
             "the pin goes through the HAL": (
                 "pa1", (TARGET, pinmux, helper % (
                     "HAL_GPIO_ConfigPinAttributes(p, n, GPIO_PIN_SEC);"))),
@@ -244,6 +256,8 @@ class NsNeeds(unittest.TestCase):
                 "ns-data", (TARGET, "        SRAM1_BASE_NS,\n", "")),
             "the SAU leaves the peripherals Secure": (
                 "eth", (TARGET, "        PERIPHERALS_BASE_NS_START,\n", "")),
+            "the SAU's peripheral region ends before the MAC": (
+                "eth", (TARGET, "(0x4FFFFFFF)", "(0x40017FFF)")),
         }
         for form, (need, change) in cases.items():
             with self.subTest(form):

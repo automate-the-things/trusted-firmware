@@ -43,9 +43,20 @@ SPE_ENTRY = "tfm_hal_set_up_static_boundaries"
 # of the two passes over the same function. The second only checks.
 CONFIG_PASS = "if(uFlowStage==FLOW_STAGE_CFG)"
 
+# The names in a deciding statement that the platform's C files define
+# themselves, each with the one value read here.
+DEFINED = {
+    "PERIPHERALS_BASE_NS_START": "(PERIPH_BASE_NS)",
+    "PERIPHERALS_BASE_NS_END": "(0x4FFFFFFF)",
+    "FLAG_NPRIV": "(1)",
+    "FLAG_NSEC": "(1<<1)",
+}
+
 LOADER = re.compile(r"(?:if\s+defined\s*\(\s*MCUBOOT_EXT_LOADER\s*\)"
                     r"|ifdef\s+MCUBOOT_EXT_LOADER)\s*")
 DIRECTIVE = re.compile(r"\s*#\s*((if|ifdef|ifndef|elif|else|endif)?\b.*)")
+# A macro's name and its body, without the parameters.
+DEFINE = re.compile(r"define\s+(\w+)(?:\([^)]*\))?(.*)")
 COMMENT_OR_TEXT = re.compile(
     r'"(?:\\.|[^"\\\n])*"' r"|'(?:\\.|[^'\\\n])*'" r"|//[^\n]*|/\*.*?\*/",
     re.DOTALL)
@@ -68,23 +79,35 @@ def unknown(what):
 
 
 class Source:
-    """One C file without its comments, its directives and the loader's code."""
+    """One C file without its comments, its directives and the loader's code.
+
+    The body of each macro stands after the file's own text, as a statement
+    under a condition: what a macro writes is seen, and grants nothing.
+    """
 
     def __init__(self, path):
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read().replace("\\\n", " ")
         self.name = os.path.basename(path)
-        lines, self.conditional, blocks = [], [], []
+        lines, self.conditional, blocks, macros = [], [], [], []
         text = COMMENT_OR_TEXT.sub(
             lambda m: " " if m.group().startswith("/") else '""', text)
         for line in text.splitlines(keepends=True):
             directive = DIRECTIVE.match(line)
             if directive:
                 self._enter(blocks, *directive.groups())
+                define = DEFINE.match(directive.group(1))
+                if define and "loader" not in blocks:
+                    macros.append(define.groups())
             elif "loader" not in blocks:
                 lines.append(line)
                 self.conditional += ["other" in blocks] * len(line)
-        self.text = "".join(lines)
+        bodies = "".join("\n%s;" % body for _, body in macros)
+        self.text = "".join(lines) + bodies
+        self.conditional += [True] * len(bodies)
+        # The names whose value here is not the one this script reads.
+        self.redefined = {name for name, body in macros
+                          if "".join(body.split()) != DEFINED.get(name)}
 
     @staticmethod
     def _enter(blocks, directive, kind):
@@ -98,6 +121,14 @@ class Source:
             blocks[-1] = "other"
         elif kind == "endif":
             blocks.pop()
+
+    def find(self, pattern):
+        """Every match of `pattern`, in names that mean what they say."""
+        for match in re.finditer(pattern, self.text):
+            for name in re.findall(r"\w+", match.group()):
+                if name in self.redefined:
+                    raise unknown("`#define %s` in %s" % (name, self.name))
+            yield match
 
     def body(self, function):
         """The (start, end) of the one definition of `function`."""
@@ -152,7 +183,7 @@ class Platform:
     def statements(self, pattern):
         """Every (source, match) of `pattern` in the platform."""
         return [(source, match) for source in self.sources
-                for match in re.finditer(pattern, source.text)]
+                for match in source.find(pattern)]
 
     def the_statement(self, what, pattern, where, function):
         """The platform's one statement of `pattern`, always run there."""
@@ -165,8 +196,8 @@ class Platform:
 
     @staticmethod
     def called(source, caller, function):
-        if not any(source.runs_in(caller, call) for call in re.finditer(
-                r"\b%s\s*\(\s*\)\s*;" % function, source.text)):
+        if not any(source.runs_in(caller, call) for call in source.find(
+                r"\b%s\s*\(\s*\)\s*;" % function)):
             raise unknown("%s without an unconditional call of %s in %s"
                           % (caller, function, source.name))
 
@@ -177,9 +208,9 @@ class Platform:
     def sau_opens(self, base, limit):
         """The SAU table holds base..limit as Non-secure, not callable."""
         self.called(self.isolation, SPE_ENTRY, "sau_and_idau_cfg")
-        entry = re.search(
+        entry = next(self.target.find(
             r"\{\s*\w+\s*,\s*%s\s*,\s*%s\s*,\s*TFM_FALSE\s*,"
-            % (base, limit), self.target.text)
+            % (base, limit)), None)
         if not entry or self.target.conditional[entry.start()]:
             raise unknown("the SAU region of %s in %s"
                           % (base, self.target.name))
@@ -253,9 +284,10 @@ class Platform:
             raise unknown("`%s` in %s" % (write.group(), self.target.name))
         # A port without its clock ignores the write and keeps its reset
         # value, every pin Secure.
-        clock = re.compile(r"\b__HAL_RCC_GPIO%s_CLK_ENABLE\s*\(\s*\)\s*;" % port)
-        if not any(self.target.runs_in("pinmux_init_cfg", on) for on in
-                   clock.finditer(self.target.text, 0, write.start())):
+        clock = r"\b__HAL_RCC_GPIO%s_CLK_ENABLE\s*\(\s*\)\s*;" % port
+        if not any(on.start() < write.start()
+                   and self.target.runs_in("pinmux_init_cfg", on)
+                   for on in self.target.find(clock)):
             raise unknown("GPIO%s's SECCFGR written without its clock" % port)
         bits = int(value.group(1), 0)
         if bits if pin is None else bits >> pin & 1:
