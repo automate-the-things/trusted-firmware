@@ -8,6 +8,7 @@
 # and DPKG_QUERY answer for the installed packages), so this runs where there
 # is no avr-gcc. The validator is the real one: a missing `cyclonedx` fails.
 
+import hashlib
 import json
 import os
 import re
@@ -25,11 +26,15 @@ DONNA = "src/third_party/ed25519-donna"
 LWIP = "third_party/lwip"
 
 FAKE_CC = """#!/bin/sh
-[ "$1" = -dumpversion ] && echo 0.0.0-fake
+case $1 in
+-dumpversion) echo 0.0.0-fake ;;
+-print-file-name=libc.a) echo %s ;;
+esac
 """
+# Answers for one installed package, which owns the libc.a that FAKE_CC names.
 FAKE_DPKG_QUERY = """#!/bin/sh
-for package; do :; done
-echo "9.9-$package"
+for last; do :; done
+if [ "$1" = -S ]; then echo "%s:all: $last"; else echo "%s 9.9-$last"; fi
 """
 
 
@@ -44,8 +49,15 @@ class SbomOne(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         self.rel = os.path.join(self.tmp, "release")
-        self.cc = self._tool("fake-gcc", FAKE_CC)
-        self.dpkg_query = self._tool("dpkg-query", FAKE_DPKG_QUERY)
+        self.libc = os.path.join(self.tmp, "libc.a")
+        with open(self.libc, "w", encoding="ascii"):
+            pass
+        self.cc = self._tool("fake-gcc", FAKE_CC % self.libc)
+        self.install("avr-libc")
+
+    def install(self, package, status="installed"):
+        """Let package own the compiler's libc.a, in dpkg's status."""
+        self.dpkg_query = self._tool("dpkg-query", FAKE_DPKG_QUERY % (package, status))
 
     def _tool(self, name, body):
         path = os.path.join(self.tmp, name)
@@ -131,9 +143,59 @@ class SbomOne(unittest.TestCase):
         for board, libc, package in (("atmega2560", "avr-libc", "avr-libc"),
                                      ("mps2-an505", "newlib-nano", "libnewlib-arm-none-eabi")):
             with self.subTest(board):
+                self.install(package)
                 found = self.components(main, board=board)
                 self.assertEqual({n: c["version"] for n, c in found.items()},
                                  {"fake-gcc": "0.0.0-fake", libc: "9.9-" + package})
+
+    def test_the_libc_is_the_installed_package_of_the_compilers_libc(self):
+        main = self._object("main", "src/main.c")
+        self.install("picolibc-avr")
+        self.assertIn("picolibc-avr", self.refused(main))
+        self.install("avr-libc", status="config-files")
+        self.assertIn("config-files", self.refused(main))
+        self.install("avr-libc")
+        # gcc prints the bare name of a file it does not find.
+        self._tool("fake-gcc", FAKE_CC % "libc.a")
+        self.assertIn("libc.a", self.refused(main))
+
+    def test_a_vendored_tree_names_its_patches_and_its_pin_file(self):
+        found = self.components(
+            self._object("uECC", f"{UECC}/uECC.c"), self._object("ed25519", f"{DONNA}/ed25519.c"),
+            self._object("tcp", f"{LWIP}/src/core/tcp.c"))
+        patches = re.findall(r"^- `(patches/\S+\.patch)`", read(_MANIFEST), re.M)
+        self.assertTrue(patches)
+        self.assertEqual([p["diff"]["url"] for p in found["micro-ecc"]["pedigree"]["patches"]],
+                         [f"{UECC}/{p}" for p in patches])
+        for name, pin_file in (("micro-ecc", _MANIFEST), ("ed25519-donna", _MANIFEST),
+                               ("lwIP", f"{LWIP}/VERSION")):
+            with self.subTest(name):
+                if name != "micro-ecc":
+                    self.assertNotIn("patches", found[name]["pedigree"])
+                reference, = found[name]["externalReferences"]
+                digest = hashlib.sha256(read(pin_file).encode()).hexdigest()
+                self.assertEqual((reference["url"], reference["hashes"]),
+                                 (pin_file, [{"alg": "SHA-256", "content": digest}]))
+
+    def test_the_default_version_is_the_version_file(self):
+        bom = self.bom(self._object("main", "src/main.c"))
+        self.assertEqual(bom["metadata"]["component"]["version"], read("VERSION").strip())
+
+    def test_a_board_whose_tiers_cannot_be_read_fails_make_sbom(self):
+        # The board that fails comes first, so the tiers of the next one are still written.
+        fake = self._tool("make", """#!/bin/sh
+case "$*" in
+*board-tiers*BOARD=broken*) exit 1 ;;
+*board-tiers*) echo soft ;;
+esac
+""")
+        for boards, code in (("good", 0), ("broken good", 2)):
+            with self.subTest(boards):
+                run = subprocess.run(
+                    ["make", "-s", "--no-print-directory", "-C", _ROOT, "sbom", f"MAKE={fake}",
+                     f"FIRMWARE_BOARDS={boards}", f"REL_DIR={self.rel}"],
+                    capture_output=True, text=True, check=False)
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
 
     def test_the_bom_validates(self):
         main = self._object("main", "src/main.c")

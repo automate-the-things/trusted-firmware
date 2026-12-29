@@ -8,6 +8,7 @@ a module cache that is missing fails the tests. Run: python3 scripts/test_sbom_g
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -31,8 +32,8 @@ def run(cmd, **kwargs):
     return done.stdout
 
 
-def make(*args):
-    return run(["make", "-s", "--no-print-directory", "-C", ROOT, *args])
+def make(*args, **kwargs):
+    return run(["make", "-s", "--no-print-directory", "-C", ROOT, *args], **kwargs)
 
 
 def make_value(var):
@@ -51,7 +52,16 @@ class SbomGo(unittest.TestCase):
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        make("sbom-go", f"REL_DIR={tmp.name}")
+        # The Go command under another name, so that a run of `go` from PATH shows.
+        cls.go = os.path.join(tmp.name, "the-go")
+        cls.path = os.path.join(tmp.name, "bin")
+        os.mkdir(cls.path)
+        for path, body in ((cls.go, f'exec "{shutil.which(make_value("GO"))}" "$@"'),
+                           (os.path.join(cls.path, "go"), "echo go from PATH >&2; exit 1")):
+            with open(path, "w", encoding="ascii") as f:
+                f.write(f"#!/bin/sh\n{body}\n")
+            os.chmod(path, 0o755)
+        cls.make_go("sbom-go", f"REL_DIR={tmp.name}")
         cls.dir = os.path.join(tmp.name, "sbom")
         cls.boms = {}
         for name in os.listdir(cls.dir):
@@ -60,14 +70,22 @@ class SbomGo(unittest.TestCase):
         cls.env = dict(os.environ, GOPROXY="off", GOMODCACHE=make_value("DEPS_SEED_GOMODCACHE"))
         cls.tags = make_value("XKMS_TAGS").replace(" ", ",")
 
+    @classmethod
+    def make_go(cls, *args):
+        """make with GO naming the command, and a PATH whose own go fails."""
+        # The module cache is found by `go env` when the image has none.
+        cache = make_value("DEPS_SEED_GOMODCACHE")
+        return make(*args, f"GO={cls.go}", f"DEPS_SEED_GOMODCACHE={cache}",
+                    env=dict(os.environ, PATH=f"{cls.path}:{os.environ['PATH']}"))
+
     def linked(self, directory, *flags):
         """The (path, version) of each module go list says the build of
         directory links, the standard library among them."""
         flags += (f"-tags={self.tags}",) if directory == "xkms" else ()
-        out = run(["go", "list", "-mod=readonly", "-deps", *flags, "-f", MODULE_OF, "./..."],
+        out = run([self.go, "list", "-mod=readonly", "-deps", *flags, "-f", MODULE_OF, "./..."],
                   cwd=os.path.join(ROOT, directory), env=self.env)
         return ({tuple(line.partition(" ")[::2]) for line in out.splitlines() if line}
-                | {("std", run(["go", "env", "GOVERSION"], env=self.env).strip())})
+                | {("std", run([self.go, "env", "GOVERSION"], env=self.env).strip())})
 
     def test_each_module_gets_a_valid_bom(self):
         self.assertEqual(set(self.boms), {f"{n}{t}.cdx.json" for n in MODULES for t in ("", ".test")})

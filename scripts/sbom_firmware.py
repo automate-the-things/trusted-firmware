@@ -10,6 +10,8 @@ pin that cannot be read and a missing .d file are errors: no SBOM is printed.
 """
 
 import argparse
+import glob
+import hashlib
 import json
 import os
 import re
@@ -66,7 +68,7 @@ def output(*command):
         raise Refused(f"cannot run {command[0]}: {e.strerror}") from e
     line = run.stdout.strip()
     if run.returncode != 0 or not line:
-        raise Refused(f"{' '.join(command)} gave no version: {run.stderr.strip()}")
+        raise Refused(f"{' '.join(command)} gave no answer: {run.stderr.strip()}")
     return line
 
 
@@ -79,6 +81,14 @@ def component(entry, version):
         out["licenses"] = [{"license": {kind: entry["licence"]}}]
     if "commit_key" in entry:
         out["pedigree"] = {"commits": [{"uid": pin(entry, entry["commit_key"])}]}
+    if "tree" in entry:
+        patches = sorted(glob.glob(f"{entry['tree']}/patches/*.patch", root_dir=ROOT))
+        if patches:
+            out["pedigree"]["patches"] = [{"type": "unofficial", "diff": {"url": p}} for p in patches]
+        # The pin file holds the SHA-256 of the vendored files.
+        digest = hashlib.sha256(read(entry["pin_file"]).encode()).hexdigest()
+        out["externalReferences"] = [{"type": "other", "url": entry["pin_file"],
+                                      "hashes": [{"alg": "SHA-256", "content": digest}]}]
     return out
 
 
@@ -92,12 +102,30 @@ def linked(table, d_files):
     return [component(known[t], pin(known[t], known[t]["version_key"])) for t in sorted(trees)]
 
 
-def libc(table, name, dpkg_query):
-    """The C library's component, at the version of its installed package."""
+def installed(package, dpkg_query):
+    """The version of an installed package."""
+    # dpkg-query answers for a removed package too.
+    status, _, version = output(dpkg_query, "-W", "-f", "${db:Status-Status} ${Version}\n",
+                                package).partition(" ")
+    if status != "installed" or not version:
+        raise Refused(f"the package {package} is not installed: {status}")
+    return version
+
+
+def libc(table, name, cc, dpkg_query):
+    """The C library's component, at the version of the package that owns the
+    libc.a the compiler links."""
     entry = next((e for e in table if e["name"] == name and "package" in e), None)
     if entry is None:
         raise Refused(f"{TABLE} names no package for the C library {name}")
-    return component(entry, output(dpkg_query, "-W", "-f", "${Version}\n", entry["package"]))
+    archive = output(*cc, "-print-file-name=libc.a")
+    if not os.path.isabs(archive):
+        raise Refused(f"{cc[-1]} finds no libc.a")
+    # "<package>[:<architecture>]: <path>"
+    owner = output(dpkg_query, "-S", os.path.realpath(archive)).partition(": ")[0].partition(":")[0]
+    if owner != entry["package"]:
+        raise Refused(f"{archive} is of the package {owner}, not {entry['package']}")
+    return component(entry, installed(owner, dpkg_query))
 
 
 def main():
@@ -119,7 +147,7 @@ def main():
                 "type": "firmware", "name": args.name, "version": args.version,
                 "pedigree": {"commits": [{"uid": args.source_commit}]}}},
             "components": [*linked(table, args.d_files), compiler,
-                           libc(table, args.libc, args.dpkg_query)],
+                           libc(table, args.libc, cc, args.dpkg_query)],
         }
     except (Refused, OSError) as e:
         sys.exit(f"sbom: {args.name}: {e}")

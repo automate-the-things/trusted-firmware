@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: commercial
 """Write the CycloneDX SBOMs of one Go module (`make sbom-go`).
 
-    sbom_go.py <module directory> <output prefix>
+    sbom_go.py <go command> <module directory> <output prefix>
 
 <prefix>.cdx.json lists the modules the module's packages link, and
 <prefix>.test.cdx.json those its tests link too, with scope "excluded" on a
@@ -22,6 +22,7 @@ that fails leaves neither. The caller sets GOFLAGS, GOPROXY and GOMODCACHE.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,9 +35,9 @@ MODULE_OF = ("{{with .Module}}{{if not .Main}}{{if and .Replace .Replace.Version
              "{{.Replace.Path}} {{.Replace.Version}}{{else}}{{.Path}} {{.Version}}{{end}}{{end}}{{end}}")
 
 
-def linked(module, *flags):
+def linked(go, module, *flags):
     """{path: version} of the modules that the packages of module link."""
-    out = subprocess.run(["go", "list", "-deps", *flags, "-f", MODULE_OF, "./..."],
+    out = subprocess.run([go, "list", "-deps", *flags, "-f", MODULE_OF, "./..."],
                          cwd=module, stdout=subprocess.PIPE, text=True, check=True).stdout
     return dict(line.split() for line in out.splitlines() if line)
 
@@ -54,6 +55,8 @@ def trim(bom, keep, shipped):
             # The tool takes the version of a module replaced by a directory from git, and
             # gives none when it cannot.
             kept.append({**c, "version": c.get("version") or keep[c["name"]], "scope": scope})
+    # An edge to a component left out goes with it, so the graph is not guaranteed
+    # to reach every component that is linked: it is not transitively complete.
     refs = {c["bom-ref"] for c in (*kept, bom["metadata"]["component"])}
     dependencies = [{**d, "dependsOn": [r for r in d.get("dependsOn", ()) if r in refs]}
                     for d in bom["dependencies"] if d["ref"] in refs]
@@ -61,18 +64,21 @@ def trim(bom, keep, shipped):
             "components": kept, "dependencies": dependencies}
 
 
-def write_sboms(module, prefix):
+def write_sboms(go, module, prefix):
     names = [f"{prefix}.cdx.json", f"{prefix}.test.cdx.json"]
     for name in names:
         if os.path.lexists(name):
             os.remove(name)
-    shipped, tested = linked(module), linked(module, "-test")
+    shipped, tested = linked(go, module), linked(go, module, "-test")
     outdir = os.path.dirname(os.path.abspath(prefix))
     os.makedirs(outdir, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=outdir, prefix=".sbom-go.") as tmp:
         found = os.path.join(tmp, "found.json")
+        # The tool runs the first `go` of PATH.
+        os.symlink(os.path.abspath(shutil.which(go)), os.path.join(tmp, "go"))
         subprocess.run(["cyclonedx-gomod", "mod", "-json", "-licenses", "-std", "-test",
-                        "-output-version", SPEC_VERSION, "-output", found, module], check=True)
+                        "-output-version", SPEC_VERSION, "-output", found, module], check=True,
+                       env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
         with open(found, encoding="utf-8") as f:
             bom = json.load(f)
         checked = []
@@ -92,13 +98,13 @@ def write_sboms(module, prefix):
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) != 4:
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 2
     try:
-        write_sboms(argv[1], argv[2])
+        write_sboms(*argv[1:])
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
-        print(f"sbom-go: {argv[1]}: {e}", file=sys.stderr)
+        print(f"sbom-go: {argv[2]}: {e}", file=sys.stderr)
         return 1
     return 0
 

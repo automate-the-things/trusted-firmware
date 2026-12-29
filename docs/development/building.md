@@ -219,9 +219,12 @@ whatever the architecture file names — nothing in `mk/release.mk` says `avr`.
 `make sbom` writes one CycloneDX SBOM for each board and tier,
 `build/release/<board>-<tier>.cdx.json`, and `cyclonedx validate` checks it. It
 lists the vendored trees that the `.d` files of the image's objects name, each at
-the version and commit of its pin file, then the compiler and the C library as
-installed. A vendored source that `scripts/sbom-components.json` does not name
-fails the target. `make sbom-one BOARD=<board> CRYPTO=<tier>` writes one file.
+the version and commit of its pin file, with the local patches it carries and the
+SHA-256 of the pin file, which holds the digests of the vendored files; then the
+compiler and the installed package of the C library that compiler links. A source
+under a `third_party` directory that `scripts/sbom-components.json` does not name
+fails the target; third-party code anywhere else is not detected.
+`make sbom-one BOARD=<board> CRYPTO=<tier>` writes one file.
 
 ## The simulator
 
