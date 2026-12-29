@@ -168,6 +168,8 @@ static void compose_image(uint32_t len)
     tfw_boot_wr_u16(&stream[TFW_MCUBOOT_HDR_SIZE], TFW_MCUBOOT_HDR_LEN);
     tfw_boot_wr_u16(&stream[TFW_MCUBOOT_HDR_PROT_SIZE], PROT_LEN);
     tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_IMG_SIZE], prot_at - TFW_MCUBOOT_HDR_LEN);
+    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_VERSION], (uint32_t)VERSION << 16);
+    tfw_boot_wr_u32(&stream[TFW_MCUBOOT_HDR_BUILD], 0u);
     put_tlv(prot_at, TFW_MCUBOOT_TLV_PROT_MAGIC, PROT_LEN);
     put_tlv(prot_at + TFW_MCUBOOT_TLV_LEN, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
     tfw_boot_wr_u32(&stream[prot_at + 2u * TFW_MCUBOOT_TLV_LEN], VERSION);

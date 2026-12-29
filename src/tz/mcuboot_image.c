@@ -78,7 +78,13 @@ tfw_status_t tfw_mcuboot_read(const uint8_t *hdr, const uint8_t *tail, uint32_t 
     if (rest == 0u || !walk(&tail[at], rest, &unsigned_counter)) {
         return TFW_ERR_CRYPTO;
     }
+    if (tfw_boot_rd_u32(&hdr[TFW_MCUBOOT_HDR_BUILD]) != 0u) {
+        return TFW_ERR_PROTECTED_REGION;
+    }
     out->len     = tlv_at + prot + rest;
     out->counter = value;
+    out->version = TFW_MCUBOOT_NUMBER(hdr[TFW_MCUBOOT_HDR_VERSION],
+                                      hdr[TFW_MCUBOOT_HDR_VERSION + 1u],
+                                      tfw_boot_rd_u16(&hdr[TFW_MCUBOOT_HDR_VERSION + 2u]));
     return TFW_OK;
 }
