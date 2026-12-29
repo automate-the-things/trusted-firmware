@@ -28,7 +28,7 @@ what CI runs.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
-| 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw` and no other; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType`, `TestAVRIsNotABackendType`, `TestAConfigurationNamingAVRIsRefused`, `TestAKeyIDNamesTFWAndNotAVR` |
+| 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw` and no other; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType`, `TestAVRIsNotABackendType`, `TestAConfigurationNamingAVRIsRefused`, `TestAKeyIDNamesTFWAndNotAVR`, `TestListedKeysRouteBackToTheirBackend` |
 | 2 | E: a refused registration panics; a second `RegisterAVRBackend` is `types.ErrBackendTypeRegistered` | done | `register.go` | `register_internal_test.go: TestARefusedRegistrationPanics` |
 | 3 | E: the registry's factory builds the backend from `ConfigKeyDevice` / `ConfigKeyConfig`; a wrong type is `ErrInvalidFactoryConfig` | done | `avr/factory.go` (`NewKeyProvider`) | `avr/factory_test.go: TestNewKeyProviderRefusesTheWrongTypes`; `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` |
 | 4 | S: `quicbaasd` registers the adapter in its composition (go-quicbaas row `hardware-backend-composition`) | partial | `avr/factory.go` (this side); the composition is go-quicbaas's | `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (this side only) |
@@ -120,7 +120,8 @@ second call to `RegisterAVRBackend` returns an error satisfying
 The registry type is `tfw`, and it is the only one. `avr` names the device
 family; go-xkms answers for it as a backend as it does for any type nobody
 registered: `ErrFeatureNotCompiled` for a configuration, `ErrInvalidBackendType`
-for a Key ID.
+for a Key ID. The adapter does not reserve the name: if another module in the
+process registers a backend as `avr`, both resolve to that backend.
 
 `GenerateKey`, `Signer`, `Decrypter`, `DeleteKey` and `RotateKey` exist to
 satisfy `types.KeyProvider` and always refuse. Each refusal names a permanent

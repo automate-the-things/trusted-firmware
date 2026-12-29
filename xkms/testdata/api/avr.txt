@@ -117,10 +117,8 @@ Identity.ConfigLocked field 3 bool
 Identity.DataLocked field 4 bool
 Identity.Provisioned method Identity func() bool
 Identity.String method Identity func() string
-LegacyBackendType const github.com/jeremyhahn/go-xkms/pkg/types.BackendType = "avr"
 NewBackend func(ctx context.Context, config *Config, device *github.com/jeremyhahn/trusted-firmware/sdk/go.Device) (*Backend, error)
 NewKeyProvider func(config map[string]interface{}) (github.com/jeremyhahn/go-xkms/pkg/types.KeyProvider, error)
-NewLegacyKeyProvider func(config map[string]interface{}) (github.com/jeremyhahn/go-xkms/pkg/types.KeyProvider, error)
 SecurityEventRecord type struct
 SecurityEventRecord.Entries field 0 []github.com/jeremyhahn/go-xkms/pkg/attestation/securityevent.Entry
 SecurityEventRecord.Count field 1 uint8
