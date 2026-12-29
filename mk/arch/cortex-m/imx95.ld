@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The i.MX 95 M7's images (SPEC row `imx95`): mps2-tz's layout, unchanged.
+ * The i.MX 95 M7's images (SPEC row `imx95`): image.ld's layout, unchanged.
  *
  * As there, no address is written here: mk/arch/cortex-m.mk passes every one
  * from the board's profile.mk (boards/frdm-imx95-m7/profile.mk holds the TCM

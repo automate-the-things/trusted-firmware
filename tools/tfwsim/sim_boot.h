@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tools/tfwsim/sim_boot.h -- tfw-boot in front of the simulated firmware.
  *
