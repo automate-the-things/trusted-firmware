@@ -1,6 +1,6 @@
 # Device capabilities: API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -177,7 +177,8 @@ EEPROM_WRITE  req  addr:u16  data:blob                         resp  (none)
 
 `len`/`len(data)` is bounded by `TFW_EEPROM_CHUNK` (8). A write any byte of
 which falls in `0x000`-`0x13F` (`TFW_BOOT_EE_LEN`, 320 bytes; on the ATmega2560
-it takes in the swap journal at `0x0E0`-`0x0E9`) is refused
+and the MPS2 two-slot builds it takes in the swap journal at `0x0E0`-`0x0E9`
+and the confirm request at `0x0EA`-`0x134`) is refused
 (`TFW_ERR_PROTECTED_REGION`). A read of those bytes passes `tfw_auth_gate`: it
 needs an authenticated session on a build that has one
 (`TFW_ERR_AUTH_REQUIRED` otherwise). A write any byte of which falls in the

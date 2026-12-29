@@ -1,6 +1,6 @@
 # ADR: OTA image format, trust and device state
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED for the decisions marked ACCEPTED; the parts marked
@@ -594,7 +594,7 @@ where only one fits, its image links one link file, chosen by its profile, as
   application's stager verifies at `OTA_END` (`src/core/ota_stage.c`, below).
 - `OTA_INFO`'s `state` is the slot state of
   [architecture.md](architecture.md#device-state-machine). Its `flags`:
-  - bit 0: the last trial ended (`src/core/ota_ctl.c`'s `OTA_STATE` is `FAILED`),
+  - bit 0: the last trial ended (the platform block's `ota_state` is `FAILED`),
     whether by a refusal at evaluation or an unconfirmed trial
     (`src/core/ota_ctl.c`);
   - bit 1: the fall-back followed a refusal at evaluation, not an unconfirmed
@@ -745,7 +745,7 @@ The machine is drawn in
   - On AVR the watchdog's longest period is 8 s, which is why the deadline
     itself is the application's.
 - **What a failed trial reports.** The rolled-back image sets `OTA_INFO`'s
-  `flags`: bit 0, set because the `OTA_STATE` it clears to is `FAILED`
+  `flags`: bit 0, set because the platform block's `ota_state` is `FAILED`
   (`src/core/ota_ctl.c`); and bit 1, "refused at evaluation", beside it
   when the fall-back followed a refusal rather than an unconfirmed trial: the
   platform block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h`),

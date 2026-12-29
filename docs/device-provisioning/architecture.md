@@ -1,6 +1,6 @@
 # Device provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Provisioning is what turns a blank part into a device with an identity: fuses

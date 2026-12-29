@@ -1,6 +1,6 @@
 # ADR: the element tier on the shipped ATECC608C-TFLXTLS
 
-> **Status: REFERENCE** · Last verified: 2026-12-27
+> **Status: REFERENCE** · Last verified: 2026-12-29
 >
 > Decision status: ACCEPTED for option (a1); the bench questions are open. Scope: trusted-firmware, #7, #1895. SPEC row: `device-onboarding`. What is not built yet is listed under [Decision](#not-built-yet).
 

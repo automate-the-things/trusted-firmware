@@ -1,6 +1,6 @@
 # Device capabilities: engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -121,7 +121,8 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   `TFW_ERR_UNSUPPORTED`.
 - **An EEPROM write must clear the reserved region for its *entire* span,
   not just its start address.** The region is `0x000`-`0x13F`, which on the
-  ATmega2560 takes in the swap journal at `0x0E0`-`0x0E9`. A write beginning at
+  ATmega2560 and the MPS2 two-slot builds takes in the swap journal at
+  `0x0E0`-`0x0E9` and the confirm request at `0x0EA`-`0x134`. A write beginning at
   `0x13C` for 8 bytes is refused whole, not written in part. The bound is
   `TFW_BOOT_EE_LEN` (`0x140`, 320 bytes).
 - **A write that touches the network block (`0x140`-`0x15F`,

@@ -1,6 +1,6 @@
 # Fuses and lock bits
 
-> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 >
 > Several settings on this page are **irreversible**. Read the whole page before

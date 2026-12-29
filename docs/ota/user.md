@@ -1,6 +1,6 @@
 # OTA — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Staging an image into the external store of an ATmega2560.
@@ -186,7 +186,8 @@ re-check; `TFW_ERR_RANGE` (11) for a mode other than 0 or 1;
 `TFW_ERR_AUTH_REQUIRED` (17), on every tier, when no `OTA_AUTH` precedes it and
 no activation is pending; and, on the element tier, the auth gate's status
 outside an operator session. tfwctl prints `tfwctl: <error>` on stderr and
-exits 1, as it does for a wrong argument (`usage: ota-activate [now]`) and for
+exits 1, as it does for a wrong argument (`usage: ota-activate [now]
+--sig=<128 hex digits> or --sig-file=<path>`) and for
 a missing signature (`ota-activate needs the row key's authorization, sent as
 OTA_AUTH first: --sig=<128 hex digits> or --sig-file=<path>`).
 
