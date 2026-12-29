@@ -25,7 +25,7 @@ ARCH_BOOT_OPT_CFLAGS := -mcall-prologues -mstrict-X -fno-tree-scev-cprop
 # Micro-ecc's word for BOOT_SIG=p256-soft (mk/boot.mk): one byte, the AVR's own, which its platform detection would pick anyway; stated so the host test's UECC_WORD default and the part build name the same word path.
 ARCH_UECC_CFLAGS := -DuECC_WORD_SIZE=1
 
-# The CDI handoff block's SRAM address, and the stack kept below it.
+# The CDI handoff block's SRAM address, and the stack kept below it: one value of each, for the application and tfw-boot.
 ifneq ($(RAM_END),)
 ARCH_HANDOFF_AT := $(shell printf '0x%x' $$(( 0x800000 + $(RAM_END) - 111 )))
 ARCH_STACK_TOP  := $(shell printf '0x%x' $$(( $(RAM_END) - 112 )))
@@ -42,8 +42,7 @@ ifneq ($(shell echo $$(( $(BOOT_BASE) + $(BOOT_SECTION) ))),$(FLASH_TOTAL))
 $(error BOOT_BASE "$(BOOT_BASE)" + BOOT_SECTION $(BOOT_SECTION) is not FLASH_TOTAL $(FLASH_TOTAL): BOOTRST puts the AVR boot section at the top of flash)
 endif
 ARCH_BOOT_TEXT_START := $(shell printf '0x%x' $$(( $(BOOT_BASE) )))
-ARCH_BOOT_STACK_TOP  := $(shell printf '0x%x' $$(( $(RAM_END) - 112 )))
-ARCH_BOOT_HANDOFF_AT := $(shell printf '0x%x' $$(( 0x800000 + $(RAM_END) - 111 )))
+ARCH_BOOT_STACK_TOP  := $(ARCH_STACK_TOP)
 endif
 
 # And tfw-boot starts in its own boot/hal/avr/boot_start_avr.S, not the crt: -nostartfiles drops the crt's interrupt vector table, which a boot that takes no interrupt does not need (228 bytes on the 2560).
@@ -52,8 +51,8 @@ ARCH_BOOT_START_LDFLAGS := -nostartfiles
 
 ARCH_BOOT_PLACEMENT_LDFLAGS := $(ARCH_BOOT_START_LDFLAGS) -Wl,-T,mk/handoff.ld \
                                -Wl,--section-start=.text=$(ARCH_BOOT_TEXT_START) \
-                               -Wl,--section-start=.handoff=$(ARCH_BOOT_HANDOFF_AT) \
-                               -Wl,--defsym=__stack=$(ARCH_BOOT_STACK_TOP) \
+                               -Wl,--section-start=.handoff=$(ARCH_HANDOFF_AT) \
+                               -Wl,--defsym=__stack=$(ARCH_STACK_TOP) \
                                -Wl,--defsym=__TEXT_REGION_LENGTH__=$(FLASH_TOTAL)
 
 # The text region's length is the part's flash, given again. -nostartfiles drops the crt object that supplied it, and the linker script's default is 1 MB: ld then never refuses an oversized boot, no "region `text' overflowed", and .text runs on past the top of flash.
