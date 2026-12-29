@@ -87,6 +87,14 @@ digest is `APP_EVIDENCE_REF`, 64 hex digits the application's `app.mk` names;
 an image whose application names none is refused, because its reference would
 lack a layer the evidence has. Version 1 and 2 images have no reference CoSWID.
 
+Under TF-M the secure and the non-secure image are updated apart, so each has a
+reference CoSWID of its own, written with the image and released with it. The
+secure image's lists `"s"` and has the evidence's `tag-id` and
+`software-version`: the partition that writes the evidence is in that image. The
+non-secure image's lists `"fw"`, and `"app"` when it links an application, under
+a `tag-id` and a version of its own, which no evidence carries. A release of one
+image writes one new reference and leaves the other as it is.
+
 ### Layer by layer
 
 | Layer | Versions 1 and 2 | Version 3 |
@@ -174,10 +182,15 @@ What binds the partition and the build:
   neither from the hardware unique key on the platforms built here. So the key is
   one per device, never shared, written by the step that provisions the device's
   other secrets (row `device-provisioning`), and it never leaves the secure side.
-  The platform's dummy key is for development builds only: a build without
-  `--dev-inputs` leaves it out of BL2 and the secure image, and refuses either
-  image when it still holds the key's bytes. A device with no key gets no token,
+  A device with no key gets no token,
   so its layers are sent as missing.
+- **No dummy provisioning data outside a development build.** TF-M's platforms
+  bring a block of dummy provisioning data for development: the hardware unique
+  key, the attestation key, the seeds and the public key hashes BL2 trusts. A
+  build without `--dev-inputs` leaves all of it out of BL2 and the secure image
+  and refuses either image when it still holds any of the secrets or the hashes
+  of TF-M's public test keys. `make tfm-image-set` refuses such a set too, so
+  none is flashed. The device's own values are written when it is provisioned.
 - **The reader is strict.** It takes the `COSE_Sign1` form, the one the build
   uses. It refuses a token that is truncated or not in the
   shape TF-M writes, a component that is missing or named twice, an algorithm
@@ -203,6 +216,33 @@ reader of the token. Until the partition reads the token, a development build si
   ATTEST_CSR request that depends on it, with the signed image's hash;
 - the run on QEMU `mps2-an521` that shows the evidence carries the signed
   non-secure image's measurement (`make integration-test-tfm-wire`).
+
+### The two images under TF-M as a pair
+
+The secure and the non-secure image are updated apart, so a device can come to
+run a pair that was never tested together. Three rules bound that:
+
+- **Each image names the oldest partner it works with.** A release signs each
+  image with its own version and with the lowest version of the other image it
+  was released and tested with. MCUboot carries the second as a dependency
+  (`IMAGE_TLV_DEPENDENCY`, a protected TLV), in both directions:
+
+  | In | Names | TF-M's setting, 0.0.0+0 by default |
+  |---|---|---|
+  | the non-secure image | the least secure version | `MCUBOOT_S_IMAGE_MIN_VER`, which `scripts/tfm-ns-sign.sh` passes to the signing tool |
+  | the secure image | the least non-secure version | `MCUBOOT_NS_IMAGE_MIN_VER`, in `bl2/ext/mcuboot/CMakeLists.txt` |
+
+  A minimum of 0.0.0+0 names no partner, so a build without `--dev-inputs`
+  refuses it, and refuses to sign an image with no version of its own.
+- **BL2 installs no update that breaks the pair.** It compares the versions both
+  images would have after the update. When one is below the other's minimum it
+  installs neither image, and the device keeps the pair it runs.
+- **The limit.** BL2 makes this check when an update waits
+  (`context_boot_go` in MCUboot's `boot/bootutil/src/loader.c`), not at each
+  start. A pair written straight to the two slots by a debug probe is not
+  checked. The release rule covers it: when an image is released that needs a
+  newer partner, the references of the partners below that version are withdrawn,
+  and go-xkms refuses a layer whose reference is withdrawn.
 
 ### Version 3 on ESP-IDF
 
@@ -279,7 +319,9 @@ test file.
 | 9 | E: the SDK's decoders survive every mutation of the new vector | done | — | `sdk/go/cbor_mutate_test.go: TestDeviceLayersMutations` |
 | 10 | E: a layer's digest is the hash of the image itself, in the algorithm its hash-entry names; a register's value or any other value derived from the hash is never written as a digest | done for `"fw"` and `"app"`; under TF-M with slices 4 and 6 of plan 1555 | `src/tz/tfm/dice_boot_record.c` | `test/unit/test_dice_boot_record.c`; `make integration-test-tfm-wire` |
 | 11 | E: under TF-M the attestation service answers the DICE partition and refuses the non-secure side, and its token never leaves the partition | slice 4 of plan 1555 | `scripts/tfm-build.sh` | `scripts/test_tfm_build.py`; `scripts/tfm-qemu-smoke.sh` |
-| 12 | E: the key of TF-M's attestation token is one per device; a build without `--dev-inputs` never holds the platform's dummy key | slice 4 of plan 1555; the key's provisioning is row `device-provisioning`'s | `scripts/tfm-build.sh` | `scripts/test_tfm_build.py: test_a_release_build_that_holds_the_dummy_attestation_key_is_refused` |
+| 12 | E: the key of TF-M's attestation token is one per device; a build without `--dev-inputs` never holds any of the platform's dummy provisioning data, the hardware unique key included | slice 4 of plan 1555; the key's provisioning is row `device-provisioning`'s | `scripts/tfm-build.sh` | `scripts/test_tfm_build.py: test_a_release_build_that_holds_dummy_provisioning_data_is_refused`; `scripts/test_tfm_flash_mk.py: test_a_release_set_with_dummy_provisioning_data_is_refused` |
+| 13 | E: under TF-M each image has a reference CoSWID of its own; a new non-secure image changes neither the secure image's reference nor the evidence's `tag-id` | slice 6 of plan 1555 | `scripts/ref_coswid.py`, `mk/release.mk` | `scripts/test_ref_coswid.py: test_each_image_under_tfm_has_its_own_reference` |
+| 14 | E: under TF-M each image names its own version and the least version of the other it was released and tested with, and BL2 installs no update that breaks the pair | slice 8 of plan 1555 | `scripts/tfm-build.sh`, `scripts/tfm-ns-sign.sh` | `scripts/test_tfm_build.py`, `scripts/test_tfm_ns_sign.py`; `make integration-test-tfm-pair` |
 
 ## Test strategy
 
