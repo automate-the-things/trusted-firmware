@@ -184,7 +184,7 @@ CRYPTO ?= soft
 
 # A tier a board's profile refuses (BOARD_REFUSED_TIERS) is not built, not even on request: the ATmega328P is supported only with a secure element, so CRYPTO=soft there, or CRYPTO=auto with the soft root linked beside the element, is an image nobody supports.
 ifneq ($(filter $(CRYPTO),$(BOARD_REFUSED_TIERS)),)
-$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with its $(BOARD_TIERS) tier (owner ruling 2026-10-17, m522))
+$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with its $(BOARD_TIERS) tier)
 endif
 
 # MEASURE_SOFT_CSR=1 (the soft tier, below) measures the one soft AVR row left, the ATmega2560's.
@@ -192,7 +192,7 @@ MEASURE_SOFT_CSR       ?= 0
 MEASURE_SOFT_CSR_BOARD := atmega2560
 ifeq ($(MEASURE_SOFT_CSR),1)
 ifneq ($(BOARD),$(MEASURE_SOFT_CSR_BOARD))
-$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures the $(MEASURE_SOFT_CSR_BOARD) soft row only (owner ruling 2026-10-17, m522))
+$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures the $(MEASURE_SOFT_CSR_BOARD) soft row only)
 endif
 ifneq ($(CRYPTO),soft)
 $(error MEASURE_SOFT_CSR=1 measures CRYPTO=soft, not CRYPTO=$(CRYPTO))
