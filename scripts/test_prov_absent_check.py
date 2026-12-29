@@ -131,6 +131,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(got, [["BOARD=n", "CRYPTO=soft", "ETH=1", "OTA_STAGE=0", "PROVISION=0"],
                                ["BOARD=n", "CRYPTO=soft", "ETH=1", "OTA_STAGE=0", "PROVISION=1"]])
 
+    def test_a_matrix_row_that_is_a_jig_image_is_asked_once_as_one(self):
+        # Alone, a jig row is asked as it stands: never as a production image,
+        # and never with PROVISION set twice.
+        got = pac.plan({}, [["n", "soft", "ETH=1", "PROVISION=1"]])
+        self.assertEqual(got, [["BOARD=n", "CRYPTO=soft", "ETH=1", "PROVISION=1"]])
+        # Beside its board's own tier, which is asked both ways already, it
+        # adds nothing, and the production image is still asked.
+        boards = {"n": (["soft"], "")}
+        got = pac.plan(boards, [["n", "soft", "PROVISION=1"]])
+        self.assertEqual(got, pac.plan(boards, []))
+        self.assertEqual(got.count(["BOARD=n", "CRYPTO=soft", "PROVISION=1"]), 1)
+        self.assertIn(["BOARD=n", "CRYPTO=soft", "PROVISION=0"], got)
+
     def test_a_tier_with_no_provisioning_backend_is_asked_as_production_only(self):
         got = pac.plan({"m": (["soft", "optiga"], "")}, [["m", "optiga", "ETH=1"]],
                        frozenset({("m", "optiga")}))

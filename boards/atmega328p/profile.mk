@@ -45,6 +45,9 @@ BOARD_REFUSED_TIERS := soft auto
 # firmware-matrix also builds the element tier with Ethernet, on either shield's controller (#55 Q1): it must stay inside the budgets above.
 BOARD_ROWS     := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500
 
+# The provisioning image tfwprov drives, a jig image and never a production one (scripts/prov-absent-check.py): a row so that size-check holds it to the same budgets.
+BOARD_ROWS     += atecc608a:PROVISION=1
+
 # The external store the OTA stager writes into: its driver is src/store/$(OTA_STORE).c, linked by mk/firmware.mk when OTA_STAGE=1.
 OTA_STORE      := spi_nor
 
