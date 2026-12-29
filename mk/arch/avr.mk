@@ -150,7 +150,7 @@ ARCH_BOOT_FLASH = \
     echo "  -- the platform block, and the device's identity -- with it. Either:" >&2; \
     echo "  program EESAVE first (this clears bit $(BOOT_EESAVE_BIT) and changes nothing else):" >&2; \
     echo "    $(ARCH_ISP) -U $(BOOT_EESAVE_FUSE):w:$$fix:m" >&2; \
-    if [ "$@" = boot-flash ]; then \
+    if [ "$@" != board-restore ]; then \
       echo "  or, on the board's first boot flash, have $@ write the factory record and program it:" >&2; \
       echo "    make $@ BOARD=$(BOARD) $(ISP_RERUN) BOOT_FIRST_FLASH=1" >&2; \
     fi; \

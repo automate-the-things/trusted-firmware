@@ -1289,17 +1289,11 @@ $(BOOT_EESAVE_GOALS): override BOOT_EESAVE_FUSE := $(BOOT_EESAVE_PROFILE_FUSE)
 $(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 
 # On AVR the recipe reads EESAVE before the chip erase and refuses an erase that would take the EEPROM; see ARCH_BOOT_FLASH in mk/arch/$(ARCH).mk.
-boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
+# boot-provision-uds and mk/boot-bench.mk's boot-flash-uds run the same recipe, in BOOT_UDS_FLASH.
+boot-flash boot-flash-uds boot-provision-uds: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
-# BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
+# BOOT_FLASH_HEX is the image boot-flash writes: the build's, unless the caller names another.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
-# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked. It is taken from that call alone, which also puts its own name in BOOT_FLASH_ISP_FROM: from anywhere else it would replace the whole ARCH_ISP of any boot-flash.
-ifneq ($(origin BOOT_FLASH_ISP),undefined)
-ifneq ($(origin BOOT_FLASH_ISP):$(filter environment,$(origin BOOT_FLASH_ISP_FROM)):$(value BOOT_FLASH_ISP_FROM):$(filter 0,$(MAKELEVEL)),command line:environment:boot-provision-uds:)
-$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. Only boot-provision-uds sets BOOT_FLASH_ISP, in its own call of boot-flash; leave it off the command line, out of the environment and out of app.mk, and name the programmer with ISP_PROG and ISP_PORT)
-endif
-boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
-endif
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(ARCH_BOOT_FLASH)
 

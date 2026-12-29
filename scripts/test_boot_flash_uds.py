@@ -248,7 +248,12 @@ class BootFlashUds(unittest.TestCase):
         self.part(hfuse=HFUSE_NO_EESAVE)
         r = self.flash()
         self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("REFUSED", r.stderr)
+        self.assertIn("boot-flash-uds: REFUSED. EESAVE is not programmed", r.stderr)
+        # Each command it offers is the goal that was run, with its row.
+        row = " ".join(ROW)
+        for way in ("BOOT_FIRST_FLASH=1", "BOOT_EEPROM_RESTORE=1"):
+            self.assertRegex(r.stderr, rf"make boot-flash-uds BOARD={BOARD} {row}( \S+)* {way}")
+        self.assertNotIn("make boot-flash ", r.stderr)
         self.assertEqual(self.writes(), [])
         self.assertEqual(list(self.tmpdir.iterdir()), [])
         self.assertFalse(self.record.exists())
@@ -539,55 +544,59 @@ class BootFlashUds(unittest.TestCase):
             ["APP_NAME := port", "APP_SRCS := main.c", *lines, ""]))
         return f"APP_DIR={app}"
 
+    def assert_one_programmer(self, r, isp):
+        """`r` wrote one image, and every avrdude it ran was given `isp`."""
+        calls = self.log.with_name(self.log.name + ".calls")
+        made = [json.loads(l) for l in calls.read_text().splitlines()] if calls.exists() else []
+        writes = self.writes()
+        calls.unlink(missing_ok=True)
+        self.log.write_text("")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(writes), 1)
+        for call in made:
+            self.assertEqual([a for a in call if a[:2] in ("-c", "-P")], isp)
+        return made
+
     def test_provision_uds_writes_the_part_whose_lock_byte_it_read(self):
         # Two programmers on this host, each on a board of its own. The lock
         # check passes on the first; an app.mk names the second for boot-flash.
         first = "ISP_PORT='usb:first $$1'"
         checked = ["-cusbasp", "-Pusb:first $1"]
+        runs = []
         for line in ("boot-flash: ISP_PORT = usb:second",
                      "boot-flash: override ISP_PORT = usb:second",
                      "boot-flash: ISP_PROG = stk500v2",
                      "boot-flash: ISP_PORT = net:192.0.2.1:5555",
-                     "boot-flash: override ARCH_ISP = avrdude -pm2560 -cusbasp -Pusb:second"):
+                     "boot-flash: override ARCH_ISP = avrdude -pm2560 -cusbasp -Pusb:second",
+                     "boot-flash: override BOOT_FLASH_ISP := avrdude -pm2560 -cusbasp -Pusb:second"):
             # The first port from the command line, or from app.mk too.
-            for args in ((self.app(line), first),
-                         (self.app(f"boot-provision-uds: {first}", line),)):
-                with self.subTest(line=line, args=len(args)):
-                    calls = self.log.with_name(self.log.name + ".calls")
-                    calls.unlink(missing_ok=True)
-                    self.log.write_text("")
-                    r = self.provision(*args)
-                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                    made = [json.loads(l) for l in calls.read_text().splitlines()]
-                    self.assertTrue([c for c in made if "lock:r:-:h" in c])
-                    self.assertEqual(len(self.writes()), 1)
-                    for call in made:
-                        self.assertEqual([a for a in call if a[:2] in ("-c", "-P")], checked)
+            runs += [(line, (self.app(line), first)),
+                     (line, (self.app(f"boot-provision-uds: {first}", line),))]
+        # A port for each goal, by the goal's name.
+        runs.append(("ISP_PORT by goal", (self.app("ISP_PORT = $(PORT_$@)",
+                                                   "PORT_boot-provision-uds = 'usb:first $$1'",
+                                                   "PORT_boot-flash = usb:second"),)))
+        for line, args in runs:
+            with self.subTest(line=line, args=len(args)):
+                made = self.assert_one_programmer(self.provision(*args), checked)
+                self.assertTrue([c for c in made if "lock:r:-:h" in c])
 
-    def test_boot_flash_isp_is_taken_from_boot_provision_uds_alone(self):
-        # The call itself is test_provision_uds_writes_the_part_whose_lock_byte_it_read's.
-        # MAKELEVEL is set where it decides: this suite also runs under make scripts-test.
-        every = ("boot-flash", "boot-flash-uds", "boot-provision-uds")
-        for value, goals in (("avrdude -pm2560 -cusbasp -Pusb:other", every),
-                             ("", ("boot-flash",))):
-            var = f"BOOT_FLASH_ISP={value}"
-            env = {"BOOT_FLASH_ISP": value}
-            for where, args, more in (
-                    ("command line", [var], {}),
-                    ("command line, under another make", [var], {"MAKELEVEL": "1"}),
-                    ("command line, with the caller's name", [var],
-                     {"BOOT_FLASH_ISP_FROM": "boot-provision-uds", "MAKELEVEL": "0"}),
-                    ("environment", [], env),
-                    ("environment, make -e", ["-e"], env),
-                    ("app.mk", [self.app(f"BOOT_FLASH_ISP = {value}")], {}),
-                    ("app.mk, override", [self.app(f"override BOOT_FLASH_ISP = {value}")], {})):
-                for goal in goals:
-                    with self.subTest(value=value, where=where, goal=goal):
-                        r = make([*self.vars, f"BOOT_PUBKEY={public_pem(self.image_key)}", *args,
-                                  goal], dict(self.env, **more))
-                        self.assert_refused(
-                            r, f"{goal}: REFUSED. Only boot-provision-uds sets BOOT_FLASH_ISP")
-                        self.assert_part_untouched()
+    def test_no_other_variable_names_the_programmer(self):
+        # BOOT_FLASH_ISP and BOOT_FLASH_ISP_FROM name nothing, whoever sets
+        # them: a parent make that claims to be boot-provision-uds included.
+        value = "avrdude -pm2560 -cusbasp -Pusb:other"
+        var = f"BOOT_FLASH_ISP={value}"
+        forged = {"BOOT_FLASH_ISP_FROM": "boot-provision-uds", "MAKELEVEL": "1"}
+        for where, args, more in (
+                ("command line", [var], {}),
+                ("command line of a make that forges the call", [var], forged),
+                ("environment, make -e", ["-e"], dict(forged, BOOT_FLASH_ISP=value)),
+                ("app.mk, override", [self.app(f"override BOOT_FLASH_ISP = {value}")], forged)):
+            for goal in ("boot-flash", "boot-flash-uds", "boot-provision-uds"):
+                with self.subTest(where=where, goal=goal):
+                    r = make([*self.vars, f"BOOT_PUBKEY={public_pem(self.image_key)}",
+                              "ISP_PORT=usb:named", *args, goal], dict(self.env, **more))
+                    self.assert_one_programmer(r, ["-cusbasp", "-Pusb:named"])
 
     def test_a_tmpdir_from_the_command_line_alone_is_used(self):
         env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
