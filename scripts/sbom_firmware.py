@@ -54,12 +54,14 @@ def vendored_tree(source):
 def pin(entry, key):
     """The one value the entry's pin file gives for key: "    <key>  <value>"
     or "## <key> <value>" in a manifest, "<key> <value>," in a VERSION line,
-    "<key>=<value>" in a shell script, "<key> := <value>" in a makefile."""
+    "<key>=<value>" in a shell script, "<key> := <value>" in a makefile. Quotes
+    around it are not part of it, and "<key> += <value>" gives only a part."""
     text = read(entry["pin_file"])
     if "pin_section" in entry:
         text = "".join(section for section in re.split(r"(?m)^(?=## )", text)
                        if section.startswith(f"## {entry['pin_section']} "))
-    values = re.findall(rf"(?m)(?:^|^    |^## |, ){re.escape(key)}(?: *:?= *| +)([^\s,]+)", text)
+    values = [value for _, value in re.findall(
+        rf"""(?m)(?:^|^    |^## |, ){re.escape(key)}(?: *(?::*|\?)=[ \t]*| +(?![+!]=))(["']?)([^\s,"']+)\1(?=[\s,]|$)""", text)]
     if len(values) != 1:
         raise Refused(f"{entry['pin_file']} gives {len(values)} values of "
                       f"{key!r} for {entry['name']}, not one")
@@ -96,9 +98,11 @@ def component(entry, version):
     if "tree" in entry:
         patches = sorted(glob.glob(f"{entry['tree']}/patches/*.patch", root_dir=ROOT))
         if patches:
-            out["pedigree"]["patches"] = [{"type": "unofficial", "diff": {"url": p}} for p in patches]
+            out.setdefault("pedigree", {})["patches"] = [
+                {"type": "unofficial", "diff": {"url": p}} for p in patches]
         # The pin file holds the SHA-256 of the vendored files.
-        digest = hashlib.sha256(read(entry["pin_file"]).encode()).hexdigest()
+        with open(os.path.join(ROOT, entry["pin_file"]), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
         out["externalReferences"] = [{"type": "other", "url": entry["pin_file"],
                                       "hashes": [{"alg": "SHA-256", "content": digest}]}]
     return out
