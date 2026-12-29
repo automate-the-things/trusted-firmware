@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Tests for licence_check.py: the real docs/licence-allowlist, alone and with
-entries added, against CycloneDX files the tests write."""
+entries added, against CycloneDX files the tests write; and `make licence-check`
+on the project's own dependencies. That one needs the tools, the packages and the
+module cache of the toolchain image, and fails where one is missing."""
 
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -167,6 +171,93 @@ class Check(unittest.TestCase):
                 self.assertEqual((code, out), (2, []))
                 self.assertIn(path, err)
         self.assertEqual(self.run_main(ALLOWLIST)[0], 2)
+
+
+class Target(unittest.TestCase):
+    # No file read shows the licence of these: the two images are collections of
+    # packages, and the rest is read per component an image links.
+    UNREAD = {"base-image", "go-image", "ESP-IDF", "esp-qemu", "TF-M", "tf-m-extras",
+              "OP-TEE", "repo", "CMake", "Ninja"}
+    FAIL = re.compile(r"licence-check: FAIL ([^\s@]+)@(\S+) (\S.*) (shipped|build-test) (\S+)")
+    TOTALS = re.compile(r"licence-check: (\d+) dependencies, (\d+) off the list")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.dir)
+        cls.run_ = cls.make()
+        cls.lines = cls.output(cls.run_)
+        cls.failed = [m.groups() for m in map(cls.FAIL.fullmatch, cls.lines) if m]
+
+    @classmethod
+    def make(cls, *args):
+        return subprocess.run(
+            ["make", "--no-print-directory", "-C", REPO, "licence-check", f"BUILD_DIR={cls.dir}",
+             "SOURCE_COMMIT=0000000", *args],
+            capture_output=True, text=True, check=False)
+
+    @staticmethod
+    def output(run):
+        """The check's own lines: make and the tools it runs print others."""
+        return [line for line in run.stdout.splitlines() if line.startswith("licence-check: ")]
+
+    def assert_status(self, run, status):
+        """make reports the recipe's exit status, and itself exits 2 for any failure."""
+        said = re.findall(r"licence-check\] Error (\d+)", run.stderr)
+        self.assertEqual((run.returncode, said), (2, [str(status)]) if status else (0, []),
+                         run.stdout[-2000:] + run.stderr[-2000:])
+
+    def test_no_dependency_reads_unknown(self):
+        self.assert_status(self.run_, 1)
+        self.assertEqual({name for name, _, licence, _, _ in self.failed if licence == "unknown"},
+                         self.UNREAD)
+
+    def test_the_real_tree_fails_on_exactly_the_dependencies_off_the_list(self):
+        self.assert_status(self.run_, 1)
+        off, artifacts = [], set()
+        for directory, _, names in os.walk(self.dir):
+            for name in names:
+                artifact = name.removesuffix(".cdx.json")
+                # sbom-go also writes what a module ships, a subset of its .test file.
+                if artifact != name and (artifact == "components" or artifact.endswith(".test")):
+                    artifacts.add(artifact)
+                    off += [(c.name, c.version, c.licence, "shipped" if c.shipped else "build-test", artifact)
+                            for c in licence_check.read_bom(os.path.join(directory, name))
+                            if not set(c.licence.split(" AND ")) <= set(SIX)]
+        self.assertEqual(artifacts, {"components", "sdk-go.test", "xkms.test",
+                                     "test-integration-esp32.test"})
+        self.assertCountEqual(self.failed, off)
+        self.assertIn(("ed25519-donna", "public domain", "shipped", "components"),
+                      [(name, *rest) for name, _, *rest in self.failed])
+
+    def test_it_passes_when_those_are_listed(self):
+        # No line covers a licence nobody has read, so those alone still fail.
+        with open(ALLOWLIST, encoding="utf-8") as f:
+            entries = [f.read()]
+        for name, _, licence, scope, artifact in self.failed:
+            entries.append(f"exception {name} | {licence} | {artifact} | ruling | reason"
+                           if scope == "shipped" else f"build-test {name} {licence}")
+        path = os.path.join(self.dir, "allowlist")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(entries) + "\n")
+        run = self.make("-o", "sbom-go", f"LICENCE_ALLOWLIST={path}")
+        self.assert_status(run, 1 if self.UNREAD else 0)
+        self.assertEqual({m[1] for m in map(self.FAIL.fullmatch, self.output(run)) if m}, self.UNREAD)
+
+    def test_output_lines_have_the_documented_form(self):
+        *failures, totals = self.lines
+        self.assertEqual([line for line in failures if not self.FAIL.fullmatch(line)], [])
+        count, off = map(int, self.TOTALS.fullmatch(totals).groups())
+        self.assertEqual(off, len({(name, version) for name, version, *_ in self.failed}))
+        self.assertGreater(count, off)
+
+    def test_a_missing_input_is_status_2(self):
+        for broken in ("LICENCE_ALLOWLIST=" + os.path.join(self.dir, "absent"), "DPKG_QUERY=false",
+                       "CYCLONEDX=false"):
+            with self.subTest(broken):
+                run = self.make("-o", "sbom-go", broken)
+                self.assert_status(run, 2)
+                self.assertEqual(self.output(run), [])
 
 
 if __name__ == "__main__":
