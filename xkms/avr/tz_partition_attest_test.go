@@ -10,18 +10,18 @@
 
 package avr
 
-// #608 slice 6: device-attest-01 against the evidence the TF-M partition path
+// device-attest-01 against the evidence the TF-M partition path
 // emits. test_dice_client_psa --emit-alias-cert drives the non-secure client
-// through the partition, the DICE core and the soft provider (slice 5's fake
+// through the partition, the DICE core and the soft provider (over a fake
 // psa_call), and writes the alias certificate and the DeviceID public key
 // that came back over the wire. go-xkms, at the version xkms/go.mod pins,
 // must accept that evidence and refuse it for another challenge, another
 // UEID and a changed alias certificate.
 //
-// Slice 9g adds the finalize half: the emitter also writes the signature
-// ATTEST_CSR returned for the same nonce, which the alias key made. go-xkms
-// must accept that request for the certificate the partition answered, and
-// refuse it for another nonce and for another certificate.
+// The finalize half: the emitter also writes the signature ATTEST_CSR
+// returned for the same nonce, which the alias key made. go-xkms must accept
+// that request for the certificate the partition answered, and refuse it for
+// another nonce and for another certificate.
 //
 // The partition path is two-tier: the alias certificate carries the alias
 // key and is signed by the DeviceID key. That is go-xkms's endorsement path

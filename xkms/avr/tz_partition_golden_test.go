@@ -31,7 +31,7 @@ import (
 var updateDICEPSAGolden = flag.Bool("update-dice-psa", false,
 	"rewrite testdata/dice-psa/ from test_dice_client_psa in TFWSIM_DIR")
 
-// The DICE PSA token is a public surface (row #1547, docs/public-surface-stability/):
+// The DICE PSA token is a public surface (docs/public-surface-stability/):
 // the evidence the TF-M partition path returns (include/tfw/dice_psa.h,
 // TFW_DICE_PSA_VERSION 1) must stay readable by a verifier after the
 // firmware that minted it is replaced. testdata/dice-psa/ keeps one token per
@@ -42,7 +42,7 @@ var updateDICEPSAGolden = flag.Bool("update-dice-psa", false,
 //	                     DICENonce(recKeyAuth)
 //	<release>-deviceid.pub  the DeviceID public key it returned, X||Y on P-256
 //	<release>-csr.sig    the r||s ATTEST_CSR returned for the same challenge,
-//	                     made with the alias key (#608 slice 9g)
+//	                     made with the alias key
 //
 // v0.4.0-alpha stands for release 0.4.0-alpha (the VERSION file): it was
 // built in a host run of the DICE code at that version, not from a release
