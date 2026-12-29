@@ -1,6 +1,6 @@
 # AVR Device Backend — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`. Package: `xkms/avr` · Import path
@@ -70,6 +70,44 @@ what CI runs.
    test or import check in that project (requirements 4 and 5), with nothing to
    change here.
 Slice 1 waits on a provisioned board and slice 2 on the other projects.
+
+## The platform's seam rows
+
+go-trusted-platform's SPEC names three rows that rest on this project:
+`firmware`, `avr-attestation` and `device-enrollment`. The tables map what each
+asks of this project to the rows of [SPEC.md](../SPEC.md#features) it rests on
+and the test that holds it. The platform reaches the adapter only through
+go-quicbaas, whose row `hardware-backend-composition` composes it, so no line is
+an import of the adapter by the platform. The parts of the three rows that are
+the platform's own (its Secure Boot and image signing, the device registry,
+fleet policy) are not mapped.
+
+Test paths are from the repository root. `make xkms-test` runs the tests in
+`xkms/avr` and `xkms/registration`, `make xkms-e2e-soft` those in `xkms/e2e`,
+and `make sdk-test` those in `sdk/go`. All of them run on simulators, recorded
+frames or fakes; no board run is recorded.
+
+| Platform row | What it asks of this project | Rows here | Test that holds it |
+|---|---|---|---|
+| `firmware` | An AVR device attests through the AVR provider | [`dice-attestation`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/device_attest_test.go: TestDeviceAttestAcceptsTheRecordedEnrolment` (go-xkms's verifier accepts the evidence the adapter returns); the other `TestDeviceAttest*` tests there hold the refusals: another challenge, UEID, key or nonce, another provisioned key, a device with no record |
+| `avr-attestation` | The adapter is a hardware crypto implementation that go-quicbaas can compose into go-xkms | [`xkms-adapter`](../SPEC.md#features) | `xkms/registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (go-xkms's registry builds the backend). The composition is go-quicbaas's: no test here holds it |
+| `avr-attestation` | The provider reaches the device over the wire protocol, through the host SDK | [`wire-protocol`, `host-sdk`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/boundary_test.go: TestPackageReachesTheWireOnlyThroughSDK` (the package imports no network or serial package); `make verify-vectors` (the C and Go codecs against the same literal bytes) |
+| `avr-attestation` | The device's evidence verifies in go-xkms | [`dice-attestation`, `xkms-adapter`](../SPEC.md#features) | `xkms/avr/device_attest_test.go: TestDeviceAttestAcceptsTheRecordedEnrolment`; on the running firmware, `xkms/e2e/soft_enroll_test.go: TestSoftRootEnrollsThroughDeviceAttest01` |
+| `avr-attestation` | The platform imports no module of this project | none | None here: it is a property of the platform's own modules |
+| `device-enrollment` | An AVR device enrols through device-attest-01 | [`device-onboarding`, `dice-attestation`, `xkms-adapter`](../SPEC.md#features) | `xkms/e2e/soft_enroll_test.go: TestSoftRootEnrollsThroughDeviceAttest01` (the soft root); `xkms/e2e/hw_enroll_test.go: TestSimulatorEnrollment` (the element tier). Both enrol with an in-process go-xkms server, not with the platform. `TestHardwareEnrollment` in the same file is the board's run (`make hw-enroll`) |
+| `device-enrollment` | It enrols over Ethernet | [`ethernet-transport`](../SPEC.md#features) | The `tcp` legs of the same two tests, over loopback TCP; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go: TestEthernetDeviceIssuesItsAliasCertificateOverTCP` |
+| `device-enrollment` | The bench hands the registry a record that joins the device's UEID to its DeviceID key | [`device-provisioning`, `device-onboarding`](../SPEC.md#features) | `sdk/go/cmd/tfwprov/e2e_record_test.go: TestE2ERecordJoinsTheBakedSerialToTheElementsPoint`. The platform's reading of the record is its own: no test here holds it |
+| `device-enrollment` | A device enrols only against a configuration defined beforehand | [`device-onboarding`, `dice-attestation`](../SPEC.md#features) | In part: `xkms/e2e/hw_enroll_test.go: TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference` (another application measurement than the record's is refused) and `xkms/avr/device_attest_test.go: TestDeviceAttestRefusesAnUnprovisionedDevice`. Matching a device to its configuration is the platform's: no test here holds it |
+| `device-enrollment` | The RP2350, STM32H5, nRF54L15 and ESP32-C6 boards enrol as device classes | the table below | No test here enrols one of these boards |
+
+The boards `device-enrollment` names as device classes:
+
+| Part | Row here | What a test holds now | What is missing |
+|---|---|---|---|
+| RP2350 | [`rp2350`](../SPEC.md#features) | The board's id and name: `test/unit/test_board_rp2350-pico2w.c: test_the_board_is_its_registry_id` | Its one tier is `soft`, whose image issues no alias certificate, so it cannot enrol; DICE on the OTP and an enrolment transport |
+| STM32H5 | [`stm32h5`](../SPEC.md#features) | The board ids and names: `test/unit/test_board_stm32h573i-dk.c: test_the_board_is_its_registered_id` and the test of that name in `test/unit/test_board_nucleo-h563zi.c`. The enrolment of the TF-M partition's evidence, on a host build under the `mps2-an505` target: `xkms/e2e/endorsed_enroll_test.go: TestTFMBoardEnrollsUnderTheOperatorsDeviceID` | The TF-M image's run and enrolment on the STM32H573I-DK. The NUCLEO-H563ZI's one tier is `soft`, whose image issues no alias certificate |
+| nRF54L15 | [`nrf54l15`](../SPEC.md#features) | The board's id and name: `test/unit/test_board_nrf54l15-dk.c: test_the_board_is_its_registry_id` | The row is on hold by the owner. Its one tier is `soft`, whose image issues no alias certificate |
+| ESP32-C6 | none | Nothing | No row here builds firmware for an ESP32-C6. The one on the ESP32-P4 board is a co-processor that runs no firmware of this project (row [`esp32-p4`](../SPEC.md#features)) |
 
 ## Exported surface
 
