@@ -3,13 +3,15 @@
 #
 # make tfm-image-set and make tfm-flash (row #608 slice 9) against a stub STM32_Programmer_CLI that logs
 # every call and keeps what it is given in a directory: the refusals (no record, TZEN off in the
-# record or not shown, a set that is not one build, a BL2 that programs option bytes on its first boot, a
+# record or not shown, a set that is not one build, a release set with TF-M's dummy provisioning data, a BL2
+# that programs option bytes on its first boot, a
 # secure boot address in the record that is not BL2's), the
 # addresses from TF-M's flash_layout.h, and no option-byte, RDP, erase or OTP command on any path. No
 # board, no probe.
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -109,7 +111,11 @@ class TfmFlashTest(unittest.TestCase):
         tool.write_text(STUB)
         tool.chmod(0o755)
         self.log.write_text("")
-        (self.work / "build" / "CMakeCache.txt").write_text("MCUBOOT_IMAGE_NUMBER:STRING=2\n")
+        key = self.tmp / "signing.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-out", str(key)], check=True, capture_output=True)
+        (self.work / "build" / "CMakeCache.txt").write_text(
+            f"MCUBOOT_IMAGE_NUMBER:STRING=2\nMCUBOOT_KEY_S:FILEPATH={key}\n")
         inc = self.work / "tf-m" / "platform" / "ext" / "target" / "stm" / "stm32h573i_dk" / "include"
         inc.mkdir(parents=True)
         (inc / "flash_layout.h").write_text(LAYOUT)
@@ -182,6 +188,35 @@ class TfmFlashTest(unittest.TestCase):
         rc, out = self.make("tfm-image-set")
         self.assertNotEqual(rc, 0)
         self.assertIn("REFUSED", out)
+
+    def test_a_release_set_with_dummy_provisioning_data_is_refused(self):
+        dummy = runpy.run_path(str(REPO / "scripts" / "tfm-dummy-data.py"))["DUMMY"]
+        self.image_set()
+        kept = (self.work / "flash" / "images.sha256").read_text()
+        for name in ("bl2.bin", "tfm_s_signed.bin"):
+            image = self.work / "build" / "bin" / name
+            clean = image.read_bytes()
+            for what, value in dummy.items():
+                with self.subTest(image=name, holds=what):
+                    image.write_bytes(clean + value)
+                    self.ns.touch()
+                    rc, out = self.make("tfm-image-set", f"TFM_NS_IMAGE={self.ns}")
+                    self.assertNotEqual(rc, 0)
+                    self.assertIn(f"{image} holds {what}\n", out)
+                    self.assertIn("tfm-image-set: REFUSED.", out)
+                    self.assertEqual((self.work / "flash" / "images.sha256").read_text(), kept)
+            image.write_bytes(clean)
+
+    def test_a_development_set_says_so(self):
+        # make tfm-secure-dev's secure image carries its marker, and its BL2 the dummy data it runs on.
+        dummy = runpy.run_path(str(REPO / "scripts" / "tfm-dummy-data.py"))["DUMMY"]
+        build = self.work / "build" / "bin"
+        (build / "bl2.bin").write_bytes(b"".join(dummy.values()))
+        (build / "tfm_s_signed.bin").write_bytes(b"SEC\0tfw-dice-dev-inputs\0")
+        self.ns.touch()
+        rc, out = self.make("tfm-image-set", f"TFM_NS_IMAGE={self.ns}")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("tfm-image-set: DEVELOPMENT SET", out)
 
     def test_layout_addresses(self):
         self.image_set()

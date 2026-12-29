@@ -3,8 +3,8 @@
 """Unit tests for scripts/tfm-build.sh, make tfm-secure's build (make scripts-test).
 
 The script fetches TF-M at the pins scripts/tfm-pins.sh holds and builds BL2
-and the secure image with the DICE partition (src/tz/tfm) and without TF-M's
-Initial Attestation service, then checks the secure image's symbols. Each run
+and the secure image with the DICE partition (src/tz/tfm) and TF-M's Initial
+Attestation service closed to the non-secure side, then checks both. Each run
 here gives it a PATH whose git, cmake, arm-none-eabi-gcc and arm-none-eabi-nm
 are stubs, as scripts/test_tfm_measure.py does: git reports the HEAD the case
 chose, cmake logs its calls, and arm-none-eabi-nm prints the symbols the case
@@ -12,12 +12,16 @@ wrote. The build tree holds the api_ns export scripts/test_tfm_fwu_facts.py
 writes, which the script hands to the real scripts/tfm-fwu-facts.sh, and the
 compile record of the one file that uses BL2's option-byte switches, which the
 real scripts/tfm-build-sets-ob.py preprocesses again with the host's cc. No
-network, no TF-M, no CMake, no Arm toolchain.
+network, no TF-M, no CMake, no Arm toolchain. The checkout holds two manifest
+files in TF-M's shape, for the real scripts/tfm-attest-manifest.py, and the
+build a signing key, for the real scripts/tfm-dummy-data.py.
 """
 
+import hashlib
 import json
 import os
 import re
+import runpy
 import stat
 import subprocess
 import tempfile
@@ -30,6 +34,7 @@ REPO = os.path.dirname(HERE)
 SCRIPT = os.path.join(REPO, "scripts", "tfm-build.sh")
 PINS = os.path.join(REPO, "scripts", "tfm-pins.sh")
 ATTEST_MANIFEST = os.path.join(REPO, "scripts", "tfm-attest-manifest.py")
+DUMMY_DATA = os.path.join(REPO, "scripts", "tfm-dummy-data.py")
 PARTITION = os.path.join(os.path.realpath(REPO), "src", "tz", "tfm")
 PLATFORM = "stm/stm32h573i_dk"
 
@@ -65,12 +70,17 @@ OK = "#!/bin/sh\nexit 0\n"
 
 # A secure image with the partition and PSA Crypto in it; an undefined
 # symbol's line has no address.
+ATTEST_SYMBOL = "0c003000 T attest_partition_init"
 GOOD_SYMBOLS = [
     "0c001000 T tfw_dice_partition_dispatch",
     "0c001200 T tfw_dice_core_attest",
     "0c002000 T psa_hash_compute",
+    ATTEST_SYMBOL,
     "         U __aeabi_unwind_cpp_pr0",
 ]
+
+# What the build leaves in build/bin and the dummy-data check reads.
+IMAGES = ("bl2.axf", "bl2.bin", "tfm_s.axf", "tfm_s_signed.bin")
 
 # The marker a development image (--dev-inputs) carries.
 DEV_MARKER = "0c004000 R tfw_dice_dev_inputs_marker"
@@ -151,6 +161,30 @@ def write_tfm_manifests(tfm, listing=LIST_YAML, attest=ATTEST_YAML):
     write(os.path.join(tfm, CRYPTO_PATH), "{}\n")
 
 
+def dummy_data():
+    """scripts/tfm-dummy-data.py's own table of TF-M's dummy values."""
+    return runpy.run_path(DUMMY_DATA)["DUMMY"]
+
+
+def new_key(path, algorithm=("EC", "-pkeyopt", "ec_paramgen_curve:P-256")):
+    """Draws a private key into path; returns the DER of its public half."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    subprocess.run(["openssl", "genpkey", "-algorithm", *algorithm, "-out", path],
+                   check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    return subprocess.run(["openssl", "pkey", "-in", path, "-pubout", "-outform", "DER"],
+                          check=True, capture_output=True, stdin=subprocess.DEVNULL).stdout
+
+
+def write_signing_keys(work):
+    """The secure key the build's cache names and the non-secure one it
+    exports; returns the DER of both public halves."""
+    secure = os.path.join(work, "tf-m", "secure.pem")
+    keys = [new_key(secure), new_key(os.path.join(
+        work, "build", "api_ns", "image_signing", "keys", "non_secure.pem"))]
+    write(os.path.join(work, "build", "CMakeCache.txt"), "MCUBOOT_KEY_S:FILEPATH=%s\n" % secure)
+    return keys
+
+
 def write_bl2_record(work, left):
     """The build's compile command of low_level_security.c with the header that
     turns OB_MACROS off, less its #undef of each macro in left."""
@@ -229,13 +263,89 @@ class AttestManifestTest(unittest.TestCase):
                 self.assertFalse(os.path.exists(out))
 
 
+class DummyDataTest(unittest.TestCase):
+    """scripts/tfm-dummy-data.py on a build tree and one image."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = os.path.realpath(tmp.name)
+        self.image = os.path.join(self.work, "bl2.bin")
+
+    def check(self, body):
+        with open(self.image, "wb") as f:
+            f.write(body)
+        return subprocess.run(["python3", "-B", DUMMY_DATA, os.path.join(self.work, "build"), self.image],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_each_dummy_value_is_found_whole(self):
+        write_signing_keys(self.work)
+        for name, value in dummy_data().items():
+            with self.subTest(name):
+                # Not aligned, between other bytes.
+                proc = self.check(b"\xff" * 33 + value + b"\xff")
+                self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+                self.assertEqual(proc.stderr, "tfm-dummy-data: %s holds %s\n" % (self.image, name))
+                # Part of one is not it: every TF-M build holds 8 bytes of one.
+                self.assertEqual(self.check(value[:-1]).returncode, 0)
+
+    def test_the_dummy_values_have_the_lengths_tfm_gives_them(self):
+        values = list(dummy_data().values())
+        self.assertEqual([len(v) for v in values], [32, 32, 64])
+        self.assertEqual(values[0], bytes(i % 16 for i in range(32)))
+        self.assertEqual(len(set(values)), 3)
+
+    def test_the_hash_of_a_key_the_build_signed_with_is_found(self):
+        keys = write_signing_keys(self.work)
+        rsa = os.path.join(self.work, "build", "api_ns", "image_signing", "keys", "rsa.pem")
+        keys.append(new_key(rsa, ("RSA", "-pkeyopt", "rsa_keygen_bits:2048")))
+        # The key inside the SubjectPublicKeyInfo: a P-256 point is its last
+        # 65 bytes, and openssl writes an RSAPublicKey by itself.
+        inner = [k[-65:] for k in keys[:2]] + [subprocess.run(
+            ["openssl", "rsa", "-in", rsa, "-RSAPublicKey_out", "-outform", "DER"],
+            check=True, capture_output=True).stdout]
+        for pem, der, key in zip(("secure.pem", "non_secure.pem", "rsa.pem"), keys, inner):
+            for form in (der, key):
+                for h in (hashlib.sha256, hashlib.sha384):
+                    with self.subTest(pem, form=len(form), hash=h().name):
+                        proc = self.check(b"\xff" + h(form).digest())
+                        self.assertEqual(proc.returncode, 1)
+                        self.assertIn("holds the hash of the test key %s\n" % pem, proc.stderr)
+            # The signed image carries the key itself, for BL2 to hash.
+            self.assertEqual(self.check(der).returncode, 0)
+
+    def test_a_public_key_file_is_read_too(self):
+        der = write_signing_keys(self.work)[0]
+        pub = os.path.join(self.work, "public.pem")
+        subprocess.run(["openssl", "pkey", "-in", os.path.join(self.work, "tf-m", "secure.pem"),
+                        "-pubout", "-out", pub], check=True, capture_output=True)
+        write(os.path.join(self.work, "build", "CMakeCache.txt"), "MCUBOOT_KEY_S:FILEPATH=%s\n" % pub)
+        proc = self.check(hashlib.sha256(der).digest())
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("holds the hash of the test key public.pem\n", proc.stderr)
+
+    def test_a_build_whose_keys_cannot_be_read_is_refused(self):
+        cache = os.path.join(self.work, "build", "CMakeCache.txt")
+        for name, body, words in (("no key", "OTHER_KEY:FILEPATH=/x.pem\n", "names no signing key"),
+                                  ("no such key", "MCUBOOT_KEY_S:FILEPATH=/none.pem\n",
+                                   "cannot read the key /none.pem")):
+            with self.subTest(name):
+                write(cache, body)
+                proc = self.check(b"")
+                self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+                self.assertIn(words, proc.stderr)
+
+
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
                    work_rel="work", dev=False, platform=PLATFORM, spe_config=SPE_CONFIG,
-                   ob_left=()):
+                   ob_left=(), attest=ATTEST_YAML, holds=None):
         """Runs the script with PLATFORM and the case's work directory
         (after --dev-inputs when dev), whose build exported spe_config and
-        left the option-byte switches ob_left on (None: no compile record)."""
+        left the option-byte switches ob_left on (None: no compile record).
+        attest is the pinned attestation manifest; holds gives an image of
+        IMAGES its content (None: that image is not there), or is called with
+        the signing keys' public halves for the same."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
@@ -245,8 +355,15 @@ class TfmBuildTest(unittest.TestCase):
         os.makedirs(os.path.join(work, "tf-m", ".git"))
         write(os.path.join(work, "venv", "bin", "python"), OK, exe)
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
-        write(os.path.join(work, "build", "bin", "bl2.axf"), "")
-        write(os.path.join(work, "build", "bin", "tfm_s.axf"), "")
+        write_tfm_manifests(os.path.join(work, "tf-m"), attest=attest)
+        keys = write_signing_keys(work)
+        contents = dict.fromkeys(IMAGES, b"")
+        contents.update(holds(keys) if callable(holds) else holds or {})
+        os.makedirs(os.path.join(work, "build", "bin"))
+        for image, body in contents.items():
+            if body is not None:
+                with open(os.path.join(work, "build", "bin", image), "wb") as f:
+                    f.write(body)
         write_export(work, spe_config=spe_config)
         if ob_left is not None:
             write_bl2_record(work, ob_left)
@@ -276,12 +393,14 @@ class TfmBuildTest(unittest.TestCase):
         self.assertTrue(cmake_calls, "cmake was never run")
         return cmake_calls[0].split(" ")
 
-    def test_builds_with_the_partition_and_without_attestation(self):
+    def test_builds_with_the_partition_and_the_attestation_service(self):
         proc, work, cmake_calls, _ = self.run_script()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         args = self.configure(cmake_calls)
         self.assertIn("-DTFM_PLATFORM=%s" % PLATFORM, args)
-        self.assertIn("-DTFM_PARTITION_INITIAL_ATTESTATION=OFF", args)
+        self.assertIn("-DTFM_PARTITION_INITIAL_ATTESTATION=ON", args)
+        self.assertIn("-DTFM_MANIFEST_LIST=%s"
+                      % os.path.join(work, "attest", "tfm_manifest_list.yaml"), args)
         self.assertIn("-DTFW_PARTITION_DICE=ON", args)
         self.assertIn("-DTFM_EXTRA_MANIFEST_LIST_FILES=%s"
                       % os.path.join(PARTITION, "manifest_list.yaml"), args)
@@ -291,6 +410,58 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
         self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
                       proc.stdout)
+
+    def test_the_attestation_service_is_closed_to_the_non_secure_side(self):
+        # On every platform, a development build included: what TF-M is handed
+        # is a copy of its list whose attestation manifest is closed.
+        for platform in (PLATFORM, "arm/mps2/an521", "arm/mps3/an524"):
+            for dev in (False, True):
+                with self.subTest(platform=platform, dev=dev):
+                    proc, work, cmake_calls, _ = self.run_script(
+                        platform=platform, dev=dev, symbols=GOOD_SYMBOLS + [DEV_MARKER] * dev)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    listing, = [a.partition("=")[2] for a in self.configure(cmake_calls)
+                                if a.startswith("-DTFM_MANIFEST_LIST=")]
+                    with open(listing, encoding="utf-8") as f:
+                        named, = re.findall(r'"manifest": "(.*tfm_initial_attestation\.yaml)"', f.read())
+                    self.assertFalse(named.startswith(os.path.join(work, "tf-m")), named)
+                    with open(named, encoding="utf-8") as f:
+                        self.assertEqual(re.findall(r'"non_secure_clients": (\w+)', f.read()), ["false"])
+
+    def test_an_attestation_manifest_that_cannot_be_closed_stops_before_cmake(self):
+        proc, _, cmake_calls, _ = self.run_script(attest=ATTEST_YAML.replace(ATTEST_FIELD, ""))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("cannot close TF-M's attestation service", proc.stderr)
+        self.assertEqual((cmake_calls, proc.stdout), ([], ""))
+
+    def test_only_a_development_build_takes_the_dummy_provisioning_data(self):
+        for dev, want in ((False, ["-DTFM_DUMMY_PROVISIONING=OFF"]), (True, [])):
+            with self.subTest(dev=dev):
+                proc, _, cmake_calls, _ = self.run_script(
+                    dev=dev, symbols=GOOD_SYMBOLS + [DEV_MARKER] * dev)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual([a for a in self.configure(cmake_calls) if "PROVISIONING" in a], want)
+
+    def test_a_release_build_that_holds_dummy_provisioning_data_is_refused(self):
+        def test_key(keys):
+            return {"bl2.bin": hashlib.sha256(keys[0]).digest()}
+        cases = [(name, {image: value}) for name, value in dummy_data().items() for image in IMAGES]
+        for name, holds in cases + [("the hash of the test key secure.pem", test_key)]:
+            with self.subTest(name, holds=holds):
+                proc, _, _, _ = self.run_script(holds=holds)
+                self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+                self.assertIn(" holds %s\n" % name, proc.stderr)
+                self.assertIn("without --dev-inputs holds TF-M's dummy provisioning data", proc.stderr)
+        # A development build is made of it.
+        proc, _, _, _ = self.run_script(holds=cases[0][1], dev=True, symbols=GOOD_SYMBOLS + [DEV_MARKER])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_release_build_with_an_image_missing_is_refused(self):
+        # An image the check cannot read is not one it has passed.
+        proc, _, _, _ = self.run_script(holds={"bl2.bin": None})
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("cannot read", proc.stderr)
+        self.assertIn("bl2.bin", proc.stderr)
 
     def test_every_secure_image_gets_the_deterministic_ecdsa_config(self):
         # #1586: the DICE partition signs ATTEST with deterministic ECDSA,
@@ -441,10 +612,14 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("the DICE partition is not in", proc.stderr)
 
+    def test_secure_image_without_the_attestation_service_is_refused(self):
+        proc, _, _, _ = self.run_script(symbols=[s for s in GOOD_SYMBOLS if s != ATTEST_SYMBOL])
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("TF-M's attestation service is not in", proc.stderr)
+
     def test_forbidden_symbols_are_refused(self):
         for sym in ["0c003000 T uECC_sign", "0c003000 T tfw_sha256",
-                    "0c003000 T tfw_sha256_update", "0c003000 T tfw_hmac_sha256",
-                    "0c003000 T tfm_attest_init", "0c003000 T initial_attest_get_token"]:
+                    "0c003000 T tfw_sha256_update", "0c003000 T tfw_hmac_sha256"]:
             with self.subTest(sym=sym):
                 proc, _, _, _ = self.run_script(symbols=GOOD_SYMBOLS + [sym])
                 self.assertEqual(proc.returncode, 1, proc.stderr)
