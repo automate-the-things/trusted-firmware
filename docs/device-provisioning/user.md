@@ -1,6 +1,6 @@
 # Device provisioning — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 This is a bench procedure: physical access to the part, on a jig, never over
