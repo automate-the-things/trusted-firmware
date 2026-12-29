@@ -1,17 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The DICE core's PSA Crypto provider (#608 slice 3, ADR #15, plan Q1): the
+ * The DICE core's PSA Crypto provider: the
  * provider seam of dice_crypto.h over PSA Crypto inside our partition, and
  * nothing else of PSA (no ITS, no PS).
  *
- * derive makes each key the soft provider's key (plan Q10, option (b)): the
+ * derive makes each key the soft provider's key: the
  * secret (UDS, CDI) is imported as a volatile HMAC-SHA256 key, used once by
  * psa_mac_compute for the seed HMAC-SHA256(secret, label) and destroyed; the
  * seed is mapped to a P-256 scalar as src/crypto/deviceid_p256.c maps it
  * (hashed with SHA-256 until it is in [1, n-1]); the scalar is imported by
  * psa_import_key and zeroed on every path. One UDS gives one DeviceID on
- * every provider, and the soft vectors hold here. PSA's own key derivation
+ * both providers, and the soft vectors hold here; the seeds 1, n-2 and n-1 are
+ * the exception (scalar_of below). PSA's own key derivation
  * cannot do this: psa_key_derivation_output_key refuses a SECRET supplied as
  * bytes. The seed and scalar sit in partition RAM for the import, as the
  * seed does in the soft tier.
@@ -29,17 +30,10 @@
 #include "psa/crypto.h"
 #include "../dice_crypto.h"
 #include "../../core/secure_zero.h"
+#include "../../crypto/p256_scalar.h"
 
 #define PSA_DICE_ALG PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_SHA_256)
 #define PSA_DICE_MAC PSA_ALG_HMAC(PSA_ALG_SHA_256)
-
-/* The P-256 group order n, big-endian. */
-static const uint8_t P256_N[32] = {
-    0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84,
-    0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51
-};
 
 extern const tfw_dice_crypto_t tfw_dice_crypto_psa;
 
@@ -122,36 +116,17 @@ static psa_status_t seed_of(const uint8_t secret[32], const uint8_t *label,
     return st;
 }
 
-/* 0 < v < n, the P-256 group order. */
-static int is_scalar(const uint8_t v[32])
-{
-    uint8_t acc = 0u;
-    uint8_t i;
-
-    for (i = 0u; i < 32u; i++) {
-        acc = (uint8_t)(acc | v[i]);
-    }
-    if (acc == 0u) {
-        return 0;
-    }
-    for (i = 0u; i < 32u; i++) {
-        if (v[i] != P256_N[i]) {
-            return v[i] < P256_N[i];
-        }
-    }
-    return 0;
-}
-
 /* deviceid_p256.c's map: a seed that is no scalar is replaced by its
- * SHA-256 until it is one. (That file hashes again if uECC finds no public
- * point for a scalar, which cannot happen for one in [1, n-1].) */
+ * SHA-256 until it is one. That file also hashes the scalars 1, n-2 and n-1,
+ * which micro-ecc refuses; PSA takes them, so the two providers' keys differ
+ * for a seed that comes to one of the three. */
 static psa_status_t scalar_of(uint8_t d[32])
 {
     uint8_t      next[32];
     size_t       n = 0u;
     psa_status_t st = PSA_SUCCESS;
 
-    while (st == PSA_SUCCESS && !is_scalar(d)) {
+    while (st == PSA_SUCCESS && !tfw_p256_is_scalar(d)) {
         st = psa_hash_compute(PSA_ALG_SHA_256, d, 32u, next, sizeof next, &n);
         if (st == PSA_SUCCESS && n != sizeof next) {
             st = PSA_ERROR_GENERIC_ERROR;

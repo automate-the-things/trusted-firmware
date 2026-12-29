@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "tfw/config.h"
+#include "tfw/types.h"
 #include "cm_regs.h"
 
 #define TFW_CM_TICK_RELOAD   ((uint32_t)(TFW_CM_CPU_HZ / 1000uL) - 1u)
@@ -43,5 +44,12 @@ static inline uint32_t tfw_cm_cycles_since(uint32_t *last)
  * reading, leaves SysTick far enough from a reload for both. */
 void tfw_cm_tick_catch_up(uint32_t cvr_at_mask, uint32_t cycles);
 void tfw_cm_tick_wait_clear(void);
+
+/* Adds ms to the millisecond count: the ticks a caller that masked interrupts
+ * across a longer operation (the RP2350's flash EEPROM write) counted on its
+ * own timer, past the one interrupt left pending at the unmask. Called with
+ * interrupts masked, so the handler's increment cannot fall between the load
+ * and the store. */
+void tfw_cm_tick_credit(tfw_ms_t ms);
 
 #endif /* TFW_CM_CYCLES_H */
