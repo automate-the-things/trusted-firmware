@@ -242,6 +242,9 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 #   stm32h573i-dk 32 KB region mps2-an505's base row (#14); its writes to the slot and the
 #                              platform block go through the flash interface
 #                              (boot/hal/cortex-m/stm32h5/h5_flash.c)
+#   nucleo-h563zi 32 KB region the same on the STM32H563 (#1891), its console
+#                              on USART3 (soc_console.h); not yet measured, no
+#                              Arm toolchain in the lane that added it
 #   rp2350-pico2w 32 KB region the same; platform writes through the boot ROM
 #                              (row rp2350, boot/hal/cortex-m/rp2350/)
 #   nrf54l15-dk  32 KB region  the same on the nRF54L15's Cortex-M33 (#17); its
@@ -303,6 +306,7 @@ BOOT_SUPPORTED := \
   mps2-an500:soft:soft:p256-soft:0:1 \
   mps2-an500:soft:soft:p256-soft:0:1:ab \
   stm32h573i-dk:soft:soft:p256-soft:0:0 \
+  nucleo-h563zi:soft:soft:p256-soft:0:0 \
   rp2350-pico2w:soft:soft:p256-soft:0:0 \
   nrf54l15-dk:soft:soft:p256-soft:0:0 \
   frdm-mcxn947:soft:soft:p256-soft:0:0 \
