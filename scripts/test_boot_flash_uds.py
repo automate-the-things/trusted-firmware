@@ -563,6 +563,7 @@ class BootFlashUds(unittest.TestCase):
 
     def test_boot_flash_isp_is_taken_from_boot_provision_uds_alone(self):
         # The call itself is test_provision_uds_writes_the_part_whose_lock_byte_it_read's.
+        # MAKELEVEL is set where it decides: this suite also runs under make scripts-test.
         every = ("boot-flash", "boot-flash-uds", "boot-provision-uds")
         for value, goals in (("avrdude -pm2560 -cusbasp -Pusb:other", every),
                              ("", ("boot-flash",))):
@@ -572,7 +573,7 @@ class BootFlashUds(unittest.TestCase):
                     ("command line", [var], {}),
                     ("command line, under another make", [var], {"MAKELEVEL": "1"}),
                     ("command line, with the caller's name", [var],
-                     {"BOOT_FLASH_ISP_FROM": "boot-provision-uds"}),
+                     {"BOOT_FLASH_ISP_FROM": "boot-provision-uds", "MAKELEVEL": "0"}),
                     ("environment", [], env),
                     ("environment, make -e", ["-e"], env),
                     ("app.mk", [self.app(f"BOOT_FLASH_ISP = {value}")], {}),
