@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -254,9 +255,13 @@ func replaceSync(t *testing.T, fn func(*os.File) error) {
 	t.Cleanup(func() { syncFile = old })
 }
 
+// syncsDirectory: whether writeRecord syncs the record's directory here.
+// Windows flushes no directory (syncdir_windows.go).
+const syncsDirectory = runtime.GOOS != "windows"
+
 // TestWriteRecordSyncsTheFileThenTheDirectory: the whole record is synced
-// while path still holds the old one, then the directory once it holds the
-// new one.
+// while path still holds the old one, then, where the system can sync a
+// directory, the directory once it holds the new one.
 func TestWriteRecordSyncsTheFileThenTheDirectory(t *testing.T) {
 	path := recordPath(t)
 	writeFile(t, path, "old")
@@ -290,20 +295,28 @@ func TestWriteRecordSyncsTheFileThenTheDirectory(t *testing.T) {
 	if err := writeRecord(path, r); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(steps, ", "); got != "file, directory" {
-		t.Fatalf("synced %q, want the file, then the directory", got)
+	wantSteps, wantMode := "file, directory", fs.FileMode(0o600)
+	if !syncsDirectory {
+		wantSteps = "file"
+	}
+	if runtime.GOOS == "windows" {
+		wantMode = 0o666 // Go reports only the read-only attribute there
+	}
+	if got := strings.Join(steps, ", "); got != wantSteps {
+		t.Fatalf("synced %q, want %q", got, wantSteps)
 	}
 	st, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Mode().Perm(); got != 0o600 {
-		t.Fatalf("record mode %o, want 600", got)
+	if got := st.Mode().Perm(); got != wantMode {
+		t.Fatalf("record mode %o, want %o", got, wantMode)
 	}
 }
 
 // TestWriteRecordReportsAFailedSync: a sync that fails is an error, and only a
-// directory on a file system that cannot sync one is let pass.
+// directory on a file system that cannot sync one is let pass. Where no
+// directory is synced, there is no such sync to fail.
 func TestWriteRecordReportsAFailedSync(t *testing.T) {
 	r := &provRecord{UEID: ueidOf(testSerial(t, testSerialHex))}
 	for _, tc := range []struct {
@@ -315,7 +328,7 @@ func TestWriteRecordReportsAFailedSync(t *testing.T) {
 	}{
 		{"the file's", false, syscall.EIO, true, false},
 		{"the file's, EINVAL", false, syscall.EINVAL, true, false},
-		{"the directory's", true, syscall.EIO, true, true},
+		{"the directory's", true, syscall.EIO, syncsDirectory, true},
 		{"the directory's, EINVAL", true, syscall.EINVAL, false, true},
 		{"the directory's, unsupported", true, errors.ErrUnsupported, false, true},
 	} {
