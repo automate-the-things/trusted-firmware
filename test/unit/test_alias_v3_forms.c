@@ -4,7 +4,7 @@
  * (#1644): the claims set grows with the version, and each head around it
  * takes the form its length needs, 81 under 256 bytes and 82 from 256
  * (alias_tmpl_v3_der.h). Built twice by mk/host.mk against
- * testdata/alias-v3-id-long, whose 38-character version puts every head
+ * testdata/alias-v3-id-long, whose 43-character version puts every head
  * around the claims set in the 82 form under "fw" and "app"
  * (test_alias_v3_forms) and only the extensions [3] and SEQUENCE OF under
  * "fw" alone (test_alias_v3_forms_fw), and twice against
@@ -204,7 +204,7 @@ static unsigned form_for(uint16_t n)
 
 /* The build chose the 82 form exactly where this layer set's lengths pass
  * 255, each length counting the heads inside it. The fixture's version is
- * TFWT_V3_VERSION_LEN (mk/host.mk): 38 puts every head around the claims set
+ * TFWT_V3_VERSION_LEN (mk/host.mk): 43 puts every head around the claims set
  * in the 82 form under "fw" and "app" and the two outer ones under "fw"
  * alone, the claims set's own in the 81; 120 takes the claims set past 255
  * (TFWT_V3_PAST_255), so every head, its own too, is 82. */

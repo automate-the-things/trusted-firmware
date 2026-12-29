@@ -228,8 +228,8 @@ $(CM_QEMU_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c 
 	   -DTFW_IMAGE_FLAGS='$(IMAGE_FLAGS)u' -o $@ $^
 	@echo "built $@"
 
-## cortex-m-dk-image: the STM32H573I-DK's signed bench set, with its unprovisioned boot (BOARD=stm32h573i-dk)
-CM_DK_BOARDS := stm32h573i-dk
+## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot (BOARD=stm32h573i-dk or frdm-mcxn947)
+CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947
 CM_DK_DIR    := $(BOOT_INT_DIR)/bench
 CM_DK_DEFS   := -DTFW_CM_LOAD_APP_AT=TFW_APP_REGION_BASE -DTFW_CM_LOAD_PLATFORM_AT=TFW_CM_PLATFORM_BASE \
                 -DTFW_OTA_STORE_STAGE_LEN=0x020000ul
@@ -435,16 +435,21 @@ TFM_NS_IMAGE ?=
 TFM_SET      := bl2.bin s.bin ns.bin layout.env
 
 # The one place the layout's arguments are written: scripts/tfm-flash-layout.sh on TFM_WORK's checkout and build with the board's flash aliases, its output
-# checked by scripts/tfm-layout-check.sh (each address once, distinct, inside the part's FLASH_TOTAL). tfm-layout and tfm-image-set both run it; a missing
+# checked by scripts/tfm-layout-check.sh (each address once, distinct, inside the part's FLASH_TOTAL; BL2_SETS_OB once, 0 or 1). tfm-layout and tfm-image-set both run it; a missing
 # macro or a bad address fails either with the script's message.
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: TF-M boards: print BL2_AT, S_AT and NS_AT, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure first); no board, no image
+## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure first); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
-	@$(TFM_LAYOUT_CMD)
+	@out=$$($(TFM_LAYOUT_CMD)) || exit 1; printf '%s\n' "$$out"; \
+	 got=; for kv in $$out; do case "$$kv" in BL2_SETS_OB=*) got=$${kv#*=};; esac; done; \
+	 case "$(TFM_BL2_SETS_OB)" in \
+	   '') echo "$@: $(BOARD)'s profile.mk states no TFM_BL2_SETS_OB: the build's answer ($$got) is not compared" >&2;; \
+	   "$$got") ;; \
+	   *) echo "$@: the build answers BL2_SETS_OB=$$got, but $(BOARD)'s profile.mk expects TFM_BL2_SETS_OB=$(TFM_BL2_SETS_OB) at the pinned TF-M (scripts/tfm-pins.sh): the build's configuration is not the one this board was checked with" >&2; exit 1;; esac
 
 ## tfm-image-set: never run; TF-M boards: BL2 and the secure image of TFM_WORK's build with the signed non-secure firmware TFM_NS_IMAGE, and their addresses from the build's flash_layout.h, as one set in TFM_WORK/flash; no board
 tfm-image-set:
@@ -471,22 +476,33 @@ TFM_TZEN_GUARD = \
     echo "  make board-record BOARD=$(BOARD) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
-## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, and only when the record shows TZEN on
+## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
 tfm-flash:
 	@if [ -z "$(TFM_PLATFORM)" ] || [ -z "$(TFM_TZEN_ON)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM and TFM_TZEN_ON in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@$(CM_PROBE_CHECK); \
 	 $(CM_RECORD_GUARD); \
 	 $(TFM_TZEN_GUARD); \
-	 cd $(TFM_SET_DIR) 2>/dev/null && sha256sum -c --status images.sha256 || { \
+	 d=$$(mktemp -d "$(TFM_WORK)/flash-run.XXXXXX") || { \
+	   echo "$@: REFUSED. Cannot create a directory of this run's own in $(TFM_WORK)" >&2; exit 1; }; \
+	 trap 'rm -rf "$$d"' EXIT; \
+	 { cp $(addprefix $(TFM_SET_DIR)/,images.sha256 $(TFM_SET)) "$$d/" 2>/dev/null && \
+	   ( cd "$$d" && sha256sum -c --status images.sha256 ); } || { \
 	   echo "$@: REFUSED. $(TFM_SET_DIR) is not one build: its images.sha256 is missing or does not match. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
-	 cd $(CURDIR); \
-	 for f in $(TFM_SET); do case " $$(cat $(TFM_SET_DIR)/images.sha256 | tr -s ' ' ' ' | cut -d' ' -f2 | tr '\n' ' ') " in \
+	 while IFS= read -r l; do n=$${l#* }; n=$${n# }; n=$${n#\*}; case " $(TFM_SET) " in *" $$n "*) ;; \
+	   *) echo "$@: REFUSED. images.sha256 names '$$n', which is not one of the set's files ($(TFM_SET))" >&2; exit 1;; esac; done < "$$d/images.sha256"; \
+	 for f in $(TFM_SET); do case " $$(tr -s ' ' ' ' < "$$d/images.sha256" | cut -d' ' -f2 | tr -d '*' | tr '\n' ' ') " in \
 	   *" $$f "*) ;; *) echo "$@: REFUSED. images.sha256 does not cover $$f" >&2; exit 1;; esac; done; \
-	 . $(TFM_SET_DIR)/layout.env || exit 1; \
-	 for p in "bl2.bin $$BL2_AT" "s.bin $$S_AT" "ns.bin $$NS_AT"; do set -- $$p; \
+	 layout=$$(scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL) < "$$d/layout.env") || { \
+	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT and BL2_SETS_OB once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
+	 bl2_at= s_at= ns_at= sets_ob=; \
+	 for kv in $$layout; do case "$$kv" in \
+	   BL2_AT=*) bl2_at=$${kv#*=};; S_AT=*) s_at=$${kv#*=};; NS_AT=*) ns_at=$${kv#*=};; BL2_SETS_OB=*) sets_ob=$${kv#*=};; esac; done; \
+	 if [ "$$sets_ob" != 0 ]; then \
+	   echo "$@: REFUSED. This set's BL2 programs option bytes on its first boot (layout.env BL2_SETS_OB='$$sets_ob'; TF-M's boot_hal_cfg.h defines TFM_ENABLE_SET_OB): the secure watermarks, WRP and HDP, which no recipe here may write (docs/plans/608.md, slice 9)" >&2; exit 1; fi; \
+	 for p in "bl2.bin $$bl2_at" "s.bin $$s_at" "ns.bin $$ns_at"; do set -- $$p; \
 	   case "$$2" in 0x[0-9A-Fa-f]*) ;; *) echo "$@: layout.env gives no address for $$1" >&2; exit 1;; esac; \
-	   f=$(TFM_SET_DIR)/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
+	   f=$$d/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
 .PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target

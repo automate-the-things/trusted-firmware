@@ -751,7 +751,7 @@ func TestDeviceLayersReadsTheVersion3Vectors(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got.Layers)
 			require.Equal(t, uint64(29377), got.OEMID)
-			require.Equal(t, []byte("tfw-test"), got.HWModel)
+			require.Equal(t, []byte{0x00, 0x02, 0x02}, got.HWModel)
 		})
 	}
 }
@@ -864,6 +864,18 @@ func TestVersion3RefusesUnorderedClaims(t *testing.T) {
 	}
 }
 
+// hwmodel is handed back as the device wrote it: a board number whose two
+// bytes differ (0x0102) and every tier byte, the profile's listed or not
+// (a tier the profile does not list for a board is go-xkms's to appraise).
+func TestDeviceLayersHWModelAnswered(t *testing.T) {
+	fw := v3File("fw", uccsVector(t, "TFWV_UCCS_FWHASH"))
+	for _, hw := range [][]byte{{0x01, 0x02, 0x04}, {0x00, 0x01, 0x01}, {0xFF, 0xFF, 0x00}, {0x00, 0x0E, 0xFF}} {
+		got, err := DeviceLayers(buildV3(t, uint64(29377), hw, fw))
+		require.NoError(t, err)
+		require.Equal(t, hw, got.HWModel)
+	}
+}
+
 func TestDeviceLayersRefusals(t *testing.T) {
 	fwHash := uccsVector(t, "TFWV_UCCS_FWHASH")
 	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
@@ -888,8 +900,10 @@ func TestDeviceLayersRefusals(t *testing.T) {
 		{"three-entry hash", buildV3(t, pen, hw, cmap{{7, []any{uint64(1), fwHash, uint64(0)}}, {24, "fw"}}), "file 0: hash is not"},
 		{"oemid another PEN", buildV3(t, uint64(29378), hw, fw), "oemid (258) is 29378, not PEN 29377"},
 		{"oemid zero", buildV3(t, uint64(0), hw, fw), "not PEN 29377"},
-		{"hwmodel 7 bytes", buildV3(t, pen, hw[:7], fw), "hwmodel (259) is not a byte string of exactly 8 bytes"},
-		{"hwmodel 9 bytes", buildV3(t, pen, append(bytes.Clone(hw), 0), fw), "hwmodel (259) is not a byte string of exactly 8 bytes"},
+		{"hwmodel 2 bytes", buildV3(t, pen, hw[:2], fw), "hwmodel (259) is not a byte string of exactly 3 bytes"},
+		{"hwmodel 4 bytes", buildV3(t, pen, append(bytes.Clone(hw), 0), fw), "hwmodel (259) is not a byte string of exactly 3 bytes"},
+		{"hwmodel 8 bytes, the old working value", buildV3(t, pen, []byte("tfw\x00\x02\x02\x00\x00"), fw), "hwmodel (259) is not a byte string of exactly 3 bytes"},
+		{"hwmodel board 0", buildV3(t, pen, []byte{0x00, 0x00, 0x02}, fw), "hwmodel (259) names board number 0, which go-xkms reserves"},
 		{"app only", buildV3(t, pen, hw, v3File("app", fwHash)), `no "fw" layer`},
 		{"app and boot, no fw", buildV3(t, pen, hw, []any{v3File("boot", fwHash), v3File("app", fwHash)}), `no "fw" layer`},
 		{"empty file array", buildV3(t, pen, hw, []any{}), "fewer than two entries"},
@@ -1136,7 +1150,10 @@ func TestVersion3Items(t *testing.T) {
 		both("oemid (258)", "byte string", fw, nil, with(258, []byte{0x72, 0xC1}), "oemid (258) is not an unsigned integer"),
 		both("oemid (258)", "another PEN", fw, nil, with(258, uint64(29378)), "not PEN 29377"),
 		both("hwmodel (259)", "missing", fw, nil, without(259), "hwmodel (259)"),
-		both("hwmodel (259)", "7 bytes", fw, nil, with(259, hw[:7]), "hwmodel (259)"),
+		both("hwmodel (259)", "2 bytes", fw, nil, with(259, hw[:2]), "hwmodel (259)"),
+		both("hwmodel (259)", "4 bytes", fw, nil, with(259, append(bytes.Clone(hw), 0)), "hwmodel (259)"),
+		both("hwmodel (259)", "8 bytes", fw, nil, with(259, make([]byte, 8)), "hwmodel (259)"),
+		both("hwmodel (259)", "board 0", fw, nil, with(259, []byte{0x00, 0x00, 0x04}), "board number 0"),
 		both("hwmodel (259)", "text", fw, nil, with(259, "tfw-test"), "hwmodel (259)"),
 		both("eat_profile (265)", "present", fw, nil, insert(265, uccsProfileV2), "eat_profile (265)"),
 		{item: "submods (266)", name: "a6 short", file: fw, noA6: true,

@@ -23,12 +23,13 @@ endif
 # SIZE_RAM_IN (an ELF, the SRAM's first address, one past its last) wants
 # the section/size/addr header, at least one section row of a name and two
 # numbers, and the Total line, which must be the sum of every row (review
-# #1659 round 12: a table missing a row is refused, not summed short).
+# #1659 round 12: a table missing a row is refused, not summed short), and
+# the last nonblank line (a row after the Total is refused, review #1667).
 # Anything else, a blank output included, exits
 # non-zero and prints nothing, so a caller under pipefail refuses it instead
 # of recording 0 or a sum of empty fields.
 SIZE_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | awk 'NR == 1 { h = ($$1 == "text" && $$2 == "data") } NR == 2 { ok = h && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/; v = $$1 + $$2 } END { if (NR != 2 || !ok) exit 1; print v }'
-SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
+SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } t && NF { bad = 1 } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
 
 include mk/arch/$(ARCH).mk
 
@@ -305,9 +306,12 @@ endif
 TFM_NS_SRCS := $(TFM_IDENTITY_SRCS)
 # The client answers ATTEST_CERT and ATTEST_CSR whatever CRYPTO links, so both are in the dispatch and in CAPS.
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
+# TF-M's BL2 boots this image, not tfw-boot: no boot trailer in its slot (FW_SLOT_TRAILER, size-check below).
+FW_SLOT_TFW_BOOT  =
 else
 TFM_NS_SRCS :=
 TFM_NS_LIBS :=
+FW_SLOT_TFW_BOOT  = $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 endif
 
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
@@ -584,8 +588,9 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # the driver reads them before it runs the linker, so the probe link's trace
 # never names them, yet a link-only spec (an AVR relaxation) changes the image.
 # Each is the file the driver itself names as read (SPECS_READ, -###) in each
-# invocation: the link's, the template's compile and the application's (review
-# #1661), so a -B search directory, a %include inside a specs file and the
+# invocation: the link's and every object's compile, as each object's flags
+# stamp listed them (review #1661; review #1665: uECC.o's own flags, not only
+# the template's FW_CFLAGS, and the application's), so a -B search directory, a %include inside a specs file and the
 # driver's own device-specs are all covered, and each is digested by its bytes,
 # named by its path under the toolchain's root (ref_coswid.toolchain_root of the
 # driver's install directory, passed as --input-root toolchain=ROOT, review
@@ -653,8 +658,42 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
 .PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs
-firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs:
+# The release goals asked for on the command line (provenance-one and the
+# signing steps of mk/suit.mk) run in one make under the lock (review #1685),
+# never one make each: provenance-one runs once there, so `make
+# provenance-one suit-tbs` publishes once and the step signs that
+# publication, never a second one a make of its own ran. The first of them
+# asked for runs that make with all of them, in the order asked for; the
+# others wait for it and run nothing of their own, so no goal is added that
+# was not asked for (review #1686). Since they run together, they must be
+# asked for together: a goal between two of them (`make provenance-one
+# verify-vendor suit-tbs`) would run after both, so such a make is refused
+# before anything runs (review #1686).
+ALIAS_V3_REL := provenance-one suit-tbs image-tbs
+alias_v3_from_rel = $(if $(1),$(if $(filter $(ALIAS_V3_REL),$(firstword $(1))),$(1),$(call alias_v3_from_rel,$(wordlist 2,$(words $(1)),$(1)))))
+alias_v3_rev      = $(if $(1),$(call alias_v3_rev,$(wordlist 2,$(words $(1)),$(1))) $(firstword $(1)))
+alias_v3_uniq     = $(if $(1),$(firstword $(1)) $(call alias_v3_uniq,$(filter-out $(firstword $(1)),$(1))))
+ALIAS_V3_REL_SPAN  := $(call alias_v3_rev,$(call alias_v3_from_rel,$(call alias_v3_rev,$(call alias_v3_from_rel,$(MAKECMDGOALS)))))
+ifneq ($(filter-out $(ALIAS_V3_REL),$(ALIAS_V3_REL_SPAN)),)
+$(error ALIAS_UCCS_V3=1: the release goals $(ALIAS_V3_REL) run together in one make under the image directory's lock, so they are asked for next to one another; "$(strip $(ALIAS_V3_REL_SPAN))" has $(filter-out $(ALIAS_V3_REL),$(ALIAS_V3_REL_SPAN)) between them: run that as two makes)
+endif
+ALIAS_V3_REL_GOALS := $(strip $(call alias_v3_uniq,$(filter $(ALIAS_V3_REL),$(MAKECMDGOALS))))
+$(filter-out $(ALIAS_V3_REL_GOALS),firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs):
 	@$(ALIAS_V3_LOCKED_MAKE) $@
+# The outer make runs its goals one after the other when a release goal is
+# asked for (review #1688), so a goal asked for before them has finished when
+# they start and one after them starts when they are done, also under -j;
+# the locked make keeps its own parallel jobs. The others run nothing of their
+# own, but each fails unless the first one's make ran in this make (review
+# #1688): with -o naming the first, the others would otherwise report success
+# without their outputs.
+ifneq ($(ALIAS_V3_REL_GOALS),)
+.NOTPARALLEL:
+$(firstword $(ALIAS_V3_REL_GOALS)):
+	@$(eval ALIAS_V3_REL_RAN := 1)$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
+$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS))
+	@$(if $(ALIAS_V3_REL_RAN),:,echo "$@: not made: it runs in the make of $(firstword $(ALIAS_V3_REL_GOALS)), which this make did not run (make -o?)" >&2; exit 1)
+endif
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
 $(ALIAS_V3_LAYOUT_H): FORCE
@@ -766,8 +805,15 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # STAMP_SPECS (the names of the flag variables its tool runs with) also holds
 # the digest of every GCC specs file the driver reads with those flags (review
 # #1661): a specs file edited in place (a -D in a *cpp spec) changes no flag's
-# text, yet it changes what the objects compile to. One whose target sets
-# STAMP_TOOL (a command) also holds the digest of the file that command
+# text, yet it changes what the objects compile to. Their paths, one per
+# line in the order the driver reads them, are written beside the stamp as
+# STAMP.specs (review #1665): the v3 identity reads each object's list, so a
+# specs file only one object's own flags read (uECC.o's ARCH_UECC_CFLAGS)
+# reaches the tag-id by its bytes, as the template's and the link's do.
+# Only a version 3 build writes the list (STAMP_SPECS_LIST, review #1685): no
+# other reads it, and a version 1 or 2 build, which holds no image lock, never
+# writes a file the v3 identity reads under its lock.
+# One whose target sets STAMP_TOOL (a command) also holds the digest of the file that command
 # resolves to (review #1661), so a tool replaced in place at the same path
 # (objcopy) rewrites the stamp; of a multiword command (a launcher such as
 # ccache or env before the tool), every program it names (TOOL_DIGESTS). One
@@ -775,14 +821,17 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # flags) holds the digest of every file those words name (FILE_DIGESTS,
 # review #1659 round 12): objcopy reads --add-section NAME=FILE's FILE and an
 # @FILE's options, which its flags' text does not change when they do.
+STAMP_SPECS_LIST = $(and $(STAMP_SPECS),$(filter 1,$(ALIAS_UCCS_V3)))
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
 @t=$$(mktemp $@.XXXXXX) && \
- { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:) && \
+ { { printf '%s\n' "$$TFW_STAMP_FLAGS" && \
+     $(if $(STAMP_SPECS),sl=$$( $(call SPECS_READ,$(STAMP_SPECS)) ) && $(if $(STAMP_SPECS_LIST),printf '%s\n' "$$sl" > "$$t.specs" && )\
+       ( [ -z "$$sl" ] || while IFS= read -r f; do sha256sum "$$f" || exit 1; done <<< "$$sl" ),:) && \
      $(if $(STAMP_TOOL),$(call TOOL_DIGESTS,tool,$(STAMP_TOOL)),:) && \
      $(if $(STAMP_FILES),$(call FILE_DIGESTS,$(foreach v,$(STAMP_FILES),$($(v)))),:); } > "$$t" || \
-   { rm -f "$$t"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
- if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+   { rm -f "$$t" "$$t.specs"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
+ $(if $(STAMP_SPECS_LIST),mv -f "$$t.specs" $@.specs && )if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
 # $(call SPECS_READ,VARS): a shell command printing, one per line, each GCC
 # specs file the driver reads when it runs with the flags of the variables
@@ -818,6 +867,10 @@ endef
 # review #1659 round 14): an @FILE and the file of each option that reads one
 # (--add-section and --update-section NAME=FILE, FILE after the first "=";
 # --strip-symbols=FILE and its kin; either as --opt=VALUE or --opt VALUE).
+# The words are WORDS' after objcopy's own name, past a launcher and its "--",
+# and the argument of an option that reads no file is no option (review #1682);
+# behind a wrapper of another name, whose words cannot be told from objcopy's,
+# each word's file that exists is digested too (review #1705).
 # A word that is no option (the program, a launcher, an operand), the file an
 # option writes (--dump-section) and a value that is no file are never
 # digested, so neither an executable path nor an earlier output is an input.
@@ -827,10 +880,6 @@ endef
 # objcopy reads. A file an option names that cannot be read fails the run.
 define FILE_DIGESTS
 ( set -f; python3 -B scripts/file_digests.py $(1) )
-endef
-# $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
-define SPECS_DIGESTS
-( l=$$( $(call SPECS_READ,$(1)) ) || exit 1; [ -z "$$l" ] || while IFS= read -r f; do sha256sum "$$f" || exit 1; done <<< "$$l" )
 endef
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
 # every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
@@ -939,6 +988,13 @@ FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 # digest of the objcopy executable too (review #1661), so one replaced in
 # place at the same path converts it again.
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
+# The conversion's command as this make's stamp expanded it, in the HEX's own
+# context (a target-specific FW_HEX_FLAGS of the HEX reaches its prerequisite):
+# the stamp's recipe, which every make that reads the HEX runs, records it, so
+# provenance-one (mk/release.mk) names it without expanding the flags in its
+# own context (review #1705).
+FW_HEX_SEEN :=
+FW_HEX_TEXT  = $(or $(FW_HEX_SEEN),$(ARCH_OBJCOPY) $(FW_HEX_FLAGS))
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): STAMP_SPECS = FW_LDFLAGS TFM_NS_LIBS
@@ -949,6 +1005,7 @@ $(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
 $(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(ARCH_OBJCOPY)
 $(FW_HEX_FLAGS_STAMP): STAMP_FILES = ARCH_OBJCOPY FW_HEX_FLAGS
 $(FW_HEX_FLAGS_STAMP): FORCE
+	@$(eval FW_HEX_SEEN := $$(ARCH_OBJCOPY) $$(FW_HEX_FLAGS)):
 	$(FLAGS_STAMP)
 else
 # Outside the image directory's lock (review #1645 round 5), an object or a
@@ -975,6 +1032,11 @@ endif
 # every object it does not reach, from their bytes in link order.
 ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
 ALIAS_V3_ID_OBJS := $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS)) $(APP_FW_OBJS)
+# The specs files each object's compile reads, as its flags stamp listed them
+# (FLAGS_STAMP's STAMP.specs, review #1665): the template's, every firmware
+# object's own (uECC.o's flags are not FW_CFLAGS) and the application's.
+ALIAS_V3_SPECS_LISTS := $(patsubst %.o,%.cflags.specs,$(ALIAS_V3_ID_OBJ) $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS))) \
+                        $(if $(APP_FW_OBJS),$(APP_FW_CFLAGS_STAMP).specs)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
@@ -1010,8 +1072,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	 [ -n "$$tcinst" ] || { echo "$@: $(firstword $(ARCH_CC)) names no install directory" >&2; exit 1; }; \
 	 tcroot=$$(python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.toolchain_root(sys.argv[1]))' "$$tcinst") || exit 1; \
 	 if [ "$$tcroot" != / ]; then export TFW_ALIAS_V3_IDENTITY="$${TFW_ALIAS_V3_IDENTITY//"$$tcroot"\//toolchain/}"; fi; \
-	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
-	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
+	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && cat -- $(ALIAS_V3_SPECS_LISTS); } ) || \
 	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
 	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
@@ -1025,9 +1086,26 @@ endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 FW_HEX_FLAGS := -O ihex -R .eeprom
+# The conversion binds its pair (review #1705): the ELF is copied, the copy is
+# hashed and converted, and $(FW_HEX_PAIR) holds one line, the SHA-256 of that
+# ELF, of the HEX it gave and of the conversion's command (FW_HEX_TEXT).
+# provenance-one holds its snapshot to it and never converts again, so the
+# flags are expanded and run once, here: a second run would write a
+# --dump-section file again. The old record is removed before the HEX is
+# replaced and the new one renamed last, so a run cut between them leaves a HEX
+# with no record, which the next make converts again.
+FW_HEX_PAIR := $(TARGET).pair
 ifeq ($(ALIAS_V3_OUTER),)
-$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP)
-	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
+$(TARGET).hex: export TFW_HEX_TEXT = $(FW_HEX_TEXT)
+$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP) $(if $(wildcard $(FW_HEX_PAIR)),,FORCE)
+	@set -e -o pipefail; t=$$(mktemp -d "$@.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
+	 cp -- $< "$$t/$(<F)"; \
+	 e=$$(sha256sum < "$$t/$(<F)"); \
+	 $(ARCH_OBJCOPY) $(FW_HEX_FLAGS) "$$t/$(<F)" "$$t/$(@F)"; \
+	 h=$$(sha256sum < "$$t/$(@F)"); \
+	 c=$$(printf '%s\n' "$$TFW_HEX_TEXT" | sha256sum); \
+	 printf '%s %s %s\n' "$${e%% *}" "$${h%% *}" "$${c%% *}" > "$$t/pair"; \
+	 rm -f -- $(FW_HEX_PAIR); mv -fT -- "$$t/$(@F)" $@; mv -fT -- "$$t/pair" $(FW_HEX_PAIR)
 endif
 
 ## firmware-matrix: build EVERY board and crypto tier, as CI does
@@ -1139,9 +1217,14 @@ endif
 # (review #1659 round 14): on a board with a tfw-boot row (mk/boot.mk's
 # BOOT_SUPPORTED) the slot less its last TFW_BOOT_TRAILER_LEN bytes, the
 # trailer (include/tfw/boot.h: TFW_BOOT_TRAILER_ADDR, TFW_BOOT_MAX_IMAGE_LEN),
-# read from the header that defines it; elsewhere FWHASH_SIZE.
+# read from the header that defines it; elsewhere FWHASH_SIZE. Under TFM_NS=1
+# TF-M's BL2 boots the image, not tfw-boot, so it has no trailer and fills
+# all of FWHASH_SIZE (review #1682).
 BOOT_TRAILER_LEN = $(shell sed -n 's/^\#define TFW_BOOT_TRAILER_LEN[[:space:]]*\([0-9][0-9]*\)u$$/\1/p' include/tfw/boot.h)
-FW_SLOT_TRAILER  = $(if $(filter $(BOARD):%,$(BOOT_SUPPORTED)),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
+# The exception is taken in the branch that selects TF-M (FW_SLOT_TFW_BOOT,
+# empty in ifeq ($(TFM_NS),1) above; review #1688): any other TFM_NS, an
+# empty one included, builds ordinary firmware, which keeps its trailer.
+FW_SLOT_TRAILER  = $(if $(FW_SLOT_TFW_BOOT),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
 FW_SLOT_SIZE     = $(shell echo $$(( $(FWHASH_SIZE) - $(FW_SLOT_TRAILER) )))
 ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
@@ -1156,21 +1239,36 @@ ifeq ($(ALIAS_V3_OUTER),)
 # review #1659 round 14): image-seal writes the trailer over the slot's last
 # TFW_BOOT_TRAILER_LEN bytes and tfw-boot reads it there, so an application
 # byte in them is refused.
+# The flash budget holds the bytes the programmer writes (#1663): fwhash.py's
+# image_len, [FWHASH_BASE, last byte the HEX names], the span flash programs
+# and tfw-boot measures, gap and padding included. The ELF's text + data is
+# held to it too, so a section the conversion drops still counts; the figure
+# printed is the larger of the two.
+# SIZE_CHECK_RUN is the check as one shell command: size-check runs it, and
+# the Cortex-M flash recipe runs it too (mk/arch/cortex-m.mk's cm_write_held,
+# review #1686), with $(1) a file in that recipe's own directory: fwhash.py
+# writes the image it read there, held to the length it reported, and the
+# recipe programs those bytes, never the HEX read again.
+SIZE_CHECK_RUN = set -o pipefail; \
+ img=$$(python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(if $(1),--write-image "$(1)") $(TARGET).hex) || \
+   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
+ set -- $$img; hexlen=$${2-}; \
+ case "$$hexlen" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $(TARGET).hex"; exit 1;; esac; \
+ $(if $(1),[ "$$(stat -c %s "$(1)")" = "$$hexlen" ] || { echo "size-check: the image fwhash.py wrote is not the $$hexlen bytes it reported"; exit 1; };) \
+ flash=$$($(call SIZE_FLASH_USED,$(TARGET).elf)) || flash=; \
+ ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
+ case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $(TARGET).elf"; exit 1;; esac; \
+ case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $(TARGET).elf"; exit 1;; esac; \
+ if [ "$$hexlen" -gt "$$flash" ]; then flash=$$hexlen; fi; \
+ printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
+   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
+   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \
+ fail=0; \
+ if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
+ if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
+ exit $$fail
 size-check: $(TARGET).elf $(TARGET).hex
-	@set -o pipefail; \
-	 python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(TARGET).hex > /dev/null || \
-	   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
-	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
-	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
-	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
-	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
-	 printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
-	   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
-	   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \
-	 fail=0; \
-	 if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
-	 if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
-	 exit $$fail
+	@$(call SIZE_CHECK_RUN,)
 endif
 endif
 
@@ -1187,7 +1285,15 @@ reproducible-check:
 # run size-check first (review #1645 round 6): an image over its board's
 # budget is neither programmed nor published.
 ifeq ($(ALIAS_V3_OUTER),)
-flash: $(TARGET).hex size-check
+# On Cortex-M, flash programs the image its own slot check held
+# (mk/arch/cortex-m.mk's cm_write_held, reviews #1685, #1686), never the HEX
+# read again; a TZ=1 build's images are tz-size-check's, not this check's.
+# That check is the whole of size-check, made in flash's recipe on the one
+# read of the HEX it programs, so flash does not run size-check first (review
+# #1688): a check an earlier read passed is never what admits the image.
+FLASH_HELD = $(if $(filter 1,$(TZ)),,$(filter cortex-m,$(ARCH)))
+flash: CM_FLASH_HELD = $(FLASH_HELD)
+flash: $(TARGET).hex $(if $(FLASH_HELD),$(TARGET).elf,size-check)
 	$(ARCH_FLASH)
 provenance-one: size-check
 endif

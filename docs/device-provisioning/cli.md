@@ -1,6 +1,6 @@
 # Device provisioning — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 `tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives the
@@ -26,6 +26,13 @@ bake modes (`--bake-eeprom`, `--bake-netblock`, or both) is required. The first
 four take exactly one positional argument, the serial port; the bake modes take
 none.
 
+Every flag goes before the port. `tfwprov` parses with Go's `flag` package,
+which stops at the first argument that is not a flag, so a flag after the port
+is a second positional argument and nothing is written (see
+[exit behavior](#exit-behavior)). `-flag` and `--flag` are the same flag; this
+page writes `--flag`. Every flag, its default, what it requires and what it
+refuses is also in [the host SDK CLI reference](../host-sdk/cli.md#tfwprov--provisioning-with-a-guard).
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -39,9 +46,9 @@ none.
 | `--baud` | `115200` | serial baud rate (`serialport.DefaultBaud`). Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--timeout` | `30s` | how long to wait for a reply. Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--force` | `false` | **refused**, not an alias. `tfwprov` exits with an error naming `--yes-i-mean-it` instead of accepting it |
-| `--serial` | `""` | `--bake-eeprom`: the 16-byte device serial, hex |
-| `--pubkey-hash` | `""` | `--bake-eeprom`: SHA-256 of the bootloader's Ed25519 pubkey, hex. Ignored on the element tier; load-bearing on `BOOT_SIG=ed25519-donna`, which item 79 takes off every row: the verifier is P-256 on every row — omitting it there bakes an all-zero hash and prints a warning, and `tfw-boot` will refuse every image until the real one is set. An explicit all-zero value is refused |
-| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor (issue #4), element tier only. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
+| `--serial` | `""` | `--bake-eeprom`: the 16-byte device serial, hex; required. All zero, the unprovisioned sentinel, is refused |
+| `--pubkey-hash` | `""` | `--bake-eeprom`: SHA-256 of the bootloader's Ed25519 pubkey, hex. Ignored on the element tier; load-bearing on `BOOT_SIG=ed25519-donna` builds — omitting it there bakes an all-zero hash and prints a warning, and `tfw-boot` will refuse every image until the real one is set. An explicit all-zero value is refused |
+| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, element tier only. A point off P-256 is refused. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
 | `--out` | `""` | `--bake-eeprom`/`--bake-netblock`: the `.eep` file to write |
 | `--record` | `""` | the [provisioning record](#the-provisioning-record), a JSON file. `--bake-eeprom` starts it with the serial; `--commit` and `--verify` join the DeviceID point to it. Refused with `--dry-run`, and with `--bake-netblock` alone (the network block is not part of the record) |
 | `--bake-netblock` | `false` | write the Ethernet network block (`sdk/go/netcfg.go`, layout in [../ethernet-transport/api.md](../ethernet-transport/api.md)) as an `.eep` image at `[0x140, 0x160)` (`NetConfigAddr`, which is `EEPROMReservedEnd`), encoded by `NetConfig.MarshalBinary`. Opens no port. With `--bake-eeprom` too, one file of both blocks in two runs, `[0x000, 0x0C0)` and `[0x140, 0x160)`; the gap between them is left as the part holds it (`writeBakedImage`, `sdk/go/cmd/tfwprov/eeprom.go`) |
@@ -75,8 +82,8 @@ call `--verify` uses and is safe on any part — it writes nothing.
 
 ## The irreversibility guard
 
-`--commit` is the only mode that writes, and it is deliberately hard to invoke
-by accident:
+`--commit` is the only mode that locks the element, and it is deliberately hard
+to invoke by accident:
 
 - it requires `--yes-i-mean-it` in the same invocation, or `tfwprov` refuses
   before opening the port
@@ -94,7 +101,7 @@ procedure, not a precaution.
 ### 1. `--dry-run` — plan, write nothing
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+tfwprov --dry-run --config <your-template>.conf <port>
 ```
 
 Prints every config block the template would write, the two lock steps marked
@@ -105,7 +112,7 @@ the part's config or data zone is already locked, since that changes what
 ### 2. `--commit` — write, irreversible
 
 ```sh
-tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0 --yes-i-mean-it
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # IRREVERSIBLE; spare part first
 ```
 
 Performs the sequence in [`engineering.md`](engineering.md): write config
@@ -113,12 +120,13 @@ blocks, lock config zone, generate the DeviceID key, seed the UDS, lock data
 zone. Prints the DeviceID public key at the end. With `--record`, it also joins
 that key to the record; without it, record the printed key yourself. The
 provisioning record is the authority on this device's identity, not the
-device itself.
+device itself. Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([user guide, step 5](user.md#task-provision-a-new-part)).
 
 ### 3. `--verify` — read back and compare
 
 ```sh
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+tfwprov --verify --config <your-template>.conf <port>
 ```
 
 Confirms both zones are locked, confirms the DeviceID slot holds a non-zero
@@ -132,8 +140,8 @@ than reporting a weaker pass as a clean one.
 `--record <file>` writes the pair the device registry anchors enrolment in
 ([onboarding step 4](../device-onboarding/architecture.md)): the serial
 `--bake-eeprom` wrote, joined to the DeviceID point `--commit` generated. The
-two halves come from two runs, so the same file is passed to both. No member is
-ours; the record is a JSON claims set of two registered claims:
+two halves come from two runs, so the same file is passed to both. The record
+is a JSON claims set of two registered claims:
 
 | Member | Standard | Value |
 |---|---|---|
@@ -165,14 +173,17 @@ with another's:
 - `--bake-eeprom` writes `{"ueid": …}` if the file is absent. It leaves a
   record of the same serial as it is, and refuses one of another serial before
   it writes the image.
-- `--commit` refuses, before it sends the element anything, when the record is
+- `--commit` refuses, before it writes anything to the element, when the record is
   missing or already holds a point: a new key would not be that device's. A
   failed commit leaves the record unchanged.
 - `--commit` and `--verify` add `cnf` and leave a record that already holds the
   same point as it is. They refuse a different point: that element is another
   device.
-- A file that is not a record is refused, never rewritten: an unknown member, a
-  `ueid` of another shape, or a `cnf.jwk` that is not a P-256 point.
+- A file that is not a record is refused, never rewritten: an unknown member,
+  bytes after the record's object, a `ueid` of another shape, or a `cnf.jwk`
+  that is not a P-256 point. The one member of ours a reader takes is
+  `version`: version 1 is written without it, and any other version is refused
+  (`recordVersion`, `sdk/go/cmd/tfwprov/record.go`).
 - The file is replaced whole, through a rename in its own directory.
 
 `tfwprov` cannot check on the device that the element sits on the board whose
@@ -182,12 +193,15 @@ the same file to both runs.
 
 ## Exit behavior
 
-A flag `tfwprov` does not know, none or more than one of `--dry-run`,
-`--verify` and `--commit` (with no bake mode and no `--write-pubkey`), or other
-than one positional argument to them prints the usage text to stderr and exits
-2. Every other failure — including a `--commit` attempted without
+A flag `tfwprov` does not know or a flag value that does not parse, none or
+more than one of `--dry-run`, `--verify` and `--commit` (with no bake mode and
+no `--write-pubkey` or `--slot`), or other than one positional argument to them
+prints the usage text to stderr and exits 2. A flag after the port is that last
+case. `-h` or `--help` prints the usage and exits 0. Every other failure — including a `--commit` attempted without
 `--yes-i-mean-it`, a missing `--config`, a bake mode beside a wire mode, and
-every refusal on this page — prints `tfwprov: <error>` to stderr and exits 1. A `ProvInfo` failure at startup is reported with a
+every refusal on this page, and a `--write-pubkey` or bake mode given the wrong
+number of positional arguments — prints `tfwprov: <error>` to stderr and exits
+1. A `ProvInfo` failure at startup is reported with a
 hint: `(is this device running a PROVISION=1 image?)`, since an unknown-command
 error against a production image is the most common cause by far.
 
@@ -198,6 +212,10 @@ ever touches the secure element. Fuses and lock bits are set with `avrdude`,
 outside this tool, and always in this order relative to it:
 
 ```sh
+# 0. Before any write, record the part as it arrived (user.md, "Before step 1").
+avrdude -c <prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+        -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
+
 # 1. Bake the platform-reserved EEPROM block and flash it, before anything else.
 #    An Ethernet (ETH=1) board takes its network block in the same image:
 #    add --bake-netblock and its flags for one file of two runs, [0x000, 0x0C0)
@@ -214,22 +232,33 @@ avrdude -c <prog> -p <part> -D -U eeprom:w:platform.eep:i
 #      make platform-bake       BOARD=<board> SERIAL=<16-byte hex>
 #      make platform-bake-flash BOARD=<board> SERIAL=<16-byte hex> AVRDUDE_PORT=<dev>
 
-# 2. Fuses.
+# 2. Fuses, EESAVE programmed.
 avrdude -c <prog> -p <part> -U lfuse:w:...:m -U hfuse:w:...:m -U efuse:w:...:m
 
 # 3. Flash a PROVISIONING image (TFW_FEATURE_PROVISION=1).
 make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 firmware
-make BOARD=atmega328p flash
+make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 flash
 
 # 4-6. tfwprov, as above: --dry-run, then --commit, then --verify; pass
 #      --record device.json to --commit to join the DeviceID point.
 
-# 7. Lock bits last, only after --verify passes.
-avrdude -c <prog> -p <part> -U lock:w:0x0C:m
+# 7. The image public key into element slot 2, while the provisioning image
+#    still runs (--commit does not write it; the production image refuses it).
+tfwprov --write-pubkey <image-key-file> --slot 2 <port>
 
-# 8. Reflash the production image before the part leaves the bench.
-make BOARD=atmega328p CRYPTO=atecc608a firmware
-make BOARD=atmega328p flash
+# 8. tfw-boot over ISP (its chip erase takes the provisioning image), then the
+#    signed production application over ISP into the blank region. The
+#    provisioning image never ships.
+make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
+     BOOT_SIG=atecc608a BOOT_OTA=0 ISP_PROG=usbasp ISP_PORT=usb
+make image-tbs  BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
+make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
+avrdude -c <prog> -p m328p -D -U flash:w:<image>.region:r
+
+# 9. Lock bits last, only after --verify passes and the production
+#    application is written; then make lock-check BOARD=<board>.
+avrdude -c <prog> -p <part> -U lock:w:0x0C:m
+make lock-check BOARD=atmega328p
 ```
 
 See [`user.md`](user.md) for the task-oriented walkthrough of this sequence.

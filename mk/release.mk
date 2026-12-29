@@ -9,6 +9,14 @@ REL_DIR := $(BUILD_DIR)/release
 # variants of one board and tier, or a v3 and a v1 image, never publish to one path
 # (review #1645 round 7). mk/suit.mk's SUIT_OUT is the same name.
 REL_NAME := $(BOARD)-$(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3-$(FW_VARIANT),$(CRYPTO))
+# Each publication names the make that made it (review #1686): REL_MAKE_ID, drawn once per
+# make, is what provenance-one writes to REL_PUBLISHER under the release name's lock, and
+# mk/suit.mk's signing steps sign the published .bin only while that file names their make.
+# The file is kept in the image's build directory (TARGET's, where the ELF and HEX are), not
+# beside the release (review #1688): a
+# writer of REL_DIR alone cannot change the digest a step expects along with the .bin.
+REL_MAKE_ID   := $(shell od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+REL_PUBLISHER  = $(dir $(TARGET)).$(REL_NAME).publisher
 
 ## provenance: record what each image is, so a verifier has a golden measurement
 provenance:
@@ -56,6 +64,8 @@ ifeq ($(ALIAS_V3_OUTER),)
 coswid-ref: $(TARGET).coswid
 	@echo "coswid-ref: $(TARGET).coswid"
 endif
+# The measurement reads the HEX within FW_SLOT_SIZE, the slot size-check holds it to (review
+# #1682), so a reference never describes an image the slot check refuses.
 # The measurement's status is checked on its own assignment before its fields are split, as
 # provenance-one does: `set -- $$(cmd) || exit 1` tests set's status, which is always 0.
 # The reference's inputs (the measurement, APP_EVIDENCE_REF, the header) are checked again on
@@ -71,7 +81,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
 $(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
 	@$(if $(APP_NAME),if [ -z "$$TFW_APP_EVIDENCE_REF" ]; then echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; $(REF_COSWID_DROP); exit 1; fi)
-	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || { $(REF_COSWID_DROP); exit 1; }; \
+	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(TARGET).hex) || { $(REF_COSWID_DROP); exit 1; }; \
 	 set -- $$meas; \
 	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer "fw=$$1" \
 	   $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out $@ || { $(REF_COSWID_DROP); exit 1; }
@@ -93,7 +103,11 @@ endif
 ID_HEADER_VERSION = python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.read_id_header(sys.argv[1])[1])'
 ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: export TFW_REL_VERSION = $(value VERSION)
+provenance-one: export TFW_HEX_TEXT = $(FW_HEX_TEXT)
 provenance-one: $(TARGET).elf $(TARGET).hex
+	@# A TZ=1 build is a split image (tz-size-check's), which has no one application slot to
+	@# measure: refused before anything is staged (review #1688).
+	@$(if $(filter 1,$(TZ)),echo "provenance: TZ=1 builds a split secure and non-secure image that provenance-one does not measure: nothing published" >&2; exit 1,:)
 	@mkdir -p $(REL_DIR)
 	@if [ "$(filter 1,$(ALIAS_UCCS_V3))" = 1 ]; then \
 	   hv=$$($(ID_HEADER_VERSION) $(ALIAS_V3_ID_H)) || exit 1; \
@@ -114,11 +128,13 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# The HEX is written with -R .eeprom, and the CDI handoff's SRAM section
 	@# is NOLOAD (mk/handoff.ld on AVR, the .handoff section of
 	@# mk/arch/cortex-m/*.ld on Cortex-M), so neither carries bytes here; fwhash.py
-	@# refuses a record outside [FWHASH_BASE, FWHASH_BASE + FWHASH_SIZE), and
-	@# the check below holds image_len to that region, because a device's
-	@# measurement covers application flash only.
-	@# The .bin and the manifest are written to temporary files beside their
-	@# names, and published only after every reading succeeded (review #1661),
+	@# refuses a record outside [FWHASH_BASE, FWHASH_BASE + FW_SLOT_SIZE), the
+	@# slot size-check holds the HEX to (less the boot trailer where tfw-boot
+	@# boots the image, review #1682), and the check below holds image_len to
+	@# it, because a device's measurement covers application flash only.
+	@# The .bin and the manifest are written to temporary files in one directory
+	@# beside their names, whose removal is set the moment it is made (review
+	@# #1688), and published only after every reading succeeded (review #1661),
 	@# each digest held to 64 hex digits first: a failed reading leaves the
 	@# pair it found, never a new .bin beside an old manifest, nor half a
 	@# manifest, nor an empty digest field.
@@ -145,45 +161,60 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# Each source and destination is its own quoted argument to the checks
 	@# and the permission step, never a pair split at a character a release
 	@# path can hold (review #1659: REL_DIR=/srv/releases:nightly).
-	@# Run for a signing step (mk/suit.mk's REL_SIGN_KEEP, review #1659 round
-	@# 13), it copies the .bin it published to the step's own name while it
-	@# still holds the release name's lock: the step signs those bytes, never
-	@# an image read again from a HEX another build may have replaced since.
-	@# Each copy is a new file renamed over the step's name (review #1659
-	@# round 14), so a symbolic link there is replaced, never written through.
+	@# Under the lock, after the pair, it names this make as the publisher
+	@# (REL_PUBLISHER: REL_MAKE_ID and the .bin's SHA-256, its fwhash_sha256;
+	@# review #1686): mk/suit.mk's signing steps sign the published .bin only
+	@# while it names their make and the .bin's digest, never an
+	@# image read again from a HEX another build may have replaced since, and
+	@# nothing is copied for them. The publisher file is removed, in a command
+	@# of its own that fails the run (review #1688), before the old manifest is
+	@# touched, and written last, as a new file renamed over its name, so
+	@# a run that fails or is killed between the renames names no publisher,
+	@# and a symbolic link there is replaced, never written through.
 	@# Every reading is taken from one snapshot of the ELF and the HEX (review
 	@# #1659 round 14): a version 1 or 2 build holds no image lock, so another
 	@# build of this image directory can replace either file between two
 	@# readings. Both are copied, and the copies are read only when neither
 	@# file changed while they were made and the HEX is not older than the
-	@# ELF (one build's make writes the HEX after the ELF it converts).
+	@# ELF (one build's make writes the HEX after the ELF it converts). Two
+	@# stable files of two builds pass both, so the copies must be the pair the
+	@# HEX's own rule recorded (FW_HEX_PAIR, mk/firmware.mk): the ELF it
+	@# converted, the HEX that gave and the command it ran, which is this
+	@# make's (review #1682). Nothing is converted here (review #1705): the
+	@# flags expand in the HEX's rule alone, and no file they write is written
+	@# again. A record that does not match is removed, so the next make
+	@# converts the ELF again.
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
-	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); src=$$(mktemp -d "$$rel.src.XXXXXX"); \
-	 trap 'rm -f "$$tb" "$$tj"; rm -rf "$$src"' EXIT; \
+	 t=$$(mktemp -d "$$rel.stage.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
+	 tb=$$t/bin; tj=$$t/json; tp=$$t/pub; src=$$t/src; mkdir "$$src"; \
 	 st() { stat -L -c '%d:%i:%s:%y:%z' -- "$$1"; }; \
 	 e0=$$(st $(TARGET).elf) && h0=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 cp -- $(TARGET).elf "$$src/$(notdir $(TARGET)).elf" && cp -- $(TARGET).hex "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: cannot copy $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 e1=$$(st $(TARGET).elf) && h1=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 if [ "$$e0 $$h0" != "$$e1 $$h1" ] || [ $(TARGET).elf -nt $(TARGET).hex ]; then \
 	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: another build of $(FW_DIR) wrote one of them; nothing published"; exit 1; fi; \
-	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
+	 digest() { [[ "$$2" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $$1 is not a SHA-256 digest: '$$2'"; exit 1; }; }; \
+	 sha_elf=$$(sha256sum "$$src/$(notdir $(TARGET)).elf") || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
+	 sha_hex=$$(sha256sum "$$src/$(notdir $(TARGET)).hex") || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
+	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
+	 digest elf_sha256 "$$sha_elf"; digest hex_sha256 "$$sha_hex"; \
+	 cmd=$$(printf '%s\n' "$$TFW_HEX_TEXT" | sha256sum); \
+	 pair=$$(cat -- $(FW_HEX_PAIR)) || pair=; \
+	 [ "$$pair" = "$$sha_elf $$sha_hex $${cmd%% *}" ] || { rm -f -- $(FW_HEX_PAIR); \
+	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: the HEX is not recorded as this make's conversion of the ELF ($(FW_HEX_PAIR)); nothing published, run make again"; exit 1; }; \
+	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
 	 [ "$$img_len" -gt 0 ] || { echo "provenance: fwhash.py measured an empty image: tfw-boot refuses one (boot/boot_image.c), so no manifest names it"; exit 1; }; \
-	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
+	 if [ "$$img_len" -gt "$(FW_SLOT_SIZE)" ]; then \
 	   echo "provenance: $(TARGET).hex measures $$img_len bytes,"; \
-	   echo "  past this board's $(FWHASH_SIZE)-byte application region -- a non-application"; \
+	   echo "  past this board's $(FW_SLOT_SIZE)-byte application slot -- a non-application"; \
 	   echo "  section (SRAM, EEPROM) rode into the measured image. This must"; \
 	   echo "  cover application flash only; it is what a verifier recomputes"; \
 	   echo "  FWHash from."; \
 	   exit 1; \
 	 fi; \
-	 sha_elf=$$(sha256sum "$$src/$(notdir $(TARGET)).elf") || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
-	 sha_hex=$$(sha256sum "$$src/$(notdir $(TARGET)).hex") || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
-	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
-	 for d in "elf_sha256 $$sha_elf" "hex_sha256 $$sha_hex" "fwhash_sha256 $$fwhash"; do \
-	   [[ "$${d#* }" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $${d%% *} is not a SHA-256 digest: '$${d#* }'"; exit 1; }; \
-	 done; \
+	 digest fwhash_sha256 "$$fwhash"; \
 	 got=$$(stat -c %s "$$tb") || exit 1; \
 	 [ "$$got" = "$$img_len" ] || { echo "provenance: the image fwhash.py wrote is $$got bytes, not the $$img_len it reported"; exit 1; }; \
 	 sha_bin=$$(sha256sum "$$tb") || { echo "provenance: cannot hash the image fwhash.py wrote"; exit 1; }; \
@@ -221,9 +252,10 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 keepmode() { if [ -e "$$2" ]; then chmod --reference="$$2" "$$1"; else chmod "$$m" "$$1"; fi; }; \
 	 regular "$$rel.bin"; regular "$$rel.json"; \
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
-	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"$(foreach k,$(REL_SIGN_KEEP),; \
-	 tk=$$(mktemp '$(k).XXXXXX') && cp -f "$$rel.bin" "$$tk" && mv -fT "$$tk" '$(k)' || \
-	   { rm -f "$$tk"; echo "provenance: cannot keep the image for signing at $(k)"; exit 1; })
+	 [ -n '$(REL_MAKE_ID)' ] || { echo "provenance: this make drew no REL_MAKE_ID: nothing published"; exit 1; }; \
+	 rm -f -- "$(REL_PUBLISHER)" || { echo "provenance: cannot remove $(REL_PUBLISHER): nothing published"; exit 1; }; \
+	 rm -f -- "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"; \
+	 printf '%s %s\n' '$(REL_MAKE_ID)' "$$fwhash" > "$$tp"; mv -fT "$$tp" "$(REL_PUBLISHER)"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 

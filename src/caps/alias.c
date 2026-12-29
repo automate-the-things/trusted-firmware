@@ -307,14 +307,9 @@ tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p)
 
 void tfw_alias_hwmodel(tfw_crypto_tier_t tier, uint8_t out[TFW_ALIAS_HWMODEL_LEN])
 {
-    out[0] = 0x74u;   /* "tfw" */
-    out[1] = 0x66u;
-    out[2] = 0x77u;
-    out[3] = 0x00u;
-    out[4] = 0x00u;
-    out[5] = 0x00u;
-    out[6] = (uint8_t)TFW_BOARD_ID;
-    out[7] = (uint8_t)tier;
+    out[0] = (uint8_t)((TFW_HWMODEL_BOARD >> 8) & 0xFFu);
+    out[1] = (uint8_t)(TFW_HWMODEL_BOARD & 0xFFu);
+    out[2] = (uint8_t)tier;
 }
 
 static void gather(tfw_alias_parts_t *p)

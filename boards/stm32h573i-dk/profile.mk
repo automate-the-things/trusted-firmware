@@ -23,6 +23,17 @@ APP_BASE       := 0x08008000
 RAM_BASE       := 0x20000000
 RAM_END        := 0x2003FFFF
 
+# The application under TF-M (#608 slice 9), as on mps2-an505: TFM_NS=1 links it in TF-M's non-secure image region of this kit's platform (TFM_PLATFORM below), which make tfm-ns-image reads from the TF-M build (scripts/tfm-ns-layout.sh) and passes in as TFM_NS_CODE_START, TFM_NS_CODE_SIZE, TFM_NS_DATA_START and TFM_NS_DATA_SIZE. BOARD_DEFS adds TFW_H5_TFM_NS and the code region, so board_profile.h puts the application region at its start and refuses one that does not fit it (test_stm32h5_map_ns). TFM_NS=0 keeps the map above.
+TFM_NS            ?= 0
+ifeq ($(TFM_NS),1)
+ifneq ($(words $(TFM_NS_CODE_START) $(TFM_NS_CODE_SIZE) $(TFM_NS_DATA_START) $(TFM_NS_DATA_SIZE)),4)
+$(error TFM_NS=1 on $(BOARD) links in TF-M's non-secure region: make tfm-ns-image TFM_WORK=... passes TFM_NS_CODE_START, TFM_NS_CODE_SIZE, TFM_NS_DATA_START and TFM_NS_DATA_SIZE from the TF-M build)
+endif
+APP_BASE       := $(TFM_NS_CODE_START)
+RAM_BASE       := $(TFM_NS_DATA_START)
+RAM_END        := $(shell printf '0x%X' $$(( $(TFM_NS_DATA_START) + $(TFM_NS_DATA_SIZE) - 1 )))
+endif
+
 # The core clock, TFW_CM_CPU_HZ in board_profile.h.
 F_CPU          := 64000000
 
@@ -51,7 +62,8 @@ I2C               ?= 0
 # ETH_PROBE=1 prints one console line at boot, "eth: phy addr=N id=XXXX:XXXX link=up|down", from an MDIO scan of the kit's Ethernet PHY.
 ETH_PROBE         ?= 0
 BOARD_DEFS         = $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1) \
-                     $(if $(filter 1,$(ETH_PROBE)),-DTFW_CM_ETH_PROBE=1)
+                     $(if $(filter 1,$(ETH_PROBE)),-DTFW_CM_ETH_PROBE=1) \
+                     $(if $(filter 1,$(TFM_NS)),-DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(TFM_NS_CODE_START)uL -DTFW_H5_TFM_NS_CODE_SIZE=$(TFM_NS_CODE_SIZE)uL)
 # Each -D above names the image directory too (mk/firmware.mk's ROW_FEATURE_SUFFIX: -i2c, -eth_probe), so switching ETH_PROBE without a clean rebuilds hal_uart.o and the objects that test the -D.
 BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C) \
                      $(if $(filter 1,$(ETH_PROBE)),ETH_PROBE) \
@@ -60,14 +72,22 @@ BOARD_ROWS        := soft:I2C=1 soft:ETH_MAC=1
 
 # The secure world (row #608): TF-M v2.3.1's platform for this kit, MCUboot as BL2, with the DICE partition; make tfm-secure builds it (mk/arch/cortex-m-targets.mk).
 TFM_PLATFORM   := stm/stm32h573i_dk
-# The identity backend under TF-M (#608 slice 5): TFM_NS=1 links the DICE partition's non-secure client, which answers ATTEST, ATTEST_CERT and ATTEST_CSR through psa_call and reports the trustzone tier (TFW_CRYPTO_TRUSTZONE, 4); mk/firmware.mk selects it. Off by default: the image is not laid out for TF-M's non-secure slot until slice 9.
+# The identity backend under TF-M (#608 slice 5): TFM_NS=1 links the DICE partition's non-secure client, which answers ATTEST, ATTEST_CERT and ATTEST_CSR through psa_call and reports the trustzone tier (TFW_CRYPTO_TRUSTZONE, 4); mk/firmware.mk selects it. Off by default; TFM_NS=1 lays the image out in TF-M's non-secure region (above).
 TFM_IDENTITY_SRCS := src/tz/dice_client_psa.c
-TFM_NS            ?= 0
 # make tfm-flash (slice 9): TF-M's flash_layout.h gives offsets; these are the part's flash aliases they add to (ST's stm32h573xx.h FLASH_BASE_S and FLASH_BASE_NS), BL2 and the secure image through the secure one. TZEN reads 0xB4 in the option bytes when TrustZone is on (0xC3 is the factory's off); tfm-flash reads it from the board record only.
 TFM_FLASH_S_BASE  := 0x0C000000
 TFM_FLASH_NS_BASE := 0x08000000
 TFM_TZEN_ON       := 0xB4
+# What TF-M's build answers for BL2_SETS_OB at the pinned TF-M (scripts/tfm-pins.sh): its boot_hal_cfg.h defines TFM_DEV_MODE and with it TFM_ENABLE_SET_OB, so BL2 programs option bytes on its first boot. make tfm-layout fails when the build answers otherwise (CI's tfm-secure job runs it); make tfm-flash refuses a 1 whatever this says.
+TFM_BL2_SETS_OB   := 1
 
 # Written through the kit's ST-LINK/V3E with ST's STM32CubeProgrammer CLI (UM2237), which reads and writes the STM32H5's flash and prints its option bytes; mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL  := stm32cubeprog
 CM_FLASH_BASE  := 0x08000000
+# CM_FLASH_TOOL=pyocd is the second path, the one a lane has (pip install pyocd; pyocd pack install stm32h573iitx): the option bytes are read as the FLASH
+# registers that hold their current values (RM0481, FLASH_*_CUR at the non-secure FLASH base; the offsets are the DFP's STM32H573.svd), read only, and the
+# record names TZEN (OPTSR2_CUR[31:24]) and PRODUCT_STATE (OPTSR_CUR[15:8], 0xED is Open).
+CM_PROBE_TARGET   := stm32h573iitx
+CM_PYOCD_OB_REGS  := OPTSR_CUR=0x40022050 OPTSR2_CUR=0x40022070 NSBOOTR_CUR=0x40022080 SECBOOTR_CUR=0x40022088 OTPBLR_CUR=0x40022090 \
+                     SECWM1R_CUR=0x400220E0 WRP1R_CUR=0x400220E8 HDP1R_CUR=0x400220F8 SECWM2R_CUR=0x400221E0 WRP2R_CUR=0x400221E8 HDP2R_CUR=0x400221F8
+CM_PYOCD_OB_BYTES := TZEN=OPTSR2_CUR:24 PRODUCT_STATE=OPTSR_CUR:8

@@ -11,7 +11,7 @@
  * 1 is the 81 form (tag, 81, one length byte), 2 the 82 form (tag, 82, two).
  * The claims set's own OCTET STRING head is one of them, F_CLAIMS: the
  * claims-layout ADR (decision 4, owner ruling 2040) widens the set's length
- * to 16 bits, and a version up to 255 bytes long takes the set to 472.
+ * to 16 bits, and a version up to 255 bytes long takes the set to 467.
  * alias_tmpl_v3.c asserts each form against the length it heads, so a header
  * that disagrees with the lengths does not compile. Every number below that
  * the heads move is computed here from the forms.
@@ -59,7 +59,7 @@
 
 /* The claims set is copied in two steps, since a step counts its bytes in 8
  * bits (tmpl.h): its first 255 bytes, or all of a shorter set, then the rest,
- * an empty step for a set under 256. Two cover the longest set, 472 bytes;
+ * an empty step for a set under 256. Two cover the longest set, 467 bytes;
  * alias_tmpl_v3.c asserts it. */
 #define TFW_ALIAS_V3_CLAIMS_N0 \
     (TFW_ALIAS_CLAIMS_LEN > 0xFFu ? 0xFFu : TFW_ALIAS_CLAIMS_LEN)
