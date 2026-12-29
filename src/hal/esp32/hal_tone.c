@@ -25,7 +25,7 @@ static int     tone_gpio = -1;    /* the pin the LEDC channel drives */
 /* The pin whose pad output the LEDC channel holds through the GPIO matrix.
  * A stop leaves it there, driving the idle level, so it outlives `running`:
  * only MODE's gpio_reset_pin, or a start on another pin, takes the pin back
- * (#561, Codex P1; #48). */
+ * (#561, #48). */
 static int     owned_gpio = -1;
 
 tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)

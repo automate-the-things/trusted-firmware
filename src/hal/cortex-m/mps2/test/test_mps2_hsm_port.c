@@ -164,6 +164,16 @@ static void test_sense_and_each_lit_action_touch_one_register_once(void)
     }
 }
 
+/* The board has nobody to tell. */
+static void test_a_notice_is_unsupported_and_touches_nothing(void)
+{
+    static const uint8_t rec[28] = { 0x54u, 0x41u, 0x4du, 0x50u };
+
+    accesses = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hsm_port_notice(rec, sizeof rec));
+    TEST_ASSERT_EQUAL_UINT(0u, accesses);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -175,5 +185,6 @@ int main(void)
     RUN_TEST(test_measure_is_unsupported_and_touches_nothing);
     RUN_TEST(test_an_action_outside_a1_to_a6_touches_no_register);
     RUN_TEST(test_sense_and_each_lit_action_touch_one_register_once);
+    RUN_TEST(test_a_notice_is_unsupported_and_touches_nothing);
     return UNITY_END();
 }

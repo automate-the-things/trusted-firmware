@@ -94,6 +94,20 @@ class TheTreeAgrees(unittest.TestCase):
                     errors = psc.check(tmp)
                 self.assertIn("no row for the surface %r" % surface, errors)
 
+    def test_the_page_without_the_xkms_adapter_row_fails(self):
+        surface = "xkms adapter exported API"
+        with open(os.path.join(ROOT, psc.PAGE), encoding="utf-8") as f:
+            lines = f.readlines()
+        kept = [ln for ln in lines if not ln.startswith("| %s |" % surface)]
+        self.assertEqual(len(kept), len(lines) - 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            page = os.path.join(tmp, psc.PAGE)
+            os.makedirs(os.path.dirname(page))
+            with open(page, "w", encoding="utf-8") as f:
+                f.writelines(kept)
+            errors = psc.check(tmp)
+        self.assertIn("no row for the surface %r" % surface, errors)
+
     def test_main_reports_and_exits_zero(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

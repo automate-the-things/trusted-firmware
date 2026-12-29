@@ -405,6 +405,15 @@ tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
     return tfw_imx95_hsm_measure(&g_ele, g_info, (uint64_t)(uintptr_t)g_info, set, &g_s3);
 }
 
+/* The board has no channel from the M7 to the A55 yet, so the notice is
+ * refused and nothing is sent. */
+tfw_status_t tfw_hsm_port_notice(const uint8_t *rec, uint8_t n)
+{
+    (void)rec;
+    (void)n;
+    return TFW_ERR_UNSUPPORTED;
+}
+
 /* The signal intake (hsm_intake.h). No vector reaches either entry while its
  * interrupt is open: S1's receiver does not exist yet (IMX95SRM) and S5's
  * pin is installed only once TFW_IMX95_HSM_S5_ARMED (board_profile.h). */

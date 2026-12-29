@@ -48,6 +48,8 @@ static unsigned refused_runs;
 /* The mode, clock and bit order a transfer runs with: the last SPI_CONFIG. */
 static uint8_t  host_spi[3] = { TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV,
                                 TFW_SPI_DEFAULT_LSB_FIRST };
+/* 1 when I2C was on before the request, which then must not start it again. */
+static uint8_t  i2c_was_on;
 
 static uint32_t rnd(void)
 {
@@ -132,8 +134,12 @@ static const char *check(uint8_t cmd, const uint8_t *p, unsigned n, tfw_status_t
     if (cmd != TFW_CMD_I2C_XFER && addr != 0xFFu) {
         return "a command that is not an I2C transfer reached the I2C HAL";
     }
-    if (cmd != TFW_CMD_I2C_CONFIG && tfw_mock_last_i2c_hz() != 0xFFFFFFFFuL) {
-        return "a command that is not I2C_CONFIG reached tfw_hal_i2c_init";
+    if (cmd != TFW_CMD_I2C_CONFIG) {
+        const uint8_t first = (uint8_t)(addr != 0xFFu && !i2c_was_on);
+
+        if (tfw_mock_last_i2c_hz() != (first ? TFW_I2C_DEFAULT_HZ : 0xFFFFFFFFuL)) {
+            return "only the first I2C transfer switches I2C on, at the default rate";
+        }
     }
     if (tfw_mock_last_spi_mode() != 0xFFu) {
         if (cmd != TFW_CMD_SPI_CONFIG && (cmd != TFW_CMD_SPI_XFER || !taken)) {
@@ -224,6 +230,7 @@ static tfw_status_t feed_at(uint8_t cmd, const uint8_t *p, unsigned n, unsigned 
     if (n) { memcpy(in, p, n); }
     memset(out, GUARD_BYTE, cap + GUARD);
     setUp();
+    i2c_was_on = tfw_bus_i2c_holds(TFW_I2C_PIN_SDA);
 
     tfw_reader_init(&r, in, (uint8_t)n);
     tfw_writer_init(&w, out, (uint8_t)cap);

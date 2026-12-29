@@ -54,12 +54,12 @@ tfw_status_t tfw_stage_marked(uint8_t *hash /* [32] */, uint32_t *version,
  * and nothing written unless the session is complete and the bytes verify. */
 tfw_status_t tfw_stage_activate(void);
 
-/* The session OTA_END verified (ruling 121): the stream's length into *len and
+/* The session OTA_END verified: the stream's length into *len and
  * the measurement it verified into `hash`, for OTA_ACTIVATE's manifest check.
  * TFW_ERR_BAD_STATE and nothing written unless the session is complete. */
 tfw_status_t tfw_stage_session(uint32_t *len, uint8_t hash[TFW_BOOT_MEASURE_LEN]);
 
-/* OTA_ACTIVATE's manifest check (ruling 121): the SUIT-subset envelope the
+/* OTA_ACTIVATE's manifest check: the SUIT-subset envelope the
  * stream carries after the image -- a little-endian u16 length, then the
  * envelope, in the padding before the trailer -- read from the store and held
  * to the staged trailer by src/core/suit.c's tfw_suit_gate, the one reader the

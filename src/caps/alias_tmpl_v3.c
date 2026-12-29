@@ -2,8 +2,8 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * Version 3 of the alias certificate's claims set (#1555): the layout of the
- * claims-layout ADR (docs/manifest-device-layers/adr-claims-layout.md, owner
- * ruling 2040), encoded by src/caps/uccs_v3.c -- oemid (PEN 29377), hwmodel,
+ * claims-layout ADR (docs/manifest-device-layers/adr-claims-layout.md),
+ * encoded by src/caps/uccs_v3.c -- oemid (PEN 29377), hwmodel,
  * and measurements (273) with one evidence file per layer.
  *
  * One file for every layer set. The makefile names the set's numbers in

@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * tfw-wire over TCP on the STM32H5's own MAC (#582, the ETH_MAC=1 image); the device opens
- * the connection (#584).
+ * tfw-wire over TCP on the STM32H5's own MAC (the ETH_MAC=1 image); the device
+ * opens the connection.
  *
  * hal_eth_wire.c is the image's tfw/link.h: the UART and one TCP connection
  * feed the one transport. It knows nothing of lwIP; hal_eth_wire_tcp.c is
@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "tfw/eth.h"
+#include "link_eth.h"
 
 /* The device opens the one connection to the endpoint in its network block
  * (include/tfw/eth.h) and listens on nothing. A refused or dropped
@@ -43,8 +44,8 @@
 
 /* How long a reply may wait on a TCP peer that takes none of it (its send
  * buffer full, the peer not reading) before the connection is reset, so a
- * peer that stops reading never holds the transport and the UART (#584). */
-#define TFW_H5_WIRE_TX_STALL_MS 2000u
+ * peer that stops reading never holds the transport and the UART. */
+#define TFW_H5_WIRE_TX_STALL_MS TFW_LINK_ETH_TX_STALL_MS
 
 /* --- diagnostics on the UART (hal_eth_netif.c) ----------------------------- */
 

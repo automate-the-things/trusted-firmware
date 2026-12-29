@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * src/hal/esp32/prov_uds.c's UDS burn over the host eFuse simulation tier
- * (#618 slice 11, owner ruling 1881), unchanged: the burn lands once, read-
+ * (#618 slice 11), unchanged: the burn lands once, read-
  * and write-protected where layer 0 looks for it, and a second burn is
  * refused with the first UDS left as it was. The RNG, ADC lock and log are
  * stand-ins here; every eFuse call is the simulation's, and the HMAC is

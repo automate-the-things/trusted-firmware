@@ -184,12 +184,6 @@ tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
     return TFW_OK;
 }
 
-/*
- * A KNOWN GAP, NOT ADDRESSED HERE: nothing reserves I2C's SDA and SCL, so
- * PIN_MODE and DIGITAL_WRITE reach them as ordinary GPIO while the TWI
- * peripheral is on. SPI's pins are held from its first use (src/caps/bus.c).
- */
-
 tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
                             uint8_t *rd, uint8_t len)
 {

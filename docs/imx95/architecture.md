@@ -140,8 +140,8 @@ question 5). The provider is `src/crypto/ele/provider.c`, host-tested
 a session: "The session establishes a route (MU, DomainID...) between the
 requester and the HSM" (RM00284 §2.1). Whether the M7 has such a route is
 question 3; every row below waits on it. The provider answers
-`TFW_ERR_UNSUPPORTED` for `tfw_crypto_hmac` and `tfw_crypto_verify_image`: their
-rows are the design, not built.
+`TFW_ERR_UNSUPPORTED` for `tfw_crypto_hmac`: its row is the design, not
+built.
 
 | `crypto.h` function | RM00284 service | Notes |
 |---|---|---|
@@ -155,7 +155,7 @@ rows are the design, not built.
 | `tfw_crypto_pubkey` | exported at generation, or `hsm_pub_key_recovery` (§2.4, §3.21) | only symmetric and private keys are stored (§2.4) |
 | `tfw_crypto_counter` | none | RM00284 offers no general monotonic counter to software (d12, by absence across §3); `TFW_ERR_UNSUPPORTED` |
 | `tfw_crypto_verify_operator` | `hsm_verify_signature` (§3.5) with the key passed in the call (§3.5.2.2) | signatures as `r‖s`, uncompressed keys only (§3.5) |
-| `tfw_crypto_verify_image` | `hsm_verify_signature` (§3.5) under the board id's image key | the key is "provisioned", never named by the caller (`crypto.h`); where the pin lives is question 6 |
+| `tfw_crypto_verify_image` | `hsm_verify_signature` (§3.5) under the board id's image key, passed in the call | the key is "provisioned", never named by the caller (`crypto.h`): it is the image's own slot, `boot/verify/p256_key_slot.c`, and its pin is `pubkey_hash` of the platform block (question 6). An erased slot, a block that does not parse or a hash that is not the pin is `TFW_ERR_CRYPTO`, with no message sent |
 
 **The private key never leaves the enclave.** "Secret keys cannot be exported
 under any circumstances, while they can be imported in encrypted form" (RM00284
@@ -209,8 +209,9 @@ M7 firmware checks an incoming image before `OTA_ACTIVATE`, in
 `0x41`, then `tfw_suit_gate` (`src/core/suit.c`: binding, digest, size,
 sequence and the software floor), then the trailer's signature by
 `tfw_crypto_verify_image`. In the `soft` row that verify is the soft
-provider's; the enclave provider answers it `TFW_ERR_UNSUPPORTED`, so the
-gate refuses every image in the `ele` row. The `OTA_ACTIVATE` authorization, a
+provider's; in the `ele` row the enclave answers it under the pinned image
+key, and the gate refuses every image while the enclave is not up. The
+`OTA_ACTIVATE` authorization, a
 COSE_Sign1 ES256 over the action, measurement and version (the `ota` row), is
 checked at the same point, not at the next reset. Whether this install-time
 check meets the rule that every row verifies a signature (`docs/SPEC.md`
@@ -268,6 +269,9 @@ Each names the document that answers it; none is guessed here.
 6. **The image key pin and the platform block.** Is the row's image key a value
    inside the AHAB-signed container, an imported public key the enclave keeps,
    or fuse data? IMX95RM (AHAB chapter), IMX95SRM; the owner (ref ADR Q7).
+   Answered: a value inside the AHAB-signed span. The key is the image's own
+   slot, pinned by its hash in the platform block (the row's plan,
+   [`docs/plans/1440.md`](../plans/1440.md), Decisions).
 7. **The fuse version.** Which fuse word backs the OEM container's fuse
    version, how many steps it has, and how many monotonic-counter fuse words
    the i.MX 95 has. IMX95SRM, the fuse map.

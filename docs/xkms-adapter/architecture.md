@@ -161,7 +161,9 @@ the `tcg-dice-UCCS-evidence` extension; claim 273 is decoded by go-xkms's
 `dice.ApplicationEvidence`, the decoder its enrolment server uses, so a claim
 that server would refuse is refused here too. When the verified claims set
 carries a security-event digest, `AttestKey` reads the record beside the
-certificate and compares the two ([`api.md`](api.md#attestation)). Nothing about
+certificate and compares the two. It reads none with `CertificateOnly` set, and
+with `NetworkLink` alone it refuses the evidence, since that link carries no
+record ([`api.md`](api.md#attestation)). Nothing about
 the DICE formats is
 reimplemented here.
 

@@ -554,7 +554,7 @@ static void raw_frame(uint8_t rx_buf, uint16_t off, uint8_t write, uint8_t *v)
     }
 }
 
-/* Codex round 3: the bridge may poll between the two Sn_RX_RD byte writes.
+/* The bridge may poll between the two Sn_RX_RD byte writes.
  * Across a 256-byte boundary the half-written pointer reads 0x01F0 for a
  * real 0x00F0 -> 0x0110 step: 256 bytes of space that are not there. The
  * window opens only at RECV, and only by what was taken. */

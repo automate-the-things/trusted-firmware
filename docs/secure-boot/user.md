@@ -43,7 +43,7 @@ fit the board. Pick the row for your board from [cli.md](cli.md)'s table.
 
 `BOOT_FIRST_FLASH=1` acts only on a part whose `EESAVE` is not programmed:
 `boot-flash` first reads the fuse and lock bytes, the EEPROM and the flash into
-`build/factory-<board>-<UTC>.mk` and its two `.bin` files, then programs
+`build/records/factory-<board>-<UTC>.mk` and its two `.bin` files, then programs
 `EESAVE` alone, reads the fuse back, and only then erases and flashes
 (`mk/arch/avr.mk`). With `EESAVE` already programmed it takes no record. The
 provisioning procedure programs `EESAVE` in its step 2, so it records the part
@@ -63,8 +63,8 @@ Order matters, because `boot-flash` chip-erases the part (see [cli.md](cli.md)):
    with `EESAVE` programmed, so `boot-flash` reads the fuse first and refuses if
    it is not. It prints the `avrdude -U hfuse:w:…:m` that programs `EESAVE` for
    this board; run it and `boot-flash` again. Or pass `BOOT_EEPROM_RESTORE=1`,
-   and `boot-flash` saves the EEPROM under `build/`, flashes, writes it back
-   and checks it (see [cli.md](cli.md)). Never erase the part another way.
+   and `boot-flash` saves the EEPROM under `build/records/`, flashes, writes
+   it back and checks it (see [cli.md](cli.md)). Never erase the part another way.
 3. Install the signed production image, below.
 4. The lock bits, last: they stop ISP writes, and a chip erase clears them.
 

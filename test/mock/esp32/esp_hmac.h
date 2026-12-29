@@ -2,9 +2,9 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The host stand-in for ESP-IDF v5.5.5's esp_hmac.h: the one call
- * src/hal/esp32/crypto_hmac_p256.c makes, the HMAC peripheral's MAC under an
- * eFuse key block it never reads. The suite defines esp_hmac_calculate over a
- * key it holds, as the peripheral holds the UDS.
+ * src/hal/esp32/crypto_hmac_p256.c and prov_uds.c make, the HMAC peripheral's
+ * MAC under an eFuse key block they never read. The suite defines
+ * esp_hmac_calculate over a key it holds, as the peripheral holds the UDS.
  */
 #ifndef TFW_MOCK_ESP_HMAC_H
 #define TFW_MOCK_ESP_HMAC_H

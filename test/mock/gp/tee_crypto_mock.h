@@ -28,6 +28,14 @@ extern unsigned int tfw_tee_mock_frees_dirty;
  */
 extern size_t tfw_tee_mock_heap;
 extern size_t tfw_tee_mock_heap_used;
+/*
+ * The MACs TEE_MACComputeFinal wrote, which in the TA are derived keys: how
+ * many, and how many of their buffers no TEE_MemFill has cleared since. Judged
+ * from the calls alone: a buffer is never read after its function returned.
+ */
+#define TFW_TEE_MOCK_MACS_MAX 8u
+extern unsigned int tfw_tee_mock_macs;
+extern unsigned int tfw_tee_mock_macs_uncleared;
 
 void tfw_tee_crypto_mock_reset(void);
 

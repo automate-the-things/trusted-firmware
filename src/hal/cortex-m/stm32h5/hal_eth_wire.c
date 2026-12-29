@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The ETH_MAC=1 image's link (#582): tfw-wire on the UART and on one TCP
- * connection to the board, in place of link_serial.c. The connection is
+ * The ETH_MAC=1 image's link: tfw-wire on the UART and on the one TCP
+ * connection the board opens, in place of link_serial.c. The connection is
  * hal_eth_wire_tcp.c (lwIP raw API, NO_SYS); this file is the part the
  * transport sees, as link_eth.c is for the W5x00:
  *
@@ -51,7 +51,7 @@ static uint8_t  tx_stalled;     /* the last send took nothing ... */
 static tfw_ms_t tx_stall_since; /* ... and since when */
 
 /* Diagnostic text (tfw_h5_wire_say) waits here while a transport frame is
- * partly in the UART ring, and goes out only between frames (#584). */
+ * partly in the UART ring, and goes out only between frames. */
 static uint8_t say_buf[TFW_H5_WIRE_SAY_BUF];
 static uint8_t say_len, say_pos;
 static uint8_t uart_frame;              /* a frame's first byte is out, its end is not */
@@ -129,11 +129,7 @@ static void wire_flush(void)
             /* Send buffer full: the next poll retries, within a fixed bound.
              * A peer that takes nothing for TFW_H5_WIRE_TX_STALL_MS is reset,
              * and the reply owed to it is dropped. */
-            tfw_ms_t now = tfw_hal_millis();
-            if (!tx_stalled) {
-                tx_stalled     = 1u;
-                tx_stall_since = now;
-            } else if ((tfw_ms_t)(now - tx_stall_since) >= TFW_H5_WIRE_TX_STALL_MS) {
+            if (tfw_link_eth_stalled_out(&tx_stalled, &tx_stall_since, tfw_hal_millis())) {
                 tfw_h5_wire_abort();
             }
             return;
@@ -268,7 +264,7 @@ uint8_t tfw_link_admits(uint8_t cmd)
 {
     /* The UART carries every command; a TCP peer only the Ethernet
      * allow-list (link_eth.h): device control and provisioning stay on
-     * serial (SPEC, the STM32H5 Ethernet ADR). */
+     * serial (docs/SPEC.md). */
     if (cur == WIRE_SERIAL) {
         return 1u;
     }

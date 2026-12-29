@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The STM32H5 provider's SHA-256 (#544, #557 Codex P1) through its own entry
+ * The STM32H5 provider's SHA-256 (#544, #557) through its own entry
  * point, tfw_crypto_sha256, with the real HASH driver (h5_hash.c) and the real
  * software SHA-256 (sha256.c) linked: a HASH peripheral that never finishes
  * still answers the right digest from the software, and one that does answers

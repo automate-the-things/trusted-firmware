@@ -116,7 +116,7 @@ image-seal: image-seal-row $(IMAGE_SEAL_BIN)
 	  exit 1; \
 	fi
 	@if [ -n "$(IMAGE_SEAL_SUIT)" ] && [ ! -f "$(SUIT_OUT).suit" ]; then \
-	  echo "image-seal: $(BOARD) $(CRYPTO) checks the SUIT manifest at OTA_ACTIVATE (ruling 121),"; \
+	  echo "image-seal: $(BOARD) $(CRYPTO) checks the SUIT manifest at OTA_ACTIVATE,"; \
 	  echo "  and refuses a stream without one: make suit-tbs and suit-envelope first."; \
 	  exit 1; \
 	fi

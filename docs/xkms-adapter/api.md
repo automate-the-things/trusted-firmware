@@ -270,3 +270,107 @@ its type and its key's store type.
 
 The device's wire status maps onto the device errors in `xkms/avr/device.go`;
 a status with no mapping is `ErrDeviceRefused`.
+
+## Exported symbols
+
+Every exported function, type, method, constant and variable of the two public
+packages. A row is `pkg.Name`, or `pkg.Type.Method` for a method; names that
+share a contract share a row. `make sdk-lint` (through `make api-doc-check`)
+fails when a symbol is exported and has no row here, or a row names one that is
+gone. `TestAPISurface`, which `make xkms-test` runs, holds the signatures,
+struct fields and constant values to the record in `xkms/testdata/api/`.
+
+Until the version 1 freeze the surface may change with no migration code; the
+record is updated in the same commit.
+
+### `xkms`
+
+| Symbol | Signature | Contract |
+|---|---|---|
+| `xkms.RegisterAVRBackend` | `func RegisterAVRBackend() error` | Registers the backend with go-xkms as `tfw`. The package's `init` has already called it; a second call is refused with `types.ErrBackendTypeRegistered`. |
+| `xkms.RegisterAVRLegacyBackend` | `func RegisterAVRLegacyBackend() error` | Registers the backend as `avr` as well; called by `init` and refused a second time in the same way. |
+| `xkms.NewAVRBackend` | `var NewAVRBackend = avr.NewBackend` | Connects a backend to an already-open device. |
+| `xkms.DefaultAVRConfig` | `var DefaultAVRConfig = avr.DefaultConfig` | Returns a configuration addressing the identity key of an ordinary device. |
+| `xkms.AVRBackendType`, `xkms.AVRLegacyBackendType` | `const AVRBackendType = avr.BackendType`, `const AVRLegacyBackendType = avr.LegacyBackendType` | The two names the backend registers under, `tfw` and `avr`. |
+| `xkms.AVRConfigKeyDevice`, `xkms.AVRConfigKeyConfig` | `const` `"device"`, `"config"` | The keys of the backend's entry in `AutoConfig.BackendConfigs`: the attached `*tfw.Device`, required, and the `*AVRConfig`, optional. |
+| `xkms.AVRDefaultKeyCN` | `const AVRDefaultKeyCN = avr.DefaultKeyCN` | The common name of the identity key when the configuration names none. |
+| `xkms.AVRDefaultRequestTimeout` | `const AVRDefaultRequestTimeout = avr.DefaultRequestTimeout` | Bounds one command. |
+| `xkms.AVRFormatDICE` | `const AVRFormatDICE = avr.FormatDICE` | The attestation format the backend produces. |
+| `xkms.AVRAlgorithm` | `type AVRAlgorithm = avr.Algorithm` | Names one algorithm a device may report. |
+| `xkms.AVRAlgorithmECDSAP256SHA256`, `xkms.AVRAlgorithmEd25519`, `xkms.AVRAlgorithmHMACSHA256` | `const` of type `avr.Algorithm` | The algorithms this host has a name for. |
+| `xkms.AVRAlgorithms` | `type AVRAlgorithms = avr.Algorithms` | What the device's crypto provider can perform, from its CAPS bitmap. |
+| `xkms.AVRAttestation` | `type AVRAttestation = avr.Attestation` | What the device answered and what the host made of it. |
+| `xkms.AVRAttestationConfig` | `type AVRAttestationConfig = avr.AttestationConfig` | What an alias certificate must prove. |
+| `xkms.AVRBackend` | `type AVRBackend = avr.Backend` | One attached device as a key provider. |
+| `xkms.AVRConfig` | `type AVRConfig = avr.Config` | Configures the backend. |
+| `xkms.AVRDeviceKey` | `type AVRDeviceKey = avr.DeviceKey` | A handle on the device's identity key; not a `crypto.Signer`. |
+| `xkms.AVRHealth` | `type AVRHealth = avr.Health` | The device's runtime state. |
+| `xkms.AVRIdentity` | `type AVRIdentity = avr.Identity` | The secure element's hardware identity. |
+| `xkms.AVRSecurityEventRecord` | `type AVRSecurityEventRecord = avr.SecurityEventRecord` | The device's security-event record, matched to the digest its alias certificate carries. |
+| `xkms.ErrAVRNilConfig`, `xkms.ErrAVRNilDevice`, `xkms.ErrAVRInvalidFactoryConfig`, `xkms.ErrAVRMissingKeyCN`, `xkms.ErrAVRInvalidSlot`, `xkms.ErrAVRTrustStoreInit` | `var` = the `avr` error | Construction is refused. |
+| `xkms.ErrAVRBackendClosed`, `xkms.ErrAVRInvalidKeyAttributes`, `xkms.ErrAVRUnknownKey` | `var` = the `avr` error | A call the backend cannot take: after `Close`, with nil attributes, or for a key it does not hold. |
+| `xkms.ErrAVRSigningUnsupported`, `xkms.ErrAVRDecryptionUnsupported`, `xkms.ErrAVRGenerationUnsupported`, `xkms.ErrAVRDeletionUnsupported`, `xkms.ErrAVRRotationUnsupported` | `var` = the `avr` error | Operations the backend refuses on every device. |
+| `xkms.ErrAVRInvalidNonce`, `xkms.ErrAVRInvalidAttestation`, `xkms.ErrAVRPossessionMismatch`, `xkms.ErrAVRMalformedCertificate`, `xkms.ErrAVRSecurityEventMismatch` | `var` = the `avr` error | An attestation or a proof of possession that does not hold. |
+| `xkms.ErrAVRProtocolVersion`, `xkms.ErrAVRUnknownCryptoTier`, `xkms.ErrAVRNoDeviceKey`, `xkms.ErrAVRInvalidDevicePoint` | `var` = the `avr` error | A device this host cannot use for an identity. |
+| `xkms.ErrAVRDeviceUnreachable`, `xkms.ErrAVRDeviceProtocol`, `xkms.ErrAVRDeviceRefused`, `xkms.ErrAVRCommandUnavailable`, `xkms.ErrAVRNotProvisioned`, `xkms.ErrAVRDeviceCrypto`, `xkms.ErrAVRAuthRequired`, `xkms.ErrAVRDeviceBusy`, `xkms.ErrAVRProtectedRegion`, `xkms.ErrAVRDeviceInternal`, `xkms.ErrAVRUnsupportedByDevice`, `xkms.ErrAVRElementUnreachable`, `xkms.ErrAVRInvalidArgument` | `var` = the `avr` error | A command that failed: no answer, an unreadable one, or the device's own status. |
+
+### `avr` (`xkms/avr`)
+
+| Symbol | Signature | Contract |
+|---|---|---|
+| `avr.NewBackend` | `func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backend, error)` | Connects the backend to an already-open device. |
+| `avr.NewKeyProvider` | `func NewKeyProvider(config map[string]interface{}) (types.KeyProvider, error)` | The backend's go-xkms factory: builds a `Backend` from `AutoInitialize`'s configuration map. |
+| `avr.NewLegacyKeyProvider` | `func NewLegacyKeyProvider(config map[string]interface{}) (types.KeyProvider, error)` | The factory of the `avr` registration: its backend reports `LegacyBackendType`. |
+| `avr.BackendType`, `avr.LegacyBackendType` | `const BackendType types.BackendType = "tfw"`, `const LegacyBackendType types.BackendType = "avr"` | The two names the backend registers under. |
+| `avr.ConfigKeyDevice`, `avr.ConfigKeyConfig` | `const ConfigKeyDevice = "device"`, `const ConfigKeyConfig = "config"` | The keys `NewKeyProvider` reads from its configuration map. |
+| `avr.DefaultKeyCN` | `const DefaultKeyCN = "avr-device-id"` | The common name of the identity key when `Config` names none. |
+| `avr.DefaultRequestTimeout` | `const DefaultRequestTimeout = 30 * time.Second` | Bounds one command. |
+| `avr.FormatDICE` | `const FormatDICE = "dice"` | The attestation format the backend produces. |
+| `avr.Algorithm` | `type Algorithm string` | Names one signature algorithm a crypto provider may perform. |
+| `avr.AlgorithmECDSAP256SHA256`, `avr.AlgorithmEd25519`, `avr.AlgorithmHMACSHA256` | `const` `Algorithm` `"ecdsa-p256-sha256"`, `"ed25519"`, `"hmac-sha256"` | The algorithms this host has a name for. |
+| `avr.Algorithms` | `type Algorithms struct` | What a device's CAPS reply says its crypto provider can perform. |
+| `avr.Algorithms.Can` | `func (a Algorithms) Can(alg Algorithm) bool` | Reports whether the device can perform `alg`. |
+| `avr.Algorithms.Empty` | `func (a Algorithms) Empty() bool` | Reports whether the device claimed no algorithm at all. |
+| `avr.Algorithms.Named` | `func (a Algorithms) Named() []Algorithm` | The algorithms the device offers that this host has a name for, in a stable order. |
+| `avr.Algorithms.Unnamed` | `func (a Algorithms) Unnamed() tfw.AlgorithmSet` | The bits the device set that this host has no name for. |
+| `avr.Algorithms.Set` | `func (a Algorithms) Set() tfw.AlgorithmSet` | The raw bitmap. |
+| `avr.Algorithms.String` | `func (a Algorithms) String() string` | Renders the set as the SDK does, an unnamed bit in hex. |
+| `avr.Config` | `type Config struct` | Configures the backend. |
+| `avr.DefaultConfig` | `func DefaultConfig() *Config` | A `Config` addressing the identity key of an ordinary device. |
+| `avr.Config.Validate` | `func (c *Config) Validate() error` | Checks the configuration and fills in the defaults of zero fields. |
+| `avr.AttestationConfig` | `type AttestationConfig struct` | Configures what an attestation must prove. |
+| `avr.Attestation` | `type Attestation struct` | What the device answered and what this host made of it. |
+| `avr.SecurityEventRecord` | `type SecurityEventRecord struct` | The device's security-event record, read beside the alias certificate whose claims set carries its digest. |
+| `avr.Backend` | `type Backend struct` | One attached device, presented as an xkms key provider. |
+| `avr.Backend.Type` | `func (b *Backend) Type() types.BackendType` | The name the backend was constructed under. |
+| `avr.Backend.Caps` | `func (b *Backend) Caps() tfw.Caps` | The device's CAPS reply as it was read at construction. |
+| `avr.Backend.Capabilities` | `func (b *Backend) Capabilities() types.Capabilities` | What the backend can do, derived from what the device said about itself. |
+| `avr.Backend.Algorithms` | `func (b *Backend) Algorithms() Algorithms` | What the device's crypto provider can perform. |
+| `avr.Backend.AttestLevel` | `func (b *Backend) AttestLevel() (types.AttestLevel, error)` | What the device's crypto tier establishes about the keys behind it. |
+| `avr.Backend.AttestKey` | `func (b *Backend) AttestKey(ctx context.Context, attrs *types.KeyAttributes, nonce []byte) (interface{}, error)` | Asks the device for an alias certificate carrying the challenge, and checks what it answered. |
+| `avr.Backend.PossessionSigner` | `func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error)` | The signer that proves possession of the attested key at ACME finalize. |
+| `avr.Backend.GetKey` | `func (b *Backend) GetKey(ctx context.Context, attrs *types.KeyAttributes) (crypto.PrivateKey, error)` | A handle on the device's identity key, with the public point read from the element. |
+| `avr.Backend.ListKeys` | `func (b *Backend) ListKeys(ctx context.Context) ([]*types.KeyAttributes, error)` | The one key the device holds, or none when it reports no crypto provider. |
+| `avr.Backend.Health` | `func (b *Backend) Health(ctx context.Context) (*Health, error)` | Reads the device's runtime state. |
+| `avr.Backend.Identity` | `func (b *Backend) Identity(ctx context.Context) (*Identity, error)` | Reads the element's serial number, die revision and zone lock state; writes nothing. |
+| `avr.Backend.Signer` | `func (b *Backend) Signer(ctx context.Context, attrs *types.KeyAttributes) (crypto.Signer, error)` | Refused: `ErrSigningUnsupported`. |
+| `avr.Backend.Decrypter` | `func (b *Backend) Decrypter(ctx context.Context, attrs *types.KeyAttributes) (crypto.Decrypter, error)` | Refused: `ErrDecryptionUnsupported`. |
+| `avr.Backend.GenerateKey` | `func (b *Backend) GenerateKey(ctx context.Context, attrs *types.KeyAttributes) (crypto.PrivateKey, error)` | Refused: `ErrGenerationUnsupported`. |
+| `avr.Backend.DeleteKey` | `func (b *Backend) DeleteKey(ctx context.Context, attrs *types.KeyAttributes) error` | Refused: `ErrDeletionUnsupported`. |
+| `avr.Backend.RotateKey` | `func (b *Backend) RotateKey(ctx context.Context, attrs *types.KeyAttributes) error` | Refused: `ErrRotationUnsupported`. |
+| `avr.Backend.Close` | `func (b *Backend) Close() error` | Marks the backend closed; the link belongs to the caller and stays open. |
+| `avr.DeviceKey` | `type DeviceKey struct` | A handle on the identity keypair inside the device's element. |
+| `avr.DeviceKey.CN` | `func (k *DeviceKey) CN() string` | The common name the key is addressed by. |
+| `avr.DeviceKey.Slot` | `func (k *DeviceKey) Slot() uint8` | The element slot the key lives in. |
+| `avr.DeviceKey.Public` | `func (k *DeviceKey) Public() crypto.PublicKey` | The device's identity public key. |
+| `avr.DeviceKey.Equal` | `func (k *DeviceKey) Equal(other crypto.PrivateKey) bool` | Reports whether `other` is a `DeviceKey` in the same slot with the same public point. |
+| `avr.Health` | `type Health struct` | The device's runtime state. |
+| `avr.Identity` | `type Identity struct` | The hardware identity of the secure element, as the element reports it. |
+| `avr.Identity.Provisioned` | `func (i Identity) Provisioned() bool` | Reports whether both zones are locked. |
+| `avr.Identity.String` | `func (i Identity) String() string` | Renders the identity for a log line. |
+| `avr.ErrNilConfig`, `avr.ErrNilDevice`, `avr.ErrInvalidFactoryConfig`, `avr.ErrMissingKeyCN`, `avr.ErrInvalidSlot`, `avr.ErrTrustStoreInit` | `var` `error` | Construction is refused. |
+| `avr.ErrBackendClosed`, `avr.ErrInvalidKeyAttributes`, `avr.ErrUnknownKey` | `var` `error` | A call the backend cannot take: after `Close`, with nil attributes, or for a key it does not hold. |
+| `avr.ErrSigningUnsupported`, `avr.ErrDecryptionUnsupported`, `avr.ErrGenerationUnsupported`, `avr.ErrDeletionUnsupported`, `avr.ErrRotationUnsupported` | `var` `error` | Operations the backend refuses on every device. |
+| `avr.ErrInvalidNonce`, `avr.ErrInvalidAttestation`, `avr.ErrPossessionMismatch`, `avr.ErrDeviceIDKeyMismatch`, `avr.ErrMalformedCertificate`, `avr.ErrSecurityEventsUnavailable`, `avr.ErrSecurityEventMismatch` | `var` `error` | An attestation or a proof of possession that does not hold. |
+| `avr.ErrProtocolVersion`, `avr.ErrUnknownCryptoTier`, `avr.ErrNoDeviceKey`, `avr.ErrInvalidDevicePoint` | `var` `error` | A device this host cannot use for an identity. |
+| `avr.ErrDeviceUnreachable`, `avr.ErrDeviceProtocol`, `avr.ErrDeviceRefused`, `avr.ErrCommandUnavailable`, `avr.ErrNotProvisioned`, `avr.ErrDeviceCrypto`, `avr.ErrAuthRequired`, `avr.ErrDeviceBusy`, `avr.ErrProtectedRegion`, `avr.ErrDeviceInternal`, `avr.ErrUnsupportedByDevice`, `avr.ErrElementUnreachable`, `avr.ErrInvalidArgument` | `var` `error` | A command that failed: no answer, an unreadable one, or the device's own status. |

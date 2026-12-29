@@ -73,7 +73,7 @@ with go-xkms, as for every other architecture.
 The generic port and its two QEMU boards:
 
 - `boards/mps2-an505`: Arm's AN505 (a Cortex-M33) as QEMU models it, board id
-  `0x40`;
+  `0x40` ([`mps2-an505.md`](../boards/mps2-an505.md));
 - `boards/mps2-an500`: Arm's AN500 (a Cortex-M7, ARMv7-M, no TrustZone) as
   QEMU models it, board id `0x42` ([`mps2-an500.md`](../boards/mps2-an500.md)).
 

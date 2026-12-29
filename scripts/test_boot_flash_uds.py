@@ -561,6 +561,31 @@ class BootFlashUds(unittest.TestCase):
                     for call in made:
                         self.assertEqual([a for a in call if a[:2] in ("-c", "-P")], checked)
 
+    def test_boot_flash_isp_is_taken_from_boot_provision_uds_alone(self):
+        # The call itself is test_provision_uds_writes_the_part_whose_lock_byte_it_read's.
+        # MAKELEVEL is set where it decides: this suite also runs under make scripts-test.
+        every = ("boot-flash", "boot-flash-uds", "boot-provision-uds")
+        for value, goals in (("avrdude -pm2560 -cusbasp -Pusb:other", every),
+                             ("", ("boot-flash",))):
+            var = f"BOOT_FLASH_ISP={value}"
+            env = {"BOOT_FLASH_ISP": value}
+            for where, args, more in (
+                    ("command line", [var], {}),
+                    ("command line, under another make", [var], {"MAKELEVEL": "1"}),
+                    ("command line, with the caller's name", [var],
+                     {"BOOT_FLASH_ISP_FROM": "boot-provision-uds", "MAKELEVEL": "0"}),
+                    ("environment", [], env),
+                    ("environment, make -e", ["-e"], env),
+                    ("app.mk", [self.app(f"BOOT_FLASH_ISP = {value}")], {}),
+                    ("app.mk, override", [self.app(f"override BOOT_FLASH_ISP = {value}")], {})):
+                for goal in goals:
+                    with self.subTest(value=value, where=where, goal=goal):
+                        r = make([*self.vars, f"BOOT_PUBKEY={public_pem(self.image_key)}", *args,
+                                  goal], dict(self.env, **more))
+                        self.assert_refused(
+                            r, f"{goal}: REFUSED. Only boot-provision-uds sets BOOT_FLASH_ISP")
+                        self.assert_part_untouched()
+
     def test_a_tmpdir_from_the_command_line_alone_is_used(self):
         env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
         for run in (self.flash, self.provision):

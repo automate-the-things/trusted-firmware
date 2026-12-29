@@ -116,11 +116,11 @@
 #define TFW_CMD_ONEWIRE_WRITE     0x53u
 #define TFW_CMD_ONEWIRE_READ      0x54u
 /* The clock, mode and bit order of the two buses, for a host that needs other
- * values than the boot defaults. tfw_bus_init() (src/caps/bus.c) applies those
- * defaults, so a bus works before either command is ever sent. I2C_CONFIG
- * carries [hz:4], SPI_CONFIG [mode:1][clkdiv:1][lsb_first:1]. An element build
- * refuses I2C_CONFIG, because the element's driver owns that bus
- * (src/caps/bus.c). */
+ * values than the defaults. A bus is off after a boot, and I2C_XFER or SPI_XFER
+ * switches its own on with the defaults (src/caps/bus.c), so each works before
+ * either command is ever sent. I2C_CONFIG carries [hz:4], SPI_CONFIG
+ * [mode:1][clkdiv:1][lsb_first:1]. An element build refuses I2C_CONFIG, because
+ * the element's driver owns that bus (src/caps/bus.c). */
 #define TFW_CMD_I2C_CONFIG        0x55u
 #define TFW_CMD_SPI_CONFIG        0x56u
 

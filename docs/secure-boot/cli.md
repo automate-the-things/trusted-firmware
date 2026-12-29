@@ -140,7 +140,8 @@ with this tool, with `--base $(FWHASH_BASE) --size $(FW_SLOT_SIZE)`.
 `FWHASH_BASE` and `FWHASH_SIZE` come from the board's profile (default `0`
 and `FLASH_TOTAL`; `mps2-an505`'s slot starts at `0x38000000`, `0x38040000`
 on its A/B row, and is 128 KiB). `FW_SLOT_SIZE` is `FWHASH_SIZE` less the
-128-byte trailer on a board with a tfw-boot row. So the manifest names the hash the device attests. It writes
+128-byte trailer on a board with a tfw-boot row, and all of `FWHASH_SIZE` in a
+`TFM_NS=1` build, which TF-M's BL2 boots. So the manifest names the hash the device attests. It writes
 the release `.bin` (which `make suit-tbs` reads) with `--write-image`. Exits 1 on a malformed HEX: a
 bad checksum, a truncated file, two records naming one byte, an unknown record
 type, a record outside `[base, base + size)`, or an empty image. One fixed image and its measurement are pinned as
@@ -213,6 +214,13 @@ supported row: the verifier is P-256 on every row, so `BOOT_SIG` defaults to
 The soft rows are built at micro-ecc's `UECC_OPT` default, `0` (`mk/boot.mk`). The 2560 soft base
 row is the one configuration without the element that fits.
 
+That row boots slowly: it verifies the P-256 signature in portable C on an
+8-bit core, about 303 s from reset to the application's first byte at 16 MHz.
+The time was measured under simavr, not on a board, and
+`test_the_soft_base_row` (`test/integration/simavr/boot_harness.c`) prints it on
+every run. An element row leaves the hash and the verify to the ATECC608A and
+does not pay it.
+
 ### The chip erase, and the EEPROM
 
 Over ISP a flash page cannot be rewritten without a chip erase, so writing the
@@ -237,22 +245,24 @@ fuse that holds `EESAVE` first:
   - or, on the board's first boot flash, run it again with
     `BOOT_FIRST_FLASH=1` (SPEC `device-provisioning`). Before it writes anything it reads every fuse byte, the lock
     byte, the EEPROM and the flash, and writes the factory record,
-    `build/factory-<board>-<UTC timestamp>.mk` (the `FACTORY_*` lines of the
-    board's `profile.mk`) beside the two raw reads. Then it writes that same
+    `build/records/factory-<board>-<UTC timestamp>.mk` (the `FACTORY_*` lines
+    of the board's `profile.mk`) beside the two raw reads. Then it writes that same
     fuse byte with the `EESAVE` bit cleared and nothing else changed, reads it
     back, and refuses before the erase unless it reads the value written. On
     a part whose `EESAVE` is already programmed it flashes as usual and
     writes no record. It does not combine with `BOOT_EEPROM_RESTORE=1`;
   - or run it again with `BOOT_EEPROM_RESTORE=1`. It reads the EEPROM to
-    `build/eeprom-<board>-<UTC timestamp>.hex`, erases and flashes, writes the
-    EEPROM back with `-D`, reads it back and compares. A failure or a mismatch
-    exits non-zero and leaves the saved file in place, with the command that
-    writes it back. On success the saved copy is kept.
+    `build/records/eeprom-<board>-<UTC timestamp>.hex`, erases and flashes,
+    writes the EEPROM back with `-D`, reads it back and compares. A failure or
+    a mismatch exits non-zero and leaves the saved file in place, with the
+    command that writes it back. On success the saved copy is kept.
+
+`make clean` keeps `build/records/` and everything in it.
 
 `boot-flash` writes no fuse except that one bit under `BOOT_FIRST_FLASH=1`.
 `scripts/test_boot_flash_eesave.py` (`make scripts-test`) runs each case
 against a stand-in `avrdude`, on every board whose profile names `EESAVE`.
-A board with no `BOOT_EESAVE_*` in its
+An AVR board with no `BOOT_EESAVE_*` in its
 profile is refused at parse time. How the application then gets onto the board
 is in [user.md](user.md).
 
@@ -294,7 +304,7 @@ beside their HAL (`boot/hal/cortex-m/`, `src/hal/cortex-m/`) and
 make integration-test-boot
 ```
 
-No flags. Runs `integration-test-boot-1`, `-2` and `-3` in order, all on
+No flags. Runs `integration-test-boot-1`, `-2`, `-3` and `-4` in order, all on
 `atmega2560` under simavr:
 
 - part 1: `uecc-avr-vectors-run`; `boot-harness-run` on the element row with
@@ -303,7 +313,11 @@ No flags. Runs `integration-test-boot-1`, `-2` and `-3` in order, all on
   modes;
   `boot-bridge-run`; `integration-test-boot-upgrade`;
 - part 2: the soft row in `soft` mode;
-- part 3: the soft row in `net-identity` mode.
+- part 3: the soft row in `net-identity` mode;
+- part 4: the soft row with an `ALIAS_UCCS_V3=1` image, in `net-bridge` mode. The
+  Go SDK reads `ATTEST_CERT` over the bridge and checks the `fw` and `app`
+  layers, once with the example application and once with one that reports no
+  evidence.
 
 Part of `make ci`; requires the simavr toolchain the CI image provides.
 

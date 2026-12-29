@@ -175,7 +175,7 @@ void test_tone_restart_retunes(void)
 /* Retuning from 440 Hz (OCR1 27271) to 20 kHz (OCR1 599) part-way into the
  * 440 Hz half period, the counter at 20000: the retune restarts the count, so
  * the next compare comes 599 counts on, not after the 32-bit counter wraps
- * (about 179 s at 24 MHz; Codex P1 on #443). */
+ * (about 179 s at 24 MHz). */
 void test_tone_retune_restarts_the_counter(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));

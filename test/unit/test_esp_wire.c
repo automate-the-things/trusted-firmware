@@ -16,6 +16,7 @@
 #include "unity.h"
 #include "transport.h"
 #include "frame.h"
+#include "boot_image.h"
 #include "sys.h"
 #include "hal_mock.h"
 #include "ota_stage.h"
@@ -203,6 +204,33 @@ static void test_a_tampered_image_is_refused_at_end_with_crypto(void)
     TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, ask(c, TFW_CMD_OTA_END, NULL, 0u));
     TEST_ASSERT_EQUAL_INT(TFW_OK, ask(c, TFW_CMD_PING, NULL, 0u));
     TEST_ASSERT_TRUE(c->open);
+}
+
+/* This build has no anti-rollback, so the eFuse's 16 bits bound nothing. On a
+ * table with no tfw_floor the old bootloader keeps no record either: a version
+ * further on than layer 0 could raise a record at one confirm is taken. */
+static void test_the_old_table_bounds_no_step_of_the_version(void)
+{
+    static const uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+    mock_conn_t *c = host();
+    uint8_t     *tr = &img[IMG_LEN];
+
+    mock_esp_image(img, IMG_LEN, 1u);
+    memset(tr, 0, TFW_BOOT_TRAILER_LEN);
+    put32(&tr[TFW_BOOT_TR_MAGIC], TFW_BOOT_TRAILER_MAGIC);
+    tr[TFW_BOOT_TR_VERSION]  = (uint8_t)TFW_BOOT_TRAILER_VERSION;
+    tr[TFW_BOOT_TR_BOARD_ID] = (uint8_t)TFW_BOARD_ID;
+    put32(&tr[TFW_BOOT_TR_IMAGE_VERSION], TFW_BOOT_FLOOR_MAX_STEP + 1u);
+    put32(&tr[TFW_BOOT_TR_IMAGE_LEN], IMG_LEN - TFW_BOOT_MEASURE_LEN);
+    memcpy(&tr[TFW_BOOT_TR_MEASUREMENT], &tr[-(int)TFW_BOOT_MEASURE_LEN], TFW_BOOT_MEASURE_LEN);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, begin(c, IMG_LEN + TFW_BOOT_TRAILER_LEN));
+    stream(c, 0u, IMG_LEN + TFW_BOOT_TRAILER_LEN);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, ask(c, TFW_CMD_OTA_END, NULL, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_stage_authorize(sig, 0u));   /* a record at 0 */
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.auth_writes);
+    mock_esp.no_floor = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_stage_authorize(sig, 0u));
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.auth_writes);
 }
 
 static void test_a_corrupted_frame_gets_a_crc_status_not_a_close(void)
@@ -495,6 +523,7 @@ int main(void)
     RUN_TEST(test_an_image_streams_to_end_with_its_short_last_chunk);
     RUN_TEST(test_a_bad_chunk_gets_a_status_and_the_session_goes_on);
     RUN_TEST(test_a_tampered_image_is_refused_at_end_with_crypto);
+    RUN_TEST(test_the_old_table_bounds_no_step_of_the_version);
     RUN_TEST(test_a_corrupted_frame_gets_a_crc_status_not_a_close);
     RUN_TEST(test_a_second_host_cannot_take_a_live_session);
     RUN_TEST(test_a_reply_after_a_long_command_keeps_the_host);

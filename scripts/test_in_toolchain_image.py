@@ -121,6 +121,13 @@ class TestInToolchainImage(unittest.TestCase):
             ("IN_IMAGE_CACHE", "rel:/c"),
             ("IN_IMAGE_CACHE_SAVE", "2"),
             ("IN_IMAGE_CPUS", "0"),
+            ("IN_IMAGE_CPUS", "08"),
+            ("IN_IMAGE_CPUS", "1000000"),
+            ("IN_IMAGE_CPUS_MAX", "0"),
+            ("IN_IMAGE_CPUS_MAX", "x"),
+            ("CI_CGROUP_PARENT", "../x"),
+            ("CI_CGROUP_PARENT", "-x"),
+            ("CI_CGROUP_PARENT", "a//b"),
             ("IN_IMAGE_MEMORY", "16G"),
             ("IN_IMAGE_MEMORY", "0"),
         ]
@@ -209,6 +216,33 @@ class TestInToolchainImage(unittest.TestCase):
                 create = self.only(calls, "create")
                 self.assertEqual(flag_values(create, "--cpus"), ["2"])
                 self.assertIn("GOMAXPROCS=2", flag_values(create, "--env"))
+
+    def test_cpus_capped_at_the_maximum(self):
+        for env, want in (
+            ({"IN_IMAGE_CPUS": "32"}, "8"),
+            ({"IN_IMAGE_CPUS": "4"}, "4"),
+            ({"IN_IMAGE_CPUS": "64", "IN_IMAGE_CPUS_MAX": "16"}, "16"),
+        ):
+            with self.subTest(env=env):
+                p, calls = self.run_script(STUB_NCPU="64", **env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                create = self.only(calls, "create")
+                self.assertEqual(flag_values(create, "--cpus"), [want])
+                stage_env = flag_values(create, "--env")
+                self.assertIn(f"GOMAXPROCS={want}", stage_env)
+                self.assertIn(f"GOFLAGS=-p={want}", stage_env)
+
+    def test_cgroup_parent(self):
+        for env, want in (
+            ({}, ["ci.slice"]),
+            ({"CI_CGROUP_PARENT": "/ci/builds"}, ["/ci/builds"]),
+            ({"CI_CGROUP_PARENT": ""}, []),
+        ):
+            with self.subTest(env=env):
+                p, calls = self.run_script(**env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                create = self.only(calls, "create")
+                self.assertEqual(flag_values(create, "--cgroup-parent"), want)
 
     def test_memory_bound_and_uid(self):
         p, calls = self.run_script(IN_IMAGE_MEMORY="16g", IN_IMAGE_UID="4242")

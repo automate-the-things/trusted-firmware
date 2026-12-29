@@ -34,6 +34,9 @@
 #define CHUNK    60u      /* TFW_MAX_PAYLOAD less the offset */
 #define INFO_LEN 44u
 #define APP_LEN  1500u    /* ESP-IDF's image, its digest the last 32 bytes */
+/* An image that runs on into the slot's second sector, which an upload of the
+ * first sector alone leaves as it was. */
+#define LONG_APP_LEN (MOCK_ESP_SECTOR + APP_LEN)
 
 static uint8_t img[MOCK_ESP_SLOT_LEN];
 static uint8_t running[MOCK_ESP_SLOT_LEN];
@@ -167,6 +170,18 @@ static void stage_signed(uint32_t version)
 {
     signed_image(APP_LEN, version, version);
     stage_img(APP_LEN);
+}
+
+/* A whole signed image, then a second upload of its first sector alone, which
+ * ESP-IDF's check passes: the rest of the image is still in the slot. */
+static void stage_the_first_sector_again(void)
+{
+    signed_image(LONG_APP_LEN, 2u, 2u);
+    stage_img(LONG_APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, begin(MOCK_ESP_SECTOR));
+    stream(0u, MOCK_ESP_SECTOR);
+    TEST_ASSERT_EQUAL(TFW_OK, end());
+    expect_status(TFW_STAGE_COMPLETE, MOCK_ESP_SECTOR);
 }
 
 /* ------------------------------------------------------------ accept paths */
@@ -1042,12 +1057,37 @@ static void test_no_floor_partition_wants_one_number_for_both_versions(void)
     stage_signed(3u);
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
 
-    /* That bootloader keeps no record, so no step bounds the version. */
+    /* Both at the last version the eFuse holds. */
     setUp();
     mock_esp.no_floor       = 1u;
     mock_esp.secure_version = 1u;
-    stage_signed(1u + TFW_BOOT_FLOOR_MAX_STEP + 1u);
+    stage_signed(16u);
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+/* The eFuse field has 16 bits, one for each version: a secure version past
+ * them could never be burned, so it is refused before any write. */
+static void test_activate_refuses_a_secure_version_the_efuse_cannot_hold(void)
+{
+    put_floor(0u, 5u);
+    signed_image(APP_LEN, 17u, 20u);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+
+    setUp();
+    put_floor(0u, 5u);
+    signed_image(APP_LEN, 16u, 20u);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+
+    setUp();
+    mock_esp.no_floor = 1u;
+    stage_signed(17u);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
 }
 
 /* Layer 0 raises the floor by TFW_BOOT_FLOOR_MAX_STEP at most, so a version
@@ -1068,7 +1108,8 @@ static void test_activate_refuses_a_version_the_floor_cannot_reach(void)
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
 }
 
-/* A trailer an earlier upload left past this one's end is not this image's. */
+/* A trailer an earlier upload left past this one's end is not this image's.
+ * The upload ends with its sector, so the slot keeps what follows. */
 static void test_info_reports_no_trailer_past_the_uploaded_length(void)
 {
     static const uint32_t kept[] = { 0u, 1u, TFW_BOOT_TRAILER_LEN - 1u };
@@ -1076,19 +1117,58 @@ static void test_info_reports_no_trailer_past_the_uploaded_length(void)
     unsigned i;
 
     for (i = 0u; i < sizeof kept / sizeof kept[0]; i++) {
+        const uint32_t app = MOCK_ESP_SECTOR - kept[i];
+
         setUp();
-        stage_signed(9u);
+        signed_image(app, 9u, 9u);
+        stage_img(app);
         TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
         TEST_ASSERT_EQUAL_UINT32(9u, get32(&out[8]));
 
-        TEST_ASSERT_EQUAL(TFW_OK, begin(APP_LEN + kept[i]));
-        stream(0u, APP_LEN + kept[i]);
+        TEST_ASSERT_EQUAL(TFW_OK, begin(MOCK_ESP_SECTOR));
+        stream(0u, MOCK_ESP_SECTOR);
         TEST_ASSERT_EQUAL(TFW_OK, end());
         TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
         TEST_ASSERT_EQUAL_UINT8(TFW_STAGE_COMPLETE, out[7]);
         TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[8]));
-        TEST_ASSERT_EQUAL_MEMORY(&img[APP_LEN - 32u], &out[12], 32u);
+        TEST_ASSERT_EQUAL_MEMORY(&img[app - 32u], &out[12], 32u);
     }
+}
+
+/* The digest past a short upload is the earlier image's, never this one's:
+ * OTA_INFO answers no digest at all, with an appended digest or without. */
+static void test_info_on_an_image_past_the_upload_is_internal(void)
+{
+    uint8_t out[INFO_LEN];
+
+    stage_the_first_sector_again();
+    memset(out, 0xEE, sizeof out);
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0xEEu, out, INFO_LEN);
+    mock_esp.no_hash = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0xEEu, out, INFO_LEN);
+    mock_esp.no_hash = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+
+    /* The image sent whole answers again. */
+    stage_img(LONG_APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL_UINT32(2u, get32(&out[8]));
+    TEST_ASSERT_EQUAL_MEMORY(&img[LONG_APP_LEN - 32u], &out[12], 32u);
+}
+
+/* The same short upload at OTA_ACTIVATE: refused on its length, with nothing
+ * past the upload read. */
+static void test_activate_reads_no_trailer_past_the_upload(void)
+{
+    stage_the_first_sector_again();
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
+    mock_esp.read_err = ESP_FAIL;   /* what a read of the trailer would answer */
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+    expect_status(TFW_STAGE_COMPLETE, MOCK_ESP_SECTOR);
 }
 
 /* Version 0 says no trailer was found, never that the look for one failed. */
@@ -1216,9 +1296,7 @@ static void test_an_image_with_no_room_for_its_trailer_is_refused(void)
 static void test_a_slot_whose_digest_cannot_be_read_is_internal(void)
 {
     stage_signed(2u);
-    /* In range with room for a trailer, but past what was written. */
-    put32(&mock_esp.flash[1][MOCK_ESP_O_END],
-          (uint32_t)mock_esp_slot(1u)->size - TFW_BOOT_TRAILER_LEN);
+    mock_esp.len[1] = TFW_BOOT_MEASURE_LEN;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_activate(0u));
     expect_nothing_activated();
     expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
@@ -1316,6 +1394,18 @@ static void test_confirm_off_trial_is_bad_state(void)
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+}
+
+/* No running partition is ESP-IDF's failure, not a trial that is off. */
+static void test_confirm_with_no_running_partition_is_internal(void)
+{
+    mock_esp.state[0]   = ESP_OTA_IMG_PENDING_VERIFY;
+    mock_esp.no_running = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_confirm());
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.auth_writes);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
+    TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[0]);
 }
 
 static void test_a_failing_confirm_leaves_the_trial_on(void)
@@ -1509,8 +1599,11 @@ int main(void)
     RUN_TEST(test_a_damaged_floor_fails_activate_and_info_closed);
     RUN_TEST(test_no_floor_partition_falls_back_to_the_efuse_version);
     RUN_TEST(test_no_floor_partition_wants_one_number_for_both_versions);
+    RUN_TEST(test_activate_refuses_a_secure_version_the_efuse_cannot_hold);
     RUN_TEST(test_activate_refuses_a_version_the_floor_cannot_reach);
     RUN_TEST(test_info_reports_no_trailer_past_the_uploaded_length);
+    RUN_TEST(test_info_on_an_image_past_the_upload_is_internal);
+    RUN_TEST(test_activate_reads_no_trailer_past_the_upload);
     RUN_TEST(test_info_on_an_image_esp_idf_cannot_walk_is_internal);
     RUN_TEST(test_a_confirm_of_an_image_esp_idf_cannot_walk_writes_no_request);
     RUN_TEST(test_the_application_never_writes_the_floor);
@@ -1530,6 +1623,7 @@ int main(void)
     RUN_TEST(test_confirm_writes_the_request_and_the_trial_stays);
     RUN_TEST(test_confirm_needs_an_ota_auth_just_before);
     RUN_TEST(test_confirm_off_trial_is_bad_state);
+    RUN_TEST(test_confirm_with_no_running_partition_is_internal);
     RUN_TEST(test_a_failing_confirm_leaves_the_trial_on);
     RUN_TEST(test_a_confirm_after_a_failed_auth_write_writes_no_mark);
     RUN_TEST(test_a_confirm_does_not_stop_the_deadline_reset);

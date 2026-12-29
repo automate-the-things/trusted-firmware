@@ -331,8 +331,8 @@ static void test_a_request_off_the_ethernet_list_drops_the_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
-/* An OTA authorization is its connection's (owner ruling 1881 TF-1, the
- * plan's recommendation on docs/ota/engineering.md): one taken on serial does
+/* An OTA authorization is its connection's
+ * (docs/ota/engineering.md): one taken on serial does
  * not reach an OTA_ACTIVATE over TCP, and the attempt spends it. */
 static void test_a_serial_ota_auth_does_not_authorize_an_activate_over_ethernet(void)
 {
@@ -367,7 +367,7 @@ static void test_an_activate_over_ethernet_without_an_auth_is_refused(void)
     TEST_ASSERT_FALSE(marked());
 }
 
-/* The ADR's open question 8, decided (ruling 109, Software 2026-10-26, #257):
+/* The ADR's open question 8 (#257):
  * an authorization ends with its connection, as well as at reset. One taken
  * over TCP is gone once the peer goes: the next connection, and serial, find
  * nothing held. The drop is the transport's (handle(), on tfw_link_new_conn), the
@@ -392,7 +392,7 @@ static void test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection(voi
 
 /* A peer that resets the socket 255 times with no frame handled between
  * comes back to no connection the authorization was given on: the link
- * latches every open, so no id wraps back onto OTA_AUTH's (#618 review). */
+ * latches every open, so no id wraps back onto OTA_AUTH's (#618). */
 static void test_an_ota_auth_holds_nothing_past_255_reconnects(void)
 {
     uint8_t sig[TFW_OTA_AUTH_SIG_LEN];

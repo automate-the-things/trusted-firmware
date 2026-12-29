@@ -16,8 +16,9 @@
 #include <stdint.h>
 
 #ifdef TFW_CM_MODEL_REGFILE
-/* A suite with its own register file (test/unit/test_stm32h5_pwm.c) builds
- * with -DTFW_CM_MODEL_REGFILE and defines these: no i.MX 95 model linked. */
+/* Built with -DTFW_CM_MODEL_REGFILE, no i.MX 95 model is linked:
+ * tfw_cm_model_reg comes from regfile_model.c, or from the suite or a model
+ * of its own where a register does more than hold its word. */
 volatile uint32_t *tfw_cm_model_reg(uintptr_t addr);
 #define TFW_CM_REG(addr) (*tfw_cm_model_reg((uintptr_t)(addr)))
 static inline void     tfw_imx95_model_irq_mask(uint32_t m) { (void)m; }

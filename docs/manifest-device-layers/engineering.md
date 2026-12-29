@@ -269,8 +269,8 @@ must join the two. Requirement numbers are those of "Requirements".
 | Req. | Tier | Existing test | Missing case | Pass condition |
 |---|---|---|---|---|
 | 1, 2, 3 | host | `test/unit/test_uccs_v3.c`: `test_v3_fw_is_the_bytes_the_vector_pins`, `test_v3_fw_app_is_the_bytes_the_vector_pins`; `test/unit/test_csr_v3.c`: `test_the_mint_fills_the_layers_and_the_root` | none | the claims set equals the vector byte for byte |
-| 1, 2, 3, 8 | simavr/QEMU | none on version 3; the decoder is held by `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Certificates` | an image built with `ALIAS_UCCS_V3=1` and an application answers `ATTEST_CERT`, and `tfw.DeviceLayers` reads the certificate | exactly `fw` then `app`; `fw` equals the image's measurement and `app` the application's reported evidence |
-| 3 | simavr/QEMU | host only: `test/unit/test_csr_v3.c`: `test_an_application_with_no_evidence_is_a_zero_layer` | the same round with an application that reports no evidence | `app` is present and all zero; `fw` is unchanged |
+| 1, 2, 3, 8 | simavr | `sdk/go/cmd/tfwctl/device_layers_simavr_test.go`: `TestSimavrVersion3NamesFirmwareAndApplication`, `TestSimavrVersion3FirmwareLayerIsTheReferenceTags` | the first passing run ("What is left") | exactly `fw` then `app`; `fw` equals the digest in the image's reference CoSWID and `app` the application's reported evidence |
+| 3 | host, simavr | `test/unit/test_csr_v3.c`: `test_an_application_with_no_evidence_is_a_zero_layer`; `sdk/go/cmd/tfwctl/device_layers_simavr_test.go`: `TestSimavrVersion3ApplicationWithoutEvidenceIsAZeroLayer`, on `test/app/no-evidence` | the first passing run under simavr ("What is left") | `app` is present and all zero; `fw` equals the digest in that image's reference CoSWID |
 | 4 | host | `test/unit/test_uccs_v3.c`: `test_no_layer_set_names_boot_without_a_hand_over`; `scripts/test_board_check.py`: `TestBootLayer` | none until a port hands the hash over; then a vector for its layer set, and a simulator round that reads it | no layer set and no board profile names `boot` while the hand-off block has no field for its hash; on a port that has one, `boot` equals the digest the host computes over the boot stage |
 | 5 | host | `sdk/go/appevidence_test.go`: `TestVersion3EveryLayerName` | blocked: one vector per new layer set (`s`, `m7`, `ta`) in `test/unit/test_uccs_v3.c` | the bytes equal the vector and the length is that set's constant |
 | 5 | QEMU or bench, per board | none | blocked: the board's test that the measurement is the layer's | changing one byte of the layer changes its measurement and no other layer's |
@@ -279,10 +279,11 @@ must join the two. Requirement numbers are those of "Requirements".
 | 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
 | 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
 | Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | none until a refusal is lifted; then that image's own build test, and its simulator round | a refused build fails before it compiles |
-| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | the simulator round, to come with slice 2 of [plan 1555](../plans/1555.md): the MPS2 image runs under QEMU and answers `ATTEST_CERT` | the image links the version-3 template and carries its tag-id; in the round, the certificate's `"a6"` digest equals the digest of the device's own record |
+| 1, 2, 3, with the event record | host build | `scripts/test_alias_v3_build.py`: `test_the_mps2_image_with_the_event_record_links_version_3`, which builds and links the image and does not run it | the simulator round, still to be written: the MPS2 image runs under QEMU and answers `ATTEST_CERT` | the image links the version-3 template and carries its tag-id; in the round, the certificate's `"a6"` digest equals the digest of the device's own record |
 
 The host tier runs in `make host-test`, `make sdk-test` and
-`make scripts-test`. No bench run is needed for requirements 1 to 3: the
+`make scripts-test`; the simavr rounds run in `make integration-test-boot-4`,
+part of `make integration-test-boot`. No bench run is needed for requirements 1 to 3: the
 simulator round runs the same mint. A bench run is needed for a layer only the
 silicon can measure.
 
@@ -307,8 +308,11 @@ silicon can measure.
   `TZ=1` stays refused: that image links no alias certificate builder, so it has
   no claims set.
 - **A real image's round** (test strategy, requirements 1 to 3 and 8): slice 2.
+  `make integration-test-boot-4` is written and both its images build, but the
+  round has not run yet: it needs simavr's headers, which the CI image has. The
+  row's requirements 1 to 3 wait for its first passing run.
   The version-3 MPS2 image with the event record is built and linked; its round
-  under QEMU is still to come with that slice.
+  under QEMU is not written.
 
 Slice 6 waits for the DICE partition to read what MCUboot measured
 ("MCUboot's measurements under TF-M") and slice 3 for the go-xkms release that

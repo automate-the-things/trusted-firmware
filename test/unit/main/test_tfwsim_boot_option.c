@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * test/unit/main/test_tfwsim_boot_option.c -- tfwsim's bootloader options
  * (tools/tfwsim/boot_host.c).

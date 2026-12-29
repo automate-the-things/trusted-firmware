@@ -634,9 +634,9 @@ static void test_events_go_to_serial_only(void)
  * the network may ask the device for, made in the ADR first. */
 static void test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else(void)
 {
-    /* 0x68..0x6B: OTA staging, ADR decision 8 and owner answer 8 (issue #75).
-     * 0x6D (OTA_ACTIVATE), 0x6E (OTA_CONFIRM), 0x6F (OTA_AUTH): owner
-     * ruling 1881 TF-1 (2026-12-09), the authorization bound to its
+    /* 0x68..0x6B: OTA staging, ADR decision 8 (issue #75).
+     * 0x6D (OTA_ACTIVATE), 0x6E (OTA_CONFIRM), 0x6F (OTA_AUTH):
+     * admitted because the authorization is bound to its
      * connection (test_ota_hold_link.c). */
     static const uint8_t admitted[] = { 0x00u, 0x06u, 0x60u, 0x63u, 0x64u,
                                         0x68u, 0x69u, 0x6Au, 0x6Bu,

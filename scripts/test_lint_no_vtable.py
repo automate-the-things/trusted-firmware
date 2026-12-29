@@ -60,11 +60,75 @@ class LintNoVtableTest(unittest.TestCase):
         self.write("src/core/plant.c", "int a = OPEN (;\nfn_t f = tfw_hal_gpio_read;\n")
         self.refused("src/core/plant.c:2: hal-address")
 
-    def test_comments_strings_and_preprocessor_lines_are_not_code(self):
+    def test_comments_strings_and_other_directives_are_not_code(self):
         self.write("src/core/ok.c", "/* f = tfw_hal_gpio_read; */\nconst char *s = \"tfw_hal_gpio_read\";\n"
-                                    "#define READ \\\n  tfw_hal_gpio_read\n")
+                                    "#define NAME \"tfw_hal_gpio_read\" /* tfw_hal_gpio_read */\n"
+                                    "#undef tfw_hal_gpio_read\n#pragma weak \\\n  tfw_hal_gpio_read\n")
         rc, out = self.lint()
         self.assertEqual(0, rc, out)
+
+    def test_a_parenthesised_name_is_refused(self):
+        for line in ("fn_t f = (tfw_hal_gpio_read);", "fn_t f = ((tfw_hal_gpio_read));",
+                     "fn_t t[] = { (tfw_hal_gpio_read) };", "fn_t t[] = { 0, (tfw_hal_gpio_read) };",
+                     "fn_t f = (a ? 0 : tfw_hal_gpio_read);",
+                     "x = (a ? b : tfw_hal_gpio_read)(p);",
+                     "fn_t f = ((struct ops){ 1 }.a ? 0 : tfw_hal_gpio_read);",
+                     "void f(void) { g(&(struct ops){ (tfw_hal_gpio_read) }); }"):
+            with self.subTest(line=line):
+                self.write("src/core/plant.c", "\n" + line + "\n")
+                self.refused("src/core/plant.c:2: hal-address")
+
+    def test_a_parenthesised_call_or_argument_passes(self):
+        for line in ("x = (tfw_hal_gpio_read(p));", "x = (tfw_hal_gpio_read)(p);",
+                     "x = ((tfw_hal_gpio_read))(p);", "x = (1 + tfw_hal_gpio_read(p));",
+                     "(tfw_hal_gpio_read)(p);", "any((tfw_hal_gpio_read), 1);", "any((1), tfw_hal_gpio_read);",
+                     "any(1, (tfw_hal_gpio_read));", "x = (any(1, (tfw_hal_gpio_read)));"):
+            with self.subTest(line=line):
+                self.write("src/core/ok.c", "void f(void) { " + line + " }\n")
+                rc, out = self.lint()
+                self.assertEqual(0, rc, out)
+
+    def test_a_name_in_a_macro_body_is_refused_at_its_line(self):
+        for body in ("tfw_hal_gpio_read", "(tfw_hal_gpio_read)", "{ .read = tfw_hal_gpio_read }",
+                     "f = (tfw_hal_gpio_read)"):
+            for head in ("READ", "READ(p)", "READ(a, b)"):
+                with self.subTest(head=head, body=body):
+                    self.write("src/core/plant.c", "#  define " + head + " \\\n  " + body + "\n")
+                    self.refused("src/core/plant.c:2: hal-address")
+
+    def test_a_function_pointer_in_a_macro_body_is_refused(self):
+        self.write("src/core/plant.c", "#define OPS struct ops { uint8_t (*gpio_read)(uint8_t); }\n")
+        self.refused("src/core/plant.c:1: hal-pointer")
+
+    def test_a_macro_that_calls_or_passes_a_function_passes(self):
+        for line in ("READ(p) tfw_hal_gpio_read(p)", "READ(p) (tfw_hal_gpio_read(p))",
+                     "READ(p) do { x = tfw_hal_gpio_read(p); } while (0)", "READ any(tfw_hal_gpio_read, 1)",
+                     "tfw_hal_gpio_read(p) 0"):
+            with self.subTest(line=line):
+                self.write("src/core/ok.c", "#define " + line + "\n")
+                rc, out = self.lint()
+                self.assertEqual(0, rc, out)
+
+    def test_a_macro_does_not_change_how_the_code_around_it_reads(self):
+        self.write("src/core/ok.c", "void f(void) { any(1,\n#define CLOSE ) } ) {\n  tfw_hal_gpio_read); }\n")
+        rc, out = self.lint()
+        self.assertEqual(0, rc, out)
+        self.write("src/core/plant.c", "fn_t f =\n#define OPEN any(\n  tfw_hal_gpio_read;\n"
+                                       "fn_t g = tfw_hal_gpio_read\n#define ARGS (1)\n;\n")
+        self.refused("src/core/plant.c:3: hal-address")
+        self.refused("src/core/plant.c:4: hal-address")
+        self.write("src/core/plant.c", "void f(void) { any(1,\n#define READ tfw_hal_gpio_read\n  2); }\n")
+        self.refused("src/core/plant.c:2: hal-address")
+
+    def test_a_macro_does_not_end_the_braces_around_it(self):
+        self.write("src/core/ok.c", "void f(void) { any({ 1;\n#define ELSE } } { {\n  }, tfw_hal_gpio_read); }\n")
+        rc, out = self.lint()
+        self.assertEqual(0, rc, out)
+
+    def test_a_macro_body_declares_no_hal_function(self):
+        self.write("include/tfw/hal.h", "#define READ(p) tfw_hal_gpio_read(p)\n")
+        self.write("boot/boot_hal.h", "\n")
+        self.refused("lint-no-vtable: the scan could not read the tree")
 
     def test_a_missing_contract_is_not_a_clean_tree(self):
         os.remove(os.path.join(self.root, "include/tfw/hal.h"))

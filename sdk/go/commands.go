@@ -672,9 +672,15 @@ const (
 // a transfer already needing the previous rate should complete before this is
 // sent.
 //
-// tfw_bus_init() (main.c) already set 100 kHz at boot, so this is only needed
-// to run the bus at something else -- a sensor datasheet asking for 400 kHz,
-// say.
+// I2C is off at boot, its pins free for GPIO, until the first I2C command
+// switches it on: I2CTransfer at 100 kHz, or this one at hz. So this is only
+// needed to run the bus at something else -- a sensor datasheet asking for
+// 400 kHz, say.
+//
+// SDA and SCL then stay I2C's until reset, and a command that drives either is
+// refused with StatusErrReservedPin. While a timed hold, PWM or a tone is on one
+// of them, the first I2C command is refused with StatusErrBusy and takes
+// neither.
 //
 // On a device whose CryptoTier (from Caps) is CryptoSecureElement, every call
 // is refused with StatusErrProtectedRegion, checked before the range above:

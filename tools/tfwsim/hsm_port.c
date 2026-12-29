@@ -27,6 +27,14 @@ tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
     return TFW_ERR_UNSUPPORTED;
 }
 
+/* No A55 stands beside a simulator. */
+tfw_status_t tfw_hsm_port_notice(const uint8_t *rec, uint8_t n)
+{
+    (void)rec;
+    (void)n;
+    return TFW_ERR_UNSUPPORTED;
+}
+
 const uint8_t *tfw_hsm_port_key(void)
 {
     return SUIT_TENANT_PUB;

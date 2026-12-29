@@ -364,7 +364,7 @@ static void test_one_read_per_header_channel(void)
     }
 }
 
-/* Codex P1 on #375: a read samples the pad as the GPIO left it. A2 (P0_14)
+/* A read samples the pad as the GPIO left it. A2 (P0_14)
  * driven as a pulled-up output must be released -- its GPIO0 PDDR bit
  * cleared, its PCR 0 (pin function 0, no pull, input buffer off) -- before
  * the trigger; A3 (P0_22), not read, keeps its pad. PORT0 PCRn and GPIO0

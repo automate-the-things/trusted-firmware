@@ -175,7 +175,7 @@ one here. Its output goes through a copy, so a refusal that wrote half of
 the `app` layer 32 zero bytes).
 
 **Why 2 ms.** At 115 200 baud a byte arrives every 87 µs, and the default receive
-ring (`TFW_UART_RX_RING`, 64 in `src/hal/avr/hal_uart.c`) holds 63 bytes, so it
+ring (`TFW_UART_RX_RING`, 64 in `src/hal/avr/uart_ring.h`) holds 63 bytes, so it
 overflows about 5.5 ms after the superloop stops draining it. A board may set a
 smaller or larger ring in its `board_profile.h`: the ATmega328P's holds 31
 bytes (about 2.7 ms), the ATtiny85's 15, the mps2 models' 127. A request frame is up to 70 bytes. The millisecond tick makes a measured

@@ -180,9 +180,14 @@ OPTEE_TFW_KEY = $(shell { printf '%s %s %s %s\n' '$(OPTEE_STACK_INPUTS)' '$(OPTE
                     '$(TFW_VAULT_MAINT_LOGIN)' '$(TFW_VAULT_MAINT_UUID)'; \
                   cd $(CURDIR) && find optee -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-12)
 OPTEE_PREBUILT_STAMP = $(OPTEE_ROOT)/.tfw-prebuilt
+# True when optee-qemu finished in OPTEE_ROOT from the present inputs; a boot builds first unless it is.
+OPTEE_BUILD_CURRENT = { [ -f $(OPTEE_BUILT) ] && \
+                        [ "$$(cat $(OPTEE_PREBUILT_STAMP) 2>/dev/null)" = '$(OPTEE_TFW_KEY)' ]; }
 OPTEE_PREBUILT ?=
-# The payload of the tar, the one set of members unpack extracts: the stamp, the root filesystem and what optee-tfw-build installs.
-OPTEE_PREBUILT_FILES = .tfw-prebuilt out-br/images/rootfs.cpio.gz tfw/overlay/lib/optee_armtz/$(OPTEE_TA_UUID).ta \
+# The payload of the tar, the one set of members unpack extracts: the stamp, the root filesystem in both its forms and what optee-tfw-build installs.
+# The guest's U-Boot loads rootfs.cpio.uboot, not the rootfs.cpio.gz it is made from: without it a leg boots the restored stack's TAs and checker.
+OPTEE_PREBUILT_FILES = .tfw-prebuilt out-br/images/rootfs.cpio.gz out/bin/rootfs.cpio.uboot \
+                       tfw/overlay/lib/optee_armtz/$(OPTEE_TA_UUID).ta \
                        tfw/overlay/lib/optee_armtz/$(OPTEE_VAULT_UUID).ta tfw/overlay/usr/bin/tfw-ta-check
 
 ## optee-qemu-pack: after optee-qemu, write to stdout a tar of what it rebuilt over the stack (the root filesystem, OPTEE_OVERLAY), with its stamp; refuses a stack optee-qemu did not build from this tree
@@ -215,7 +220,7 @@ optee-qemu-unpack:
 	echo '$(OPTEE_STACK_KEY)' > $(OPTEE_BUILT); mv -fT "$$t/.tfw-prebuilt" $(OPTEE_PREBUILT_STAMP)
 	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
 
-## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status
+## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status; runs optee-qemu first when its output is not from the present sources
 optee-run:
 	$(optee-cache-check)
 	@[ -n "$$OPTEE_GUEST_CMD" ] || { \
@@ -224,7 +229,7 @@ optee-run:
 	   echo "$@: OPTEE_SHARE=$$OPTEE_SHARE is not a directory"; exit 1; }
 	@case "$$OPTEE_SHARE" in *[,\ ]*) \
 	   echo "$@: OPTEE_SHARE=$$OPTEE_SHARE has a comma or a space, which QEMU cannot mount"; exit 1;; esac
-	@[ -f $(OPTEE_BUILT) ] || $(MAKE) --no-print-directory optee-qemu
+	@$(OPTEE_BUILD_CURRENT) || $(MAKE) --no-print-directory optee-qemu
 	@share=$${OPTEE_SHARE:-$(OPTEE_ROOT)/share}; mkdir -p "$$share" && share=$$(cd "$$share" && pwd) && \
 	qemu=$$($(OPTEE_MAKE) -s QEMU_VIRTFS_HOST_DIR="$$share" \
 	   --eval 'tfw-qemu-cmd: ; @:$$(info $$(QEMU_BIN) $$(QEMU_CHECK_ARGS) $$(QEMU_RUN_ARGS_COMMON))' \
@@ -242,8 +247,8 @@ OPTEE_TACHK_LINES := 'tfw-ta-check: ok get-info' 'tfw-ta-check: ok get-random' \
                      'tfw-ta-check: ok vault-handle-fresh' 'tfw-ta-check: ok vault-store-over' \
                      'tfw-ta-check: ok vault-fetch-short' 'tfw-ta-check: ok vault-bad-types' \
                      'tfw-ta-check: ok vault-unknown-id' 'tfw-ta-check: ok vault-maint-refused' \
-                     'tfw-ta-check: ok vault-public-refused' \
-                     'tfw-ta-check: vault PASS, 11 of 11 passed'
+                     'tfw-ta-check: ok vault-kept-alive' 'tfw-ta-check: ok vault-public-refused' \
+                     'tfw-ta-check: vault PASS, 12 of 12 passed'
 
 # The xtest legs, which CI runs side by side, each on its own guest, so that no job takes over 20 minutes.
 # A group is an xtest test-ID filter: xtest runs every case whose ID holds it (regression_4 is regression_4001 to regression_4117).
@@ -256,7 +261,7 @@ OPTEE_XTEST_ARGS    = $(if $(filter rest,$(OPTEE_XTEST_LEG)),$(foreach g,$(OPTEE
 # Boots one guest that runs $(1) and logs its console to $(2); fails when $(1) exits nonzero. $(2).txt is the log without carriage returns.
 define optee-it-boot
 	$(optee-cache-check)
-	@[ -f $(OPTEE_BUILT) ] || $(MAKE) --no-print-directory optee-qemu
+	@$(OPTEE_BUILD_CURRENT) || $(MAKE) --no-print-directory optee-qemu
 	@mkdir -p $(OPTEE_TFW) && rm -f $(2) $(2).rc $(2).txt
 	@{ $(MAKE) --no-print-directory optee-run OPTEE_SHARE= \
 	     OPTEE_GUEST_CMD='$(1)'; echo $$? > $(2).rc; } | \

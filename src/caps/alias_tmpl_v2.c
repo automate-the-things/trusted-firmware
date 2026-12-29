@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * Version 2 of the alias certificate's claims set: the template of an image
- * that keeps the A6 security-event record (#283, owner item 181 (b)). Its tail
+ * that keeps the A6 security-event record (#283). Its tail
  * is the claims set of src/caps/uccs_v2.c, whose submods carries the record's
  * Detached Submodule Digest, taken once per mint.
  *
@@ -113,7 +113,7 @@ _Static_assert(EXTS_SEQ_LEN == 0x0135u, "the SEQUENCE OF is not 30 82 01 35");
 _Static_assert(EXTS_TAG_LEN == 0x0139u, "extensions [3] is not A3 82 01 39");
 _Static_assert(TBS_LEN - 4u == 0x0204u, "the TBSCertificate is not 30 82 02 04");
 _Static_assert(TBS_PREFIX_LEN == 268u, "the TBS template prefix changed size");
-/* Declared [] (review round 28, L2): a short initializer would otherwise be
+/* Declared []: a short initializer would otherwise be
  * zero-filled to the header's length and pass every size check. */
 _Static_assert(sizeof tfw_alias_tmpl_prefix == TFW_ALIAS_TBS_PREFIX_LEN,
                "the TBS prefix initializer is not TFW_ALIAS_TBS_PREFIX_LEN bytes");
@@ -185,7 +185,7 @@ const uint8_t tfw_alias_tmpl_soft_prefix[] TFW_PROGMEM = {
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix
                    == SOFT_TBS_HDR_LEN + SOFT_TCB_EXT_LEN,
                "the software root's template changed size");
-/* Declared [] (review round 28, L2): a short initializer would otherwise be
+/* Declared []: a short initializer would otherwise be
  * zero-filled to the header's length and pass every size check. */
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix == TFW_ALIAS_SOFT_PREFIX_LEN,
                "the software root's prefix initializer is not TFW_ALIAS_SOFT_PREFIX_LEN bytes");
@@ -225,7 +225,7 @@ _Static_assert(sizeof tfw_alias_tmpl_soft_steps / sizeof tfw_alias_tmpl_soft_ste
 static uint8_t dsd[TFW_HSM_DSD_LEN];
 
 /*
- * The digest, taken afresh at each ATTEST_CERT (owner, item 388 c). The
+ * The digest, taken afresh at each ATTEST_CERT. The
  * command handler runs this and the engine appends to the record from the
  * main loop's poll, on one thread on every current target, so the record
  * cannot move under the read. A port that ran them apart would need the

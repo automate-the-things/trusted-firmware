@@ -315,6 +315,13 @@ static void test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits(void)
     expect_pin(TFW_SPI_PIN_SS,   TFW_ADDR_PINB, TFW_SPI_BIT_SS);
 }
 
+/* The TWI has one place on the part: SDA is PC4 and SCL is PC5. */
+static void test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits(void)
+{
+    expect_pin(TFW_I2C_PIN_SDA, TFW_ADDR_PINC, 4u);
+    expect_pin(TFW_I2C_PIN_SCL, TFW_ADDR_PINC, 5u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -322,6 +329,7 @@ int main(void)
     RUN_TEST(test_the_click_element_does_not_collide_with_the_ethernet_shield);
     RUN_TEST(test_the_uart_rings_are_the_ones_the_ram_budget_assumes);
     RUN_TEST(test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits);
+    RUN_TEST(test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits);
     RUN_TEST(test_digital_0_through_7_map_to_port_d);
     RUN_TEST(test_digital_8_through_13_map_to_port_b);
     RUN_TEST(test_analog_0_through_5_map_to_port_c);

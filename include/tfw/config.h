@@ -572,6 +572,13 @@
 #ifndef TFW_SPI_PIN_SS
 #define TFW_SPI_PIN_SS   0xFFu
 #endif
+/* The two I2C keeps from its first command until reset, on the same terms. */
+#ifndef TFW_I2C_PIN_SDA
+#define TFW_I2C_PIN_SDA  0xFFu
+#endif
+#ifndef TFW_I2C_PIN_SCL
+#define TFW_I2C_PIN_SCL  0xFFu
+#endif
 /* The one pin SPI_XFER takes as chip select, on a board that routes a single
  * select to the bus. 0xFF: any pin the board does not reserve. */
 #ifndef TFW_SPI_PIN_CS

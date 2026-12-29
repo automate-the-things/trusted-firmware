@@ -682,7 +682,7 @@ $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate: test/unit/boot/test_boot_hal_esp32_
 # store read the simulated secure version; no fuse on a board is burned.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse
 $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse: test/unit/boot/test_boot_hal_esp32_mutate.c \
-        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_store.c \
+        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_fuse.c boot/hal/esp32/l0_floor_store.c \
         test/mock/esp32/efuse_sim.c | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
 	   -Itools/suit-emit -Isrc/third_party/micro-ecc -Itest/mock/esp32 -DCONFIG_IDF_TARGET_ESP32P4=1 \
@@ -1284,9 +1284,11 @@ boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
-# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked.
-BOOT_FLASH_ISP ?=
-ifneq ($(BOOT_FLASH_ISP),)
+# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked. It is taken from that call alone, which also puts its own name in BOOT_FLASH_ISP_FROM: from anywhere else it would replace the whole ARCH_ISP of any boot-flash.
+ifneq ($(origin BOOT_FLASH_ISP),undefined)
+ifneq ($(origin BOOT_FLASH_ISP):$(filter environment,$(origin BOOT_FLASH_ISP_FROM)):$(value BOOT_FLASH_ISP_FROM):$(filter 0,$(MAKELEVEL)),command line:environment:boot-provision-uds:)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. Only boot-provision-uds sets BOOT_FLASH_ISP, in its own call of boot-flash; leave it off the command line, out of the environment and out of app.mk, and name the programmer with ISP_PROG and ISP_PORT)
+endif
 boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
 endif
 boot-flash: $(BOOT_FLASH_HEX)
@@ -1429,7 +1431,8 @@ BOOT_INT_STORE_ROW := BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc6
 # #1622: CI's Integration shards run it in three parts (mk/stages.mk IT_SHARD_N); run in
 # order, the parts are the whole of it. The soft-root rows (soft, net-identity) take about
 # 200 s each under simavr, so each is a part of its own; part 1 is the rest, about 2 min.
-BOOT_INT_PARTS := 1 2 3
+# Part 4 (#1555) is the version-3 images' round: two soft-root images, run at the same time.
+BOOT_INT_PARTS := 1 2 3 4
 integration-test-boot:
 	@for p in $(BOOT_INT_PARTS); do $(MAKE) --no-print-directory integration-test-boot-$$p || exit 1; done
 
@@ -1464,6 +1467,17 @@ integration-test-boot-2:
 integration-test-boot-3:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-identity CRYPTO=soft
+
+# The version-3 claims set from a running image (docs/manifest-device-layers/): the soft row
+# with the example application and with one that reports no evidence, each read by the Go SDK
+# over the harness's TCP bridge. The images are built one after the other, as they share
+# tfw-boot's and the harness's directories; the Go tests then run the two rounds in parallel.
+BOOT_INT_V3_IMAGE := BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 CRYPTO=auto ALIAS_UCCS_V3=1
+integration-test-boot-4:
+	@$(MAKE) --no-print-directory boot-layers-build $(BOOT_INT_V3_IMAGE) APP_DIR=test/app/no-evidence
+	@none=$$($(MAKE) --no-print-directory -s app-image $(BOOT_INT_V3_IMAGE) APP_DIR=test/app/no-evidence) && \
+	 $(MAKE) --no-print-directory boot-layers-run $(BOOT_INT_V3_IMAGE) APP_DIR=test/app/example \
+	   BOOT_LAYERS_NO_EVIDENCE_ELF="$$none"
 
 ## integration-test-boot-enrol: the soft-root Mega under simavr enrols through `make hw-enroll` over a loopback TCP bridge (#55; a rehearsal, not the board proof)
 # hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in the invocation's own log (below); the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
@@ -1583,6 +1597,14 @@ boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	   TFW_PREV_IMAGE=$(if $(BOOT_PREV_IMAGE),$(abspath $(BOOT_PREV_IMAGE))) \
 	   $(GO) test -count=1$(call go-tags,-tags,simavr) -run '^TestOTAStageThroughTfwBoot$$' ./cmd/tfwctl/
 
+# integration-test-boot-4's image, and its two rounds (sdk/go/cmd/tfwctl/device_layers_simavr_test.go). The rounds are as slow as the soft mint, past go test's 10 minutes on a loaded host.
+boot-layers-build: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
+boot-layers-run: boot-layers-build
+	@cd $(SDK_DIR) && TFW_BOOT_HARNESS=$(abspath $(BOOT_INT_DIR)/boot_harness) \
+	   TFW_BOOT_ELF=$(abspath $(BOOT_TARGET).elf) TFW_APP_ELF=$(abspath $(TARGET).elf) \
+	   TFW_APP_NO_EVIDENCE_ELF=$(abspath $(BOOT_LAYERS_NO_EVIDENCE_ELF)) \
+	   $(GO) test -count=1 -timeout=30m -parallel=3$(call go-tags,-tags,simavr) -run '^TestSimavrVersion3' ./cmd/tfwctl/
+
 # The application .elf is a prerequisite and not an assumption: "a correctly signed image boots" is observed by the application answering CAPS after the jump, so the image in the emulated flash has to be code that runs.
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
@@ -1626,7 +1648,7 @@ boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET
 	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
 	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image $(BOOT_RELEASE_IMAGE)
 
-.PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
+.PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-4 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-layers-build boot-layers-run boot-release-image boot-release-image-run
 
 # tfw_boot_measure through the boot HAL flash on the ESP32 measure.
 $(BOOT_TEST_DIR)/test_boot_measure_esp32_flash: test/unit/boot/test_boot_measure_esp32_flash.c $(ESP_SHA_HOST) \

@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * THE MEGA'S RUNTIME TIER -- CRYPTO=auto (issue #130 criterion 1; owner ruling
- * of 2026-10-17, CA m435). The element when one answers, else the soft root.
+ * THE MEGA'S RUNTIME TIER -- CRYPTO=auto (issue #130 criterion 1).
+ * The element when one answers, else the soft root.
  * The design, and why it is this shape, is docs/dice-attestation/
  * architecture.md's "The Mega's runtime tier".
  *

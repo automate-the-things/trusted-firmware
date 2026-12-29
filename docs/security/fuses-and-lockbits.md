@@ -149,7 +149,7 @@ and each step needs the state the one before leaves:
 
 `make boot-flash BOOT_FIRST_FLASH=1` is not part of this order. On a part
 whose `EESAVE` is not programmed it reads `lfuse hfuse efuse lock`, the EEPROM
-and the flash into a factory record under `build/`, programs `EESAVE` alone,
+and the flash into a factory record under `build/records/`, programs `EESAVE` alone,
 reads it back, and flashes `tfw-boot` only if it held
 (`ARCH_BOOT_FIRST_FLASH` in `mk/arch/avr.mk`). Its chip erase removes the
 stock bootloader, so it suits only a part that needs nothing from that
@@ -215,7 +215,7 @@ plans around an unlock that does not exist.
 A bench AVR board is put back as it left the factory by `make board-restore`,
 from the factory record: the `ARCH_FACTORY_BYTES` (`lfuse hfuse efuse lock`)
 read before the project's first write to the board (the read before step 1
-above, or the record `BOOT_FIRST_FLASH=1` writes under `build/`), carried as `FACTORY_LFUSE`, `FACTORY_HFUSE`,
+above, or the record `BOOT_FIRST_FLASH=1` writes under `build/records/`), carried as `FACTORY_LFUSE`, `FACTORY_HFUSE`,
 `FACTORY_EFUSE`, `FACTORY_LOCK` and `FACTORY_BOOT_HEX_SHA256` in the board's
 profile (only `boards/atmega2560/profile.mk` carries them); it flashes the
 stock bootloader behind the same `EESAVE` guard, then writes the fuses and the

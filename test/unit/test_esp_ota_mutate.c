@@ -398,8 +398,6 @@ static void test_an_upload_that_stops_before_the_digest_is_range(void)
 {
     const uint32_t sent = APP_LEN - TFW_BOOT_MEASURE_LEN;
 
-    /* esp_ota_end refuses an image that ends past the bytes written, so
-     * this session's stream is a whole ESP-IDF image of its own. */
     mock_esp_image(img, sent, 2u);
     TEST_ASSERT_EQUAL(TFW_OK, begin(sent));
     stream(0u, sent);

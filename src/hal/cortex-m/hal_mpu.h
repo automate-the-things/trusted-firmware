@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * MPU-only isolation on an ARMv7-M core with no TrustZone (the M7 of
- * mps2-an500; docs/cortex-m/engineering.md, ruling 632 item 208 a). The PMSAv7
+ * mps2-an500; docs/cortex-m/engineering.md). The PMSAv7
  * MPU holds three no-access, execute-never regions:
  *
  *   TFW_CM_MPU_NULL   32 bytes at address 0, so a null dereference faults

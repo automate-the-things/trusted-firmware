@@ -1,8 +1,8 @@
 # OP-TEE on QEMU `virt` — architecture
 
-> **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
+> **Status: NORMATIVE** · Issue: [#253](../../../../issues/253) · SPEC row:
 > `optee-trustzone` (in progress, #430) · Scope: trusted-firmware; go-enclave (seam only,
-> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-23
+> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 go-enclave's `arm-trustzone` backend (go-enclave#206) runs on the host side of
@@ -15,7 +15,7 @@ upstream OP-TEE, composed and pinned. The enclave abstraction, its Go API and
 `backendtest` are go-enclave's (L1); this project reimplements none of it (L2).
 
 The TAs' interfaces are in [api.md](api.md); what is proven, the targets, the
-tests, CI and the slices are in [engineering.md](engineering.md).
+tests and CI are in [engineering.md](engineering.md).
 
 ## Boundary
 
@@ -67,9 +67,8 @@ of this repository never refetches the multi-gigabyte stack and CI can cache
 it; a cache inside the checkout is refused. Nothing is vendored and no upstream
 file is patched.
 
-**The pin:** release `4.11.0` (the newest tag on the manifest when slice 2 set
-it), manifest commit `b95d496b47c6548e3e196adad75e78bde115a18c`, every
-repository at the revision `qemu_v8.xml` names; GP Internal Core API v1.3.1;
+**The pin:** release `4.11.0`, manifest commit
+`b95d496b47c6548e3e196adad75e78bde115a18c`, every repository at the revision `qemu_v8.xml` names; GP Internal Core API v1.3.1;
 Google's `repo` tool at `v2.70` (`46e9866ca0f161604bd45a0c3b7c7887c9415dcb`).
 Each commit is checked after the fetch, and a mismatch fails it.
 `make -s optee-pin` prints the release tag. CI's cache key for `OPTEE_CACHE` is
@@ -85,15 +84,14 @@ and optee_client are BSD-2-Clause; they are fetched, not copied.
 
 | go-enclave needs | This project provides | Where |
 |---|---|---|
-| A TA to call | the TA, UUID and command table in [api.md](api.md#the-trusted-application) | slice 3, written: `optee/ta/`; tests `test_optee_ta` (host) and `tfw-ta-check` in `make integration-test-optee` (guest, green in main's CI run 138) |
-| A secure world on QEMU `virt` | `make optee-run`, with `OPTEE_SHARE` and `OPTEE_GUEST_CMD` | slices 2 and 3 |
-| A stable contract | the UUID and literal vectors; ids extend, never renumber | slice 3, written: `optee/testdata/vectors.h`, pinned by `test_optee_ta` and `scripts/test_optee_mk.py` (`OpteeTa`) |
-| A version to pin | a trusted-firmware tag that carries the target; for the vault TA (go-enclave #549), interface version 1 (`TFW_VAULT_TA_INTERFACE_VERSION` in `optee/ta/include/tfw_vault_ta.h`), at the first trusted-firmware release tag after #1424 merges, which carries the header, the vault TA and `make optee-run` | slice 4; the vault: #1389. The tag is cut by the release process |
+| A TA to call | the TA, UUID and command table in [api.md](api.md#the-trusted-application) | `optee/ta/`; tests `test_optee_ta` (host) and `tfw-ta-check` in `make integration-test-optee` (guest) |
+| A secure world on QEMU `virt` | `make optee-run`, with `OPTEE_SHARE` and `OPTEE_GUEST_CMD` | `mk/optee.mk` |
+| A stable contract | the UUID and literal vectors; ids extend, never renumber | `optee/testdata/vectors.h`, pinned by `test_optee_ta` and `scripts/test_optee_mk.py` (`OpteeTa`) |
+| A version to pin | a trusted-firmware tag that carries the target; for the vault TA (go-enclave #549), interface version 1 (`TFW_VAULT_TA_INTERFACE_VERSION` in `optee/ta/include/tfw_vault_ta.h`), whose handles are 16 bytes | `v0.5.2-alpha` carries `mk/optee.mk`, `optee/ta/` and `optee/vault/` at interface version 1; its handles are 16 random bytes. The 64-bit serial in the handle, and with it "handles are never reused", is newer than that tag |
 
-Before slice 3 starts, go-enclave#206 confirms the command set, or names what
-its software-only slice calls instead. A command go-enclave needs that is not in
-the table is added to [api.md](api.md#the-trusted-application), with the next
-free id, before it is implemented on either side.
+A command go-enclave needs that is not in the table is added to
+[api.md](api.md#the-trusted-application), with the next free id, before it is
+implemented on either side.
 
 ## Open questions for the owner
 

@@ -138,12 +138,14 @@ integration-test-host: integration-test-tools $(IT_GATES)
 # two soft-root rows (soft, net-identity) about 200 s each, the Go suites about
 # 3 min. Five shards, each about 4 min or less of make: integration-test-simavr
 # with boot part 1, each soft-root row a boot part of its own (mk/boot.mk), and
-# the Go suites in two. The shards together are IT_GATES, integration-test-boot
-# as its parts (scripts/test_it_shards.py).
+# the Go suites in two. The version-3 images' round (boot part 4, #1555) runs
+# in shard 4 and is not in those times: it has not been timed yet. The shards
+# together are IT_GATES, integration-test-boot as its parts
+# (scripts/test_it_shards.py).
 IT_SHARD_1 := integration-test-simavr integration-test-boot-1
 IT_SHARD_2 := integration-test-boot-2
 IT_SHARD_3 := integration-test-boot-3
-IT_SHARD_4 := sdk-test app-sdk-check
+IT_SHARD_4 := sdk-test app-sdk-check integration-test-boot-4
 IT_SHARD_5 := xkms-test xkms-test-v1 xkms-e2e-soft
 IT_SHARDS  := 1 2 3 4 5
 
@@ -215,7 +217,7 @@ vuln: security-tools go-govulncheck xkms-vuln
 	@echo "stage vuln: green"
 
 security-tools:
-	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy git)
+	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy cyclonedx-gomod cyclonedx git)
 
 # sdk-lint covers sdk/go; go-vet covers every other module in GO_MODULES.
 go-vet:

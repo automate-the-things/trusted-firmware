@@ -14,7 +14,7 @@
  *           SHA-256 of it, again until it does. The refusals are known
  *           without the multiplication, so tfw_deviceid_p256_reduce
  *           computes the scalar by compares alone and the sign runs one
- *           multiplication, not two (#55). That is the element model's
+ *           multiplication, not two. That is the element model's
  *           reduction, the rule of the design's section 2.1
  *           (test/model/atecc608a.c). It accepts less than [1, n-1]: its
  *           co-Z ladder ends at the point at infinity for the scalars 1,
@@ -47,15 +47,10 @@
 #include "sha256.h"
 #include "../core/secure_zero.h"
 #include "deviceid_p256.h"
+#include "p256_scalar.h"
 
 /* No-op unless a build defines it (deviceid_p256.h). */
 __attribute__((weak)) void tfw_sign_yield(void) {}
-
-/* The order n of the P-256 base point, big-endian (SEC 2, section 2.4.2). */
-static const uint8_t P256_N[32] = {
-    0xFF,0xFF,0xFF,0xFF,0x00,0x00,0x00,0x00,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
-    0xBC,0xE6,0xFA,0xAD,0xA7,0x17,0x9E,0x84,0xF3,0xB9,0xCA,0xC2,0xFC,0x63,0x25,0x51
-};
 
 /* Tries of uECC_compute_public_key on the scalar, and RFC 6979 rounds before
  * a signature does. From k alone each further round is a 2^-32 event at most;
@@ -64,30 +59,6 @@ static const uint8_t P256_N[32] = {
 #define DERIVE_TRIES 8u
 #define SIGN_ROUNDS  8u
 
-/* v < n, for a big-endian 32-byte v. */
-static int below_n(const uint8_t v[32])
-{
-    uint8_t i;
-
-    for (i = 0u; i < 32u; i++) {
-        if (v[i] != P256_N[i]) {
-            return v[i] < P256_N[i];
-        }
-    }
-    return 0;
-}
-
-static int is_zero(const uint8_t v[32])
-{
-    uint8_t acc = 0u;
-    uint8_t i;
-
-    for (i = 0u; i < 32u; i++) {
-        acc = (uint8_t)(acc | v[i]);
-    }
-    return acc == 0u;
-}
-
 /* v -= n. One subtraction is a full reduction: a 256-bit v is below 2n. */
 static void sub_n(uint8_t v[32])
 {
@@ -95,14 +66,13 @@ static void sub_n(uint8_t v[32])
     uint8_t  i = 32u;
 
     while (i--) {
-        uint16_t t = (uint16_t)((uint16_t)v[i] - (uint16_t)P256_N[i] - borrow);
+        uint16_t t = (uint16_t)((uint16_t)v[i] - (uint16_t)tfw_p256_n[i] - borrow);
 
         v[i]   = (uint8_t)t;
         borrow = (uint16_t)((t >> 8) & 1u);
     }
 }
 
-/* The scalar and its point, or 0 with both zeroed. */
 /* v is 1, n-2 or n-1: the scalars in [1, n-1] micro-ecc refuses. Its ladder
  * runs over K = k+n or k+2n and fails where a prefix K >> j is 0, -1 or
  * (n-1)/2 mod n (a point at infinity, or R0 = -R1); for j >= 1 that is K >> 1
@@ -114,22 +84,23 @@ static int is_ladder_edge(const uint8_t v[32])
 
     for (i = 0u; i < 31u; i++) {
         one    = (uint8_t)(one & (v[i] == 0x00u));
-        near_n = (uint8_t)(near_n & (v[i] == P256_N[i]));
+        near_n = (uint8_t)(near_n & (v[i] == tfw_p256_n[i]));
     }
     one    = (uint8_t)(one & (v[31] == 0x01u));
-    near_n = (uint8_t)(near_n & ((v[31] == (uint8_t)(P256_N[31] - 1u)) |
-                                 (v[31] == (uint8_t)(P256_N[31] - 2u))));
+    near_n = (uint8_t)(near_n & ((v[31] == (uint8_t)(tfw_p256_n[31] - 1u)) |
+                                 (v[31] == (uint8_t)(tfw_p256_n[31] - 2u))));
     return (one | near_n) != 0u;
 }
 
 void tfw_deviceid_p256_reduce(const uint8_t seed[32], uint8_t d[32])
 {
     memcpy(d, seed, 32u);
-    while (is_zero(d) || !below_n(d) || is_ladder_edge(d)) {
+    while (!tfw_p256_is_scalar(d) || is_ladder_edge(d)) {
         tfw_sha256(d, 32u, d);
     }
 }
 
+/* The scalar and its point, or 0 with both zeroed. */
 static int derive(const uint8_t seed[32], uint8_t d[32], uint8_t pub[64])
 {
     uint8_t tries;
@@ -172,7 +143,7 @@ int tfw_p256_sign_rfc6979(const uint8_t d[32], const uint8_t digest[32],
     uint8_t  round;
     int      ok = 0;
 
-    if (is_zero(d) || !below_n(d)) {
+    if (!tfw_p256_is_scalar(d)) {
         memset(sig, 0x00, 64u);
         return 0;
     }
@@ -181,7 +152,7 @@ int tfw_p256_sign_rfc6979(const uint8_t d[32], const uint8_t digest[32],
     memset(k_key, 0x00, sizeof k_key);                /* step c */
     memcpy(&m[33], d, 32u);
     memcpy(&m[65], digest, 32u);
-    if (!below_n(&m[65])) {
+    if (!tfw_p256_below_n(&m[65])) {
         sub_n(&m[65]);                                /* bits2octets, 2.3.4 */
     }
     m[32] = 0x00u;
@@ -219,7 +190,7 @@ int tfw_deviceid_p256_sign(const uint8_t seed[32], const uint8_t digest[32],
     uint8_t d[32];
     int     ok;
 
-    /* #55: d by range alone, no public-key multiplication; the sign's own
+    /* d by range alone, no public-key multiplication; the sign's own
      * multiplication is the only one, and it runs the deadline hook. */
     tfw_deviceid_p256_reduce(seed, d);
     ok = tfw_p256_sign_rfc6979(d, digest, sig);

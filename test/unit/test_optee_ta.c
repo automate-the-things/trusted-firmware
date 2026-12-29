@@ -999,6 +999,58 @@ static void test_another_tas_blob_does_not_unseal(void)
     assert_nothing_left_open();
 }
 
+/* The command derived its key, and cleared the PRK and the key before it returned. */
+static void assert_key_cleared_after(TEE_Result want, uint32_t cmd, const void *in, size_t in_len,
+                                     size_t out_len)
+{
+    uint8_t out[128];
+
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(sizeof(out), out_len);
+    tfw_tee_mock_macs = 0u;
+    TEST_ASSERT_EQUAL_HEX32(want, run_seal_cmd(cmd, in, in_len, 0u, out, &out_len));
+    TEST_ASSERT_NOT_EQUAL_UINT(0u, tfw_tee_mock_macs);
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_tee_mock_macs_uncleared);
+    assert_nothing_left_open();
+}
+
+static void test_seal_clears_its_derived_key_on_every_return(void)
+{
+    be_the_vectors_ta(TFW_TA_VEC_SEAL1_TA_UNIQUE_KEY);
+    assert_key_cleared_after(TEE_SUCCESS, TFW_TA_CMD_SEAL, TFW_TA_VEC_SEAL1_PLAINTEXT,
+                             sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT), sizeof(TFW_TA_VEC_SEAL1_BLOB));
+    assert_key_cleared_after(TEE_ERROR_SHORT_BUFFER, TFW_TA_CMD_SEAL, TFW_TA_VEC_SEAL1_PLAINTEXT,
+                             sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT),
+                             sizeof(TFW_TA_VEC_SEAL1_BLOB) - 1u);
+}
+
+static void test_unseal_clears_its_derived_key_on_every_return(void)
+{
+    uint8_t flipped[sizeof(TFW_TA_VEC_SEAL1_BLOB)];
+
+    be_the_vectors_ta(TFW_TA_VEC_SEAL1_TA_UNIQUE_KEY);
+    memcpy(flipped, TFW_TA_VEC_SEAL1_BLOB, sizeof(flipped));
+    flipped[sizeof(flipped) - 1u] ^= 0x01u;
+    assert_key_cleared_after(TEE_SUCCESS, TFW_TA_CMD_UNSEAL, TFW_TA_VEC_SEAL1_BLOB,
+                             sizeof(TFW_TA_VEC_SEAL1_BLOB), sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT));
+    assert_key_cleared_after(TEE_ERROR_MAC_INVALID, TFW_TA_CMD_UNSEAL, flipped, sizeof(flipped),
+                             sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT));
+    assert_key_cleared_after(TEE_ERROR_BAD_FORMAT, TFW_TA_CMD_UNSEAL, TFW_TA_VEC_SEAL1_BLOB,
+                             sizeof(TFW_TA_VEC_SEAL1_BLOB) - 1u,
+                             sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT));
+    assert_key_cleared_after(TEE_ERROR_SHORT_BUFFER, TFW_TA_CMD_UNSEAL, TFW_TA_VEC_SEAL1_BLOB,
+                             sizeof(TFW_TA_VEC_SEAL1_BLOB),
+                             sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT) - 1u);
+    /* Neither working copy fits, then the blob's alone does. */
+    tfw_tee_mock_heap = sizeof(TFW_TA_VEC_SEAL1_BLOB) - 1u;
+    assert_key_cleared_after(TEE_ERROR_OUT_OF_MEMORY, TFW_TA_CMD_UNSEAL, TFW_TA_VEC_SEAL1_BLOB,
+                             sizeof(TFW_TA_VEC_SEAL1_BLOB), sizeof(TFW_TA_VEC_SEAL1_BLOB));
+    tfw_tee_mock_heap = sizeof(TFW_TA_VEC_SEAL1_BLOB);
+    assert_key_cleared_after(TEE_ERROR_OUT_OF_MEMORY, TFW_TA_CMD_UNSEAL, TFW_TA_VEC_SEAL1_BLOB,
+                             sizeof(TFW_TA_VEC_SEAL1_BLOB), sizeof(TFW_TA_VEC_SEAL1_PLAINTEXT));
+    tfw_tee_mock_heap = 0u;
+    TEST_ASSERT_EQUAL_size_t(0u, tfw_tee_mock_heap_used);
+}
+
 /* A refusal before any key: no session opened, nothing drawn, the output untouched. */
 static void assert_seal_cmd_refused(uint32_t cmd, uint32_t types, size_t aad_len)
 {
@@ -1170,6 +1222,8 @@ int main(void)
     RUN_TEST(test_a_flipped_ciphertext_byte_answers_mac_invalid);
     RUN_TEST(test_a_blob_that_is_not_a_blob_answers_bad_format);
     RUN_TEST(test_another_tas_blob_does_not_unseal);
+    RUN_TEST(test_seal_clears_its_derived_key_on_every_return);
+    RUN_TEST(test_unseal_clears_its_derived_key_on_every_return);
     RUN_TEST(test_seal_and_unseal_refuse_the_wrong_param_types);
     RUN_TEST(test_seal_and_unseal_refuse_associated_data);
     RUN_TEST(test_seal_and_unseal_refuse_a_missing_buffer);

@@ -24,7 +24,7 @@ ARG TARGETARCH
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN=/out
 RUN apk add --no-cache curl tar
 COPY scripts/tool-pins.sh /tmp/tool-pins.sh
-# gosec builds in a throwaway module so x/tools and x/net can be raised to XTOOLS_VERSION and XNET_VERSION (see tool-pins.sh); the others build with the x/tools their go.mod names.
+# gosec and cyclonedx-gomod each build in a throwaway module, gosec so x/tools and x/net can be raised to XTOOLS_VERSION and XNET_VERSION, cyclonedx-gomod so x/net can be raised to XNET_VERSION (see tool-pins.sh); the others build with the modules their go.mod names.
 RUN --mount=type=secret,id=goproxy \
     set -eu; \
     . /tmp/tool-pins.sh; \
@@ -39,6 +39,11 @@ RUN --mount=type=secret,id=goproxy \
       retry go install github.com/securego/gosec/v2/cmd/gosec; \
       cd /; rm -rf "$d" ); \
     retry go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
+    ( d="$(mktemp -d)"; cd "$d"; \
+      go mod init cyclonedx-gomod-build; \
+      retry go get "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@${CYCLONEDX_GOMOD_VERSION}" "golang.org/x/net@${XNET_VERSION}"; \
+      retry go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod; \
+      cd /; rm -rf "${d:?}" ); \
     case "${TARGETARCH:-amd64}" in \
       amd64) arch=64bit; sum="${TRIVY_SHA256_LINUX_AMD64}" ;; \
       arm64) arch=ARM64; sum="${TRIVY_SHA256_LINUX_ARM64}" ;; \
@@ -61,7 +66,18 @@ RUN --mount=type=secret,id=goproxy \
     echo "${sum}  /tmp/${d}.tar.gz" > /tmp/gh.sha256; \
     sha256sum -c /tmp/gh.sha256; \
     tar -xzf "/tmp/${d}.tar.gz" -C /out --strip-components=2 "${d}/bin/gh"; \
-    rm -f "/tmp/${d}.tar.gz"
+    rm -f "/tmp/${d}.tar.gz"; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x64; sum="${CYCLONEDX_CLI_SHA256_LINUX_AMD64}" ;; \
+      arm64) arch=arm64; sum="${CYCLONEDX_CLI_SHA256_LINUX_ARM64}" ;; \
+      *) echo "no cyclonedx-cli pin for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    f="cyclonedx-linux-${arch}"; \
+    retry curl -fsSL -o "/tmp/${f}" "https://github.com/CycloneDX/cyclonedx-cli/releases/download/${CYCLONEDX_CLI_VERSION}/${f}"; \
+    echo "${sum}  /tmp/${f}" > /tmp/cyclonedx.sha256; \
+    sha256sum -c /tmp/cyclonedx.sha256; \
+    install -m 0755 "/tmp/${f}" /out/cyclonedx; \
+    rm -f "/tmp/${f:?}"
 
 # github.com/jeremyhahn/* modules resolve from the forge through git, so this stage has git and base does not.
 FROM ${GO_IMAGE} AS modules
@@ -139,6 +155,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && git config --system --add safe.directory '*'
 COPY --from=tools /out/ /usr/local/bin/
+# cyclonedx is a .NET program, and the image has no libicu: without this it aborts at start.
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 
 # The toolchain versions are an input to every measurement this image makes, the size budget, the reproducible-build hash, so a number that moved can be attributed to the code or to the compiler.
 RUN { echo "# trusted-firmware devcontainer (toolchain)"; \
@@ -152,6 +170,8 @@ RUN { echo "# trusted-firmware devcontainer (toolchain)"; \
       done; \
       trivy --version | head -1; \
       gh --version | head -1; \
+      echo cyclonedx-gomod; cyclonedx-gomod version || exit 1; \
+      echo cyclonedx; cyclonedx --version || exit 1; \
     } > /etc/ci-toolchain.txt
 
 USER 10001:10001

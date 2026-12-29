@@ -35,6 +35,10 @@ DIGITAL_READ  req  pin:u8                                    resp  level:u8
 DIGITAL_WRITE req  pin:u8  level:u8(0|1)                      resp  (none)
 ```
 
+`PIN_MODE` and `DIGITAL_WRITE` answer `TFW_ERR_RESERVED_PIN` on a reserved or
+in-use pin, and on one SPI or I2C holds ([Buses](#buses)). `DIGITAL_READ` works
+on all of them.
+
 ## Pin scheduler
 
 | command | id | min/max payload |
@@ -53,8 +57,8 @@ TIMER_QUERY   req  pin:u8                                     resp  active:u8  h
 deadline that has passed but not yet been swept, or whose revert the HAL
 refused.
 
-`TIMER_SET` checks in this order: a reserved or in-use pin, or one SPI holds, is
-`TFW_ERR_RESERVED_PIN`, a pin the board does not have returns the pin lookup's
+`TIMER_SET` checks in this order: a reserved or in-use pin, or one SPI or I2C
+holds, is `TFW_ERR_RESERVED_PIN`, a pin the board does not have returns the pin lookup's
 status, a `level` above 1 or an `ms` outside the bound is `TFW_ERR_RANGE`, and
 a new pin while all `TFW_SCHED_SLOTS` slots are held is `TFW_ERR_NO_SLOT`.
 Re-arming a pin that already has a timer reuses its slot and replaces its
@@ -126,6 +130,7 @@ A pin has one owner on every board, and these answer `TFW_ERR_BUSY`:
 pin held.
 
 Once SPI is on, both answer `TFW_ERR_RESERVED_PIN` on its pins ([Buses](#buses)).
+Once I2C is on, `PWM_WRITE` answers it on SDA and SCL.
 
 ## Pulse
 
@@ -211,10 +216,11 @@ by `TFW_MAX_PAYLOAD - 1`.
 
 `I2C_CONFIG` and `SPI_CONFIG` reconfigure the generic bus's clock (I2C) or
 mode/clock-divider/bit-order (SPI). Neither is required before `I2C_XFER` or
-`SPI_XFER` work: `tfw_bus_init()` applies `TFW_I2C_DEFAULT_HZ` (100 kHz) at boot,
-and an `SPI_XFER` with no `SPI_CONFIG` before it switches SPI on with
-`TFW_SPI_DEFAULT_MODE`/`_CLKDIV`/`_LSB_FIRST` (mode 0, slowest divider,
-MSB-first). `hz` outside `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz), or
+`SPI_XFER` work: an `I2C_XFER` with no `I2C_CONFIG` before it switches I2C on at
+`TFW_I2C_DEFAULT_HZ` (100 kHz), and an `SPI_XFER` with no `SPI_CONFIG` before it
+switches SPI on with `TFW_SPI_DEFAULT_MODE`/`_CLKDIV`/`_LSB_FIRST` (mode 0,
+slowest divider, MSB-first). `hz` outside
+`TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz), or
 `mode`/`clkdiv` above 3, or `lsb_first` above 1, is `TFW_ERR_RANGE`.
 
 An image with an external store on the SPI bus switches SPI on at startup, so
@@ -246,6 +252,28 @@ The pins:
 - A command refused for its arguments takes no pin.
 
 The other boards name no SPI pins, so SPI reserves none there.
+
+I2C is off after boot too, and its pins are free for GPIO until the first
+`I2C_CONFIG` or `I2C_XFER` the device accepts. Once on, it holds SDA and SCL
+until reset, also when no device answered that transfer. The pins:
+
+| board | SDA | SCL |
+|---|---:|---:|
+| ATmega328P | 18 | 19 |
+| ATmega2560 | 20 | 21 |
+| ATmega32U4 | 2 | 3 |
+
+- On a held pin, `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`,
+  `ONEWIRE_RESET`, `ONEWIRE_WRITE` and `ONEWIRE_READ` answer
+  `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works.
+- While an armed timer or PWM is on SDA or SCL, the first I2C command answers
+  `TFW_ERR_BUSY`, and I2C stays off. Let the timer revert or send
+  `TIMER_CANCEL` or `PWM_WRITE` with `duty=0`, then send it again.
+- Either pin as `cs_pin` is `TFW_ERR_PROTECTED_REGION`.
+- A command refused for its address, its length or its rate takes no pin.
+
+The other boards name no I2C pins, so I2C reserves none there. A secure
+element's driver uses the bus without taking the pins from GPIO.
 
 On a build whose crypto tier is the secure element (`CryptoTier ==
 CryptoSecureElement` in `CAPS`), `I2C_CONFIG` refuses EVERY request with

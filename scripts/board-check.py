@@ -190,7 +190,7 @@ def board_tiers(path):
     """Every tier a profile.mk lists in BOARD_TIERS, a += line and a
     continued line included: [] when it states none."""
     tiers = []
-    for line in read(path).replace("\\\n", " ").splitlines():
+    for line in MK_CONTINUED.sub(r"\1 ", read(path)).splitlines():
         m = re.match(r"^\s*BOARD_TIERS\s*(?::=|\?=|\+=|=)(.*)$", line.split("#", 1)[0])
         if m:
             tiers.extend(m.group(1).split())
@@ -199,19 +199,19 @@ def board_tiers(path):
 
 # A comment, or a literal: the literal is matched so that a comment marker
 # inside a string ("https://...") does not hide the code after it.
-C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')", re.S)
+C_COMMENT = re.compile(r"/\*.*?\*/|//(?:\\\n|[^\n])*|(\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')", re.S)
 
 
 def strip_c_comments(text, keep_lines=False):
     """`text` with each block comment one space, as in C, and each line comment
-    gone. keep_lines puts a block comment's line breaks after its space, so
-    that a line keeps its number."""
+    gone, with the next line where it ends in a backslash. keep_lines keeps a
+    comment's line breaks, a block comment's after its space, so that a line
+    keeps its number."""
     def blank(m):
         if m.group(1):
             return m.group(1)
-        if m.group(0).startswith("//"):
-            return ""
-        return " " + "\n" * (m.group(0).count("\n") if keep_lines else 0)
+        space = "" if m.group(0).startswith("//") else " "
+        return space + "\n" * (m.group(0).count("\n") if keep_lines else 0)
     return C_COMMENT.sub(blank, text)
 
 

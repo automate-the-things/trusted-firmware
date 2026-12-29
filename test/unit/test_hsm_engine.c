@@ -104,6 +104,13 @@ static const uint8_t SET_SCRIPTED_WIPE[] = {
     0x03u, 0xA0u, 0x04u, 0x19u, 0x03u, 0xE8u, 0x05u, 0x19u, 0x01u, 0xF4u,
 };
 
+/* One policy, S2: [record, keys-wipe], no wipe flag: R2 skips the wipe, so
+ * its response only records. */
+static const uint8_t SET_RECORD_AND_WIPE[] = {
+    0xA5u, 0x01u, 0x01u, 0x02u, 0x81u, 0x81u, 0x83u, 0x02u, 0x82u, 0x06u, 0x04u, 0xF4u,
+    0x03u, 0xA0u, 0x04u, 0x19u, 0x03u, 0xE8u, 0x05u, 0x19u, 0x01u, 0xF4u,
+};
+
 /* SET_A with signal 7 where S2 is: refused by the reader. */
 static const uint8_t SET_BAD[] = {
     0xA5u, 0x01u, 0x01u, 0x02u, 0x81u, 0x81u, 0x83u, 0x07u, 0x81u, 0x01u, 0xF4u,
@@ -129,11 +136,36 @@ static uint8_t      n_acted;
 static tfw_status_t wipe_st;
 static tfw_status_t act_st;
 
+/* The actions and the notices in the one order the port saw them: an action
+ * is its number, a notice NOTICE | its code. */
+#define NOTICE   0x80u
+#define ASSERTED (NOTICE | TFW_HSM_NOTICE_TAMPER_ASSERTED)
+#define IMMINENT (NOTICE | TFW_HSM_NOTICE_SHUTDOWN_IMMINENT)
+static uint8_t      trace[64];
+static uint8_t      n_trace;
+static tfw_status_t notice_st;
+
+static void traced(uint8_t what)
+{
+    TEST_ASSERT_LESS_THAN_UINT8(sizeof trace, n_trace);
+    trace[n_trace++] = what;
+}
+
 tfw_status_t tfw_hsm_port_act(uint8_t action)
 {
     TEST_ASSERT_LESS_THAN_UINT8(sizeof acted, n_acted);
     acted[n_acted++] = action;
+    traced(action);
     return action == TFW_HSM_ACT_KEYS_WIPE ? wipe_st : act_st;
+}
+
+tfw_status_t tfw_hsm_port_notice(const uint8_t *rec, uint8_t n)
+{
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_NOTICE_LEN, n);
+    TEST_ASSERT_LESS_THAN_UINT8(NOTICE, rec[8]);
+    TEST_ASSERT_EQUAL_HEX8(0u, rec[9]);
+    traced((uint8_t)(NOTICE | rec[8]));
+    return notice_st;
 }
 
 static tfw_status_t measure_st;
@@ -155,8 +187,20 @@ tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
         TEST_ASSERT_EQUAL_UINT8_MESSAGE(sizeof want_, n_acted, "count");  \
         TEST_ASSERT_EQUAL_HEX8_ARRAY(want_, acted, sizeof want_);         \
         n_acted = 0u;                                                     \
+        n_trace = 0u;                                                     \
     } while (0)
 #define NO_ACTS() TEST_ASSERT_EQUAL_UINT8_MESSAGE(0u, n_acted, "count")
+/* The same for the actions and the notices together. */
+#define TRACE(...)                                                        \
+    do {                                                                  \
+        static const uint8_t seen_[] = { __VA_ARGS__ };                   \
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(sizeof seen_, n_trace, "trace");  \
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(seen_, trace, sizeof seen_);         \
+        n_acted = 0u;                                                     \
+        n_trace = 0u;                                                     \
+    } while (0)
+#define LOCK_TRACE TFW_HSM_ACT_PHY_OFF, IMMINENT, TFW_HSM_ACT_POWER_OFF, \
+                   TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_RECORD
 
 static uint32_t rnd(void)
 {
@@ -188,10 +232,12 @@ void setUp(void)
     TEST_ASSERT_EQUAL_INT(1, uECC_compute_public_key(priv, pub, uECC_secp256r1()));
     TEST_ASSERT_EQUAL_MEMORY(SUIT_TENANT_PUB, pub, sizeof pub);
     n_acted = 0u;
+    n_trace = 0u;
     n_measured = 0u;
     measure_st = TFW_OK;
     wipe_st = TFW_OK;
     act_st  = TFW_OK;
+    notice_st = TFW_OK;
     tfw_hsm_record_erase();
     tfw_hsm_init(&h, 0u);
 }
@@ -586,7 +632,7 @@ static void test_r7_a_refused_envelope_leaves_the_previous_policy(void)
     TEST_ASSERT_EQUAL_UINT32(4u, h.refused);
 }
 
-/* R7, owner ruling 1234 ("every refusal counts"): each refusal tfw_hsm_load
+/* R7, every refusal counts: each refusal tfw_hsm_load
  * makes steps the counter by exactly one and leaves the policy as it was. */
 static void test_r7_every_load_refusal_counts_once(void)
 {
@@ -616,7 +662,7 @@ static void test_r7_every_load_refusal_counts_once(void)
     TEST_ASSERT_EQUAL_UINT32(before.refused + 1u, h.refused);
     unchanged_since(&before);
 
-    /* A script the set does not name (ruling 1234). */
+    /* A script the set does not name. */
     memcpy(&before, &h, sizeof before);
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, script(SUIT_SCRIPT_BODY, sizeof SUIT_SCRIPT_BODY));
     TEST_ASSERT_EQUAL_UINT32(before.refused + 1u, h.refused);
@@ -747,7 +793,7 @@ static void test_a_script_named_by_the_second_policy_alone_loads_and_is_kept(voi
 }
 
 /* load_script's TFW_ERR_NO_SLOT: a named, readable script past the last slot
- * is refused and counted (R7: the NO_SLOT refusal counts, owner ruling 1234),
+ * is refused and counted (R7: the NO_SLOT refusal counts),
  * and the scripts held, the set and the floor stay. */
 static void test_a_script_past_the_last_slot_is_refused_and_the_held_stay(void)
 {
@@ -768,7 +814,7 @@ static void test_a_script_past_the_last_slot_is_refused_and_the_held_stay(void)
     unchanged_since(&before);
 }
 
-/* R7, owner ruling 1234: a script the set does not name counts once whatever
+/* R7: a script the set does not name counts once whatever
  * the slots hold, and the scripts held stay. */
 static void test_r7_an_unnamed_script_counts_with_scripts_held(void)
 {
@@ -1198,6 +1244,102 @@ static void test_a6_a_full_record_does_not_stop_the_engine(void)
     TEST_ASSERT_EQUAL_UINT16(11u, tfw_hsm_record_dropped());
 }
 
+/* The notice to the A55 (architecture.md section 3, "The notice to the A55"):
+ * asserted once, before the response's first action, whichever rule locks
+ * down. */
+static void test_a_lockdown_sends_the_notice_before_its_first_action(void)
+{
+    tfw_hsm_signal(&h, S1, 10u);                            /* R1: no set */
+    TRACE(ASSERTED, LOCK_TRACE);
+
+    tfw_hsm_init(&h, 0u);
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_B, 1u, 0u));
+    tfw_hsm_signal(&h, S1, 10u);                            /* R2: not named */
+    TRACE(ASSERTED, LOCK_TRACE);
+
+    tfw_hsm_init(&h, 0u);
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    tfw_hsm_signal(&h, S3, 10u);                            /* script not held */
+    TRACE(ASSERTED, LOCK_TRACE);
+
+    tfw_hsm_init(&h, 0u);
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    tfw_hsm_tick(&h, 1001u);                                /* R5: silence */
+    TRACE(ASSERTED, LOCK_TRACE);
+}
+
+/* The stop is announced once, before the first action that takes the A55
+ * down: A2, A3 or A5. */
+static void test_a_stop_is_announced_before_the_a55_goes_off(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_A, sizeof SCRIPT_A));
+    TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_B, sizeof SCRIPT_B));
+    tfw_hsm_signal(&h, S1, 10u);                            /* A3, then A5 */
+    TRACE(ASSERTED, IMMINENT, TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_SHUTDOWN);
+    tfw_hsm_signal(&h, S3, 20u);                            /* script A: A6, then A5 */
+    TRACE(ASSERTED, TFW_HSM_ACT_RECORD, IMMINENT, TFW_HSM_ACT_SHUTDOWN);
+    tfw_hsm_signal(&h, S4, 30u);                            /* script B: A1, then A2 */
+    TRACE(ASSERTED, TFW_HSM_ACT_PHY_OFF, IMMINENT, TFW_HSM_ACT_POWER_OFF);
+    tfw_hsm_signal(&h, S2, 40u);                            /* A6, A1: the A55 stays on */
+    TRACE(ASSERTED, TFW_HSM_ACT_RECORD, TFW_HSM_ACT_PHY_OFF);
+}
+
+/* A6 alone tells the A55 nothing, nor does a list whose only other action is
+ * the wipe R2 skips. */
+static void test_a_response_that_only_records_sends_no_notice(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_select(&h, 1u));
+    tfw_hsm_signal(&h, S5, 10u);
+    TRACE(TFW_HSM_ACT_RECORD);
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_RECORD_AND_WIPE, 2u, 0u));
+    tfw_hsm_signal(&h, S2, 20u);
+    TRACE(TFW_HSM_ACT_RECORD);
+    TEST_ASSERT_EQUAL_UINT8(0u, h.locked);
+}
+
+/* The wipe and the lockdown after it are one response: one assertion, one
+ * stop, and neither zeroisation code, acknowledged or not. */
+static void test_a_wipe_sends_no_zeroisation_code(void)
+{
+    static const tfw_status_t answers[] = { TFW_OK, TFW_ERR_UNSUPPORTED };
+
+    for (uint8_t i = 0u; i < sizeof answers / sizeof answers[0]; i++) {
+        tfw_hsm_init(&h, 0u);
+        wipe_st = answers[i];
+        TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+        tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 100u);
+        tfw_hsm_signal(&h, S1, 200u);
+        TRACE(ASSERTED, TFW_HSM_ACT_KEYS_WIPE, LOCK_TRACE);
+        TEST_ASSERT_EQUAL_UINT8(answers[i] == TFW_OK ? 1u : 0u, h.wiped);
+        TEST_ASSERT_EQUAL_UINT8(1u, h.locked);
+    }
+}
+
+/* Whatever the port answers a notice, the response runs whole, and the A6
+ * record holds the verdict, the signal and the actions alone. */
+static void test_a_refused_notice_changes_no_action(void)
+{
+    static const tfw_status_t answers[] = { TFW_ERR_UNSUPPORTED, TFW_ERR_TIMEOUT, TFW_ERR_BUSY };
+
+    for (uint8_t i = 0u; i < sizeof answers / sizeof answers[0]; i++) {
+        notice_st = answers[i];
+        tfw_hsm_record_erase();
+        tfw_hsm_init(&h, 0u);
+        TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+        tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 100u);
+        tfw_hsm_signal(&h, S1, 200u);
+        TRACE(ASSERTED, TFW_HSM_ACT_KEYS_WIPE, LOCK_TRACE);
+        TEST_ASSERT_EQUAL_UINT8(1u, h.wiped);
+        TEST_ASSERT_EQUAL_UINT8(1u, h.locked);
+        /* The verdict, the signal, V consulted, the wipe, lockdown's four. */
+        TEST_ASSERT_EQUAL_UINT8(8u, tfw_hsm_record_count());
+        rec_is(3u, TFW_HSM_REC_ACTION, TFW_HSM_ACT_KEYS_WIPE, TFW_OK, 200u);
+        rec_is(5u, TFW_HSM_REC_ACTION, TFW_HSM_ACT_POWER_OFF, TFW_OK, 200u);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1249,5 +1391,10 @@ int main(void)
     RUN_TEST(test_a6_r3_an_acknowledged_wipe_records_signal_decision_wipe_lockdown);
     RUN_TEST(test_a6_r3_a_refused_wipe_records_the_ports_status);
     RUN_TEST(test_a6_a_full_record_does_not_stop_the_engine);
+    RUN_TEST(test_a_lockdown_sends_the_notice_before_its_first_action);
+    RUN_TEST(test_a_stop_is_announced_before_the_a55_goes_off);
+    RUN_TEST(test_a_response_that_only_records_sends_no_notice);
+    RUN_TEST(test_a_wipe_sends_no_zeroisation_code);
+    RUN_TEST(test_a_refused_notice_changes_no_action);
     return UNITY_END();
 }

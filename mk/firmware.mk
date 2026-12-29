@@ -184,7 +184,7 @@ CRYPTO ?= soft
 
 # A tier a board's profile refuses (BOARD_REFUSED_TIERS) is not built, not even on request: the ATmega328P is supported only with a secure element, so CRYPTO=soft there, or CRYPTO=auto with the soft root linked beside the element, is an image nobody supports.
 ifneq ($(filter $(CRYPTO),$(BOARD_REFUSED_TIERS)),)
-$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with its $(BOARD_TIERS) tier (owner ruling 2026-10-17, m522))
+$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with a secure element, its $(BOARD_TIERS) tier)
 endif
 
 # MEASURE_SOFT_CSR=1 (the soft tier, below) measures the one soft AVR row left, the ATmega2560's.
@@ -192,7 +192,7 @@ MEASURE_SOFT_CSR       ?= 0
 MEASURE_SOFT_CSR_BOARD := atmega2560
 ifeq ($(MEASURE_SOFT_CSR),1)
 ifneq ($(BOARD),$(MEASURE_SOFT_CSR_BOARD))
-$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures the $(MEASURE_SOFT_CSR_BOARD) soft row only (owner ruling 2026-10-17, m522))
+$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures what ATTEST_CSR costs a soft image on the $(MEASURE_SOFT_CSR_BOARD)'s budget only)
 endif
 ifneq ($(CRYPTO),soft)
 $(error MEASURE_SOFT_CSR=1 measures CRYPTO=soft, not CRYPTO=$(CRYPTO))
@@ -335,7 +335,7 @@ endif
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
 ifeq ($(OTA_MANIFEST),1)
-$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the manifest check stays off the ATmega328P and ATmega32U4 (owner queue 176, option (a)); the image is left to tfw-boot's signature. See docs/ota/engineering.md)
+$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the ATmega328P and ATmega32U4 link no manifest reader: tfw-boot checks the signature in the image's trailer at every boot. See docs/ota/engineering.md)
 endif
 endif
 ifneq ($(filter $(CRYPTO)$(OTA_MANIFEST),atecc608a1 auto1),)
@@ -501,6 +501,7 @@ endif
 ifeq ($(HSM)$(CRYPTO),1soft)
 HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
             src/core/hsm_engine.c src/core/hsm_cmd.c src/core/hsm_loop.c \
+            src/core/hsm_notice.c src/core/crc32.c \
             src/core/hsm_record.c src/core/hsm_store_ram.c \
             src/crypto/soft/verify_p256.c src/third_party/micro-ecc/uECC.c \
             $(wildcard $(HAL_SOC_DIR)/hsm_port.c) $(wildcard $(HAL_SOC_DIR)/hsm_intake.c)
@@ -748,7 +749,8 @@ else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
 
-# Sorted, not wildcard-ordered.
+# Sorted, not wildcard-ordered. An SoC whose SCMI channel checks a CRC-32
+# (scmi_mu.c) links crc32.c, with the tamper-response engine or without it.
 FW_SRCS := $(sort \
   src/main.c \
   src/proto/crc16.c src/proto/frame.c src/proto/transport.c $(LINK_SRCS) \
@@ -760,6 +762,7 @@ FW_SRCS := $(sort \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
   $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
   $(BOARD_DIR)/board.c $(UART_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(if $(HAL_SOC_DIR),$(if $(wildcard $(HAL_SOC_DIR)/scmi_mu.c),src/core/crc32.c)) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))

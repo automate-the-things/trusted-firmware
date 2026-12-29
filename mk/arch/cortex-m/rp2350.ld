@@ -3,9 +3,10 @@
 /*
  * The RP2350 SoC's images, application and tfw-boot alike (row rp2350).
  *
- * mps2-tz.ld's layout and its symbols (mk/arch/cortex-m.mk passes every
- * address from the board's profile.mk), with one addition: the boot ROM's
- * IMAGE_DEF block right after the vector table. The ROM boots an image only
+ * image.ld's layout and its symbols (mk/arch/cortex-m.mk passes every
+ * address from the board's profile.mk), with two additions: the code that
+ * runs while XIP is off, in .data, and the boot ROM's IMAGE_DEF block right
+ * after the vector table. The ROM boots an image only
  * if it finds a valid block within the first 4 KiB of flash ([RP-DS], boot
  * ROM chapter, "Blocks"; release 8 §5.1.12 and §5.9.1), and it takes the initial stack pointer and the
  * entry point from the vector table at the image's start. tfw-boot is the

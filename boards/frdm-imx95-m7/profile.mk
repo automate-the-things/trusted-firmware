@@ -46,10 +46,11 @@ BOARD_FEATURES_ON += IMXBOOT
 BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
-# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE once it is up). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md item 10), so tfw_crypto_init refuses and sends nothing, and CAPS reports no tier. No alias certificate and no CSR: board_profile.h turns both off.
+# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE once it is up). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md slice 4), so tfw_crypto_init refuses and sends nothing, and CAPS reports no tier. No alias certificate and no CSR: board_profile.h turns both off.
 BOARD_TIERS    := soft ele
 ARCH_CRYPTO_TIERS  := ele
-ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c
+# p256_key_slot.c: the image key tfw_crypto_verify_image verifies under, erased until it is provisioned. Its pin's parser, boot/boot_platform.c, is in every image with a RAM_END (mk/firmware.mk, IDENTITY_SRCS).
+ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c boot/verify/p256_key_slot.c
 # Nothing to provision: the enclave makes the key at each start and keeps it. mk/firmware.mk refuses PROVISION=1.
 ARCH_PROV_BACKEND_ele := none
 

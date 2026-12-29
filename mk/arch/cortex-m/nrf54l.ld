@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The nrf54l SoC's images (#17): mps2-tz.ld's layout, with the vector table
+ * The nrf54l SoC's images: image.ld's layout, with the vector table
  * made long enough for this SoC's interrupt numbers.
  *
  * No MEMORY block and no address: mk/arch/cortex-m.mk passes every one as a
