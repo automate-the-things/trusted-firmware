@@ -1,6 +1,6 @@
 # ATtiny85
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > The normative contract is [`adding-a-board.md`](adding-a-board.md). This page
 > records what the ATtiny85 build (`boards/attiny85/`, `src/hal/avr/hal_uart_soft.c`,
@@ -10,7 +10,8 @@
 the 6 144 `FLASH_BUDGET` and 176 bytes of statics against the 256 `RAM_BUDGET`
 (avr-gcc 14.2.0). It fits only as a build that carries no crypto provider
 (`BOARD_TIERS := none`, `CRYPTO ?= none`) and with the capabilities below turned
-off in `board_profile.h`. The half of the part the budget does not spend is
+off in `board_profile.h`. What the budgets leave, a quarter of the flash and
+half of the SRAM, is
 flash for a later feature and SRAM for the stack, which `avr-size` does not
 count.
 
@@ -55,7 +56,9 @@ host learns before it tries.
 
 Payload is **32 bytes**, not 64. `TFW_MAX_PAYLOAD` is reported in `CAPS`, so a
 host sizes its `EEPROM_WRITE` and `PING` from the device's answer rather than
-from a constant. A host that hard-codes 64 gets `TFW_ERR_BAD_ARGC` here.
+from a constant. A host that hard-codes 64 gets no answer here: the framer
+refuses the length byte before there is a sequence number to answer, and only
+the format-error counter in `SYS_INFO` shows it (`src/proto/transport.c`).
 
 ## Where the part breaks an assumption the mega boards share
 
@@ -193,8 +196,11 @@ though it is not the truth about the part.
 ## What this board is for
 
 A peripheral behind something that can attest, not a device that attests. It
-answers `CAPS`, `PING`, `SYS_INFO`, the GPIO commands, `ANALOG_READ`, the three
-timer commands, `PULSE_IN`/`PULSE_CAPTURE` and the two EEPROM commands, over a
+answers `CAPS`, `PING`, `RESET`, `SYS_INFO`, the GPIO commands, `ANALOG_READ` and
+`ADC_REF` (the external reference is `TFW_ERR_UNSUPPORTED`: AREF is the UART's
+receive pin), the three timer commands, `PULSE_IN`/`PULSE_CAPTURE` and the two
+EEPROM commands (a write below `0x140` is refused with
+`TFW_ERR_PROTECTED_REGION`, though this part has no tfw-boot), over a
 software serial link at 19200 baud. For 6 pins and 8 KB that is the whole useful
 surface of the part.
 

@@ -26,6 +26,8 @@
 #include "deviceid_p256.h"
 #include "psa/service.h"
 #include "tfw/dice_psa.h"
+#include "../../src/caps/alias.h"
+#include "../../src/caps/csr.h"
 #include "../../src/core/app_runner.h"
 #include "../../src/core/handoff.h"
 #include "../../src/core/platform_id.h"
@@ -373,6 +375,28 @@ void test_attest_is_the_cores_with_the_partitions_counter_and_clock(void)
     written(0u, want, sizeof want);
 }
 
+/* The request's signature leaves the partition under the alias key it answers
+ * for ALIAS_PUB, never under the DeviceID key (#608 slice 9g). */
+void test_csr_verifies_under_the_alias_key_only(void)
+{
+    psa_fake_msg_t    m = good(TFW_DICE_PSA_CSR);
+    uint8_t           alias[TFW_DICE_KEY_LEN], deviceid[TFW_DICE_KEY_LEN];
+    uint8_t           digest[TFW_SHA256_LEN];
+    const uint8_t    *sig;
+    size_t            len;
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, alias, NULL, TFW_CRYPTO_SOFTWARE };
+
+    init_core();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_pub(alias));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_deviceid_pub(deviceid));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cri_digest(&p, digest));
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    sig = psa_fake_written(0u, &len);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_SIG_LEN, len);
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(alias, digest, sizeof digest, sig, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL_INT(0, uECC_verify(deviceid, digest, sizeof digest, sig, uECC_secp256r1()));
+}
+
 void test_csr_is_the_cores(void)
 {
     psa_fake_msg_t m = good(TFW_DICE_PSA_CSR);
@@ -568,6 +592,7 @@ int main(void)
     RUN_TEST(test_alias_cert_pages_are_the_cores);
     RUN_TEST(test_alias_cert_past_the_end_is_the_cores_refusal);
     RUN_TEST(test_attest_is_the_cores_with_the_partitions_counter_and_clock);
+    RUN_TEST(test_csr_verifies_under_the_alias_key_only);
     RUN_TEST(test_csr_is_the_cores);
     RUN_TEST(test_a_larger_out_vector_takes_the_listed_length);
     RUN_TEST(test_before_init_every_type_is_not_provisioned_and_writes_nothing);

@@ -1,6 +1,6 @@
 # ADR: the Cortex-M reference part and its CI emulation target
 
-> **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: **ACCEPTED**.
@@ -61,9 +61,9 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
   - A `boot/hal/<arch>/` directory.
 
   A board's `profile.mk` names its `ARCH` (see `mk/arch/avr.mk`).
-- **`#if` is confined.** It is allowed only in `include/tfw/config.h`,
+- **`#if` is confined.** It is allowed only in `include/tfw/`,
   `boards/*/board_profile.h`, `src/core/commands.def`, `src/hal/*/` and
-  `boot/hal/*/`, plus `include/tfw/progmem.h`.
+  `boot/hal/*/`.
   - The lint gate's exemption already matches nested directories such as
     `src/hal/cortex-m/<soc>/`.
 - **Two placements are fixed by contract.**
@@ -90,8 +90,8 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
 
 - **No skip guards.** A Cortex-M test that cannot find its toolchain or its
   emulator fails and says what to install.
-- **No `#if` outside the four places.** A per-CPU or per-SoC difference is a
-  make conditional in `mk/arch/cortex-m.mk`, a whole file under
+- **No `#if` outside the places listed under Context.** A per-CPU or per-SoC
+  difference is a make conditional in `mk/arch/cortex-m.mk`, a whole file under
   `src/hal/cortex-m/<soc>/`, or a macro in `board_profile.h`.
 - **No private keys in this repository's images or SDK.** On the i.MX 95, keys
   live in the EdgeLock secure enclave (ELE), which mirrors the AVR element tier.
@@ -186,7 +186,8 @@ What it costs:
 mk/arch/cortex-m.mk          ARCH := cortex-m; -mcpu=$(CPU), soft float, no -mfpu
 src/hal/cortex-m/            the core: shared by every Cortex-M part
 src/hal/cortex-m/mps2/       CMSDK UART, FPGAIO, PL022, SBCon (QEMU board)
-src/hal/cortex-m/imx95/      LPUART, RGPIO, LPI2C, LPSPI, TPM, SCMI-over-MU client
+src/hal/cortex-m/imx95/      LPUART, RGPIO, LPI2C, TPM (PWM), GPT (tone), SAR ADC, WDOG,
+                             SCMI-over-MU client, ELE messaging unit
 boot/hal/cortex-m/           the boot HAL core
 boot/hal/cortex-m/mps2/      pseudo-flash and NVM on MPS2 RAM (decision 5)
 boards/mps2-an505/           profile.mk: ARCH := cortex-m, CPU := cortex-m33, SOC := mps2
@@ -270,7 +271,7 @@ Kit's; their addresses are read in the implementing change.
   - the HardFault path;
   - the watchdog NMI.
 - **The tick and timing:** `tfw_hal_millis` from SysTick, and `tfw_hal_delay_us`
-  by polling SysTick, both in virtual time under `-icount`.
+  by polling SysTick, both in QEMU's virtual time.
 - **The wire protocol end to end on the real image, over CMSDK UART0:**
   - framing and resync;
   - PING, CAPS and SYS_INFO;
@@ -297,7 +298,7 @@ Kit's; their addresses are read in the implementing change.
 | GPIO (the block is unimplemented), ADC, PWM, tone, pulse capture, one-wire | the bench, on hardware |
 | EEPROM; any flash controller, erase or wear | the bench; the boot-HAL unit tests on the mock |
 | The STM32H573's and the nRF54L15's own peripherals, boot ROMs, key stores and option bytes or RRAM protection | the bench, on the STM32H573I-DK and the nRF54L15-DK |
-| The i.MX 95 itself: ELE, AHAB, SM, SCMI, MU, TRDC, LPUART, LPI2C, LPSPI, TPM | the bench on the NXP FRDM-IMX95-PRO (UM12527), and trusted-imx95's own tests |
+| The i.MX 95 itself: ELE, AHAB, SM, SCMI, MU, TRDC, LPUART, RGPIO, LPI2C, TPM, GPT, SAR ADC, WDOG | the bench on the NXP FRDM-IMX95-PRO (UM12527), and trusted-imx95's own tests |
 | Caches, TCM timing, bus contention, cycle-accurate timing | the bench, once a board port lands |
 | Real interrupt latency under load | the bench |
 
@@ -311,7 +312,7 @@ is the core `src/hal/cortex-m/hal_pulse.c`, built in the `PULSE=1` row; and
 one-wire is `tfw_hal_ow_reset`, `_write` and `_read` in `mps2/hal_bus.c`,
 built in the `ONEWIRE=1` row. EEPROM is the core `src/hal/cortex-m/hal_eeprom.c`,
 linked in every image unless the SoC supplies its own (`mk/firmware.mk`,
-`EEPROM_HAL_SRCS`; the nRF54L does): a window over the platform block (`TFW_EEPROM_SIZE`
+`EEPROM_HAL_SRCS`; the STM32H5, MCXN94x, RP2350 and nRF54L do): a window over the platform block (`TFW_EEPROM_SIZE`
 is `TFW_CM_PLATFORM_SIZE`). They do not pretend.
 
 **How it runs in `make ci` without a skip guard:**
@@ -324,8 +325,9 @@ is `TFW_CM_PLATFORM_SIZE`). They do not pretend.
   the toolchain image (`.github/workflows/ci.yml`).
   - It builds `BOARD=mps2-an505`, and as built `mps2-an500` after it.
   - It runs a harness in `test/integration/cortex-m/` (`qemu_test.sh`).
-  - The harness speaks the same frames and makes the same assertions as the
-    simavr harness, through the same `src/proto/crc16.c`.
+  - The harness checks the wire with `wirecheck`
+    (`test/integration/esp32/wirecheck`), which speaks the same frames as the
+    simavr harness through the Go SDK.
 - **The QEMU command.**
   As built, `qemu-system-arm -M <machine> -display none -monitor none
   -serial unix:<sock>,server=on,wait=off`, with a `-device loader` each for
@@ -351,7 +353,8 @@ v10.0.0; Arm AN500, DAI 0500) is the only Cortex-M7 machine in QEMU 10.0. As bui
 (`boards/mps2-an500/profile.mk`), so the build question 8 asks about exists: a
 second CI board builds and runs the image with `CPU := cortex-m7`, and the M7's
 flags are proven before the i.MX 95 port. `mps2-an521` is
-the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs.
+the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs;
+CI runs it for the TF-M tests alone, because TF-M has a platform for it (#15).
 
 ### 4. The HAL, function by function
 
@@ -359,24 +362,27 @@ the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs.
 
 | `hal.h` function | Where | `mps2-an505` (QEMU) | `frdm-imx95-m7` |
 |---|---|---|---|
-| `tfw_hal_init` | core + SoC | SysTick; UART0; FPGAIO | SysTick; LPUART; clocks and pins requested from the SM over SCMI |
-| `tfw_hal_reset_cause` | SoC | a `.noinit` marker set before `SYSRESETREQ`; otherwise `POWER_ON` | the SM's reset reason for the M7 logical machine, over SCMI |
-| `tfw_hal_reset` | core | `AIRCR.SYSRESETREQ` | an SCMI logical-machine reset request; what it resets is SM policy |
+| `tfw_hal_init` | core | nothing to set up: it returns `TFW_OK` | the same |
+| `tfw_hal_tick_init` | core | starts SysTick | the same |
+| `tfw_hal_reset_cause` | core + SoC | tfw-boot's handoff cause first; else the reset marker set before `SYSRESETREQ`; otherwise `POWER_ON` | the reset marker alone: no reset-status register is read |
+| `tfw_hal_reset` | core | `AIRCR.SYSRESETREQ` | as built the same, with no SCMI reset request; what it resets is SM policy |
+| `tfw_hal_watchdog_arm`, `_pet` | core + SoC | the CMSDK watchdog, reset 8 s after the last pet | WDOG5, 8 s; its base address is to *confirm* |
 | `tfw_hal_irq_enable` | core | `cpsie i` | `cpsie i` |
 | `tfw_hal_millis` | core | SysTick at 1 kHz | SysTick at 1 kHz |
 | `tfw_hal_delay_us` | core | busy-poll of SysTick `VAL` (no DWT: QEMU does not model `CYCCNT`) | the same |
-| `tfw_hal_uart_init`, `_rx`, `_tx_try`, `_tx_idle` | SoC | CMSDK UART0, interrupt-driven RX | the LPUART the SM assigns to the M7 (question 7) |
+| `tfw_hal_uart_init`, `_rx`, `_tx_try`, `_tx_idle` | SoC | CMSDK UART0, interrupt-driven RX | LPUART7, interrupt-driven; `tfw_hal_uart_init` asks the SM for its clock and pads over SCMI (question 7) |
 | `tfw_hal_gpio_mode`, `_write`, `_read` | SoC | FPGAIO LEDs (out; a read returns the LED state) | RGPIO; pin mux from the SM |
-| `tfw_hal_adc_init`, `_set_ref`, `_read` | SoC | `hal_adc.c`, linked with no channel (`TFW_ADC_COUNT 0`): every read is out of range | SAR ADC, if the SM assigns it |
-| `tfw_hal_pwm_write`, `_stop` | SoC | `hal_pwm.c`, software PWM on the CMSDK dual timer, in the `PWM=1` row | TPM |
-| `tfw_hal_tone_start`, `_stop` | SoC | `hal_tone.c`, CMSDK TIMER0 toggling an FPGAIO LED, in the `TONE=1` row | TPM |
-| `tfw_hal_pulse_in`, `tfw_hal_pulse_capture` | core | `hal_pulse.c`: the GPIO polled, time counted on SysTick, in the `PULSE=1` row | TPM input capture |
+| `tfw_hal_adc_init`, `_set_ref`, `_read` | SoC | `hal_adc.c`, linked with no channel (`TFW_ADC_COUNT 0`): every read is out of range | SAR ADC, in the `ADC=1` row; `TFW_ERR_UNSUPPORTED` while its base address is zero |
+| `tfw_hal_pwm_write`, `_stop` | SoC | `hal_pwm.c`, software PWM on the CMSDK dual timer, in the `PWM=1` row | TPM, in the `PWM=1` row; `TFW_ERR_UNSUPPORTED` while its base address is zero |
+| `tfw_hal_tone_start`, `_stop` | SoC | `hal_tone.c`, CMSDK TIMER0 toggling an FPGAIO LED, in the `TONE=1` row | GPT output compare, its interrupt toggling the pin, in the `TONE=1` row; `TFW_ERR_UNSUPPORTED` while its base address is zero |
+| `tfw_hal_pulse_in`, `tfw_hal_pulse_capture` | core | `hal_pulse.c`: the GPIO polled, time counted on SysTick, in the `PULSE=1` row | the same file, in every image; no timer captures the pin |
 | `tfw_hal_eeprom_read`, `_write` | core | `hal_eeprom.c`, a window over the platform block (`TFW_EEPROM_SIZE` = `TFW_CM_PLATFORM_SIZE`) | `TFW_EEPROM_SIZE 0`, `TFW_FEATURE_EEPROM 0` |
-| `tfw_hal_nvm_read` | core (`src/hal/cortex-m/hal_nvm.c`) | the 4 KiB platform block at `0x383FF000` (decision 5) | question 7 |
+| `tfw_hal_nvm_read` | core (`src/hal/cortex-m/hal_nvm.c`) | the 4 KiB platform block at `0x383FF000` (decision 5) | as built, the last 4 KiB of the ITCM, `0x0003F000`, which a power cycle clears (question 7) |
+| `tfw_hal_flash_read` | core (`hal_nvm.c`) | a memory copy from the part's own address | the same |
 | `tfw_hal_handoff_block` | core | the linker-placed `.handoff` at `RAM_END - 111` | none: no tfw-boot, so no handoff (as the ATtiny85) |
-| `tfw_hal_i2c_init`, `_xfer` | SoC | SBCon bit-bang | LPI2C |
-| `tfw_hal_spi_init`, `_xfer` | SoC | PL022 | LPSPI |
-| `tfw_hal_ow_reset`, `_write`, `_read` | SoC | `hal_bus.c`, in the `ONEWIRE=1` row | RGPIO and `tfw_hal_delay_us` |
+| `tfw_hal_i2c_init`, `_xfer` | SoC | SBCon bit-bang | LPI2C, in the `I2C=1` row; `TFW_ERR_UNSUPPORTED` while its base address is zero |
+| `tfw_hal_spi_init`, `_xfer` | SoC | PL022 | not built (`TFW_FEATURE_SPI 0`): `TFW_ERR_UNSUPPORTED` |
+| `tfw_hal_ow_reset`, `_write`, `_read` | SoC | `hal_bus.c`, in the `ONEWIRE=1` row | not built (`TFW_FEATURE_ONEWIRE 0`): `TFW_ERR_UNSUPPORTED` |
 | `tfw_hal_free_ram` | core | the stack pointer less `__heap_start`, the end of `.noinit`, a linker symbol | the same |
 
 "Not linked" means the capability's `.c` file is left out of the object list for
@@ -389,12 +395,14 @@ default build, for `stm32h573i-dk`, `rp2350-pico2w`, `nrf54l15-dk` and
 
 | `boot_hal.h` function | `mps2-an505` |
 |---|---|
-| `tfw_boot_flash_read`, `_write_page`, `_page_size` | memory copy over the application slot in SSRAM-0; the page size is the profile's `TFW_OTA_PAGE_MAX` |
+| `tfw_boot_flash_read`, `_write_page`, `_page_size` | memory copy over the application slot in SSRAM-1; the page size is the profile's `TFW_OTA_PAGE_MAX` |
 | `tfw_boot_nvm_read`, `_write` | the platform block at `0x383FF000` |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | CMSDK UART0, polled |
 | `tfw_boot_handoff_write`, `_read` | the `.handoff` section |
 | `tfw_boot_reset_cause`, `tfw_boot_reset` | as the application HAL |
-| `tfw_boot_jump_application` | mask interrupts, reset the used peripherals, set `VTOR` to the slot, load `MSP` from its first word, branch to its reset vector |
+| `tfw_boot_watchdog_arm` | the CMSDK watchdog, 8 s |
+| `tfw_boot_store_open`, `_cmd`, `_close` | the image store, in a `BOOT_STORE=1` row |
+| `tfw_boot_jump_application` | turn tfw-boot's UART and the MPU off, load `MSP` from the slot's first word, branch to its reset vector; the application's reset handler sets `VTOR` |
 
 `tfw_boot_jump_application` cannot "jump to address 0" on Cortex-M the way it
 does on AVR. The boot HAL contract already leaves *how* to the architecture, so
@@ -408,16 +416,18 @@ therefore does not survive a reset. RAM that QEMU did not load keeps its
 contents across a system reset for the life of the process. *Confirm* this
 against `hw/core/loader.c` in the implementing change.
 
-On `mps2-an505` the map follows that rule. The addresses are the
-Secure aliases, because the image runs Secure with the SAU off, and each
-is to *confirm* in the implementing change:
+On `mps2-an505` the two-slot build (`BOOT_AB=1`) follows that rule; the
+one-slot build, the default, loads the application and the platform block where
+they run, so each reset puts both back as loaded. The addresses are the Secure
+aliases, because the image runs Secure with the SAU off:
 
 | Region | Address | Holds | Why there |
 |---|---|---|---|
 | tfw-boot | `0x10000000`, 32 KiB | `-device loader` image; the Secure vector table QEMU resets to | reloaded on each reset, which is what a ROM or a locked boot section does |
-| Application slot | `0x38000000`, or `0x38040000` with `BOOT_AB=1` (`APP_BASE` in `boards/mps2-an505/profile.mk`) | written through the boot HAL | not loaded by QEMU, so an OTA write survives `SYSRESETREQ` |
-| Platform block | 4 KiB at `0x383FF000` (`TFW_CM_PLATFORM_BASE` in `board_profile.h`) | written by tfw-boot only | as above |
-| SRAM | `0x30000000`–`0x30007FFF` (`RAM_BASE`, `RAM_END`), 16 384 bytes budgeted | `.data`, `.bss`, stack, handoff | the RAM budget is enforced by the linker map, as on AVR |
+| Application slot | `0x38000000`, or `0x38040000` with `BOOT_AB=1` (`APP_BASE` in `boards/mps2-an505/profile.mk`) | the application and its trailer, written through the boot HAL | with `BOOT_AB=1` QEMU loads a factory copy at `0x38000000` instead, which tfw-boot copies in while the slot is blank, so an OTA write survives `SYSRESETREQ` |
+| Platform block | 4 KiB at `0x383FF000` (`TFW_CM_PLATFORM_BASE` in `board_profile.h`) | the provisioned identity and tfw-boot's OTA state | as above; the factory copy is at `0x383FE000` |
+| Image store | 264 KiB at `0x38200000` (`OTA_STORE := mem`) | the staged image | never loaded by QEMU, so it survives a reset in every build |
+| SRAM | `0x30000000`–`0x30007FFF` (`RAM_BASE`, `RAM_END`), 16 384 bytes budgeted | `.data`, `.bss`, stack, handoff | `size-check` holds the image to the RAM budget, as on AVR |
 
 The QEMU integration run is built with `BOOT_OTA=0` (`CM_QEMU_ROW` in
 `mk/arch/cortex-m-targets.mk`): it has no empty-slot recovery and no OTA over
@@ -427,7 +437,9 @@ and tfw-boot refuses a tampered image, one signed with another key and an
 unprovisioned board. The wire run adds the store and A/B rows
 (`CM_QEMU_STORE_ROW`, `CM_QEMU_AB_ROW`).
 
-Every image is loaded with `-device loader`; no test uses `-kernel`.
+Every image of these boards is loaded with `-device loader`. Only the TF-M wire
+test uses `-kernel`, for TF-M's BL2 on `mps2-an521`
+(`test/integration/cortex-m/qemu_tfm_wire_test.sh`).
 
 ### 6. Toolchain
 
@@ -444,8 +456,9 @@ The versions are from the Debian sources API for trixie
 
 `mk/arch/cortex-m.mk`:
 
-- `ARCH_CC := arm-none-eabi-gcc`, with `ARCH_OBJCOPY` and `ARCH_SIZE` to match,
-  and `ARCH_LIBC := newlib-nano`.
+- `ARCH_CC`, `ARCH_OBJCOPY`, `ARCH_SIZE` and `ARCH_NM` are the `arm-none-eabi-`
+  tools, and a tool missing from PATH stops the build with the packages to
+  install; `ARCH_LIBC := newlib-nano`.
 - `ARCH_MACH_CFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft`.
   - The firmware has no floating point today.
   - A soft-float ABI means no `CPACR` set-up, no lazy FPU stacking in ISRs, and
@@ -469,9 +482,9 @@ The versions are from the Debian sources API for trixie
 - `ARCH_FLASH`:
   - **QEMU board:** the recipe refuses (`ARCH_CM_NOFLASH` in
     `mk/arch/cortex-m.mk`) and names `make integration-test-cortex-m`.
-  - **i.MX 95:** the recipe stops and says the image ships inside
-    trusted-imx95's container. This repository does not sign or write AHAB
-    containers.
+  - **i.MX 95:** the recipe refuses and says the board has no write path yet.
+    The image ships inside trusted-imx95's container. This repository does not
+    sign or write AHAB containers.
 
 ### 7. Budgets
 
@@ -487,6 +500,8 @@ not the silicon's size.
 - **The figures are a ceiling, not a target.** They are about twice the
   ATmega2560's 64 KiB and 1 KiB, to leave room for 32-bit code, larger stacks
   and the soft crypto tier.
+- **tfw-boot's RAM figure is not gated.** As built, `boot-size-check` holds
+  tfw-boot to the code budget and prints its RAM without a limit.
 - **The QEMU board's figures are below every board's.** The i.MX 95's are
   larger (`boards/frdm-imx95-m7/profile.mk`). The
   STM32H573 (2 MB flash, 640 KB SRAM) and the nRF54L15 (up to 1524 KB RRAM,
@@ -498,7 +513,8 @@ not the silicon's size.
   The ITCM/DTCM split is in IMX95RM
   (the i.MX 95 Applications Processor Reference Manual, its M7 memory map;
   NXP, registration required, not read) and the M7 logical machine in the SM
-  configuration (question 7).
+  configuration (question 7). As built, `boards/frdm-imx95-m7/profile.mk` takes
+  256 KiB of each, to *confirm*.
 
 ### 8. The boot chain on the i.MX 95
 

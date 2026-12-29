@@ -160,6 +160,8 @@ static tfw_status_t run(tfw_status_t (*cmd)(tfw_reader_t *, tfw_writer_t *),
 
 void setUp(void)
 {
+    /* Each case starts from a boot, the port as its reset leaves it. */
+    tfw_bus_init();
     memset(&ssp, 0, sizeof ssp);
     /* MISC resets with the select high: no device selected. */
     ssp.misc = TFW_MPS2_MISC_SHIELD0_NCS;
@@ -211,11 +213,15 @@ static void test_spi_xfer_on_pin_2_reaches_the_device(void)
 }
 
 /* An LED as the select: in the table, but not a route to the shield, so the
- * master refuses it before a frame is clocked. */
+ * command is refused before a frame is clocked, and before the port is started
+ * when it is the first of a boot. */
 static void test_an_led_as_the_select_is_refused(void)
 {
     static const uint8_t cfg[]  = { 0x00u, 0x00u, 0x00u };
     static const uint8_t xfer[] = { 0x00u, 0x9Fu };
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, run(tfw_spi_cmd_xfer, xfer, sizeof xfer));
+    TEST_ASSERT_EQUAL_HEX32(0u, ssp.cr1);
 
     TEST_ASSERT_EQUAL(TFW_OK, run(tfw_spi_cmd_config, cfg, sizeof cfg));
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, run(tfw_spi_cmd_xfer, xfer, sizeof xfer));

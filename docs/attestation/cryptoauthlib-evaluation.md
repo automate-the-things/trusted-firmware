@@ -1,6 +1,6 @@
 # CryptoAuthLib evaluation — decision record
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
 ATECC608A, or writes a minimal purpose-built driver (`src/crypto/atecc608a/`).
@@ -29,11 +29,12 @@ preference.
 > Software and any derivatives **exclusively with Microchip products**.
 
 That is a field-of-use restriction, and it survives into derivatives. This
-project is AGPL-3.0-or-later, and GPLv3 §7 permits no further restrictions on
-the rights it grants: a recipient of our firmware must be free to use, modify
-and redistribute it for **any** purpose, including on a part that is not
-Microchip's. Linking CryptoAuthLib into a distributed AGPL work would hand every
-downstream recipient a licence we have no right to narrow.
+project is offered under AGPL-3.0-or-later or a commercial licence. Under the
+AGPL grant, §7 permits no further restrictions on the rights it grants: a
+recipient of our firmware must be free to use, modify and redistribute it for
+**any** purpose, including on a part that is not Microchip's. Linking
+CryptoAuthLib into a distributed AGPL work would hand every downstream recipient
+a licence we have no right to narrow.
 
 Redistribution in source or binary is otherwise permitted, and the terms are not
 onerous — the incompatibility is specifically the exclusivity clause, not the
@@ -96,11 +97,11 @@ uses (`src/crypto/atecc608a/atecc.h`):
 |---|---|
 | `Wake` / `Sleep` | a zero byte written to address 0x00 at 100 kHz holds SDA low past the 60 us the part needs, then tWHI; no bit-banging |
 | `Read` | config zone, serial number, lock state |
-| `Write` / `PrivWrite` | provisioning only, behind `tfwprov --commit` |
+| `Write` | provisioning only, behind `tfwprov --commit`. `PrivWrite` has its opcode in the header and is never sent: `GenKey` makes the DeviceID key inside the element |
 | `Lock` | provisioning only, irreversible |
 | `Nonce` + `GenKey` / `Sign` | DeviceID and the attestation signature |
-| `SHA` (HMAC mode) | CDI = HMAC(UDS, H(firmware)) without the UDS leaving the element |
-| `Verify` | an external signature checked against a stored public key |
+| `SHA` | HMAC mode: CDI = HMAC(UDS, H(firmware)) without the UDS leaving the element. SHA-256 mode: the hash of an element-tier tfw-boot |
+| `Verify` | an image's signature against the public key in the element's slot, and an operator's against the key sent with the command |
 | `Info` | the revision probe that tells the element is present |
 | `Random` | the TRNG — the entropy source DICE HW Requirements §6.2.4.1(6) wants |
 | `Counter` | monotonic boot count and the anti-rollback floor |

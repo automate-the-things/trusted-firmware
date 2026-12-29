@@ -1,6 +1,6 @@
 # Cortex-M — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The decisions and their reasons are in the two ADRs,
@@ -13,7 +13,7 @@ The port covers the Cortex-M architecture: Cortex-M7 and Cortex-M33 first.
 Each is a HAL and boot-HAL port under `src/hal/cortex-m/` and
 `boot/hal/cortex-m/`, and boards are data. The generic port runs on QEMU's
 `mps2-an505` and `mps2-an500` ([below](#the-two-qemu-boards)); the hardware
-boards follow in the SPEC row's order. Building for QEMU and running
+boards are listed [below](#what-the-port-does-not-do). Building for QEMU and running
 `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` is
 in [user.md](user.md). The multi-architecture plan these ports belong to is
 [`../multi-arch/architecture.md`](../multi-arch/architecture.md).
@@ -128,8 +128,11 @@ The two-slot build (`BOOT_AB=1`) moves the application to `0x38040000` and
 block, which tfw-boot copies home ([engineering.md](engineering.md#two-slots)).
 
 The code regions are RAM that QEMU loads. QEMU copies the images it loaded in
-again on every system reset, so the store and the platform block, which it
-does not load, survive a reset; nothing survives a new QEMU.
+again on every system reset. The image store, which it does not load, survives
+a reset. In the one-slot build the application and the platform block are
+loaded images, so a reset returns them to what was loaded; in the two-slot
+build only their factory copies are, so the slots and the platform block
+survive. Nothing survives a new QEMU.
 
 ## Placement: one linker script, two images
 
@@ -162,9 +165,9 @@ disagree with the board.
    (micro-ecc, `BOOT_SIG=p256-soft`) against the key in its provisioned slot,
    whose hash the platform block pins.
 3. On success it writes the CDI handoff block and jumps:
-   `tfw_boot_jump_application` (`boot/hal/cortex-m/boot_jump.c`) turns
-   its UART off, loads MSP from the application's word 0 and branches to word
-   1. The application's own reset handler sets VTOR.
+   `tfw_boot_jump_application` (`boot/hal/cortex-m/boot_jump.c`) turns its UART
+   and its MPU table off, loads MSP from the application's word 0 and branches
+   to word 1. The application's own reset handler sets VTOR.
 4. On a refusal, a row without OTA in boot links
    `boot/hal/cortex-m/recovery_halt.c`, which masks interrupts and stops
    forever, polling its UART: it sends the reason as an EVENT frame on entry
@@ -215,10 +218,11 @@ either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
   M7 (#482, #497). The `TZ=1` row's secure image
   (`src/hal/cortex-m/tz/tz_s_main.c`, built by `tz-firmware` in
   `mk/arch/cortex-m-targets.mk`) programs the SAU and enters a Non-secure image
-  with BLXNS on mps2-an505 (#590). It is the SAU and NSC
+  with BLXNS on mps2-an505 (#590); nucleo-h563zi builds the same split
+  (`TZ_MAP` in its `profile.mk`). It is the SAU and NSC
   fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
-  question is in
-  [engineering.md](engineering.md), and the isolation design is
+  question is question 5 of
+  [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md#open-questions-for-the-owner), and the isolation design is
   [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md)'s.
 - `tfw_boot_flash_write_page` refuses any page outside the application region.
   tfw-boot's region is writable RAM on these boards, so that range check is
@@ -237,10 +241,11 @@ either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
   [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #608). Under TF-M,
   BL2 is MCUboot and tfw-boot does not run. The partition's footprint is
   `scripts/tfm-measure.sh`'s ([engineering.md](engineering.md)).
-- No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` row is built and
-  size-checked, never booted.
-- EEPROM is the platform window on the MPS2
-  boards, RAM under QEMU: a write outlives a reset, not the QEMU process.
+- No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` and
+  `optiga:I2C=1` rows are built and size-checked, never booted.
+- EEPROM is the platform window on the MPS2 boards, RAM under QEMU. A write
+  outlives a reset only in the two-slot build ([memory map](#memory-map)), and
+  never the QEMU process.
 - No `make flash`. The boards are emulated, and `make flash` says so and
   exits 1 (`ARCH_CM_NOFLASH`).
 

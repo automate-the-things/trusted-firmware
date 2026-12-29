@@ -5,8 +5,9 @@ capability the image lacks, or more update slots than the board has, is a
 compile error with its own message, not a device that boots firmware-only.
 
 Each case compiles a two-line file with the host cc against include/, with
-the feature gate or slot count given on the command line (-D), as config.h
-allows."""
+the feature gate given on the command line (-D), as config.h allows. The slot
+count is the one each board's own application flags carry (make
+app-header-sets)."""
 
 import os
 import shutil
@@ -15,7 +16,9 @@ import tempfile
 import unittest
 
 _CC = shutil.which("cc")
-_INCLUDE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "include")
+_MAKE = shutil.which("make")
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_INCLUDE = os.path.join(_REPO, "include")
 
 _LACKS = "lacks a capability"
 _SLOTS = "fewer update slots"
@@ -31,7 +34,18 @@ def _check(caps, ota, *defs):
     return r.returncode, r.stderr
 
 
-@unittest.skipIf(_CC is None, "no host cc to compile the check")
+def _slot_flags(board, *variables):
+    """The -DTFW_OTA_SLOTS flags mk/firmware.mk gives board's application."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR", "BOOT_AB")}
+    r = subprocess.run([_MAKE, "--no-print-directory", "-s", "-C", _REPO,
+                        "app-header-sets", "BOARD=" + board, *variables],
+                       env=env, capture_output=True, text=True, check=True)
+    fw = next(l for l in r.stdout.splitlines() if l.startswith("fw: "))
+    return [f for f in fw.split() if f.startswith("-DTFW_OTA_SLOTS=")]
+
+
+@unittest.skipIf(_CC is None or _MAKE is None, "no host cc or make to compile the check")
 class StaticCheck(unittest.TestCase):
     def test_a_capability_the_image_has_compiles(self):
         rc, err = _check("TFW_APP_CAP(TFW_CAPBIT_GPIO)", "TFW_APP_OTA_SINGLE")
@@ -49,17 +63,23 @@ class StaticCheck(unittest.TestCase):
         self.assertIn(_LACKS, err)
 
     def test_more_slots_than_the_board_has_is_a_compile_error(self):
-        # The default board has one slot (config.h); A/B needs two.
-        rc, err = _check("TFW_APP_CAP(TFW_CAPBIT_GPIO)", "TFW_APP_OTA_AB")
-        self.assertNotEqual(rc, 0)
-        self.assertIn(_SLOTS, err)
-        self.assertNotIn(_LACKS, err)
+        for ota, *board in (("TFW_APP_OTA_AB", "atmega328p"),
+                            ("TFW_APP_OTA_AB", "mps2-an505"),
+                            ("3u", "atmega2560")):
+            with self.subTest(ota=ota, board=board):
+                rc, err = _check("TFW_APP_CAP(TFW_CAPBIT_GPIO)", ota, *_slot_flags(*board))
+                self.assertNotEqual(rc, 0)
+                self.assertIn(_SLOTS, err)
+                self.assertNotIn(_LACKS, err)
 
     def test_slots_the_board_has_compile(self):
         # Fewer slots than the board has compile too, so the bound is <=.
-        for ota in ("TFW_APP_OTA_AB", "TFW_APP_OTA_SINGLE"):
-            with self.subTest(ota=ota):
-                rc, err = _check("TFW_APP_CAP(TFW_CAPBIT_GPIO)", ota, "-DTFW_OTA_SLOTS=2u")
+        for ota, *board in (("TFW_APP_OTA_SINGLE", "atmega328p"),
+                            ("TFW_APP_OTA_SINGLE", "atmega2560"),
+                            ("TFW_APP_OTA_AB", "atmega2560"),
+                            ("TFW_APP_OTA_AB", "mps2-an505", "BOOT_AB=1")):
+            with self.subTest(ota=ota, board=board):
+                rc, err = _check("TFW_APP_CAP(TFW_CAPBIT_GPIO)", ota, *_slot_flags(*board))
                 self.assertEqual(rc, 0, err)
 
 

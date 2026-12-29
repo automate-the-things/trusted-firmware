@@ -188,18 +188,30 @@ func TestApplicationEvidenceMutations(t *testing.T) {
 // *EvidenceError, or decodes consistently, every layer's measurement being
 // the bytes at the offset the vector's hash-value was at.
 func TestDeviceLayersMutations(t *testing.T) {
-	fwHash := uccsVector(t, "TFWV_UCCS_FWHASH")
-	appHash := uccsVector(t, "TFWV_UCCS_APPHASH")
-	for i, name := range []string{"TFWV_UCCS_V3_FW", "TFWV_UCCS_V3_FW_APP", "TFWV_UCCS_V3_FW_APP_HSM"} {
+	fw := Layer{Name: "fw", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_FWHASH"))}
+	app := Layer{Name: "app", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_APPHASH"))}
+	for i, seed := range []struct {
+		vector string
+		layers []Layer
+	}{
+		{"TFWV_UCCS_V3_FW", []Layer{fw}},
+		{"TFWV_UCCS_V3_FW_APP", []Layer{fw, app}},
+		{"TFWV_UCCS_V3_FW_APP_HSM", []Layer{fw, app}},
+		{"TFWV_UCCS_V3_FW_HSM", []Layer{fw}},
+	} {
+		name := seed.vector
 		valid := uccsVector(t, name)
-		offs := []int{bytes.Index(valid, fwHash)}
-		if i > 0 {
-			offs = append(offs, bytes.Index(valid, appHash))
+		unchanged, err := DeviceLayers(valid)
+		if err != nil || !reflect.DeepEqual(unchanged.Layers, seed.layers) {
+			t.Fatalf("%s: layers %+v, %v, want %+v", name, unchanged.Layers, err, seed.layers)
 		}
-		for _, o := range offs {
+		var offs []int
+		for _, l := range seed.layers {
+			o := bytes.Index(valid, l.Measurement[:])
 			if o < 0 {
-				t.Fatalf("%s: a layer hash is not in the vector", name)
+				t.Fatalf("%s: the %q layer's hash is not in the vector", name, l.Name)
 			}
+			offs = append(offs, o)
 		}
 		eachMutation(valid, 20+uint64(i), func(m mutation) {
 			var set DeviceLayerSet

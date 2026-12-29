@@ -171,15 +171,20 @@ volatile uint16_t *tfw_avr_mem16(unsigned addr);
 #define ADPS1  1
 #define ADPS0  0
 
-/* Fast PWM 8-bit's low WGM bit, bit 0 of TCCRnA on every timer here. */
+/* Phase-correct PWM 8-bit's WGM bit, bit 0 of TCCRnA on every timer here, and
+ * clk/64 on a 16-bit timer. */
 #define WGM00  0
+#define CS11   1
+#define CS10   0
 
 /* Timer2 in CTC, toggling OC2A, clk/64: the 328P's and the 2560's bits. */
 #define TCCR2A (*tfw_avr_reg(TFW_AVR_TCCR2A))
 #define TCCR2B (*tfw_avr_reg(TFW_AVR_TCCR2B))
 #define OCR2A  (*tfw_avr_reg(TFW_AVR_OCR2A))
 #define TCNT2  (*tfw_avr_reg(TFW_AVR_TCNT2))
+#define COM2A1 7
 #define COM2A0 6
+#define COM2B1 5
 #define WGM21  1
 #define CS22   2
 

@@ -43,8 +43,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(fails, ["BOARD=b CRYPTO=soft PROVISION=0: a production image links src/caps/provision_se05x.c"])
 
     def test_an_architecture_half_is_caught(self):
-        fails = pac.check([prod(srcs=SRCS + ["src/hal/esp32/prov_uds.c"]), jig()])
-        self.assertEqual(fails, ["BOARD=b CRYPTO=soft PROVISION=0: a production image links src/hal/esp32/prov_uds.c"])
+        for s in ("src/hal/esp32/prov_uds.c", "src/hal/esp32/prov_bind.c"):
+            with self.subTest(s=s):
+                fails = pac.check([prod(srcs=SRCS + [s]), jig()])
+                self.assertEqual(fails, [f"BOARD=b CRYPTO=soft PROVISION=0: a production image links {s}"])
 
     def test_a_crypto_provider_is_not_provisioning(self):
         self.assertEqual(pac.prov_objects(["src/crypto/auto/provider.c", "src/crypto/atecc608a/provider.c"]), [])

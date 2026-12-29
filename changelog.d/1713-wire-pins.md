@@ -1,0 +1,3 @@
+### Fixed
+
+- **A device no longer answers a corrupted response or event frame** (Refs #1713): a frame with the response bit set and a bad CRC is counted in `err_crc` and gets no `TFW_ERR_CRC` reply, so two devices on one line cannot answer each other. `test_a_corrupted_response_frame_gets_no_reply` and `test_a_corrupted_event_frame_gets_no_reply` in `test/unit/test_transport.c` hold it. `TestWireNumbersMatchTheirLiterals` in `sdk/go/wire_literals_test.go` pins every command id and status code to a literal, so renumbering C and Go together fails. The status tables say when `TFW_ERR_FRAMING` and `TFW_ERR_TOO_LONG` are sent.

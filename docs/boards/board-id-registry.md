@@ -1,6 +1,6 @@
 # Board-id registry
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The board id is the byte at offset 5 of the CAPS board header. It

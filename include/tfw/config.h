@@ -154,10 +154,11 @@
 #ifndef TFW_FEATURE_OTA_STAGE
 #define TFW_FEATURE_OTA_STAGE   0
 #endif
-/* OTA_INFO, OTA_CONFIRM and OTA_ACTIVATE (issue #77), set by mk/firmware.mk
- * from the object list: a BOOT_AB board's image that also stages, and the
- * ESP32 session (#48). Never set by hand; the handlers are src/core/ota_ctl.c,
- * or src/hal/esp32/hal_ota.c on esp_ota, linked only with this. */
+/* OTA_INFO and OTA_CONFIRM (issue #77), and OTA_AUTH with them, set by
+ * mk/firmware.mk from the object list: every image of a BOOT_AB board, staging
+ * or not, and the ESP32 session (#48). Never set by hand; the handlers are
+ * src/core/ota_ctl.c, or src/hal/esp32/hal_ota.c on esp_ota, linked only with
+ * this. */
 #ifndef TFW_FEATURE_OTA_CTL
 #define TFW_FEATURE_OTA_CTL     0
 #endif
@@ -534,14 +535,14 @@
 #define TFW_ETH_SD_CS_PIN 4u
 #endif
 
-/* Defaults tfw_bus_init() (src/caps/bus.c) applies at boot, before the host has
- * sent I2C_CONFIG or SPI_CONFIG -- so a sensor wired up and read without
- * either command still works. 100 kHz is I2C Standard-mode, chosen for the
+/* What a bus runs at until the host sends I2C_CONFIG or SPI_CONFIG, so a
+ * sensor wired up and read without either command still works: src/caps/bus.c
+ * applies the I2C default at boot and the SPI ones at the first use of SPI.
+ * 100 kHz is I2C Standard-mode, chosen for the
  * same reason src/crypto/atecc608a/provider.c picks it for the element: it is
  * the speed every I2C part in the wild is guaranteed to accept. SPI mode 0,
  * the slowest divider and MSB-first are the correspondingly conservative
- * choice -- easy to change once a host knows what is on the bus, and quiet by
- * default before it does.
+ * choice -- easy to change once a host knows what is on the bus.
  * MSB and clkdiv are the raw bits tfw_hal_spi_init already takes: clkdiv 3 is
  * SPCR's SPR1:SPR0 = 11 (Fosc/128 with SPI2X clear), the slowest this HAL can
  * ask the peripheral for. */
@@ -556,6 +557,25 @@
 #endif
 #ifndef TFW_SPI_DEFAULT_LSB_FIRST
 #define TFW_SPI_DEFAULT_LSB_FIRST 0u
+#endif
+
+/* The logical pins SPI holds from its first use until reset (src/caps/bus.c).
+ * The board profile names them where a host can also reach them as pins. 0xFF
+ * is no pin: a board whose SPI lines are not in its pin table, or that has no
+ * SPI, holds none. */
+#ifndef TFW_SPI_PIN_MOSI
+#define TFW_SPI_PIN_MOSI 0xFFu
+#endif
+#ifndef TFW_SPI_PIN_SCK
+#define TFW_SPI_PIN_SCK  0xFFu
+#endif
+#ifndef TFW_SPI_PIN_SS
+#define TFW_SPI_PIN_SS   0xFFu
+#endif
+/* The one pin SPI_XFER takes as chip select, on a board that routes a single
+ * select to the bus. 0xFF: any pin the board does not reserve. */
+#ifndef TFW_SPI_PIN_CS
+#define TFW_SPI_PIN_CS   0xFFu
 #endif
 
 /* The interval I2C_CONFIG accepts at the CAPABILITY layer, before F_CPU is

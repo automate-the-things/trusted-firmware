@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# The C and Go mirrors of the wire vectors must carry identical values.
+# The C and Go mirrors of the wire vectors must carry identical values. A
+# vector only the C side pins is recomputed with sha256sum instead.
 set -euo pipefail
 
 C=testdata/vectors.h
 G=sdk/go/internal/vectors/vectors.go
+A=sdk/go/ota_auth_vectors_test.go
 fail=0
 
 # name -> value, from each side, normalised to bare lowercase hex.
@@ -151,6 +153,92 @@ elif [ "$c_tr" != "$g_tr" ]; then
   echo "  $G:"; echo "$g_tr" | sed 's/^/    /'; fail=1
 else
   echo "image trailer vectors agree: $(echo "$c_tr" | wc -l) values, both languages"
+fi
+
+# The quoted text of a macro, its continuation lines joined, and the value of a
+# numeric one, which only blanks and one comment may follow. Both are empty for
+# a macro that is not there, and the number for one that is more than a literal.
+c_text() {
+  awk -v name="$1" '$1 == "#define" && $2 == name { on = 1 }
+    on { line = $0
+         while (match(line, /"[^"]*"/)) {
+           printf "%s", substr(line, RSTART + 1, RLENGTH - 2)
+           line = substr(line, RSTART + RLENGTH) }
+         if ($0 !~ /\\$/) exit }' "$C"
+}
+c_num() {
+  local comment='/\*([^*]|\*+[^*/])*\*+/'
+  sed -nE "s,^#define $1[[:blank:]]+(0x[0-9A-Fa-f]+|[0-9]+)u[[:blank:]]*($comment)?[[:blank:]]*\$,\1,p" "$C"
+}
+# \xHH text as bare lowercase hex, and the SHA-256 of the bytes it spells. Text
+# that is not \xHH throughout is named as such, which equals no hex.
+hex() {
+  if [[ $1 =~ ^(\\x[0-9A-Fa-f]{2})*$ ]]; then
+    printf '%s' "$1" | sed 's/\\x//g' | tr 'A-F' 'a-f'
+  else
+    printf 'not \\xHH throughout: %s' "$1"
+  fi
+}
+sha() { printf '%b' "$1" | sha256sum | cut -d' ' -f1; }
+
+# SHA-256, HMAC and the CSR's CertificationRequestInfo have no Go mirror: the
+# C literal is the one copy, so each is recomputed here, outside the firmware.
+# FIPS 180-4 examples; the empty string is the one input with no macro.
+bad=0
+for v in ABC EMPTY 448; do
+  want=$(c_text "TFWV_SHA256_$v"); in=
+  if [ "$v" != EMPTY ]; then
+    in=$(c_text "TFWV_SHA256_${v}_INPUT")
+    if [ -z "$in" ]; then echo "no TFWV_SHA256_${v}_INPUT found in $C"; bad=1; fi
+  fi
+  if [ "$(sha "$in")" != "$want" ]; then
+    echo "TFWV_SHA256_$v in $C is not the SHA-256 of its input: '$want'"; bad=1
+  fi
+done
+if [ "$bad" = 0 ]; then echo "SHA-256 vectors hold: 3 digests recomputed"; else fail=1; fi
+
+# RFC 4231 test case 1: H(K ^ opad || H(K ^ ipad || data)), K under one block.
+key=$(c_num TFWV_HMAC_TC1_KEY_BYTE); len=$(c_num TFWV_HMAC_TC1_KEY_LEN)
+data=$(c_text TFWV_HMAC_TC1_DATA); want=$(c_text TFWV_HMAC_TC1)
+pad() { # pad <byte>: the 64-byte key block XORed with it, as \xHH text
+  local i
+  for ((i = 0; i < 64; i++)); do printf '\\x%02x' $(((i < len ? key : 0) ^ $1)); done
+}
+if [ -z "$key" ] || [ -z "$len" ] || [ -z "$data" ] || [ -z "$want" ]; then
+  echo "no HMAC vector found in $C"; fail=1
+elif [ "$(sha "$(pad 0x5c)$(sha "$(pad 0x36)$data" | sed 's/../\\x&/g')")" != "$want" ]; then
+  echo "TFWV_HMAC_TC1 in $C is not the HMAC-SHA-256 of its key and data: '$want'"; fail=1
+else
+  echo "HMAC-SHA-256 vector holds: 1 tag recomputed"
+fi
+
+bad=0
+for v in CSR CSR_V2; do
+  cri=$(c_text "TFWV_${v}_CRI"); len=$(c_num "TFWV_${v}_CRI_LEN")
+  if [ -z "$cri" ]; then
+    echo "no TFWV_${v}_CRI found in $C"; bad=1
+  elif [ "$((${#cri} / 4))" != "$len" ]; then
+    echo "TFWV_${v}_CRI in $C is $((${#cri} / 4)) bytes, its length says '$len'"; bad=1
+  elif [ "$(sha "$cri")" != "$(hex "$(c_text "TFWV_${v}_CRI_DIGEST")")" ]; then
+    echo "TFWV_${v}_CRI_DIGEST in $C is not the SHA-256 of TFWV_${v}_CRI"; bad=1
+  fi
+done
+if [ "$bad" = 0 ]; then echo "CSR vectors hold: 2 digests recomputed"; else fail=1; fi
+
+# The OTA_ACTIVATE Sig_structure, #137 -- \xHH text in C, bare hex in the Go
+# test. HASH_AT is where its measurement, 00..1f, starts.
+c_act=$(hex "$(c_text TFWV_OTA_ACTIVATE_SIG_STRUCTURE)")
+at=$(c_num TFWV_OTA_ACTIVATE_SIG_STRUCTURE_HASH_AT)
+g_act=$(sed -n 's/^const otaActivateSigStructure = "\(.*\)"$/\1/p' "$A")
+before=${c_act%%"$(printf '%02x' {0..31})"*}
+if [ -z "$c_act" ]; then
+  echo "no OTA_ACTIVATE vector found in $C"; fail=1
+elif [ "$c_act" != "$g_act" ]; then
+  echo "OTA_ACTIVATE vectors differ:"; echo "  $C: $c_act"; echo "  $A: $g_act"; fail=1
+elif [ "$((${#before} / 2))" != "$at" ]; then
+  echo "the OTA_ACTIVATE measurement in $C is at $((${#before} / 2)), HASH_AT says '$at'"; fail=1
+else
+  echo "OTA_ACTIVATE vectors agree: 1 value, both languages"
 fi
 
 exit $fail

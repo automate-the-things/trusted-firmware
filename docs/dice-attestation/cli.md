@@ -1,6 +1,6 @@
 # DICE attestation — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## `tfwctl attest` and `tfwctl attest-cert`
@@ -102,11 +102,11 @@ tfwprov [flags] <port>
 
 | Flag | Meaning |
 |---|---|
-| `--dry-run` | print the plan (config blocks, DeviceID `GENKEY`, `SEED_UDS`, both zone locks); write nothing |
-| `--verify` | read the part back and compare against `--config`; safe to run on a locked part |
+| `--dry-run` | print the plan (config blocks, DeviceID `GENKEY`, `SEED_UDS`, both zone locks); write nothing. Refuses `--record` |
+| `--verify` | check that both zones are locked and slot 0 holds a DeviceID key, and print its point; safe to run on a locked part. It does not compare the config zone with `--config`: config blocks are not read back, and the output says so |
 | `--commit` | run the irreversible sequence; requires `--yes-i-mean-it` |
 | `--yes-i-mean-it` | required by `--commit` |
-| `--config PATH` | the provisioning template, a `key = value` file (`sdk/go/templates/*.conf`), not YAML; required in each of these three modes |
+| `--config PATH` | the provisioning template, a `key = value` file (`sdk/go/templates/*.conf`), not YAML; required in each of these three modes on a part with a secure element, refused on an eFuse-UDS part |
 | `--baud N` | serial baud rate |
 | `--timeout D` | reply timeout; default 30s |
 | `--force` | refused outright — not accepted as a synonym for `--yes-i-mean-it` |
@@ -128,6 +128,15 @@ tfwprov --verify --config <your-template>.conf <port>
 lock the config zone, generate the DeviceID key in the element (`GENKEY`,
 slot 0 — see `tfw.SlotDeviceID`), seed the UDS from the element's TRNG
 (`SEED_UDS`, slot 1 — `tfw.SlotUDS`), lock the data zone. Every step is
-irreversible from the second one on; run `--commit` on a spare part first.
+irreversible from the second one on; run `--commit` on a spare part first. A
+part whose config zone is already locked skips the first two steps; one whose
+data zone is locked is refused.
 Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
 ([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
+
+**An eFuse-UDS part** (the ESP32 `CRYPTO=hmac-p256` tier) has no zones, slots or
+template, so the three modes take no `--config` (`sdk/go/cmd/tfwprov/uds.go`).
+`--dry-run` reads whether the part already holds a UDS. `--commit` sends one
+`PROV_GENKEY`, which burns the UDS eFuse key once and returns the DeviceID
+point; it refuses a part that already holds a UDS. `--verify` reads the point
+back.

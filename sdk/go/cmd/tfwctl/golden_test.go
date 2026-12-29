@@ -13,10 +13,13 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -451,8 +454,9 @@ func TestGoldenCoversEveryDispatchedVerb(t *testing.T) {
 	}
 }
 
-// TestGoldenUsage holds the usage text tfwctl prints for -h, flags included.
-func TestGoldenUsage(t *testing.T) {
+// usageText is what tfwctl prints for -h, flags included.
+func usageText(t *testing.T) string {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$", "--", "-h") // #nosec G204 -- the test binary itself
 	cmd.Env = append(os.Environ(), mainEnv+"=1")
 	var stdout, stderr bytes.Buffer
@@ -465,7 +469,78 @@ func TestGoldenUsage(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("tfwctl -h wrote %q to stdout, want the usage on stderr only", stdout.String())
 	}
-	checkGolden(t, "help", goldenEnd(stderr.String(), "stderr"))
+	return stderr.String()
+}
+
+// TestGoldenUsage holds the usage text to its golden.
+func TestGoldenUsage(t *testing.T) {
+	checkGolden(t, "help", goldenEnd(usageText(t), "stderr"))
+}
+
+// sharedUsageLines is the lines of the usage text with more than one entry: the
+// first one's verb, to the verbs of those after it.
+var sharedUsageLines = map[string][]string{
+	"tone":        {"notone"},
+	"eeprom-read": {"eeprom-write"},
+	"1wire-reset": {"1wire-write", "1wire-read"},
+}
+
+// usageEntries returns the verbs with an entry in the usage text: the first
+// word of a line indented by two spaces, and on a shared line that of each
+// listed column. Any other column is a description.
+func usageEntries(text string) map[string]bool {
+	entries := map[string]bool{}
+	for _, line := range regexp.MustCompile(`(?m)^  \S.*$`).FindAllString(text, -1) {
+		columns := regexp.MustCompile(` {2,}`).Split(line[2:], -1)
+		first, _, _ := strings.Cut(columns[0], " ")
+		entries[first] = true
+		for _, column := range columns[1:] {
+			word, _, _ := strings.Cut(column, " ")
+			if slices.Contains(sharedUsageLines[first], word) {
+				entries[word] = true
+			}
+		}
+	}
+	return entries
+}
+
+// A word of a description is not an entry, wherever it stands in it.
+func TestUsageEntriesReadsNoDescription(t *testing.T) {
+	got := usageEntries("commands\n" +
+		"  ping [text]        echo text through the device\n" +
+		"                     reset is not an entry here\n" +
+		"  tone <pin> <hz>                  notone <pin>\n" +
+		"  caps\n")
+	want := map[string]bool{"ping": true, "tone": true, "notone": true, "caps": true}
+	if !maps.Equal(got, want) {
+		t.Fatalf("entries %v, want %v", got, want)
+	}
+}
+
+// Every verb tfwctl dispatches has an entry in the usage text. The verbs the
+// Ethernet allow-list (src/proto/link_eth.h) answers are the ones it names.
+func TestUsageNamesEveryDispatchedVerb(t *testing.T) {
+	text := usageText(t)
+	verbs := dispatchedVerbs(t)
+	if len(verbs) == 0 {
+		t.Fatal("read no verb from the dispatch code")
+	}
+	entries := usageEntries(text)
+	for v := range verbs {
+		if !entries[v] {
+			t.Errorf("%s: dispatched, but the usage text has no entry for it", v)
+		}
+	}
+	for _, v := range []string{"ota-activate [now]", "ota-confirm"} {
+		if entry := "\n  " + v + " --sig=<128 hex digits>|--sig-file=<path>\n"; !strings.Contains(text, entry) {
+			t.Errorf("the usage text has no entry %q", entry)
+		}
+	}
+	const network = "Over Ethernet the device answers only caps, pin, app, attest, attest-cert, attest-csr, " +
+		"ota-stage, ota-status, ota-activate and ota-confirm."
+	if !strings.Contains(strings.Join(strings.Fields(text), " "), network) {
+		t.Errorf("the usage text does not say %q", network)
+	}
 }
 
 // The comparison fails, naming the line, when one line of a golden changes.

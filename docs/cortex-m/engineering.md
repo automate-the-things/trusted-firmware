@@ -1,6 +1,6 @@
 # Cortex-M — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 ## Files
@@ -51,10 +51,10 @@ text, R17–R24 this page's.
 | R11 | tfw-boot verifies a P-256 signature in software and boots the firmware, which answers `CAPS` across a reset; a tampered image and one signed with another key are refused | done | `boot/hal/cortex-m/boot_hal_cortex-m.c`, `boot/verify/p256_key_slot.c`; signer `test/integration/cortex-m/cm_image.c` | `test/integration/cortex-m/qemu_test.sh` |
 | R12 | Both MPS2 boards build with two slots (`BOOT_AB=1`), swap-move, slots and platform block in memory QEMU's reset does not reload, a tfw-boot A/B row per board | done | `boot/hal/cortex-m/boot_slots.h`, `boot/hal/cortex-m/mps2/boot_flash.c`, `boards/mps2-an50*/profile.mk` | `test/unit/boot/test_boot_slots_mps2.c` `test_no_two_regions_overlap` |
 | R13 | `make integration-test-cortex-m-wire` runs five A/B Go tests on both boards: OTA_INFO on both slots, a confirmed update kept, an unconfirmed one rolled back, an image below the floor refused, a trial ended by the watchdog and rolled back | done | `test/integration/cortex-m/qemu_wire_test.sh`; `.github/workflows/ci.yml` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go` `TestQEMUABInfo`, `TestQEMUABConfirm`, `TestQEMUABRollback`, `TestQEMUABFloor`, `TestQEMUABWatchdog` |
-| R14 | Each silicon board is written through one probe tool; `make board-record` first, `make flash`, `make boot-flash` and `make bench-flash` refuse without the record, `make board-restore` writes it back | done (tooling) | `mk/arch/cortex-m.mk` (`CM_TOOL_*`, `cm_read_*`, `cm_write_*`), `mk/board-restore.mk` | `scripts/test_cortex_m_flash.py` `test_write_without_record_is_refused`, `test_a_set_without_a_record_is_refused`, `test_restore_needs_a_record` (`make scripts-test`) |
+| R14 | Each silicon board is written through one probe tool; `make board-record` first, `make flash`, `make boot-flash` and `make bench-flash` refuse without the record, `make board-restore` writes it back | done (tooling), except `frdm-imx95-m7`, which names no probe tool, so its write goals refuse | `mk/arch/cortex-m.mk` (`CM_TOOL_*`, `cm_read_*`, `cm_write_*`), `mk/board-restore.mk` | `scripts/test_cortex_m_flash.py` `test_write_without_record_is_refused`, `test_a_set_without_a_record_is_refused`, `test_restore_needs_a_record` (`make scripts-test`) |
 | R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args` |
 | R16 | Then hardware, in the order SE052F, i.MX 95 M7, STM32H5 | partial: the STM32H573I-DK has run (R9); the i.MX 95 M7 has not (R8) | — | none yet: needs the boards |
-| R17 | No `#if` outside the four places | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
+| R17 | No `#if` outside the places [the reference-part ADR](adr-reference-part-and-emulation.md#context) lists | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
 | R18 | One reset path; the reset marker outlives one reset and decodes to `WATCHDOG`, `SOFTWARE` or `PANIC` | done | `src/hal/cortex-m/hal_early.c`, `hal_reset_decode.h` | `test/unit/test_cm_reset_cause.c` `test_the_markers_are_the_words_the_images_write`; `sdk/go/cmd/tfwctl/reset_qemu_test.go` `TestQEMUResetCause` |
 | R19 | The fault record keeps PC, LR and xPSR across the panic reset | done | `src/hal/cortex-m/hal_fault_frame.h`, `hal_early.c` | `test/unit/test_cm_fault_frame.c` `test_the_record_keeps_pc_lr_and_xpsr`; `sdk/go/cmd/tfwctl/fault_qemu_test.go` `TestQEMUFaultPanic` |
 | R20 | Two images, one address formula from `RAM_END`; `NOLOAD` sections neither reset handler touches | done | `mk/arch/cortex-m.mk`, `mk/arch/cortex-m/image.ld`, `src/hal/cortex-m/hal_handoff.c` | `test/integration/cortex-m/qemu_test.sh` (the handoff across both images); `test/unit/hal/test_cm_handoff.c` `test_block_is_the_whole_handoff_section` |
@@ -134,7 +134,9 @@ configuration described below.
 The `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
 world: it is the SAU and NSC fixture QEMU mps2-an505 runs
 (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
-machine (ADR #15 open question 11). In the TF-M build, BL2 is MCUboot; the
+machine (ADR #15 open question 11). CI builds it for the NUCLEO-H563ZI and
+runs it on mps2-an505, both in `make integration-test-cortex-m`. In the TF-M
+build, BL2 is MCUboot; the
 default build uses tfw-boot (`BOOT_SUPPORTED` in `mk/boot.mk`).
 The secure world is built in CI and has not run on the board; its bench run
 is `docs/boards/stm32h573i-dk.md`, "TF-M bench run", in the onboarding ADR
@@ -200,15 +202,44 @@ boots BL2, the secure image and ours on one QEMU `mps2-an521`
 (`test/integration/cortex-m/qemu_tfm_wire_test.sh`, the UART on a pty and
 QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
 identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
-`ATTEST_CSR`, every signature verified against the development DeviceID
-key `make tfm-smoke-expected` derives on the host (`DEVICEID`). The rows
+`ATTEST_CSR`. The frame and the certificate are verified against the
+development DeviceID key `make tfm-smoke-expected` derives on the host
+(`DEVICEID`), and the certification request against the certificate's
+subject, the per-boot alias key, over the digest the same target derives
+(`CRI_DIGEST`). Then `TestTFMWire/enrol` (`xkms/e2e/tfm_wire_test.go`)
+enrols the image through go-xkms, with the development inputs' firmware
+hash as the application reference (`APP_REFERENCE`). The rows
 it leaves out are named in the script's header with their reasons: the
 soft and element tiers' refusals, the firmware-measurement row (BL2
-measures the image here, not tfw-boot), the CSR digest row (go-xkms's
-certificate profile) and every non-identity row, which the soft image
-runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
+measures the image here, not tfw-boot), `TestTFMWire/wire`, which the
+certificate and request rows cover, and every non-identity row, which the
+soft image runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
 QEMU. The image store, platform block and application region are in
 TF-M's non-secure memory under `TFM_NS=1`, as above.
+
+## Firmware update in the TF-M build
+
+The update path of the `ota` row under TF-M ([plan](../plans/1692.md)) needs
+four things of the build. `scripts/tfm-build.sh` runs
+`scripts/tfm-fwu-facts.sh` on every `stm/stm32h573i_dk` and `arm/mps2/an521`
+build. That script reads the exported `api_ns` tree
+(`cmake/spe_config.cmake` and the headers under `interface/include`), prints
+the facts, and fails the build with the missing one named. The table's middle
+column is read from TF-M v2.3.1's source; whether a build has it is the
+check's answer, in job `tfm-secure`.
+
+| Need | In TF-M's source | The check refuses |
+|---|---|---|
+| The PSA Firmware Update API 1.0 | `interface/include/psa/update.h` declares the ten calls, `psa_fwu_query` to `psa_fwu_accept`, and eight component states, `READY` 0 to `UPDATED` 7. The largest write is `TFM_CONFIG_FWU_MAX_WRITE_SIZE`: 1024 bytes on both platforms | a call, a state or the largest write missing from the installed headers |
+| The Firmware Update partition | `stm/stm32h573i_dk` turns it on. `arm/mps2/an521` does not, so `scripts/tfm-build.sh` passes the arguments that do | the partition off |
+| A strategy that can revert | `stm/stm32h573i_dk` sets `SWAP_USING_SCRATCH`. `arm/mps2/an521` has the default, `OVERWRITE_ONLY`, which cannot revert, and a scratch area in its `flash_layout.h`; `scripts/tfm-build.sh` passes `SWAP_USING_SCRATCH` | any strategy but `SWAP_USING_SCRATCH` and `SWAP_USING_MOVE` |
+| The component that is the non-secure image | With two images (`MCUBOOT_IMAGE_NUMBER`, the default) the secure image is component 0 and the non-secure image component 1, `FWU_COMPONENT_ID_NONSECURE`. With one image there is a single component, `FWU_COMPONENT_ID_FULL` | one image, or no `FWU_COMPONENT_ID_NONSECURE` |
+
+TF-M accepts the partition only with `PLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT`,
+`TFM_PARTITION_PLATFORM` and `MCUBOOT_DATA_SHARING` on
+(`config/check_config.cmake`); the first and the last are among the arguments
+`arm/mps2/an521` is given. A platform `scripts/tfm-build.sh` does not name
+builds with its own settings and without the check.
 
 ## Remaining work
 
@@ -225,8 +256,9 @@ TF-M's non-secure memory under `TFM_NS=1`, as above.
 
 ## Invariants
 
-- **No `#if` outside the four places.** The port adds none: every Cortex-M
-  file is selected by `ARCH` and `SOC` in the make files, and
+- **No `#if` outside the places [the reference-part
+  ADR](adr-reference-part-and-emulation.md#context) lists.** The port adds none:
+  every Cortex-M file is selected by `ARCH` and `SOC` in the make files, and
   `make lint-conditionals` holds it.
 - **One reset path.** The vector table and the reset handler are
   `hal_early.c`, linked by both images. The reset handler touches no global
@@ -284,7 +316,8 @@ Flags: `-mcpu=$(CPU) -mthumb -mfloat-abi=soft`, `-Os -flto` with section GC,
 `mk/host.mk`'s `lint-arch-leak` keeps each architecture in its own
 directories. Every `.c` and `.h` under `src`, `boot`, `tools`, `include` and
 `test` is stripped of comments by the preprocessor (`-fpreprocessed -dD`) and
-matched against two patterns:
+matched against two patterns, and a second pass checks for ESP-IDF names
+(below):
 
 - `ARCH_LEAK_PAT`, the AVR's: `<avr/`, `F_CPU`, `MCUSR`, a bare `PROGMEM`.
   Exempt: `src/hal/avr/`, `boot/hal/avr/`.
@@ -294,12 +327,16 @@ matched against two patterns:
   `NVIC`, `SysTick*`; `__DSB`, `__ISB`, `__DMB`, `__WFI`, `__WFE`,
   `__disable_irq`, `__enable_irq`; and an asm string beginning `dsb`, `isb`,
   `dmb`, `wfi`, `wfe`, `cpsie`, `cpsid`, `msr` or `mrs`. Exempt:
-  `src/hal/cortex-m/`, `boot/hal/cortex-m/`.
+  `src/hal/cortex-m/`, `boot/hal/cortex-m/`, `test/model/cortex-m/`.
 
-`include/tfw/progmem.h` is exempt from both. A board constant such as
-`TFW_CM_PLATFORM_BASE` is board data and is not matched. `lint-arch-leak-selftest`
-plants each leak in a temporary tree and checks the gate fails on it, and that
-prose in a comment and the exempt directories pass.
+`include/tfw/progmem.h` and `test/mock/avr_regs/` are exempt from both. The
+second pass keeps ESP-IDF includes and names (`ARCH_LEAK_ESP_INC`,
+`ARCH_LEAK_ESP_PAT`) out of `src`, `boot`, `include`, `tools` and `boards`.
+Exempt: `src/hal/esp32/`, `boot/hal/esp32/`, `src/third_party/` and each board
+whose `profile.mk` sets `ARCH := esp32`. A board constant such as
+`TFW_CM_PLATFORM_BASE` is board data and is not matched.
+`lint-arch-leak-selftest` plants each leak in a temporary tree and checks the
+gate fails on it, and that prose in a comment and the exempt directories pass.
 
 ## `progmem.h` and far reads
 
@@ -516,6 +553,8 @@ runs it. Its map and SoC directory are in
 | `test/unit/test_mps2_bus.c`, `test_mps2_spi_row.c` | `make host-test` | the I2C driver over a simulated SBCon; the SPI=1 row's bus table |
 | `test/integration/cortex-m/qemu_test.sh` | `make integration-test-cortex-m` | genuine image answers `CAPS` across a soft reset; tampered and other-key images stay silent with QEMU still up; with no platform block tfw-boot refuses and sends an EVENT carrying `TFW_ERR_NOT_PROVISIONED`; the `hsm-*` cases where `HSM=1` |
 | `test/integration/cortex-m/qemu_wire_test.sh` | `make integration-test-cortex-m-wire` | the tfwctl wire suite and the QEMU rows per board ([the wire suite on QEMU](#the-wire-suite-on-qemu)) |
+| `test/integration/cortex-m/qemu_tz_test.sh` | `make integration-test-cortex-m-tz`, which `make integration-test-cortex-m` ends with | the `TZ=1` split on mps2-an505: the secure image enters the non-secure one, a call through the NSC veneer returns, a non-secure read of secure SRAM is a SecureFault |
+| `scripts/test_qemu_tz_run.py` | `make scripts-test` | what `qemu_tz_test.sh` refuses; `make integration-test-cortex-m` builds the split for the NUCLEO-H563ZI and runs it on mps2-an505 |
 | `scripts/test_qemu_wire_args.py` | `make scripts-test` | the modes `qemu_wire_test.sh` accepts |
 | `firmware-matrix` | `make build` | both boards' rows build with every other board |
 
@@ -575,13 +614,12 @@ to the pty and `HW_RESET=qmp:<socket>`, so the seam, `sdk/go/internal/peer`,
 resets the guest with `system_reset` where it pulses DTR on a real board, and
 opens the pty without asking for modem lines, which a pseudo-terminal does not
 have. The start wait after the reset is the same. `peerBoards` in
-`e2e_firmware_test.go` has a row for each MPS2 board (two LEDs, outputs only,
-and the SPI select as pin 2).
-A row whose family the board lacks would fail, naming it (#7), so the script
-leaves it out of the board's run by name. That covers ADC, PWM, I2C,
-SPI, 1-Wire and pulse, and the alias certificate, operator session and CSR,
-and the OTA and app rows the image has no stager or application for. Every wait is
-bounded, and the script's trap kills QEMU on every exit.
+`e2e_pins_test.go` has a row for each MPS2 board (two LEDs, outputs only, and
+the SPI select as pin 2). A row whose family the board lacks would fail, naming
+it (#7), so the script leaves it out of the board's run by name. That covers
+ADC, PWM, I2C, SPI, 1-Wire and pulse, and the alias certificate, operator
+session and CSR, and the OTA and app rows the image has no stager or application
+for. Every wait is bounded, and the script's trap kills QEMU on every exit.
 
 The script boots each board for the suite twice, and twice more for the reset
 cause and the fault below; mps2-an500 boots three more times for its MPU rows.
@@ -718,8 +756,10 @@ Every suite row on each board. **Runs** means the row exercises the command.
 or the image lacks what CAPS cannot report (a stager, OTA_INFO, an
 application). Such a row fails, naming what is missing and the board, rather
 than passing having tested nothing (#7), so `qemu_wire_test.sh` leaves it out
-of the board's run by name. The CAPS bits are the same on both boards,
-because they boot the same tier.
+of the board's run by name. Both boards boot the same tier, and their CAPS
+differ in two bits: the mps2-an505 names `ALIAS_CERT` in its profile, so its
+image links the alias certificate (bit 13) and `ATTEST_CSR` (bit 15) beside
+the security-event record it keeps (#283).
 
 | Row (`TestFirmware…`) | mps2-an505 (0x40) | mps2-an500 (0x42) |
 |---|---|---|
@@ -732,16 +772,21 @@ because they boot the same tier.
 | `OneWire`, `PulseIn` | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) |
 | `AttestRefusedUnprovisioned` | runs, on `boot-unprovisioned.bin` | runs, on `boot-unprovisioned.bin` |
 | `AttestEvidenceFrame`, `EvidenceFrameRejectsTamperingAndOtherKeys` | runs (bit 10, Attest) | runs (bit 10, Attest) |
-| `SoftwareTierStillCannotIssueACertificate` | runs | runs |
-| `AttestCertIsDICEEvidenceBoundToTheCallersNonce`, `AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement`, `AttestCertSignatureVerifiesUnderTheDeviceIDKey`, `AttestCertSignatureRejectsTamperingAndOtherKeys`, `AttestCertDiffersWithTheNonce`, `EvidenceAndCertificateShareOneKey`, `ElementReportsItsRootOfTrust`, `BlankElementRefusesToAttest` | left out: CAPS lacks bit 13 (AliasCert) | left out: CAPS lacks bit 13 (AliasCert) |
+| `SoftwareTierStillCannotIssueACertificate` | runs, on `boot-unprovisioned.bin`: `ERR_NOT_PROVISIONED` | runs: `ERR_UNKNOWN_CMD` |
+| `AttestCertIsDICEEvidenceBoundToTheCallersNonce`, `AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement`, `AttestCertSignatureVerifiesUnderTheDeviceIDKey`, `AttestCertSignatureRejectsTamperingAndOtherKeys`, `AttestCertDiffersWithTheNonce`, `EvidenceAndCertificateShareOneKey` | runs (bit 13, AliasCert) | left out: CAPS lacks bit 13 (AliasCert) |
+| `AliasCarriesTheRecordDigest` | runs: the certificate's claims set names the record `HSM_RECORD_READ` answers, before and after a reported signal | left out: CAPS lacks bit 13 (AliasCert), and it keeps no record |
+| `ElementReportsItsRootOfTrust`, `BlankElementRefusesToAttest` | left out: not an element | left out: CAPS lacks bit 13 (AliasCert) |
 | `AuthSessionIsAdvertisedByTheElementTier`, `AnOperatorSignatureOpensTheSession`, `ASignatureFromAnotherKeyDoesNotOpenTheSession`, `ASignatureBoundToAnotherDevicesSerialIsRefused`, `EachAuthTakesAFreshChallenge` | left out: CAPS lacks bit 14 (AuthSession) | left out: CAPS lacks bit 14 (AuthSession) |
-| `AttestCSRPrintsTheSignatureAsHex`, `AttestCSRSignatureVerifiesOverTheKnownDigest`, `AttestCSRSignatureIsOverTheNonce`, `AttestCSRRefusesBWithNoCertificateMintedForIt`, `CapsNamesAttestCSROnADeviceThatOffersIt` | left out: CAPS lacks bit 15 (AttestCSR) | left out: CAPS lacks bit 15 (AttestCSR) |
-| `AttestCSRReportsADeviceThatCannotIssueOne`, `ElementWithoutTheCapsBitIsRefusedAsUnsupported` | runs (tfwctl refuses on CAPS) | runs (tfwctl refuses on CAPS) |
+| `AttestCSRPrintsTheSignatureAsHex`, `AttestCSRRefusesBWithNoCertificateMintedForIt`, `CapsNamesAttestCSROnADeviceThatOffersIt` | runs (bit 15, AttestCSR) | left out: CAPS lacks bit 15 (AttestCSR) |
+| `AttestCSRSignatureVerifiesOverTheKnownDigest`, `AttestCSRSignatureIsOverTheNonce` | left out: this run computes no CSR digest (`TFW_HW_CRI_DIGEST`) | left out: CAPS lacks bit 15 (AttestCSR) |
+| `AttestCSRReportsADeviceThatCannotIssueOne` | runs, on `boot-unprovisioned.bin`: `ERR_NOT_PROVISIONED` | runs (tfwctl refuses on CAPS) |
+| `ElementWithoutTheCapsBitIsRefusedAsUnsupported` | runs (tfwctl refuses on CAPS) | runs (tfwctl refuses on CAPS) |
 | `OTAAuthLetsTheCommandPastTheGate`, `OTAInfo` | base image: left out, no stager (OTA_STATUS `ERR_UNKNOWN_CMD`) | the same |
 | `OTAActivate`, `OTAConfirm` | base image: left out: CAPS lacks bit 14 (AuthSession), and no stager | the same |
 | `AppReportsItsApplication` | left out: no application (APP_INFO `ERR_UNKNOWN_CMD`) | left out: same |
 | `AppIsAnUnknownCommandWithoutAnApplication` | runs | runs |
-| `Refuses{Analog,PWM,Pulse,I2C,SPI,OneWire,TheAuthSession,AttestCSR}ItsCapsLacks` | runs: each family's command `ERR_UNKNOWN_CMD` | runs |
+| `Refuses{Analog,PWM,Pulse,I2C,SPI,OneWire,TheAuthSession}ItsCapsLacks` | runs: each family's command `ERR_UNKNOWN_CMD` | runs |
+| `RefusesAttestCSRItsCapsLacks` | left out: CAPS has bit 15 (AttestCSR) | runs: `ERR_UNKNOWN_CMD` |
 | `SoftTierOTAActivateWithoutOTAAuthIsAuthRequired` | staging image: runs (`ERR_AUTH_REQUIRED`) | the same |
 
 **The staging image's OTA rows.** On both boards the wire run boots a

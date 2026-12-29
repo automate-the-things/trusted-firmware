@@ -53,15 +53,18 @@ TIMER_QUERY   req  pin:u8                                     resp  active:u8  h
 deadline that has passed but not yet been swept, or whose revert the HAL
 refused.
 
-`TIMER_SET` checks in this order: a reserved or in-use pin is
+`TIMER_SET` checks in this order: a reserved or in-use pin, or one SPI holds, is
 `TFW_ERR_RESERVED_PIN`, a pin the board does not have returns the pin lookup's
 status, a `level` above 1 or an `ms` outside the bound is `TFW_ERR_RANGE`, and
 a new pin while all `TFW_SCHED_SLOTS` slots are held is `TFW_ERR_NO_SLOT`.
 Re-arming a pin that already has a timer reuses its slot and replaces its
 deadline and level; `slot` is that slot's index. A mode or level write the HAL
 refuses returns the HAL's status and arms nothing, so a failed re-arm keeps the
-first deadline. `TIMER_CANCEL` with an `apply_final` above 1 is
-`TFW_ERR_RANGE`, and of a pin with no timer is `TFW_ERR_NO_SLOT`.
+first deadline. On a pin under PWM or a sounding tone, `TIMER_SET` disconnects it
+first, so the pin follows the held level and the revert. A disconnect the HAL
+refuses returns the HAL's status and arms nothing.
+`TIMER_CANCEL` with an `apply_final` above 1 is `TFW_ERR_RANGE`, and of a pin
+with no timer is `TFW_ERR_NO_SLOT`.
 `apply_final` 1 drives the revert level (the complement of the held level);
 if the HAL refuses it, the command returns that status and the timer stays
 armed. `apply_final` 0 drops the timer and leaves the pin where it is.
@@ -100,7 +103,29 @@ NO_TONE    req  (pin ignored if present)                      resp  (none)
 ```
 
 `duty=0` disconnects the pin from its compare unit rather than driving it
-low. `TONE` is refused on every pin except the board's single `TFW_TONE_PIN`.
+low. An accepted `PWM_WRITE` makes the pin an output at any duty, 0 included. One
+with a duty above 0 that the HAL refuses leaves the pin's mode as it was. `TONE`
+is refused on every pin except the board's single `TFW_TONE_PIN`.
+
+On the ATmega328P and ATmega2560 the tone and two of the PWM pins share Timer2,
+and the first to take it keeps it:
+
+- `TONE` answers `TFW_ERR_BUSY` while either Timer2 pin is under PWM. Send
+  `PWM_WRITE` with `duty=0` on those pins first.
+- `PWM_WRITE` with a duty above 0 on either Timer2 pin answers `TFW_ERR_BUSY`
+  while a tone sounds. Send `NO_TONE` first.
+
+A pin has one owner on every board, and these answer `TFW_ERR_BUSY`:
+
+- `PWM_WRITE` at any duty, 0 included, and `TONE` at any rate, on a pin with an
+  armed timer. After the revert or `TIMER_CANCEL` the pin takes them again.
+- `TONE` at any rate on a pin under PWM. Send `PWM_WRITE` with `duty=0` first.
+- `PWM_WRITE` at any duty on the pin a tone sounds on. Send `NO_TONE` first.
+
+`NO_TONE` while the tone pin has an armed timer answers `TFW_OK` and leaves the
+pin held.
+
+Once SPI is on, both answer `TFW_ERR_RESERVED_PIN` on its pins ([Buses](#buses)).
 
 ## Pulse
 
@@ -186,11 +211,41 @@ by `TFW_MAX_PAYLOAD - 1`.
 
 `I2C_CONFIG` and `SPI_CONFIG` reconfigure the generic bus's clock (I2C) or
 mode/clock-divider/bit-order (SPI). Neither is required before `I2C_XFER` or
-`SPI_XFER` work: `main.c` calls `tfw_bus_init()` at boot, which applies
-`TFW_I2C_DEFAULT_HZ` (100 kHz) and `TFW_SPI_DEFAULT_MODE`/`_CLKDIV`/`_LSB_FIRST`
-(mode 0, slowest divider, MSB-first) before the host ever sends either
-command. `hz` outside `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz), or `mode`
-/`clkdiv` above 3, or `lsb_first` above 1, is `TFW_ERR_RANGE`.
+`SPI_XFER` work: `tfw_bus_init()` applies `TFW_I2C_DEFAULT_HZ` (100 kHz) at boot,
+and an `SPI_XFER` with no `SPI_CONFIG` before it switches SPI on with
+`TFW_SPI_DEFAULT_MODE`/`_CLKDIV`/`_LSB_FIRST` (mode 0, slowest divider,
+MSB-first). `hz` outside `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz), or
+`mode`/`clkdiv` above 3, or `lsb_first` above 1, is `TFW_ERR_RANGE`.
+
+An image with an external store on the SPI bus switches SPI on at startup, so
+the three pins below are held from boot. On every other image SPI is off after
+boot and its pins are free for GPIO until the first `SPI_CONFIG` or `SPI_XFER`
+the device accepts. An image with an Ethernet controller on the bus and no
+external store also switches SPI on when the controller's driver first starts,
+which is only after a valid network configuration loads. Once on, SPI holds
+MOSI, SCK and SS until reset. The Ethernet controller and the store set their
+own mode and clock; an `SPI_XFER` still runs with the host's last `SPI_CONFIG`,
+or with the defaults when there was none.
+
+The pins:
+
+| board | MOSI | SCK | SS |
+|---|---:|---:|---:|
+| ATmega328P | 11 | 13 | 10 |
+| ATmega2560 | 51 | 52 | 53 |
+| ATmega32U4 | 16 | 15 | 17 |
+
+- On a held pin, `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`, `TONE`,
+  `ONEWIRE_RESET`, `ONEWIRE_WRITE` and `ONEWIRE_READ` answer
+  `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works.
+- While an armed timer, PWM or a tone is on one of the three, the first SPI
+  command answers `TFW_ERR_BUSY`, and SPI stays off. Let the timer revert or
+  send `TIMER_CANCEL`, `PWM_WRITE` with `duty=0` or `NO_TONE`, then send it
+  again.
+- `cs_pin` may be SS. MOSI or SCK as `cs_pin` is `TFW_ERR_PROTECTED_REGION`.
+- A command refused for its arguments takes no pin.
+
+The other boards name no SPI pins, so SPI reserves none there.
 
 On a build whose crypto tier is the secure element (`CryptoTier ==
 CryptoSecureElement` in `CAPS`), `I2C_CONFIG` refuses EVERY request with

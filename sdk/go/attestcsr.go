@@ -24,11 +24,11 @@ const CSRSigLen = ecdsaRawSigLen
 // fills from its own state, so the host chooses the nonce and nothing else.
 //
 // This is transport only. The CertificationRequestInfo, the CSR built around the
-// signature and the check of it against the DeviceID key are certificate-profile
-// work, which this repo does not own: go-xkms reproduces the 365-byte
-// CertificationRequestInfo (go-xkms#1441) and verifies the signature over it. The
-// bytes the device emits are pinned on the firmware side by TFWV_CSR_CRI and
-// TFWV_CSR_CRI_DIGEST in testdata/vectors.h.
+// signature and the check of it against the certificate's key are
+// certificate-profile work, which this repo does not own: go-xkms reproduces the
+// 365-byte CertificationRequestInfo (go-xkms#1441) and verifies the signature
+// over it. The bytes the device emits are pinned on the firmware side by
+// TFWV_CSR_CRI and TFWV_CSR_CRI_DIGEST in testdata/vectors.h.
 //
 // Returns StatusErrUnsupported, wrapped, when the device's CAPS do not report
 // FeatureAttestCSR -- before ATTEST_CSR is sent.

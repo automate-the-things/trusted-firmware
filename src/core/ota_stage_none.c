@@ -19,3 +19,12 @@ uint8_t tfw_stage_install_pending(void)
 {
     return 0u;
 }
+
+/* Nor a staged image: OTA_INFO's slot 1 is the platform block's ota_state. */
+tfw_status_t tfw_stage_marked(uint8_t *hash, uint32_t *version, uint8_t full)
+{
+    (void)hash;
+    (void)version;
+    (void)full;
+    return TFW_ERR_BAD_STATE;
+}

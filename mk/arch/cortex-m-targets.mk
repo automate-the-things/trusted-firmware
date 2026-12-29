@@ -77,9 +77,11 @@ cm-frame-bound-probe:
 
 .PHONY: cm-frame-bound-check cm-frame-bound-probe
 
-## integration-test-cortex-m: QEMU mps2-an505 (M33) and mps2-an500 (M7): tfw-boot verifies and boots the firmware across a reset; a tampered image and another key's stay silent; with no platform block tfw-boot refuses and names TFW_ERR_NOT_PROVISIONED; on mps2-an505 the tamper-response loop decides as its sets require
+## integration-test-cortex-m: QEMU mps2-an505 (M33) and mps2-an500 (M7): tfw-boot verifies and boots the firmware across a reset; a tampered image and another key's stay silent; with no platform block tfw-boot refuses and names TFW_ERR_NOT_PROVISIONED; on mps2-an505 the tamper-response loop decides as its sets require; then the TZ=1 split is built for nucleo-h563zi and run on mps2-an505
 integration-test-cortex-m:
 	@$(foreach b,$(CM_QEMU_BOARDS),$(MAKE) --no-print-directory integration-test-cortex-m-$(b) &&) true
+	@$(MAKE) --no-print-directory tz-firmware BOARD=nucleo-h563zi
+	@$(MAKE) --no-print-directory integration-test-cortex-m-tz
 	@echo "integration-test-cortex-m: green"
 
 $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)): integration-test-cortex-m-%:
@@ -228,8 +230,10 @@ $(CM_QEMU_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c 
 	   -DTFW_IMAGE_FLAGS='$(IMAGE_FLAGS)u' -o $@ $^
 	@echo "built $@"
 
-## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot (BOARD=stm32h573i-dk or frdm-mcxn947)
-CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947
+## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot, each checked against the build (BOARD=stm32h573i-dk, frdm-mcxn947 or rp2350-pico2w)
+CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
+# The boards bench-flash writes a set to. The Pico 2 W's first set is written by row rp2350's first bench run.
+CM_BENCH_BOARDS := stm32h573i-dk frdm-mcxn947
 CM_DK_DIR    := $(BOOT_INT_DIR)/bench
 CM_DK_DEFS   := -DTFW_CM_LOAD_APP_AT=TFW_APP_REGION_BASE -DTFW_CM_LOAD_PLATFORM_AT=TFW_CM_PLATFORM_BASE \
                 -DTFW_OTA_STORE_STAGE_LEN=0x020000ul
@@ -247,11 +251,28 @@ cortex-m-dk-sign: $(CM_DK_DIR)/cm_image
 	@$(ARCH_OBJCOPY) -O binary $(BOOT_TARGET).elf $(CM_DK_DIR)/tfw-boot.bin
 	@$(ARCH_NM) $(BOOT_TARGET).elf > $(CM_DK_DIR)/tfw-boot.nm
 	@$(ARCH_OBJCOPY) -O binary $(TARGET).elf $(CM_DK_DIR)/trusted-firmware.bin
+	@$(MAKE) --no-print-directory cm-dk-set
+
+# The set from the two raw images and the nm listing in CM_DK_DIR: signed, packed, then checked. No cross compiler: scripts/test_cortex_m_dk_set.py runs it on small blobs.
+cm-dk-set: $(CM_DK_DIR)/cm_image
 	@$(CM_DK_DIR)/cm_image $(CM_DK_DIR)/tfw-boot.bin $(CM_DK_DIR)/tfw-boot.nm \
 	   $(CM_DK_DIR)/trusted-firmware.bin $(CM_DK_DIR)
 	@$(call cm-dk-pack,boot.bin,bench.hex)
 	@$(call cm-dk-pack,boot-unprovisioned.bin,bench-unprovisioned.hex)
+	@$(MAKE) --no-print-directory cm-dk-verify
 	@echo "$(BOARD): bench set in $(CM_DK_DIR) (bench.hex, bench-unprovisioned.hex)"
+
+# The packed set against the build it was made from, a changed byte refused: each HEX split as bench-flash splits it, then its parts held by cm_image verify.
+cm-dk-verify: $(CM_DK_DIR)/cm_image
+	@$(call cm-dk-verify-hex,bench.hex,$(CM_DK_DIR)/addrs.env)
+	@$(call cm-dk-verify-hex,bench-unprovisioned.hex)
+	@echo "$(BOARD): bench.hex and bench-unprovisioned.hex are the build's, signed for this board"
+cm-dk-verify-hex = d=$(CM_DK_DIR); mkdir -p "$$d/verify" && \
+	python3 -B scripts/fwhash.py $(foreach p,$(call cm_bench_parts,$(CM_BENCH_PLATFORM),$(CM_BENCH_SECTOR)),--part \
+	   $(p):"$$d/verify/$(call cm_bench_word,$(p),1).bin") --keep-out $(CM_BENCH_KEEP_OUT) --sector $(CM_BENCH_SECTOR) \
+	   "$$d/$(1)" > /dev/null && \
+	"$$d/cm_image" verify "$$d/tfw-boot.bin" "$$d/tfw-boot.nm" "$$d/trusted-firmware.bin" "$$d/verify" $(2) || \
+	{ echo "$@: $(1) is not a set of $(BOARD) this build made" >&2; exit 1; }
 
 # One Intel HEX of a boot, app.bin and platform.bin at addrs.env's addresses: each blob converted on its own, their end-of-file records dropped, one added.
 cm-dk-pack = d=$(CM_DK_DIR); . $$d/addrs.env || exit 1; \
@@ -281,9 +302,9 @@ cm-dk-pack-test:
 # The set is one HEX of three parts, which boot-flash refuses past BOOT_SECTION. fwhash.py reads it once and splits it (review of #1727): every record in the boot region [BOOT_BASE, + BOOT_SECTION), the slot [APP_BASE, + FWHASH_SIZE) or the platform block [TFW_CM_PLATFORM_BASE, + TFW_CM_PLATFORM_SIZE), each part at its region's base, no region reaching the user EEPROM, every region whole sectors (TFW_CM_PLATFORM_SIZE, the one-sector block, scripts/test_cortex_m_flash.py holds it to the flash driver's sector), or nothing is written. Each part is then written, read back and compared on its own: no byte between them reaches the probe, so the probe's sector erase never touches the user EEPROM. The record and probe checks are boot-flash's.
 BENCH_FLASH_HEX ?= $(CM_DK_DIR)/bench.hex
 bench-flash: $(BENCH_FLASH_HEX)
-	@$(if $(filter $(BOARD),$(CM_DK_BOARDS)),$(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if \
+	@$(if $(filter $(BOARD),$(CM_BENCH_BOARDS)),$(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if \
 	   $(CM_FLASH_TOOL),$(cm_write_bench),$(ARCH_CM_NOFLASH))),echo \
-	   "$@: BOARD=$(BOARD) is not one of $(CM_DK_BOARDS)" >&2; exit 1)
+	   "$@: BOARD=$(BOARD) is not one of $(CM_BENCH_BOARDS)" >&2; exit 1)
 
 # $(call cm_profile,MACRO): MACRO of the board's board_profile.h under BOARD_DEFS, the one definition, in decimal; empty if the host preprocessor cannot read it as a number (an undefined MACRO is left a name, which the case refuses).
 cm_profile = $(shell printf '%s\n' '$(1)' | $(CC) -E -P -x c -include $(BOARD_DIR)/board_profile.h $(BOARD_DEFS) - 2>/dev/null | \
@@ -374,14 +395,17 @@ $(TZ_DIR)/tz_ns.elf: $(TZ_NS_SRCS) $(TZ_HDRS) $(TZ_MAP) $(TZ_DIR)/tz_ns.ld $(TZ_
 tz-firmware: tz-guard
 	@$(MAKE) --no-print-directory tz-size-check
 
-# Each image against its regions in the board's map: code (load end), the NSC region's veneers (secure image), RAM (.data and .bss).
+# Each image against its regions in the board's map: code (load end), the NSC region's veneers (secure image), RAM (.data and .bss). An image whose symbols cannot all be read fails; tz_ns has no NSC region.
 tz-size-check: tz-guard $(TZ_DIR)/tz_s.elf $(TZ_DIR)/tz_ns.elf
 	@fail=0; for img in tz_s tz_ns; do \
-	   tz_nsc_used=0; tz_nsc_size=0; \
-	   eval "$$($(ARCH_NM) $(TZ_DIR)/$$img.elf | awk '$$3 ~ /^__tz_(code|ram|nsc)_(used|size)$$/ { print substr($$3, 3) "=$$((0x" $$1 "))" }')"; \
+	   tz_code_used=; tz_code_size=; tz_nsc_used=; tz_nsc_size=; tz_ram_used=; tz_ram_size=; \
+	   if [ "$$img" = tz_ns ]; then tz_nsc_used=0; tz_nsc_size=0; fi; \
+	   syms=$$($(ARCH_NM) $(TZ_DIR)/$$img.elf) || { echo "tz-size-check: cannot measure $$img: $(ARCH_NM) failed"; fail=1; continue; }; \
+	   eval "$$(printf '%s\n' "$$syms" | awk '$$3 ~ /^__tz_(code|ram|nsc)_(used|size)$$/ { print substr($$3, 3) "=$$((0x" $$1 "))" }')"; \
+	   if [ -z "$$tz_code_used" ] || [ -z "$$tz_code_size" ] || [ -z "$$tz_nsc_used" ] || [ -z "$$tz_nsc_size" ] || \
+	      [ -z "$$tz_ram_used" ] || [ -z "$$tz_ram_size" ]; then echo "tz-size-check: cannot measure $$img: a __tz_ symbol is missing"; fail=1; continue; fi; \
 	   printf '%-14s %-5s code %6d / %-6d nsc %4d / %-4d ram %6d / %-6d\n' "$(BOARD)" "$$img" \
 	     "$$tz_code_used" "$$tz_code_size" "$$tz_nsc_used" "$$tz_nsc_size" "$$tz_ram_used" "$$tz_ram_size"; \
-	   if [ -z "$$tz_code_used" ] || [ -z "$$tz_ram_used" ]; then echo "tz-size-check: cannot measure $$img"; fail=1; continue; fi; \
 	   if [ "$$tz_code_used" -gt "$$tz_code_size" ] || [ "$$tz_nsc_used" -gt "$$tz_nsc_size" ] || \
 	      [ "$$tz_ram_used" -gt "$$tz_ram_size" ]; then echo "TZ BUDGET EXCEEDED for $(BOARD) $$img"; fail=1; fi; \
 	 done; exit $$fail
@@ -432,14 +456,14 @@ TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_tz_psa_ns_api.c \
 TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
 TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
 
-## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin
-tfm-ns-image:
-	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "tfm-ns-image: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
+# The unsigned non-secure image, $(TFM_NS_OUT)/tfw_ns.bin: what tfm-ns-image signs to be flashed and tfm-ota-image signs to be downloaded.
+tfm-ns-bin:
+	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "$@: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
 	@set -e; layout=$$(scripts/tfm-ns-layout.sh "$(TFM_WORK)"); \
-	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "tfm-ns-image: $$kv"; exit 1 ;; esac; done; \
+	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "$@: $$kv"; exit 1 ;; esac; done; \
 	 if [ $$(( NS_CODE_SIZE )) -lt $(FLASH_BUDGET) ]; then \
-	   echo "tfm-ns-image: TF-M's non-secure code region ($$NS_CODE_SIZE) is smaller than FLASH_BUDGET ($(FLASH_BUDGET))"; exit 1; fi; \
-	 echo "tfm-ns-image: non-secure code at $$NS_CODE_START ($$NS_CODE_SIZE), data at $$NS_DATA_START ($$NS_DATA_SIZE)"; \
+	   echo "$@: TF-M's non-secure code region ($$NS_CODE_SIZE) is smaller than FLASH_BUDGET ($(FLASH_BUDGET))"; exit 1; fi; \
+	 echo "$@: non-secure code at $$NS_CODE_START ($$NS_CODE_SIZE), data at $$NS_DATA_START ($$NS_DATA_SIZE)"; \
 	 mkdir -p "$(TFM_NS_OUT)"; libs="$(TFM_NS_VENEERS)"; \
 	 for s in $(TFM_NS_API_SRCS); do o="$(TFM_NS_OUT)/$$(basename "$$s" .c).o"; \
 	   $(ARCH_CC) $(ARCH_MACH_CFLAGS) -Os -I"$(TFM_API_NS)/interface/include" -c "$$s" -o "$$o"; libs="$$libs $$o"; done; \
@@ -448,8 +472,13 @@ tfm-ns-image:
 	   TFM_NS_DATA_START=$$NS_DATA_START TFM_NS_DATA_SIZE=$$NS_DATA_SIZE; \
 	 $(MAKE) --no-print-directory firmware "$$@"; \
 	 target=$$($(MAKE) -s --no-print-directory tfm-ns-target "$$@"); \
-	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"; \
-	 TFM_PYTHON="$(TFM_PYTHON)" scripts/tfm-ns-sign.sh "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"
+
+TFM_NS_SIGN = TFM_PYTHON="$(TFM_PYTHON)" IMAGE_VERSION="$(IMAGE_VERSION)" scripts/tfm-ns-sign.sh
+
+## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin; IMAGE_VERSION=<n> is its version and security counter, by default the TF-M build's
+tfm-ns-image: tfm-ns-bin
+	@set -e; $(TFM_NS_SIGN) "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
 	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with the build's development non-secure key, scripts/tfm-ns-sign.sh)"; \
 	 sha256sum "$(TFM_NS_OUT)/tfw_ns_signed.bin"
 
@@ -457,6 +486,67 @@ tfm-ns-image:
 tfm-ns-target:
 	@echo "$(TARGET)"
 
+# The update image of a board that names TFM_OTA_SRCS: MCUboot's signed image as the image of an ordinary OTA stream, with the SUIT envelope and trailer v1 over all of it (mk/suit.mk's tools).
+# Two runs, because the signatures are made elsewhere. The first builds and signs the image and writes the two spans; the second, given both signatures, seals that same image.
+# It is not built or signed again there: neither is known to give the same bytes twice, and a signature covers one image. The second run makes both spans again from the image
+# and IMAGE_VERSION and stops if either differs from the first run's.
+# Each run works in a directory of its own, so another run in this TFM_WORK changes nothing under it. The first run removes the published set before it builds and links each file
+# into place only where there is none (the trailer's span last): two first runs at once end with one refused, and a set mixed from two runs is refused by the second run's comparison.
+# The spans end in .tbs, so `make bench-sign SUIT_OUT=<span without .tbs>` signs each (development only).
+TFM_OTA_UPDATE = $(TFM_NS_OUT)/tfw_ns_update
+
+# Shell: d, this run's own directory, removed when the run ends.
+TFM_OTA_PRIVATE = d=$$(mktemp -d "$(TFM_NS_OUT)/.update.XXXXXX"); \
+  trap 'rm -rf "$${d:?}"' EXIT; trap 'exit 1' INT TERM HUP
+
+# Shell: the manifest and both spans of $$d/bin.
+TFM_OTA_SPANS = \
+  $(SUIT_EMIT_BIN) tbs "$$d/bin" "$(IMAGE_VERSION)" "$$d/suit-manifest" "$$d/suit.tbs"; \
+  $(IMAGE_SEAL_BIN) tbs "$$d/bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$$d/tbs"
+
+tfm-ota-row:
+	@[ -n "$(TFM_OTA_SRCS)" ] || { echo "tfm-ota-image: $(BOARD) names no TFM_OTA_SRCS in its profile.mk: no image on it takes an update through TF-M"; exit 1; }
+	@[ -n "$(IMAGE_VERSION)" ] || { \
+	  echo "tfm-ota-image: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
+	  echo "  It is the trailer's image_version, the manifest's sequence number and MCUboot's security counter."; exit 1; }
+# scripts/tfm-ns-sign.sh has one key, the TF-M build's development key, and image_flags bit 0 marks a development image (docs/ota/adr-ota-image-format-and-trust.md): both runs need it.
+	@[ $$(( ($(or $(strip $(IMAGE_FLAGS)),0)) & 1 )) -eq 1 ] || { \
+	  echo "tfm-ota-image: the image is signed for BL2 with the TF-M build's development key, so its trailer must mark a"; \
+	  echo "  development image, which a production key never signs: name IMAGE_FLAGS=0x01 in both runs (it is $(IMAGE_FLAGS))"; exit 1; }
+	@[ -n "$(SUIT_SIG)" ] && [ -n "$(IMAGE_SIG)" ] || [ -z "$(SUIT_SIG)$(IMAGE_SIG)" ] || { \
+	  echo "tfm-ota-image: name both signatures, SUIT_SIG=<file> and IMAGE_SIG=<file>, or neither to build the image they sign"; exit 1; }
+
+## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the development update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n> IMAGE_FLAGS=0x01: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
+tfm-ota-image: tfm-ota-row $(SUIT_EMIT_BIN) $(IMAGE_SEAL_BIN)
+ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
+	@out="$(TFM_NS_OUT)"; mkdir -p "$${out:?}" && \
+	 for f in tbs suit.tbs suit-manifest bin suit stream; do rm -f "$${out:?}/tfw_ns_update.$$f" || exit 1; done
+	@set -e; $(TFM_OTA_PRIVATE); \
+	 $(MAKE) --no-print-directory tfm-ns-bin TFM_NS_OUT="$$d"; \
+	 $(TFM_NS_SIGN) --update "$(TFM_WORK)" "$$d/tfw_ns.bin" "$$d/bin"; \
+	 $(TFM_OTA_SPANS); \
+	 for f in bin suit-manifest suit.tbs tbs; do \
+	   ln "$$d/$$f" "$(TFM_OTA_UPDATE).$$f" || { \
+	     echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f is not this run's: another run wrote it while this one built. Sign nothing there; run this again alone"; exit 1; }; \
+	 done
+	@echo "  $(TFM_OTA_UPDATE).bin, signed for BL2 with the TF-M build's development key: a development image"
+	@echo "  $(TFM_OTA_UPDATE).suit.tbs, to sign for SUIT_SIG"
+	@echo "  $(TFM_OTA_UPDATE).tbs, to sign for IMAGE_SIG"
+	@echo "  then: this command again with SUIT_SIG=<file> IMAGE_SIG=<file>"
+else
+	@[ -f "$(TFM_OTA_UPDATE).tbs" ] || { \
+	  echo "tfm-ota-image: there is no $(TFM_OTA_UPDATE).tbs: run this first without SUIT_SIG and IMAGE_SIG"; exit 1; }
+	@set -e; $(TFM_OTA_PRIVATE); \
+	 cp "$(TFM_OTA_UPDATE).bin" "$$d/bin"; \
+	 $(TFM_OTA_SPANS); \
+	 for f in suit.tbs tbs; do cmp -s "$(TFM_OTA_UPDATE).$$f" "$$d/$$f" || { \
+	   echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f, the span that was signed, is not this image's at IMAGE_VERSION=$(IMAGE_VERSION)"; \
+	   echo "  IMAGE_FLAGS=$(IMAGE_FLAGS): name the first run's, or run it again without SUIT_SIG and IMAGE_SIG and sign what it writes"; exit 1; }; done; \
+	 $(SUIT_EMIT_BIN) envelope "$$d/suit-manifest" "$(SUIT_SIG)" "$$d/suit"; \
+	 $(IMAGE_SEAL_BIN) seal "$$d/bin" "$$d/tbs" "$(IMAGE_SIG)" "$$d/stream" - "$$d/suit"; \
+	 for f in suit stream; do out="$(TFM_NS_OUT)"; mv -f "$$d/$$f" "$${out:?}/tfw_ns_update.$$f"; done
+	@echo "  $(TFM_OTA_UPDATE).stream"
+endif
 
 # The bench set (slice 9): BL2 and the secure image from TFM_WORK's build, and the non-secure firmware, MCUboot-signed for that build's non-secure slot with TF-M's
 # default test key (plan Q8), named by TFM_NS_IMAGE. tfm-image-set gathers them in TFM_SET_DIR with the addresses scripts/tfm-flash-layout.sh reads from the
@@ -472,7 +562,7 @@ TFM_SET      := bl2.bin s.bin ns.bin layout.env
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure first); no board, no image
+## tfm-layout: on a board with TF-M, print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
@@ -490,7 +580,7 @@ tfm-image-set:
 	@if [ -z "$(TFM_NS_IMAGE)" ]; then \
 	   echo "$@: REFUSED. Name the non-secure firmware, signed for this build's non-secure slot: TFM_NS_IMAGE=<file>" >&2; exit 1; fi
 	@for f in $(TFM_BIN)/bl2.bin $(TFM_BIN)/tfm_s_signed.bin $(TFM_NS_IMAGE); do [ -f "$$f" ] || { \
-	   echo "$@: REFUSED. No $$f: run make tfm-secure BOARD=$(BOARD) and sign the firmware first" >&2; exit 1; }; done
+	   echo "$@: REFUSED. No $$f: run make tfm-secure-dev BOARD=$(BOARD) TFM_WORK=$(TFM_WORK) and sign the firmware first" >&2; exit 1; }; done
 	@if [ $(TFM_NS_IMAGE) -ot $(TFM_BIN)/tfm_s_signed.bin ]; then \
 	   echo "$@: REFUSED. $(TFM_NS_IMAGE) is older than $(TFM_BIN)/tfm_s_signed.bin: not signed against this build" >&2; exit 1; fi
 	@rm -rf $(TFM_SET_DIR) && mkdir -p $(TFM_SET_DIR)
@@ -504,8 +594,8 @@ tfm-image-set:
 TFM_TZEN_GUARD = \
   ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
   if ! grep -Eq 'TZEN[[:space:]]*:[[:space:]]*$(TFM_TZEN_ON)([^0-9A-Fa-f]|$$)' "$$ob" 2>/dev/null; then \
-    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). Setting it is the owner's (CA 583); then take a new record:" >&2; \
-    echo "  make board-record BOARD=$(BOARD) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
+    echo "  make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(CM_FLASH_TOOL) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
 ## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
@@ -537,7 +627,7 @@ tfm-flash:
 	   f=$$d/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
-.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
+.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-bin tfm-ns-image tfm-ns-target tfm-ota-row tfm-ota-image
 
 # Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the DeviceID key make tfm-smoke-expected derives on the host from the partition's development inputs. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
 TFM_WIRE_S_AT  ?= 0x10080000
@@ -554,6 +644,6 @@ integration-test-tfm-wire: tfm-smoke-expected
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
         cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire \
-        cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-pack-test bench-flash \
+        cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-set cm-dk-verify cm-dk-pack-test bench-flash \
         $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)) \
         $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS))

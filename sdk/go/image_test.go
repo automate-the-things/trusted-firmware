@@ -89,6 +89,69 @@ func TestParseImageSplitsAGoodStream(t *testing.T) {
 	}
 }
 
+// TestParseImageSplitsAComposedStream: on a board TF-M's BL2 starts, the image
+// of the stream is MCUboot's signed image (make tfm-ota-image). ParseImage
+// splits it like any other: the header and the TLV areas behind the payload
+// are the image's own bytes, inside its length, and none of them is taken for
+// the envelope's length.
+func TestParseImageSplitsAComposedStream(t *testing.T) {
+	const headerSize, payloadSize = 0x400, 300
+	signed := bytes.Repeat([]byte{0x00}, headerSize)
+	copy(signed, []byte{
+		0x3D, 0xB8, 0xF3, 0x96, // ih_magic
+		0x00, 0x00, 0x00, 0x00, // ih_load_addr
+		0x00, 0x04, // ih_hdr_size 0x400
+		0x0C, 0x00, // ih_protect_tlv_size 12
+		0x2C, 0x01, 0x00, 0x00, // ih_img_size 300
+		0x00, 0x00, 0x00, 0x00, // ih_flags
+		0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, // ih_ver 0.0.7+0
+	})
+	signed = append(signed, bytes.Repeat([]byte{0xC3}, payloadSize)...)
+	signed = append(signed,
+		0x08, 0x69, 0x0C, 0x00, // protected TLV area, 12 bytes
+		0x50, 0x00, 0x04, 0x00, 0x07, 0x00, 0x00, 0x00, // security counter 7
+		0x07, 0x69, 0x28, 0x00, // TLV area, 40 bytes
+		0x10, 0x00, 0x20, 0x00) // the image's hash; the key and signature TLVs are left out
+	signed = append(signed, bytes.Repeat([]byte{0x3C}, 32)...)
+
+	// 1376 bytes of image and 12 of envelope and its length, then the trailer,
+	// in six pages.
+	stream := sealedStream(6, len(signed), envelope)
+	copy(stream, signed)
+	given := bytes.Clone(stream)
+
+	img, err := ParseImage(stream)
+	if err != nil {
+		t.Fatalf("ParseImage: %v", err)
+	}
+	if !bytes.Equal(img.Stream, given) {
+		t.Error("Stream is not the bytes given")
+	}
+	if img.Len != 1376 {
+		t.Fatalf("Len %d, want 1376, the whole signed image", img.Len)
+	}
+	if !bytes.Equal(img.Stream[:img.Len], signed) {
+		t.Error("the image is not MCUboot's signed image, byte for byte")
+	}
+	if !bytes.Equal(img.Envelope, envelope) {
+		t.Errorf("Envelope % x, want % x", img.Envelope, envelope)
+	}
+	if img.Board != BoardID(0x02) || img.Flags != 0x01 || img.Version != 7 {
+		t.Errorf("board %d flags %#x version %d, want 2 0x01 7", img.Board, img.Flags, img.Version)
+	}
+	if img.Measurement != [32]byte(bytes.Repeat([]byte{0xA5}, 32)) {
+		t.Error("Measurement is not trailer bytes [16, 48)")
+	}
+
+	// The same image with nothing behind it: its last TLV is not an envelope.
+	bare := sealedStream(6, len(signed), nil)
+	copy(bare, signed)
+	img, err = ParseImage(bare)
+	if err != nil || img.Envelope != nil || img.Len != 1376 {
+		t.Errorf("without an envelope: Len %d Envelope % x, %v; want 1376, none", img.Len, img.Envelope, err)
+	}
+}
+
 func TestParseImageRefusesEachStructuralFault(t *testing.T) {
 	good := func() []byte { return sealedStream(2, 300, envelope) }
 	trailer := func(b []byte) []byte { return b[len(b)-128:] }

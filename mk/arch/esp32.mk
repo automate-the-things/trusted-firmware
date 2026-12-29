@@ -62,6 +62,7 @@ ARCH_CRYPTO_SRCS_hmac-p256  := src/crypto/sha256.c src/crypto/deviceid_p256.c \
                                src/third_party/micro-ecc/uECC.c \
                                src/hal/esp32/crypto_hmac_p256.c
 ARCH_HAL_OPTIONAL           := src/hal/esp32/crypto_hmac_p256.c src/hal/esp32/prov_uds.c \
+                               src/hal/esp32/prov_bind.c \
                                $(ARCH_OTA_SRCS)
 
 # Pulse timing (PULSE_IN, PULSE_CAPTURE), one file of two, named by the board: `rmt` times edges on the RMT receiver (src/hal/esp32/hal_pulse_rmt.c, ADR follow-up 8), `poll` reads the pin against esp_timer (hal_pulse.c).
@@ -72,4 +73,5 @@ ARCH_HAL_OPTIONAL    += $(ARCH_PULSE_SRCS_poll) $(ARCH_PULSE_SRCS_rmt)
 ARCH_EXTRA_SRCS      += $(ARCH_PULSE_SRCS_$(ESP_PULSE))
 
 # Its PROVISION=1 jig image: the wire of src/caps/provision.c over the eFuse UDS backend, which draws the UDS from the part's noise source and burns it into the HMAC_UP key block (docs/esp32-p4/architecture.md section 2.4).
-ARCH_PROV_SRCS_hmac-p256    := src/caps/provision_uds.c src/hal/esp32/prov_uds.c
+# prov_bind.c is the one writer of the platform block, the operator key's tag (section 2.5).
+ARCH_PROV_SRCS_hmac-p256    := src/caps/provision_uds.c src/hal/esp32/prov_uds.c src/hal/esp32/prov_bind.c

@@ -170,6 +170,8 @@ static void test_a_wrong_version_is_refused(void)
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_VERSION, tfw_ele_get_info(&chan, 0u, NULL));
 }
 
+/* "Unread", here and below: the caller gets no word after the header. The
+ * driver drains them, which rsp_pos counts. */
 static void test_a_wrong_size_is_refused_unread(void)
 {
     reply[0] = 0xE1DA0306u;   /* three words where GET_INFO's response is two */
@@ -177,7 +179,75 @@ static void test_a_wrong_size_is_refused_unread(void)
     reply_n  = 3u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_info(&chan, 0u, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);   /* the header alone */
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);   /* the words after it too */
+}
+
+/* An enclave that starts no response while the last one's words still wait. */
+static void enclave_in_order(struct tfw_imx95_model *mm)
+{
+    mm->ele.req_len = 0u;   /* taken: the next request starts at TR 0 */
+    if (mm->ele.rsp_pos >= mm->ele.rsp_len) {
+        enclave(mm);
+    }
+}
+
+/* One whose response runs past the longest message, as its header says. */
+static void enclave_too_long(struct tfw_imx95_model *mm)
+{
+    memset(mm->ele.rsp, 0, sizeof mm->ele.rsp);
+    mm->ele.rsp[0]  = reply[0];
+    mm->ele.rsp_len = TFW_IMX95_MODEL_ELE_WORDS;
+    mm->ele.rsp_pos = 0u;
+}
+
+static void test_a_refused_response_is_drained_for_the_next_call(void)
+{
+    static const struct { uint32_t header, words; int32_t rc; } bad[] = {
+        { 0xE1DA0207u, 2u, TFW_ELE_E_VERSION },
+        { 0x17DA0206u, 2u, TFW_ELE_E_TAG },
+        { 0xE1160206u, 2u, TFW_ELE_E_COMMAND },
+        { 0xE1DA0306u, 3u, TFW_ELE_E_SIZE },
+    };
+    uint32_t i, status;
+
+    for (i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
+        setUp();
+        m->ele.enclave = enclave_in_order;
+        reply[0] = bad[i].header;
+        reply[2] = 0u;
+        reply_n  = bad[i].words;
+        TEST_ASSERT_EQUAL_INT32(bad[i].rc, tfw_ele_get_info(&chan, 0u, NULL));
+        m = tfw_imx95_model_get();   /* the last read lands */
+        TEST_ASSERT_EQUAL_UINT32(bad[i].words, m->ele.rsp_pos);
+
+        reply[0] = 0xE1DA0206u;
+        reply_n  = 2u;
+        status   = 0u;
+        TEST_ASSERT_EQUAL_INT32(0, tfw_ele_get_info(&chan, 0u, &status));
+        TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(2u, m->ele.requests);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    }
+}
+
+static void test_a_drain_stops_at_the_longest_message(void)
+{
+    m->ele.enclave = enclave_too_long;
+    reply[0] = 0xE1DAFF06u;   /* 255 words */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_info(&chan, 0u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(TFW_ELE_MSG_WORDS, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+}
+
+static void test_a_drain_ends_where_the_response_does(void)
+{
+    reply[0] = 0xE1DAFF06u;   /* 255 words promised, two sent */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_info(&chan, 0u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);   /* no empty register is read */
 }
 
 static void test_a_response_to_another_command_is_refused(void)
@@ -382,7 +452,7 @@ static void test_an_open_answered_short_is_refused_unread(void)
     reply_n  = 2u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_session_open(&chan, 5u, &handle, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
@@ -440,7 +510,7 @@ static void test_a_close_answered_long_is_refused_unread(void)
     reply_n  = 3u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_session_close(&chan, 0x8A3C1D02u, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
 }
 
 static void test_a_close_answered_as_an_open_is_refused(void)
@@ -578,7 +648,7 @@ static void test_a_key_store_open_answered_short_is_refused_unread(void)
                             tfw_ele_key_store_open(&chan, 0x8A3C1D02u, 0x95u, 0x1234ABCDu, 1u,
                                                    &handle, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
@@ -640,7 +710,7 @@ static void test_a_key_store_close_answered_long_is_refused_unread(void)
     reply_n  = 3u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_key_store_close(&chan, 0x5EC0057Au, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
 }
 
 static void test_a_key_store_close_answered_as_a_session_close_is_refused(void)
@@ -776,7 +846,7 @@ static void test_a_key_management_open_answered_short_is_refused_unread(void)
     reply_n  = 2u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_key_mgmt_open(&chan, 0x5EC0057Au, &handle, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
@@ -834,7 +904,7 @@ static void test_a_key_management_close_answered_long_is_refused_unread(void)
     reply_n  = 3u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_key_mgmt_close(&chan, 0x4B3D0001u, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
 }
 
 static void test_a_key_management_close_answered_as_a_key_store_close_is_refused(void)
@@ -1061,7 +1131,7 @@ static void test_a_key_generate_answered_short_is_refused_unread(void)
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE,
                             tfw_ele_key_generate(&chan, 0x4B3D0001u, &k, &id, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, id);
 }
 
@@ -1216,7 +1286,7 @@ static void test_a_signature_open_answered_short_is_refused_unread(void)
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE,
                             tfw_ele_sign_gen_open(&chan, 0x5EC0057Au, &handle, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
@@ -1274,7 +1344,7 @@ static void test_a_signature_close_answered_long_is_refused_unread(void)
     reply_n  = 3u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_sign_gen_close(&chan, 0x5163A001u, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
 }
 
 static void test_a_signature_close_answered_as_a_key_management_close_is_refused(void)
@@ -1432,7 +1502,7 @@ static void test_a_sign_answered_short_is_refused_unread(void)
     reply_n  = 2u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_sign_generate(&chan, 0x5163A001u, &s, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
 }
 
 static void test_a_sign_answered_as_a_key_generate_is_refused(void)
@@ -1646,7 +1716,7 @@ static void test_an_export_answered_short_is_refused_unread(void)
     reply_n  = 2u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_pub_key_export(&chan, 0x0000BEEFu, &x, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
 }
 
 static void test_an_export_answered_as_a_key_generate_is_refused(void)
@@ -1787,7 +1857,7 @@ static void test_a_verification_open_answered_short_is_refused_unread(void)
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE,
                             tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
@@ -1821,7 +1891,7 @@ static void test_a_verification_close_answered_long_is_refused_unread(void)
     reply_n  = 3u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
 }
 
 static void test_a_verification_close_answered_as_a_signature_close_is_refused(void)
@@ -2004,7 +2074,7 @@ static void test_a_verify_answered_short_is_refused_unread(void)
     reply_n  = 2u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_sign_verify(&chan, 0x5E7A0001u, &v, NULL, NULL));
     m = tfw_imx95_model_get();   /* the last read lands */
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
 }
 
 static void test_a_verify_answered_as_a_sign_is_refused(void)
@@ -2918,7 +2988,7 @@ void test_get_random_refuses_a_short_or_failed_reply(void)
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_random(&chan, 1u, 0x20484000u,
                                                                 32u, &status));
     m = tfw_imx95_model_get();
-    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
 
     /* session 0 and size 0 are refused unsent */
     setUp();
@@ -2964,6 +3034,9 @@ int main(void)
     RUN_TEST(test_a_wrong_tag_is_refused);
     RUN_TEST(test_a_wrong_version_is_refused);
     RUN_TEST(test_a_wrong_size_is_refused_unread);
+    RUN_TEST(test_a_refused_response_is_drained_for_the_next_call);
+    RUN_TEST(test_a_drain_stops_at_the_longest_message);
+    RUN_TEST(test_a_drain_ends_where_the_response_does);
     RUN_TEST(test_a_response_to_another_command_is_refused);
     RUN_TEST(test_a_response_that_never_comes_times_out);
     RUN_TEST(test_a_response_cut_short_times_out);

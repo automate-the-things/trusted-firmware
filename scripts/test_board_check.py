@@ -89,6 +89,7 @@ BOOT_SECTION   := 4096
 BOOT_BASE      := 0x7000
 BOOT_BUDGET    := 4096
 RAM_END        := 0x08FF
+BOARD_TIERS    := soft atecc608a
 """
 
 ALPHA_H = """#ifndef TFW_BOARD_ALPHA_H
@@ -176,6 +177,9 @@ class FixtureTree(unittest.TestCase):
             "boards/tiny/board.c": TINY_C,
             "test/unit/test_board_alpha.c": "",
             "test/unit/test_board_tiny.c": "",
+            "src/core/main.c": "int main(void)\n{\n    return 0;\n}\n",
+            "src/caps/caps.h": "",
+            "src/proto/commands.def": "",
         }
         for rel, text in files.items():
             self.write(rel, text)
@@ -359,6 +363,51 @@ class TestHwmodelBoard(FixtureTree):
             "docs/boards/board-id-registry.md: range 0xC0-0xDF (spare) is not a Family() case in sdk/go/boardid.go")
 
 
+class TestBootLayer(FixtureTree):
+    """A board names "boot" as an evidence layer only where the hand-off block
+    has a field for the boot stage's hash."""
+
+    HEADER = "boards/alpha/board_profile.h"
+    LAYER = "#define TFW_UCCS_V3_LAYER_BOOT 1\n"
+    REFUSED = "boards/alpha: %s names a \"boot\" layer, but include/tfw/boot.h has no TFW_BOOT_HO_BOOT_MEASUREMENT"
+
+    def add(self, rel, text):
+        with open(self.path(rel), "a", encoding="utf-8") as f:
+            f.write("\n" + text)
+
+    def test_no_board_names_boot_without_a_hand_over(self):
+        self.write("include/tfw/boot.h", "#define TFW_BOOT_HO_MEASUREMENT 40u\n")
+        self.add(self.HEADER, self.LAYER)
+        self.assertFails(self.REFUSED % "board_profile.h")
+
+    def test_the_makefile_profile_is_held_to_it_too(self):
+        for line in ("UCCS_V3_LAYERS := fw boot\n", "UCCS_V3_LAYERS := fw \\\n  boot\n",
+                     "CPPFLAGS += -DTFW_UCCS_V3_LAYER_BOOT=1\n", "CPPFLAGS += -DLAYER_BOOT=1\n",
+                     "LAYERS := fw boot\n", "# ends in a backslash \\\\\nLAYERS := fw boot\n"):
+            with self.subTest(line=line):
+                self.write("boards/alpha/profile.mk", ALPHA_MK + "\n" + line)
+                self.assertFails(self.REFUSED % "profile.mk")
+
+    def test_a_hand_over_field_allows_it(self):
+        self.write("include/tfw/boot.h", "#define TFW_BOOT_HO_BOOT_MEASUREMENT 112u\n")
+        self.add(self.HEADER, self.LAYER)
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_comment_or_another_layer_is_not_a_boot_layer(self):
+        self.add(self.HEADER, "/* TFW_UCCS_V3_LAYER_BOOT */\n#define TFW_UCCS_V3_LAYER_APP 1\n")
+        self.add("boards/alpha/profile.mk", "# UCCS_V3_LAYERS := fw boot\nUCCS_V3_LAYERS := fw app\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_declaration_in_a_continued_comment_is_not_a_boot_layer(self):
+        self.add("boards/alpha/profile.mk", "# not yet: \\\nUCCS_V3_LAYERS := fw boot\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_name_that_only_ends_in_layer_boot_is_not_a_boot_layer(self):
+        self.add(self.HEADER, "#define TFW_PLAYER_BOOT 1\n")
+        self.add("boards/alpha/profile.mk", "CPPFLAGS += -DPLAYER_BOOT=1\nPLAYERS := boot\n")
+        self.assertEqual([], bc.check(self.root))
+
+
 class TestBudgets(FixtureTree):
     def test_budget_over_total_fails(self):
         self.edit("boards/alpha/profile.mk", "RAM_BUDGET     := 1024", "RAM_BUDGET := 4096")
@@ -461,6 +510,84 @@ class TestBudgets(FixtureTree):
         for line in ("FLASH_BUDGET   := 16384\n", "RAM_BUDGET     := 1024\n", "MCU            := atmega328p\n"):
             self.edit("boards/alpha/profile.mk", line, "")
         self.assertEqual([], bc.check(self.root))
+
+
+class TestTiers(FixtureTree):
+    LINE = "BOARD_TIERS    := soft atecc608a\n"
+    NONE_STATED = "boards/alpha: a boot section, but profile.mk states no BOARD_TIERS"
+
+    def test_a_boot_section_board_states_its_tiers(self):
+        self.edit("boards/alpha/profile.mk", self.LINE, "# BOARD_TIERS := soft\n")
+        self.assertEqual([self.NONE_STATED], bc.check(self.root))
+
+    def test_an_empty_list_states_none(self):
+        self.edit("boards/alpha/profile.mk", self.LINE, "BOARD_TIERS :=\n")
+        self.assertFails(self.NONE_STATED)
+
+    def test_the_part_alone_says_there_is_a_boot_section(self):
+        # The FRDM-IMX95's M7 has key tiers and no BOOT_SECTION of its own.
+        self.edit("boards/alpha/profile.mk", self.LINE, "")
+        self.edit("boards/alpha/profile.mk", "BOOT_SECTION   := 4096\n", "")
+        self.assertFails(self.NONE_STATED)
+
+    def test_boot_geometry_alone_says_there_is_a_boot_section(self):
+        # A board with no budget need not name a part.
+        for line in (self.LINE, "FLASH_BUDGET   := 16384\n", "RAM_BUDGET     := 1024\n",
+                     "MCU            := atmega328p\n"):
+            self.edit("boards/alpha/profile.mk", line, "")
+        self.assertFails(self.NONE_STATED)
+
+
+class TestOptiga(FixtureTree):
+    FAILURE = "boards/alpha: BOARD_TIERS lists optiga"
+
+    def test_optiga_as_a_tier_fails(self):
+        self.edit("boards/alpha/profile.mk", "soft atecc608a", "soft optiga")
+        self.assertFails(self.FAILURE)
+
+    def test_an_appended_or_continued_optiga_fails(self):
+        for line in ("BOARD_TIERS += optiga\n", "BOARD_TIERS += \\\n  optiga\n"):
+            with self.subTest(line=line):
+                self.write("boards/alpha/profile.mk", ALPHA_MK + line)
+                self.assertFails(self.FAILURE)
+
+    def test_optiga_as_a_measured_row_passes(self):
+        self.write("boards/alpha/profile.mk", ALPHA_MK + "BOARD_ROWS := optiga:I2C=1  # not optiga in BOARD_TIERS\n")
+        self.assertEqual([], bc.check(self.root))
+
+
+class TestSharedSources(FixtureTree):
+    """src/core, src/caps and src/proto name no board."""
+
+    def test_a_board_name_in_code_fails(self):
+        for rel in ("src/core/main.c", "src/caps/caps.h", "src/proto/commands.def", "src/core/sub/x.c"):
+            with self.subTest(rel=rel):
+                self.write(rel, '/* one\n * two */\nconst char *b = "tiny";\n')
+                self.assertEqual(["%s:3: names the board tiny: a board is data, under boards/" % rel],
+                                 bc.check(self.root))
+                self.write(rel, "")
+
+    def test_a_board_name_in_a_comment_passes(self):
+        self.write("src/core/main.c", "/* the tiny board\n * and tiny */\nint a; // tiny\nint b; /* alpha */\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_comment_marker_in_a_string_hides_nothing(self):
+        self.write("src/core/main.c", 'f("http://x", \'"\', "/*", tiny_pins); /* alpha */\n')
+        self.assertFails("src/core/main.c:1: names the board tiny")
+
+    def test_an_identifier_names_a_hyphenated_board(self):
+        errors = []
+        self.write("src/core/main.c", "int pico_2w_pins, pico2w;\n")
+        bc.check_shared_sources(self.root, ["pico-2w"], errors)
+        self.assertEqual(["src/core/main.c:1: names the board pico_2w: a board is data, under boards/"], errors)
+
+    def test_part_of_a_word_and_a_part_macro_pass(self):
+        self.write("src/core/main.c", "#ifdef __AVR_TINY__\nint alphabet, destiny;\n#endif\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_missing_shared_directory_fails(self):
+        shutil.rmtree(self.path("src/proto"))
+        self.assertFails("src/proto is not a directory")
 
 
 class TestPins(FixtureTree):

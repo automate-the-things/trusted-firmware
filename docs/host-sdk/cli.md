@@ -1,6 +1,6 @@
 # Host SDK — command-line reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Every verb and flag below is taken from the corresponding `main.go`/`main.c`.
@@ -20,7 +20,7 @@ tfwctl ports
 | `<port>` | Transport |
 |---|---|
 | a serial port path, as `tfwctl ports` lists it | opened at `-baud`; tfwctl waits `-boot-wait` for the BOOT event, then sends the command |
-| `tcp://<host>:<port>` | an Ethernet device: tfwctl **listens** on that address, the device's network-block endpoint (`netcfg set --endpoint`), and runs the command on the first device to connect within `-timeout`. Over Ethernet the device answers only `caps`, `app`, the attestation verbs and `ota-stage`, `ota-status`, `ota-activate` and `ota-confirm`. An address that is not `host:port` exits 1 |
+| `tcp://<host>:<port>` | an Ethernet device: tfwctl **listens** on that address, the device's network-block endpoint (`netcfg set --endpoint`), and runs the command on the first device to connect within `-timeout`. Over Ethernet the device answers only `caps`, `pin`, `app`, the attestation verbs and `ota-stage`, `ota-status`, `ota-activate` and `ota-confirm`; any other verb gets unknown command. An address that is not `host:port` exits 1 |
 | `unix:<path>` | an emulator's UART on a Unix socket (QEMU `-serial unix:<path>,server=on`): tfwctl dials it within `-timeout` and talks to it as to a serial port, with `-boot-wait`. An empty path exits 1 |
 
 ### Flags
@@ -53,8 +53,8 @@ tfwctl ports
 | `ota-status` | | `OTA_STATUS`: the staging session's state and received count, printed as `ota-stage` prints them. A board built without a stager answers device status 4, `TFW_ERR_UNKNOWN_CMD`: tfwctl prints `tfwctl: unknown command` on stderr and exits 1 |
 | `ota-activate` | `--sig=<128 hex digits>\|--sig-file=<path> [now]` | sends the row key's ES256 authorization (64 bytes r\|\|s; a file holds them raw or as hex; tfwctl signs nothing) as `OTA_AUTH`, then `OTA_ACTIVATE`: the staged, verified image is taken at the next reset (`activated; taken at the next reset`), or with `now` the device resets after its reply (`activated; the device resets now`); `--json` prints `activated` and `reset_now`. Without a signature tfwctl sends nothing and exits 1. A refusal prints `tfwctl: <error>` and exits 1; on a board that resets on open the session is gone and the device answers `TFW_ERR_BAD_STATE` |
 | `ota-confirm` | `--sig=<128 hex digits>\|--sig-file=<path>` | `OTA_AUTH` with the row key's authorization (as `ota-activate`), then `OTA_CONFIRM`: confirms the running trial image, which tfw-boot settles at the next reset; prints `confirmed; settled at the next reset` (`--json`: `confirmed`). Without a signature, or with any other argument, tfwctl sends nothing and exits 1; a device refusal prints `tfwctl: <error>` and exits 1 |
-| `ota-info` | `<slot>` | `OTA_INFO` for the slot (decimal or `0x` hex, 0-255): slot count, active slot, flags, floor, state, image version and the measurement in hex (`--json`: `slots`, `active`, `flags`, `floor`, `state`, `image_version`, `measurement`). A bad slot or a device refusal prints `tfwctl: <error>` and exits 1 |
-| `netcfg set` | `--mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>`, or `--mac <mac> --dhcp --endpoint <addr:port>`; either with `[--serial <device serial, hex> --operator-key <PEM file>]` | on the element tier the block is written only inside an operator auth session: `--serial` and `--operator-key` (given together, or the verb exits 1) open it first in the same connection, the exchange `auth` makes; without them an element-tier refusal (`StatusErrAuthRequired`) says to give both. Writes the 32-byte network block an Ethernet build dials with, through `Device.WriteNetConfig`, then prints it (`--json`: `dhcp` (boolean), `mac`, `ip`, `mask`, `gateway`, `endpoint`). `--dhcp` sets `NetConfig.DHCP` and writes the address, mask and gateway as `0.0.0.0` for a `DHCP=1` build to lease; given with `--ip`, `--mask` or `--gateway` it is refused, exit 1, with nothing written. tfwctl only parses each flag into its `tfw.NetConfig` field; a flag left out stays zero, and the SDK's `*tfw.NetConfigError` (MAC not 6 bytes or multicast, an address not IPv4, endpoint `0.0.0.0` or port 0) is printed as `tfwctl: <error>`, exit 1, with nothing written. The device dials with the new block from its next boot or link retry |
+| `ota-info` | `<slot>` | `OTA_INFO` for the slot (decimal or `0x` hex, 0-255): slot count, active slot, flags, floor, state, image version and the measurement in hex (`--json`: `slots`, `active`, `flags`, `floor`, `state`, `image_version`, `measurement`). A bad slot or a device refusal prints `tfwctl: <error>` and exits 1. Serial only: a `tcp://` device answers unknown command |
+| `netcfg set` | `--mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>`, or `--mac <mac> --dhcp --endpoint <addr:port>`; either with `[--serial <device serial, hex> --operator-key <PEM file>]` | on an image that links the operator auth session (the element tier, except the ATmega328P's, and the ESP32-P4 `hmac-p256` build) the block is written only inside one: `--serial` and `--operator-key` (given together, or the verb exits 1) open it first in the same connection, the exchange `auth` makes; without them the device's refusal (`StatusErrAuthRequired`) says to give both. Writes the 32-byte network block an Ethernet build dials with, through `Device.WriteNetConfig`, then prints it (`--json`: `dhcp` (boolean), `mac`, `ip`, `mask`, `gateway`, `endpoint`). `--dhcp` sets `NetConfig.DHCP` and writes the address, mask and gateway as `0.0.0.0` for a `DHCP=1` build to lease; given with `--ip`, `--mask` or `--gateway` it is refused, exit 1, with nothing written. tfwctl only parses each flag into its `tfw.NetConfig` field; a flag left out stays zero, and the SDK's `*tfw.NetConfigError` (MAC not 6 bytes or multicast, an address not IPv4, endpoint `0.0.0.0` or port 0) is printed as `tfwctl: <error>`, exit 1, with nothing written. The device dials with the new block from its next boot or link retry |
 | `netcfg get` | — | reads the block back through `Device.ReadNetConfig` and prints it as `netcfg set` does; a block the device would treat as absent (no `TFNC` magic, another version, a CRC mismatch, a zero endpoint) is the SDK's `*tfw.NetConfigError`, exit 1 |
 | `analog` | `<pin>` | one ADC conversion; prints the raw count (`--json`: `pin`, `raw`) |
 | `adc-ref` | `<vcc\|external\|internal>` | selects the ADC reference; prints `adc reference -> <ref>` (`--json`: `reference`) |
@@ -68,14 +68,14 @@ tfwctl ports
 | `i2c` | `<addr7> <hex\|-> <read-count>` | one transfer on the generic bus: writes the hex (`-` for none), then reads `read-count` bytes; prints them as hex (`--json`: `addr`, `hex`) |
 | `i2c-config` | `<clock hz>` | the generic bus's clock (it boots at 100 kHz); prints `i2c clock -> <hz> Hz` (`--json`: `hz`) |
 | `spi` | `<cs pin> <hex>` | one full-duplex transfer with that chip select; prints the bytes read as hex (`--json`: `cs`, `hex`) |
-| `spi-config` | `<mode 0-3> <clkdiv 0-3> <msb\|lsb>` | the SPI mode, clock divider and bit order (it boots at mode 0, slowest, msb); prints them (`--json`: `mode`, `clkdiv`, `lsb_first`) |
+| `spi-config` | `<mode 0-3> <clkdiv 0-3> <msb\|lsb>` | the SPI mode, clock divider and bit order (the default is mode 0, slowest, msb); prints them (`--json`: `mode`, `clkdiv`, `lsb_first`) |
 | `1wire-reset` | `<pin>` | a 1-Wire reset; prints `presence` or `no device` (`--json`: `pin`, `present`) |
 | `1wire-write` | `<pin> <hex>` | writes the bytes on the pin's 1-Wire bus; prints `wrote <n> bytes` (`--json`: `pin`, `bytes`) |
 | `1wire-read` | `<pin> <count>` | reads `count` (0-255) bytes; prints them as hex (`--json`: `pin`, `hex`) |
 | `attest` | `<16 hex bytes>` | runtime evidence for that nonce, which is the caller's (tfwctl never makes one); prints it as hex (`--json`: `evidence`, `len`) |
-| `attest-cert` | `<32 hex bytes>` | the alias certificate for that nonce; prints the DER as hex (`--json`: `certificate`, `len`, and `app_evidence`, the 32-byte measurements claim: a running application's evidence, or the firmware measurement where none supplied any) |
+| `attest-cert` | `<32 hex bytes>` | the alias certificate for that nonce; prints the DER as hex (`--json`: `certificate`, `len`, and `app_evidence`, the 32-byte measurements claim: a running application's evidence, or, where none supplied any, the firmware measurement in claims versions 1 and 2 and 32 zero bytes in version 3; `--json` exits 1 on a version 3 certificate from an image that links no application, which carries no such claim) |
 | `attest-csr` | `--nonce <32 hex bytes>` | the possession signature for that challenge; prints r\|\|s as hex (`--json`: `signature`, `len`). Without `--nonce`, or with any other argument, exits 1 |
-| `auth` | `<device serial, hex> <key.pem> [-- <verb> <args...>]` | element tier only: authenticates with the operator key (a PEM EC private key file, read by `externalECKeySigner`) against the device serial, opening `eeprom-read` below `0x140` and `reset boot` until the device resets; prints `authenticated` (`--json`: `authenticated`). A verb after `--` runs in the same connection, the one way on a board that resets on reopen (the Mega 2560) |
+| `auth` | `<device serial, hex> <key.pem> [-- <verb> <args...>]` | only on an image that links the operator auth session (as `netcfg set`): authenticates with the operator key (a PEM EC private key file, read by `externalECKeySigner`) against the device serial, opening `eeprom-read` below `0x140` and `reset boot` until the device resets; prints `authenticated` (`--json`: `authenticated`). A verb after `--` runs in the same connection, the one way on a board that resets on reopen (the Mega 2560) |
 | `hsm-heartbeat` | — | `HSM_HEARTBEAT`: the A55 is alive; prints the engine's state (below) |
 | `hsm-report` | `<ima\|hotplug\|n>` | `HSM_REPORT` of signal S4 (`ima`, an IMA violation), S5 (`hotplug`) or the signal byte `n`; prints the state |
 | `hsm-verdict` | `<clear\|compromised\|n>` | `HSM_VERDICT`, the verifier's verdict (or the byte `n`); prints the state |
@@ -123,8 +123,9 @@ tfwprov --bake-netblock --mac MAC --endpoint A.B.C.D:PORT [flags] --out FILE   #
 tfwprov --write-pubkey FILE --slot N [--baud N] [--timeout D] <port>
 ```
 
-**`--commit` is irreversible on the part.** The element's locks cannot be
-undone. Run it on a spare part first.
+**`--commit` is irreversible on the part.** A secure element's locks cannot be
+undone, and neither can the eFuse key of a part that burns its own UDS (the
+ESP32's `hmac-p256` tier). Run it on a spare part first.
 
 Every flag goes before the port. `tfwprov` parses with Go's `flag` package,
 which stops at the first argument that is not a flag, so a flag after the port
@@ -141,25 +142,28 @@ or `--bake-netblock` the bake mode, and otherwise exactly one of `--dry-run`,
 
 | Mode | Takes |
 |---|---|
-| `--dry-run` | a port and `--config`: prints the element's state and the plan, with both lock steps marked `IRREVERSIBLE`; writes nothing |
-| `--verify` | a port and `--config`: checks that both zones are locked and the DeviceID slot holds a key, prints that key, and says the config blocks are not read back; writes nothing |
-| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. **Irreversible.** Refuses a part whose data zone is locked |
+| `--dry-run` | a port, and `--config` on a secure element: prints the element's state and the plan, with both lock steps marked `IRREVERSIBLE`. On an eFuse-UDS part, prints whether it holds a UDS, and the one burn, marked the same. Writes nothing |
+| `--verify` | a port, and `--config` on a secure element: checks that both zones are locked and the DeviceID slot holds a key, prints that key, and says the config blocks are not read back. On an eFuse-UDS part, checks that it holds a UDS and prints its DeviceID point. Writes nothing |
+| `--commit` | a port, `--yes-i-mean-it`, and `--config` on a secure element: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. On a part whose config zone alone is locked, the new key replaces any key an unfinished run made, and a point that run printed is no longer the part's; `--dry-run` and `--commit` both say so. On an eFuse-UDS part, burns the UDS key once and prints the DeviceID point. **Irreversible.** Refuses a part whose data zone is locked or that already holds a UDS |
 | `--bake-eeprom`, `--bake-netblock` | no port and no template, `--out FILE`: writes a `.eep` image of the platform block, of the network block at `0x140`, or of both. Touches no device. Does not combine with `--dry-run`, `--verify` or `--commit` |
 | `--write-pubkey FILE --slot N` | a port and no template: writes a P-256 public key into one element slot and checks its read-back |
 
-Only the three wire modes first print what the element is: `--dry-run`,
-`--verify` and `--commit` call `ProvInfo` and print its revision, serial and
-zone locks. `--write-pubkey` sends no `ProvInfo`.
+Only the three wire modes first print what the part is: `--dry-run`,
+`--verify` and `--commit` call `ProvInfo` and print the tier. A secure element
+answers with its revision, serial and zone locks, printed next. An eFuse-UDS
+part answers `UNSUPPORTED`, which selects its steps: no flag does.
+`--write-pubkey` sends no `ProvInfo`. The tiers side by side are in
+[the provisioning CLI](../device-provisioning/cli.md#the-two-tiers).
 
 ### Flags
 
 | Flag | Default | Used by | Requires, refuses |
 |---|---|---|---|
-| `--dry-run` | `false` | its mode | `--config`. Refuses `--record` |
-| `--verify` | `false` | its mode | `--config` |
-| `--commit` | `false` | its mode | `--config` and `--yes-i-mean-it`; refused before the template is read or the port opened without it |
+| `--dry-run` | `false` | its mode | `--config` on a secure element. Refuses `--record` |
+| `--verify` | `false` | its mode | `--config` on a secure element |
+| `--commit` | `false` | its mode | `--yes-i-mean-it`, refused before the template is read or the port opened without it; `--config` on a secure element |
 | `--yes-i-mean-it` | `false` | `--commit` | refused with a bake mode and with `--write-pubkey` |
-| `--config FILE` | `""` | the wire modes | the provisioning template, `key = value` (see `sdk/go/templates`); required by all three. Refused with a bake mode and with `--write-pubkey` |
+| `--config FILE` | `""` | the wire modes | the provisioning template, `key = value` (see `sdk/go/templates`). Required by all three on a secure element and refused by all three on an eFuse-UDS part, each after `ProvInfo` and before any write. Refused with a bake mode and with `--write-pubkey` |
 | `--baud N` | `115200` (`serialport.DefaultBaud`) | the wire modes, `--write-pubkey` | serial baud rate. Refused with a bake mode |
 | `--timeout D` | `30s` | the wire modes, `--write-pubkey` | how long to wait for a reply, a Go duration. Refused with a bake mode |
 | `--force` | `false` | none | always refused, naming `--yes-i-mean-it` |
@@ -189,10 +193,11 @@ A bake mode takes no positional argument.
 | Code | When |
 |---|---|
 | `0` | the mode finished; also `-h` or `--help`, which prints the usage |
-| `1` | `tfwprov: <error>` on stderr: every refusal above, a template that does not load, a port that does not open, an element refusal, a `--verify` that finds a problem, and a `--write-pubkey` or bake mode given the wrong number of positional arguments |
+| `1` | `tfwprov: <error>` on stderr: every refusal above, a template that does not load, a port that does not open, a refusal by the part, a `--verify` that finds a problem, and a `--write-pubkey` or bake mode given the wrong number of positional arguments |
 | `2` | the usage on stderr: a flag `tfwprov` does not define or a flag value that does not parse; or, with no `--write-pubkey`, `--slot` or bake mode, not exactly one of `--dry-run`, `--verify` and `--commit`, or not exactly one positional argument |
 
-A `ProvInfo` failure adds `(is this device running a PROVISION=1 image?)`.
+A `ProvInfo` failure other than `UNSUPPORTED` adds
+`(is this device running a PROVISION=1 image?)`.
 
 ### Examples
 
@@ -203,6 +208,10 @@ tfwprov --dry-run --config <your-template>.conf <serial-port>
 tfwprov --commit --yes-i-mean-it --config <your-template>.conf <serial-port>   # IRREVERSIBLE; spare part first
 tfwprov --commit --yes-i-mean-it --config <your-template>.conf --record device.json <serial-port>   # IRREVERSIBLE
 tfwprov --verify --config <your-template>.conf <serial-port>
+# an eFuse-UDS part takes no template
+tfwprov --dry-run <serial-port>
+tfwprov --commit --yes-i-mean-it --record device.json <serial-port>   # IRREVERSIBLE; spare part first
+tfwprov --verify --record device.json <serial-port>
 ```
 
 Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders.

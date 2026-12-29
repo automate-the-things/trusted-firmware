@@ -4,13 +4,17 @@
  * A part with one-time UDS key storage, linked in place of
  * src/hal/esp32/prov_uds.c. It keeps the burned key where only the test can
  * see it and computes the HMAC under it in software, as the part's
- * peripheral would; src/caps/provision_uds.c cannot tell the two apart.
+ * peripheral would; src/caps/provision_uds.c cannot tell the two apart. The
+ * platform block it holds is the test's to bake; it starts blank, so nothing
+ * is bound until a test bakes a key.
  */
 
 #include <string.h>
 #include "prov_uds_mock.h"
 #include "caps/provision_uds.h"
 #include "crypto/sha256.h"
+#include "tfw/boot.h"
+#include "tfw/hal.h"
 
 static uint8_t      fill_base;
 static uint8_t      key[32];
@@ -20,6 +24,10 @@ static unsigned     burns;
 static tfw_status_t random_st;
 static tfw_status_t burn_st;
 static tfw_status_t hmac_st;
+static uint8_t      platform[TFW_BOOT_EE_BLOCK_LEN];
+static unsigned     stores;
+static tfw_status_t read_st;
+static tfw_status_t store_st;
 
 void tfw_mock_prov_uds_reset(uint8_t fill)
 {
@@ -31,15 +39,45 @@ void tfw_mock_prov_uds_reset(uint8_t fill)
     random_st = TFW_OK;
     burn_st   = TFW_OK;
     hmac_st   = TFW_OK;
+    memset(platform, 0, sizeof platform);
+    stores    = 0u;
+    read_st   = TFW_OK;
+    store_st  = TFW_OK;
 }
 
 void tfw_mock_prov_uds_fail_random(tfw_status_t st) { random_st = st; }
 void tfw_mock_prov_uds_fail_burn(tfw_status_t st)   { burn_st = st; }
 void tfw_mock_prov_uds_fail_hmac(tfw_status_t st)   { hmac_st = st; }
+void tfw_mock_prov_uds_fail_read(tfw_status_t st)   { read_st = st; }
+void tfw_mock_prov_uds_fail_store(tfw_status_t st)  { store_st = st; }
 
 const uint8_t *tfw_mock_prov_uds_burned(void) { return have_key ? key : 0; }
 unsigned       tfw_mock_prov_uds_draws(void)  { return draws; }
 unsigned       tfw_mock_prov_uds_burns(void)  { return burns; }
+uint8_t       *tfw_mock_prov_uds_block(void)  { return platform; }
+unsigned       tfw_mock_prov_uds_stores(void) { return stores; }
+
+tfw_status_t tfw_hal_nvm_read(uint16_t addr, uint8_t *buf, uint8_t len)
+{
+    if (read_st != TFW_OK) {
+        return read_st;
+    }
+    if ((uint32_t)addr + len > sizeof platform) {
+        return TFW_ERR_RANGE;
+    }
+    memcpy(buf, &platform[addr], len);
+    return TFW_OK;
+}
+
+tfw_status_t tfw_prov_uds_store_block(const uint8_t block[TFW_BOOT_EE_BLOCK_LEN])
+{
+    stores++;
+    if (store_st != TFW_OK) {
+        return store_st;
+    }
+    memcpy(platform, block, sizeof platform);
+    return TFW_OK;
+}
 
 int tfw_prov_uds_present(void)
 {

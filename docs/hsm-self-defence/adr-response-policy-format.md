@@ -1,10 +1,10 @@
 # ADR: the signed response policy, the signed script and their check
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the M7's verifier and the payload vocabulary of SPEC row `hsm-self-defence`; go-trusted-platform and go-xkms at the seams only · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7's verifier and the payload vocabulary of SPEC row `hsm-self-defence`; go-trusted-platform and go-xkms at the seams only · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-Decision status: PROPOSED; its reader and payload are on main. The owner
-decides the questions at the end.
+Decision status: PROPOSED, with questions 1, 2, 3, 6, 7, 10 and 11 answered; its
+reader and payload are on main. The open questions are at the end.
 
 ## The question
 
@@ -71,7 +71,11 @@ fragment-only URI and holds its SHA-256 digest and size as the image digest
 and image size. The signature therefore covers the payload through the
 manifest digest. Algorithms are SHA-256 and ES256, the authentication half of
 `suit-sha256-es256-ecdh-a128ctr` (draft-ietf-suit-mti-23). There is no
-encryption (question 4).
+encryption (question 4). A policy and a script are signed hybrid as an image
+manifest is, with a second authentication block over the same digest, once the
+reader takes one ([the OTA ADR](../ota/adr-ota-image-format-and-trust.md),
+decision 3, "Signature class per board"); until then the signature is classical
+and is reported as classical.
 
 Rejected:
 
@@ -118,7 +122,8 @@ Rejected:
 
 ### D4. One policy set per envelope; the sequence number is its floor — PROPOSED
 
-The model selects among signed policies (row). So one envelope carries the
+The model selects among signed policies
+([architecture.md section 1](architecture.md#1-scope-and-non-goals)). So one envelope carries the
 tenant's whole **policy set**: a list of policies, entry 0 the tenant's
 default. A newer set replaces the old one whole. The model's selection names
 an entry of the current set by its index.
@@ -147,8 +152,8 @@ Rejected:
 ### D5. The payload: deterministic CBOR under this row's CDDL — PROPOSED
 
 The payload is CBOR in deterministic encoding (RFC 8949 §4.2.1), and its
-schema is CDDL (RFC 8610). This is the proposal the go-trusted-platform seam
-reviews (question 1):
+schema is CDDL (RFC 8610). go-xkms's row `hsm-self-defence` owns it (question
+1); this is its text:
 
 ```cddl
 policy-set = {
@@ -226,28 +231,38 @@ none is renumbered.
 - The OTA ADR's subset lists the integrated payload.
 - `tools/suit-emit` emits policy sets and scripts for test vectors, signed with
   a throwaway test key; the vectors are literals in `testdata/`.
-- go-trusted-platform's `hsm-device-lifecycle` row produces these envelopes,
-  and go-xkms's signing service signs them. Neither changes in this slice: a
+- go-xkms's `hsm-self-defence` row produces and signs these envelopes, and
+  go-trusted-platform's `hsm-device-lifecycle` row delivers them. Neither changes in this slice: a
   gap there is a question below, naming the repository.
 
 ## Open questions for the owner
 
+Questions 1, 2, 3, 6, 7, 10 and 11 are answered below. Questions 8 and 9 wait for
+the NXP manuals.
+
 1. **Who owns the payload CDDL (D5)**: this row, as the device's requirement,
-   or go-trusted-platform's `hsm-device-lifecycle` row? Either way both SPECs
-   name the seam. *go-trusted-platform.*
+   or go-trusted-platform's `hsm-device-lifecycle` row? **Answered**:
+   go-xkms's row `hsm-self-defence` owns the schema, writes and
+   signs the envelopes; go-trusted-platform's `hsm-device-lifecycle` delivers
+   them; the M7 reads them. This format is the one format of a tamper policy, a
+   script and an unlock statement in the stack.
 2. **One envelope per policy set (D4)**, or one per policy with a floor per
-   policy and a revocation list?
+   policy and a revocation list? **Answered**: one envelope
+   for the set, as D4.
 3. **Scripts bound by digest (D4)**, so a new script means a new policy set; or
-   scripts with a sequence floor of their own?
+   scripts with a sequence floor of their own? **Answered**:
+   bound by digest, as D4.
 4. **Encryption.** A policy reveals the tenant's response to whoever reads the
    channel. Is it encrypted (the `ecdh-a128ctr` half of the same MTI profile),
    or is a signed plaintext enough?
 5. **Key rotation in band** (the old key signing the new) or only by a new
    AHAB container (D3)? *go-trusted-platform*, `hsm-device-lifecycle`.
 6. **One tenant per board.** The row says "the tenant". Is a board ever shared
-   by several tenants, each with a key?
+   by several tenants, each with a key? **Answered**: one
+   tenant for a board.
 7. **Bind a policy set to one device** (`suit-parameter-device-identifier`) or
-   to the board class (D2)?
+   to the board class (D2)? **Answered**: to the board
+   class, as D2.
 8. **Durable floor.** A floor that survives a reset needs storage the A55
    cannot roll back; the M7 has none (architecture.md question 12).
 9. **The expected values S3 compares**: which fields of the enclave's device
@@ -257,4 +272,5 @@ none is renumbered.
     wipe?** **Answered:** no. The engine wipes only for a signal the M7 observes itself, and step 7 refuses a set that pairs S4 with a wipe (architecture.md question 15).
 11. **The signing service and the key.** Which go-xkms row signs with the
     tenant key, and is it the same service that signs images under `ota`?
-    *go-xkms.*
+    **Answered**: go-xkms's row `hsm-self-defence`, through
+    go-xkms's one signing service.

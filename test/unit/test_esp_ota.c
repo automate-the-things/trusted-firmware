@@ -136,8 +136,8 @@ static void stage(uint32_t len, uint32_t secure_version)
 
 /* The layout the build signs (mk/arch/esp32-targets.mk): ESP-IDF's image of
  * app bytes, digest appended, then trailer v1 naming that digest and its span.
- * secure_version is the app description's, version the trailer's; the build
- * stamps one from the other, a test may not. */
+ * secure_version is the app description's (ESP_SECURE_VERSION), version the
+ * trailer's (ESP_IMAGE_VERSION). */
 static void signed_image(uint32_t app, uint32_t secure_version, uint32_t version)
 {
     uint8_t *t = &img[app];
@@ -208,14 +208,15 @@ static void test_info_reports_the_running_slot_and_the_session(void)
 {
     uint8_t out[INFO_LEN];
 
-    mock_esp.secure_version = 3u;
+    mock_esp.secure_version = 2u;
+    tfw_l0_floor_record(3u, mock_esp.floor[0]);
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
     TEST_ASSERT_EQUAL_UINT8(2u, out[0]);                       /* slots */
     TEST_ASSERT_EQUAL_UINT8(0u, out[1]);                       /* active */
     TEST_ASSERT_EQUAL_UINT8(0u, out[2]);                       /* flags */
-    TEST_ASSERT_EQUAL_UINT32(3u, get32(&out[3]));              /* floor: the eFuse */
+    TEST_ASSERT_EQUAL_UINT32(3u, get32(&out[3]));              /* floor: the record */
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_GOOD, out[7]);
-    TEST_ASSERT_EQUAL_UINT32(1u, get32(&out[8]));              /* secure_version */
+    TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[8]));              /* no trailer */
     TEST_ASSERT_EQUAL_MEMORY(&running[1024u - 32u], &out[12], 32u);
 
     TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
@@ -223,12 +224,45 @@ static void test_info_reports_the_running_slot_and_the_session(void)
     TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[8]));
     TEST_ASSERT_EACH_EQUAL_UINT8(0u, &out[12], 32u);
 
-    stage(1500u, 9u);
+    signed_image(1500u, 2u, 9u);
+    stage_img(1500u);
     TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
     TEST_ASSERT_EQUAL_UINT8(TFW_STAGE_COMPLETE, out[7]);
     TEST_ASSERT_EQUAL_UINT32(9u, get32(&out[8]));
     TEST_ASSERT_EQUAL_MEMORY(&img[1500u - 32u], &out[12], 32u);
     TEST_ASSERT_EQUAL_UINT32(3u, get32(&out[3]));
+}
+
+/* image_version is the signed trailer's, for the running image and the staged
+ * one: the number the floor is compared with, not the eFuse's. */
+static void test_info_reports_the_trailers_version(void)
+{
+    uint8_t out[INFO_LEN];
+
+    signed_image(1024u, 2u, 7u);
+    memcpy(mock_esp.flash[0], img, 1024u + TFW_BOOT_TRAILER_LEN);
+    memcpy(running, mock_esp.flash[0], sizeof running);   /* tearDown's check */
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(7u, get32(&out[8]));
+    TEST_ASSERT_EQUAL_MEMORY(&running[1024u - 32u], &out[12], 32u);
+
+    signed_image(APP_LEN, 3u, 8u);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL_UINT32(8u, get32(&out[8]));
+
+    /* A trailer that cannot be read is an error, never version 0. */
+    mock_esp.read_err = ESP_FAIL;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(0u, out));
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
+    mock_esp.read_err = ESP_OK;
+
+    /* Bytes that are no trailer name no version; the digest still answers. */
+    mock_esp.flash[0][1024u + TFW_BOOT_TR_MAGIC] ^= 0x01u;
+    memcpy(running, mock_esp.flash[0], sizeof running);
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[8]));
+    TEST_ASSERT_EQUAL_MEMORY(&running[1024u - 32u], &out[12], 32u);
 }
 
 static void test_info_reports_a_trial_and_a_fall_back(void)
@@ -859,12 +893,12 @@ static void test_info_reports_the_stored_floor(void)
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
     TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[3]));
 
-    /* The fuse build (the esp32c3 target): the higher of record and eFuse. */
+    /* The fuse build (the esp32c3 target): the record still, not the eFuse. */
     setUp();
     put_floor(0u, 4u);
     mock_esp.secure_version = 6u;
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
-    TEST_ASSERT_EQUAL_UINT32(6u, get32(&out[3]));
+    TEST_ASSERT_EQUAL_UINT32(4u, get32(&out[3]));
 }
 
 static void test_a_damaged_floor_fails_activate_and_info_closed(void)
@@ -948,14 +982,45 @@ static void test_the_application_never_writes_the_floor(void)
     TEST_ASSERT_EQUAL_MEMORY(before, mock_esp.floor, sizeof before);
 }
 
-/* Under anti-rollback ESP-IDF's floor is the app description's secure_version
- * and layer 0's is the trailer's: one number, or the image is refused. */
-static void test_activate_refuses_a_secure_version_other_than_the_trailers(void)
+/* Under anti-rollback ESP-IDF burns the app description's secure_version into
+ * the eFuse: never past the version the signed trailer names. */
+static void test_activate_refuses_a_secure_version_above_the_trailers(void)
 {
     signed_image(APP_LEN, 3u, 2u);
     stage_img(APP_LEN);
     TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, authorized_activate(0u));
     expect_nothing_activated();
+
+    setUp();
+    signed_image(APP_LEN, 1u, 2u);
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+/* The eFuse holds secure_version and the record image_version, each its own. */
+static void test_activate_holds_each_floor_against_its_own_number(void)
+{
+    static const struct {
+        uint32_t     secure_version, version;
+        tfw_status_t st;
+    } cases[] = {
+        { 2u, 9u, TFW_ERR_PROTECTED_REGION },   /* below the eFuse alone */
+        { 3u, 4u, TFW_ERR_PROTECTED_REGION },   /* below the record alone */
+        { 3u, 5u, TFW_OK },                     /* at both */
+    };
+    unsigned i;
+
+    for (i = 0u; i < sizeof cases / sizeof cases[0]; i++) {
+        setUp();
+        mock_esp.secure_version = 3u;
+        put_floor(0u, 5u);
+        signed_image(APP_LEN, cases[i].secure_version, cases[i].version);
+        stage_img(APP_LEN);
+        TEST_ASSERT_EQUAL_MESSAGE(cases[i].st, authorized_activate(0u), "case");
+        if (cases[i].st != TFW_OK) {
+            expect_nothing_activated();
+        }
+    }
 }
 
 static void test_activate_refuses_an_image_esp_idf_cannot_walk(void)
@@ -1264,7 +1329,7 @@ static void test_info_reports_a_refused_trial_as_a_refusal(void)
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
     TEST_ASSERT_EQUAL_UINT8(0x03u, out[2]);
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_GOOD, out[7]);
-    TEST_ASSERT_EQUAL_UINT32(1u, get32(&out[8]));
+    TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[8]));              /* no trailer */
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
 }
 
@@ -1303,6 +1368,7 @@ int main(void)
     RUN_TEST(test_running_from_slot_1_writes_slot_0);
     RUN_TEST(test_a_slot_sized_image_fills_the_slot);
     RUN_TEST(test_info_reports_the_running_slot_and_the_session);
+    RUN_TEST(test_info_reports_the_trailers_version);
     RUN_TEST(test_info_reports_a_trial_and_a_fall_back);
     RUN_TEST(test_begin_is_refused_while_the_running_image_is_on_trial);
     RUN_TEST(test_begin_is_refused_by_esp_ota_on_a_rollback_state);
@@ -1341,7 +1407,8 @@ int main(void)
     RUN_TEST(test_activate_is_refused_on_trial);
     RUN_TEST(test_activate_refuses_a_trailer_layer_0_would_refuse);
     RUN_TEST(test_activate_refuses_an_image_below_the_floor);
-    RUN_TEST(test_activate_refuses_a_secure_version_other_than_the_trailers);
+    RUN_TEST(test_activate_refuses_a_secure_version_above_the_trailers);
+    RUN_TEST(test_activate_holds_each_floor_against_its_own_number);
     RUN_TEST(test_activate_refuses_a_version_below_the_stored_floor);
     RUN_TEST(test_info_reports_the_stored_floor);
     RUN_TEST(test_a_damaged_floor_fails_activate_and_info_closed);

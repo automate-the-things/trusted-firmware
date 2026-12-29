@@ -1,12 +1,13 @@
 # Device provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Provisioning is what turns a blank part into a device with an identity: fuses
 and lock bits on the MCU, the ATECC608A secure element's configuration and
-locking, and the device serial. It happens once, on a bench or a jig, never
-over the network and never from the production firmware.
+locking or, on a part with no element, the eFuse key that is its UDS, and the
+device serial. It happens once, on a bench or a jig, never over the network
+and never from the production firmware.
 
 The boards take the ATECC608C (MIKROE-6774 Click board), which ships
 pre-provisioned with its zones already locked. Until a slot map is chosen for
@@ -22,9 +23,9 @@ tests), [`cli.md`](cli.md) (`tfwprov` verbs and flags), [`api.md`](api.md)
 | Component | Owns | Cannot |
 |---|---|---|
 | ISP programmer (`avrdude`) | fuses, lock bits, and flashing the `.eep` image `tfwprov` baked into EEPROM | touch the secure element |
-| `tfwprov` (`sdk/go/cmd/tfwprov`) | drives the ATECC608A over the wire protocol, including a P-256 public key into element slot 2 or 15 (`--write-pubkey`); writes the platform-block and network-block `.eep` images (`--bake-eeprom`, `--bake-netblock`) without touching a device | set fuses, set lock bits, or write the platform-reserved EEPROM region on a device |
+| `tfwprov` (`sdk/go/cmd/tfwprov`) | drives the part's provisioning commands over the wire protocol: the ATECC608A's, including a P-256 public key into element slot 2 or 15 (`--write-pubkey`), or the one UDS burn of an eFuse-UDS part; writes the platform-block and network-block `.eep` images (`--bake-eeprom`, `--bake-netblock`) without touching a device | set an AVR's fuses, set lock bits, burn any eFuse but the UDS key the part draws itself, or write the platform-reserved EEPROM region on a device |
 | `src/caps/provision.c` | the seven `PROV_*` command handlers (0x70-0x75 and `PROV_WRITE_PUBKEY`, 0x7B): the wire alone | exist in a production build — `TFW_FEATURE_PROVISION` defaults to 0 and the file is not compiled in |
-| `src/caps/provision_atecc.c` | the backend those handlers call on an element part: the ATECC608A transactions | the same; the ESP32's `hmac-p256` tier links `src/caps/provision_uds.c` in its place ([`../esp32-p4/architecture.md`](../esp32-p4/architecture.md) §2.4) |
+| `src/caps/provision_atecc.c` | the backend those handlers call on an element part: the ATECC608A transactions | the same; the ESP32's `hmac-p256` tier links `src/caps/provision_uds.c` in its place ([`../esp32-p4/architecture.md`](../esp32-p4/architecture.md) §2.4), which answers `PROV_GENKEY` and `PROV_PUBKEY` and `UNSUPPORTED` to the rest |
 | `sdk/go/provision.go` | typed host calls (`Device.Prov*`) over `sdk/go` | generate or read back any secret; the element refuses reading a never-readable slot |
 | bench bake image (`make platform-bake`, `tools/platform-bake/`) | writing the one platform block `tfwprov --bake-eeprom` produced into `[0x000, 0x0C0)` on a bench part that still runs its stock serial bootloader | encode a block itself, overwrite a different valid block, write outside the region, run on a production part (`tfw-boot` takes signed images only and this image is never vendor-signed), set fuses or lock bits, or link into an application image (`make platform-bake-no-link-check`) |
 | the provisioning template (`sdk/go/templates/*.conf`) | slot policy for the config zone | be interpreted by the firmware — the firmware writes the block it is given and has no opinion about policy |
@@ -35,12 +36,15 @@ each enforces its own irreversibility separately (see below).
 
 ## Data flow
 
+An AVR board with a secure element:
+
 ```
 tfwprov --bake-eeprom [--bake-netblock]
                     -- writes the platform block (and the network block)
                        as one .eep image; touches no device
    |
-avrdude: fuses (BOOTRST, BOOTSZ, BODLEVEL on, DWEN off)
+avrdude: the .eep image into EEPROM, then fuses (BOOTRST, BOOTSZ, BODLEVEL and
+                       EESAVE on, DWEN off)
    |
 make PROVISION=1 flash: the provisioning application only
    |
@@ -48,10 +52,14 @@ tfwprov --dry-run   -- prints the plan, writes nothing
 tfwprov --commit    -- writes config blocks, locks config zone,
                        generates the DeviceID key, seeds the UDS,
                        locks data zone            (--yes-i-mean-it required)
+tfwprov --verify    -- reads the part back, compares against the template
 tfwprov --write-pubkey <file> --slot 2|15
                     -- writes a P-256 public key into the image-signing
                        or secure-boot slot; needs the config zone locked
-tfwprov --verify    -- reads the part back, compares against the template
+   |
+make boot-flash     -- tfw-boot over ISP; the chip erase takes the
+                       provisioning image, and EESAVE keeps the EEPROM
+avrdude: the signed production application
    |
 avrdude: lock bits (BLB1/LB mode 3, BLB0 unprogrammed), only now
    |
@@ -59,21 +67,38 @@ make lock-check     -- reads the lock byte back; refuses unless the profile's
                        BOOT_LOCK_PROGRAMMED bits read programmed
 ```
 
+A part whose UDS is an eFuse key, on its provisioning image, has no template
+and no zone to lock:
+
+```
+tfwprov --dry-run   -- reads whether the part holds a UDS, writes nothing
+tfwprov --commit    -- the part draws its UDS and burns it, once, then
+                       answers the DeviceID point    (--yes-i-mean-it required)
+tfwprov --verify    -- reads the DeviceID point back
+```
+
+The part chooses the steps. `tfwprov` sends `PROV_INFO` first on every part;
+only the eFuse-UDS backend answers it `UNSUPPORTED`. So no flag names a tier,
+and an operator cannot name the wrong one.
+
 `tfwprov`'s modes (`--dry-run`, `--verify`, `--commit`, `--write-pubkey`, and
 the bake modes `--bake-eeprom` and `--bake-netblock`) are described in full in
-[`cli.md`](cli.md); the exact
-`--commit` sequence, matching `runCommit` in `sdk/go/cmd/tfwprov/steps.go`, is
+[`cli.md`](cli.md); the exact `--commit` sequence of each tier, matching
+`runCommit` in `sdk/go/cmd/tfwprov/steps.go` and `runUDSCommit` in `uds.go`, is
 in [`engineering.md`](engineering.md).
 
 ## Trust boundaries
 
 - **Physical access is the assumption the whole model rests on.** There is no
-  remote path to a fuse, a lock bit, or a secure-element write. A provisioning
-  jig is on a bench with a wired connection, not a fielded device with a radio.
+  remote path to a fuse, a lock bit, a secure-element write or the UDS burn. A
+  provisioning jig is on a bench with a wired connection, not a fielded device
+  with a radio.
 - **The host never holds the UDS.** `ProvSeedUDS` takes a slot and no key
   material — the ATECC608A's own TRNG makes the value, and it travels only
   between the element and the MCU over I2C, never the serial link, so a
-  compromised provisioning station learns nothing it could use.
+  compromised provisioning station learns nothing it could use. An eFuse-UDS
+  part draws the value from its own random source and burns it read-protected;
+  `ProvGenKey` returns the public point only.
 - **The device cannot prove its own provisioning state.** Anything a device
   reports about its own fuses or lock bits is something an attacker with code
   execution could also report. The provisioning record — held by the operator,
@@ -101,10 +126,12 @@ in [`engineering.md`](engineering.md).
 
 - **No provisioning over the network.** Every write requires a physical serial
   connection to a device running a provisioning image.
-- **No host-generated secrets.** The UDS comes from the element's own TRNG,
-  never from `tfwprov` or its operator.
+- **No host-generated secrets.** The UDS comes from the element's own TRNG, or
+  from the random source of the part that burns it, never from `tfwprov` or its
+  operator.
 - **No unlock, ever.** The ATECC608A's config and data zones have no erase, no
-  reset, and no factory command once locked. See "Decommission" below and
+  reset, and no factory command once locked. A burned UDS key block is
+  write-protected and cannot be replaced. See "Decommission" below and
   [`engineering.md`](engineering.md) for the irreversibility guard.
 - **No secret readback.** `PROV_PUBKEY` and `ProvPubKey` return a public point
   only; there is no command that returns the contents of a never-readable slot.
@@ -119,9 +146,10 @@ in [`engineering.md`](engineering.md).
 ## Decommission
 
 An ATECC608A's locked zones cannot be unlocked — there is no erase, no reset,
-no factory command. Decommissioning therefore does not reclaim the part: the
-element stays locked and stays with the board it was soldered to. The
-procedure is to revoke the DeviceID certificate and delete the registry record
+no factory command — and a burned UDS eFuse key cannot be erased.
+Decommissioning therefore does not reclaim the part: the element stays locked
+and stays with the board it was soldered to, and an eFuse-UDS part keeps its
+UDS. The procedure is to revoke the DeviceID certificate and delete the registry record
 (both in go-trusted-platform) and, where the MCU allows it, chip-erase the
 part. This is written down so nobody plans around an unlock that does not
 exist.

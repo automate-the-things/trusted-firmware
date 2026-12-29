@@ -162,6 +162,44 @@ func TestWritePubKeyReportsTheElementsRefusal(t *testing.T) {
 	}
 }
 
+// UNSUPPORTED is also the element's execution error, so the part's own answer to
+// PROV_INFO picks the explanation. The write's status stays reachable in each.
+// The eFuse-UDS part is TestWritePubKeyOnAUDSPartNamesTheTier's.
+func TestWritePubKeyExplainsUnsupportedByTheTier(t *testing.T) {
+	key := mustHex(t, p256GeneratorHex)
+	refusing := func(nth int) *element {
+		return &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: nth, refuseStatus: tfw.StatusErrUnsupported}
+	}
+	for name, nth := range map[string]int{"an element, on X": 1, "an element, on Y": 2} {
+		t.Run(name, func(t *testing.T) {
+			e := refusing(nth)
+			err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+			if !errors.Is(err, tfw.StatusErrUnsupported) ||
+				!strings.Contains(err.Error(), "the secure element refused the write of slot 15") {
+				t.Fatalf("err = %v, want UNSUPPORTED as the element's refusal of slot 15", err)
+			}
+			if strings.Contains(err.Error(), "eFuse") {
+				t.Fatalf("err = %v, names an eFuse on an element part", err)
+			}
+			if got := e.commands(); len(got) != nth+1 || got[nth] != tfw.CmdProvInfo {
+				t.Fatalf("commands = %v, want %d writes, then ProvInfo", got, nth)
+			}
+		})
+	}
+	t.Run("a part whose tier cannot be read", func(t *testing.T) {
+		e := refusing(1)
+		e.infoStatus = tfw.StatusErrNACK
+		err := writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
+		if !errors.Is(err, tfw.StatusErrUnsupported) || !errors.Is(err, tfw.StatusErrNACK) {
+			t.Fatalf("err = %v, want both UNSUPPORTED and the PROV_INFO error", err)
+		}
+		if !strings.Contains(err.Error(), "slot 15") || !strings.Contains(err.Error(), "its tier could not be read") ||
+			strings.Contains(err.Error(), "eFuse") {
+			t.Fatalf("err = %v, want slot 15 and an unread tier, with no eFuse named", err)
+		}
+	})
+}
+
 func TestRunWritePubKeyRefusesBeforeOpeningThePort(t *testing.T) {
 	good := writeKeyFile(t, mustHex(t, p256GeneratorHex))
 	port := filepath.Join(t.TempDir(), "no-such-port")

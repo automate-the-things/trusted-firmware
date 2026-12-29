@@ -75,18 +75,23 @@ static void test_a_store_image_serves_an_update_path_but_no_session(void)
     TEST_ASSERT_TRUE(handoff_untouched());
 }
 
-/* That update path is why the image's OTA slots still count: an application
- * that declares one is started, and one that asks for more than the image
- * serves is refused before its init runs. */
+/* That update path is why the image's OTA slots still count, and the 2560 is
+ * built with two: an application that declares A/B is started, and one that
+ * asks for three is refused before its init runs. The rule in mk/host.mk takes
+ * TFW_OTA_SLOTS from the 2560 image's own flags. */
 static void test_an_application_on_a_store_image_keeps_its_update_slots(void)
 {
-    TEST_ASSERT_EQUAL_UINT8(TFW_OTA_SLOTS, tfw_update_slots());
+    TEST_ASSERT_EQUAL_UINT8(2u, tfw_update_slots());
 
     tfw_mock_app_descriptor()->ota_slots = TFW_APP_OTA_SINGLE;
     tfw_app_runner_start();
     TEST_ASSERT_EQUAL_UINT8(TFW_APP_STATE_RUNNING, tfw_app_runner_state());
 
-    tfw_mock_app_descriptor()->ota_slots = (uint8_t)(TFW_OTA_SLOTS + 1u);
+    tfw_mock_app_descriptor()->ota_slots = TFW_APP_OTA_AB;
+    tfw_app_runner_start();
+    TEST_ASSERT_EQUAL_UINT8(TFW_APP_STATE_RUNNING, tfw_app_runner_state());
+
+    tfw_mock_app_descriptor()->ota_slots = 3u;
     tfw_app_runner_start();
     TEST_ASSERT_EQUAL_UINT8(TFW_APP_STATE_UNSUPPORTED, tfw_app_runner_state());
 }

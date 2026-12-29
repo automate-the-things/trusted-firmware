@@ -492,16 +492,17 @@ static void test_run_carries_out_a_latched_reset(void)
     TEST_ASSERT_TRUE(tfw_mock_reset_count() >= 1u);
 }
 
+/* On D7: this build links the stager, whose store holds D13 from boot. */
 static size_t timer_set(uint8_t *wire, size_t cap, uint8_t seq, uint32_t ms)
 {
-    const uint8_t pay[6] = { 13u, 1u, (uint8_t)ms, (uint8_t)(ms >> 8),
+    const uint8_t pay[6] = { 7u, 1u, (uint8_t)ms, (uint8_t)(ms >> 8),
                              (uint8_t)(ms >> 16), (uint8_t)(ms >> 24) };
     return frame(wire, cap, seq, TFW_CMD_TIMER_SET, pay, 6u);
 }
 
 static void test_run_sweeps_a_timer_that_falls_due(void)
 {
-    const uint8_t pin = 13u;
+    const uint8_t pin = 7u;
     uint8_t a[32], b[32], c[32];
     const uint8_t *pk[3] = { a, b, c };
     size_t  len[3];
@@ -518,7 +519,7 @@ static void test_run_sweeps_a_timer_that_falls_due(void)
 
 static void test_run_starts_with_no_timer_from_an_earlier_run(void)
 {
-    const uint8_t pin = 13u;
+    const uint8_t pin = 7u;
     uint8_t wire[32];
     size_t  n = timer_set(wire, sizeof wire, 1u, 100000u);
 

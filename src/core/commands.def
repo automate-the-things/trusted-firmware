@@ -131,8 +131,8 @@ TFW_CMD_ENTRY(TFW_CMD_OTA_DATA,   OTA_DATA,   tfw_stage_cmd_data,   5u, TFW_MAX_
 TFW_CMD_ENTRY(TFW_CMD_OTA_END,    OTA_END,    tfw_stage_cmd_end,    0u, 0u)
 TFW_CMD_ENTRY(TFW_CMD_OTA_STATUS, OTA_STATUS, tfw_stage_cmd_status, 0u, 0u)
 #endif
-/* The rest of decision 8 -- issue #77. Only an image whose tfw-boot runs the
- * trial (BOOT_AB) and which stages into the store links them: see
+/* The rest of decision 8 -- issue #77. OTA_INFO and OTA_CONFIRM are in every
+ * image whose tfw-boot runs the trial (BOOT_AB), staging or not: see
  * TFW_FEATURE_OTA_CTL in config.h and src/core/ota_ctl.c. OTA_ACTIVATE and
  * OTA_CONFIRM are on the Ethernet allow-list (src/proto/link_eth.h); OTA_INFO
  * is serial only and has its own gate, TFW_FEATURE_OTA_INFO, which follows OTA_CTL. The ESP32 session
@@ -145,8 +145,11 @@ TFW_CMD_ENTRY(TFW_CMD_OTA_INFO,     OTA_INFO,     tfw_otactl_cmd_info,     1u, 1
  * TFW_FEATURE_OTA_ACTIVATE in config.h. */
 #if TFW_FEATURE_OTA_ACTIVATE
 TFW_CMD_ENTRY(TFW_CMD_OTA_ACTIVATE, OTA_ACTIVATE, tfw_otactl_cmd_activate, 1u, 1u)
-/* OTA_AUTH (#137) goes with OTA_ACTIVATE: src/core/ota_auth.c. 0..64 so a short
- * request reaches the handler and drops the held signature. */
+#endif
+/* OTA_AUTH (#137) goes with either command that takes its signature,
+ * OTA_ACTIVATE or OTA_CONFIRM: src/core/ota_auth.c. 0..64 so a short request
+ * reaches the handler and drops the held signature. */
+#if TFW_FEATURE_OTA_ACTIVATE || TFW_FEATURE_OTA_CTL
 TFW_CMD_ENTRY(TFW_CMD_OTA_AUTH,     OTA_AUTH,     tfw_ota_auth_cmd,        0u, 64u)
 #endif
 #if TFW_FEATURE_OTA_CTL

@@ -10,14 +10,22 @@ here, without the AVR toolchain, before firmware-matrix ever builds it.
 import os
 import subprocess
 import unittest
+from unittest import mock
+
+from test_build_dirs import SCRUB
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# The caller's build flags and make state, and the switches beside them that
+# choose a board's rows or an image's sources: a row is what the makefiles say.
+CALLER_ENV = SCRUB + ("ALIAS_UCCS_V3", "ARCH_BUS_SRCS", "ARCH_FW_SRCS", "ARCH_OTA_SRCS",
+                      "BOARD_FEATURES_ON", "BOARD_OTA_GATE_SRCS", "BOARD_REFUSED_TIERS",
+                      "BOARD_ROWS", "BOARD_SOFT_ID", "BOARD_TIERS", "BOOT_SECTION",
+                      "ETH_MAC", "HSM", "OTA_MANIFEST", "TFM_NS")
+
 
 def make(*args):
-    # Not the parent make's flags: a CRYPTO= on `make scripts-test` would
-    # otherwise reach these as a command-line variable.
-    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    env = {k: v for k, v in os.environ.items() if k not in CALLER_ENV}
     return subprocess.run(["make", "-s", "--no-print-directory", "-C", ROOT] + list(args),
                           capture_output=True, text=True, check=False, env=env)
 
@@ -89,9 +97,19 @@ def eth_net(chip, dhcp):
 STACK_WORDS = ("lwip", "uip", "tcp", "udp", "ipv4", "ipv6", "arp", "icmp", "dns", "socket")
 
 
-def network_sources(srcs):
+# Vendored code, listed whatever its name: a stack whose files no word above
+# matches is still a source here.
+VENDORED_DIRS = ("src/third_party/", "third_party/", "test/third_party/")
+
+# What a row may link from them, by board and tier: micro-ecc where the image
+# carries the soft root. A row not named here links none.
+VENDORED = {("atmega2560", "soft"): ["src/third_party/micro-ecc/uECC.c"],
+            ("atmega2560", "auto"): ["src/third_party/micro-ecc/uECC.c"]}
+
+
+def listed_sources(srcs):
     return sorted(s for s in srcs
-                  if s.startswith(("src/net/", "src/proto/"))
+                  if s.startswith(("src/net/", "src/proto/") + VENDORED_DIRS)
                   or any(w in os.path.basename(s).lower() for w in STACK_WORDS))
 
 
@@ -105,42 +123,116 @@ def avr_rows():
 
 class NetworkSourcesTest(unittest.TestCase):
     # Issue #55: the "no IP stack" requirement, pinned on what each row links.
+    # The expectation is written here and never asked of the build, so a wrong
+    # default or a wrong driver differs from it.
     # The ATmega2560 defaults to ETH=1, so its rows without ETH= are Ethernet rows.
-    ETH_DEFAULT = {"atmega2560": True}
+    ETH_DEFAULT = ("atmega2560",)
 
-    def test_every_avr_ethernet_row_links_the_listed_network_sources(self):
-        eth_rows = 0
-        for row in avr_rows():
-            board, tier, flags = row[0], row[1], row[2:]
-            eth = "ETH=1" in flags or ("ETH=0" not in flags and self.ETH_DEFAULT.get(board, False))
-            if not eth:
-                continue
-            eth_rows += 1
-            with self.subTest(row=" ".join(row)):
-                got = make("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier, *flags)
-                self.assertEqual(0, got.returncode, got.stderr)
-                chip = make("board-eth-chip", "BOARD=" + board, *flags)
-                self.assertEqual(0, chip.returncode, chip.stderr)
-                want = eth_net(chip.stdout.strip(), "DHCP=1" in flags)
-                self.assertEqual(want, network_sources(got.stdout.split()))
-        # The 2560's plain, optiga and DHCP rows, and the Nano's two shields.
-        self.assertGreaterEqual(eth_rows, 7)
+    def is_ethernet(self, board, flags):
+        return "ETH=1" in flags or ("ETH=0" not in flags and board in self.ETH_DEFAULT)
 
-    def test_the_serial_rows_link_no_network_driver(self):
+    def assert_links(self, row, net):
+        board, tier, flags = row[0], row[1], row[2:]
+        got = make("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier, *flags)
+        self.assertEqual(0, got.returncode, got.stderr)
+        self.assertEqual(sorted(net + VENDORED.get((board, tier), [])),
+                         listed_sources(got.stdout.split()))
+
+    def test_every_avr_ethernet_row_links_its_shields_driver(self):
+        shields = {"w5100": 0, "w5500": 0}
         for row in avr_rows():
-            board, tier, flags = row[0], row[1], row[2:]
-            if "ETH=0" not in flags or "ETH=1" in flags:
+            board, flags = row[0], row[2:]
+            if not self.is_ethernet(board, flags):
                 continue
+            # The W5100 shield, unless the row names the other.
+            chip = "w5500" if "ETH_CHIP=w5500" in flags else "w5100"
+            shields[chip] += 1
             with self.subTest(row=" ".join(row)):
-                got = make("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier, *flags)
+                self.assert_links(row, eth_net(chip, "DHCP=1" in flags))
+        # The 2560's plain, optiga and DHCP rows and the Nano's W5100, then the Nano's W5500.
+        self.assertGreaterEqual(shields["w5100"], 6)
+        self.assertGreaterEqual(shields["w5500"], 1)
+
+    def test_every_avr_row_without_ethernet_links_no_network_driver(self):
+        boards = set()
+        for row in avr_rows():
+            if self.is_ethernet(row[0], row[2:]):
+                continue
+            boards.add(row[0])
+            with self.subTest(row=" ".join(row)):
+                self.assert_links(row, SERIAL_NET)
+        # The boards whose default is serial too, not only the 2560's ETH=0 rows.
+        self.assertLessEqual({"atmega2560", "atmega328p", "atmega32u4", "attiny85"}, boards)
+
+    def test_the_callers_environment_changes_no_row(self):
+        with mock.patch.dict(os.environ, {"ETH_CHIP": "w5500", "SOFT_ID": "hmac"}):
+            self.assert_links(["atmega2560", "soft"], eth_net("w5100", False))
+
+    def test_a_variable_a_profile_leaves_unset_changes_no_row(self):
+        # Each is exported alone, on a row whose profile does not set it, so
+        # that no other variable hides it.
+        added = "src/net/w5500.c"
+        for name, value, board, tier in (
+                ("BOARD_SOFT_ID", "hmac", "atmega2560", "soft"),
+                ("BOARD_FEATURES_ON", "ALIAS_CERT", "atmega2560", "soft"),
+                ("BOARD_REFUSED_TIERS", "soft", "atmega2560", "soft"),
+                ("ARCH_BUS_SRCS", added, "atmega2560", "soft"),
+                ("ARCH_FW_SRCS", added, "atmega2560", "soft"),
+                ("ARCH_OTA_SRCS", added, "atmega2560", "soft"),
+                ("BOARD_OTA_GATE_SRCS", added, "atmega2560", "atecc608a"),
+                ("OTA_MANIFEST", "1", "atmega328p", "atecc608a"),
+                ("BOOT_SECTION", "1", "attiny85", "none")):
+            with self.subTest(name=name):
+                row = ("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier)
+                want = make(*row)
+                self.assertEqual(0, want.returncode, want.stderr)
+                with mock.patch.dict(os.environ, {name: value}):
+                    got = make(*row)
                 self.assertEqual(0, got.returncode, got.stderr)
-                self.assertEqual(SERIAL_NET, network_sources(got.stdout.split()))
+                self.assertEqual(want.stdout, got.stdout)
 
     def test_an_added_source_fails_the_comparison(self):
-        srcs = eth_net("w5100", False) + ["src/main.c", "src/third_party/lwip/tcp_in.c"]
-        self.assertNotEqual(eth_net("w5100", False), network_sources(srcs))
-        self.assertNotEqual(eth_net("w5100", False),
-                            network_sources(eth_net("w5100", False) + ["src/net/ip.c"]))
+        want = eth_net("w5100", False)
+        self.assertEqual(want, listed_sources(want + ["src/main.c"]))
+        self.assertNotEqual(want, listed_sources(want + ["src/net/ip.c"]))
+        self.assertNotEqual(want, listed_sources(want + ["src/core/tcp_in.c"]))
+
+    def test_a_vendored_source_is_compared_too(self):
+        # Names no STACK_WORDS entry matches, in each vendored tree.
+        for src in ("src/third_party/tiny/pbuf.c", "third_party/lwip/src/core/pbuf.c",
+                    "test/third_party/unity/unity.c"):
+            with self.subTest(src=src):
+                self.assertEqual(sorted(SERIAL_NET + [src]),
+                                 listed_sources(SERIAL_NET + ["src/main.c", src]))
+
+
+class SoftAliasTest(unittest.TestCase):
+    # Issue #283: one soft image links the alias builder, the mps2-an505's, and
+    # with the record it keeps that is the version-2 claims set.
+    def test_only_the_an505_links_the_alias_builder_on_the_soft_tier(self):
+        got = make("firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        links = {}
+        for row in (line.split() for line in got.stdout.splitlines()):
+            # TFM_NS=1 mints in the secure partition, not in the soft tier.
+            if row[1:2] != ["soft"] or "TFM_NS=1" in row:
+                continue
+            with self.subTest(row=" ".join(row)):
+                srcs = make("firmware-srcs", "BOARD=" + row[0], "CRYPTO=soft", *row[2:])
+                self.assertEqual(0, srcs.returncode, srcs.stderr)
+                links.setdefault("src/caps/alias.c" in srcs.stdout.split(), set()).add(row[0])
+        self.assertEqual({"mps2-an505"}, links[True])
+        self.assertNotIn("mps2-an505", links[False])
+        self.assertIn("atmega2560", links[False])
+
+    def test_the_an505_links_the_record_and_the_version_2_claims_set(self):
+        got = make("firmware-srcs", "BOARD=mps2-an505")
+        self.assertEqual(0, got.returncode, got.stderr)
+        srcs = got.stdout.split()
+        for src in ("src/core/hsm_record.c", "src/core/hsm_digest.c", "src/caps/alias.c",
+                    "src/caps/alias_tmpl_v2.c", "src/caps/uccs_v2.c", "src/caps/csr.c"):
+            self.assertIn(src, srcs)
+        self.assertNotIn("src/caps/alias_tmpl_v1.c", srcs)
 
 
 if __name__ == "__main__":
