@@ -159,14 +159,17 @@ func TestAttachLineVersionsKeepEachFieldInItsPlace(t *testing.T) {
 
 // -------------------------------------------------------------- what it reports
 
-// A backend built by NewBackend reports "tfw"; the "avr" name is the legacy
-// factory's (NewLegacyKeyProvider). That both names round-trip through the
-// store parser once registered is pinned in xkms/registration.
+// A backend and the key it lists carry the one registered name. That the name
+// round-trips through the store parser is pinned in xkms/registration.
 func TestTypeIsTFW(t *testing.T) {
 	b := newTestBackend(t, secureElementLink())
-
 	assert.Equal(t, types.BackendType("tfw"), b.Type())
-	assert.NotEqual(t, types.BackendType("avr"), b.Type())
+
+	keys, err := b.ListKeys(context.Background())
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	assert.Equal(t, "tfw", keys[0].Backend)
+	assert.Equal(t, types.StoreType("tfw"), keys[0].StoreType)
 }
 
 // The attestation level comes from the device's crypto tier and from nothing

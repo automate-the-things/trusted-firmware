@@ -46,9 +46,8 @@ err := goxkms.AutoInitialize(&goxkms.AutoConfig{
 })
 ```
 
-The `init` registers both `tfw` and `avr` and panics if either name is already
-registered. `RegisterAVRBackend` and `RegisterAVRLegacyBackend` are exported, but
-`init` has already called them; a second call returns an error satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
+The `init` registers `tfw` and panics if the name is already registered.
+`RegisterAVRBackend` is exported, but `init` has already called it; a second call returns an error satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
 type under either key fails with `ErrInvalidFactoryConfig`, and a missing device
 with `ErrNilDevice`.
 
@@ -196,11 +195,11 @@ than the SDK's own 10-second default.
 The backend's type, and its keys' store type, is `"tfw"` (`avr.BackendType`,
 re-exported as `xkms.AVRBackendType`), the name this adapter registers with
 go-xkms. go-xkms has no type of its own for this device: consumers name
-the registered `tfw`, and a Key ID reads `tfw:...`. The adapter also registers
-`"avr"` (`avr.LegacyBackendType`, `xkms.AVRLegacyBackendType`, built by
-`avr.NewLegacyKeyProvider`), so a configuration naming `BackendConfigs["avr"]`
-and a stored Key ID beginning `avr:` still resolve: that backend reports `avr` as
-its type and its key's store type.
+the registered `tfw`, and a Key ID reads `tfw:...`. The adapter registers no other
+name. `avr` in the names of this module is the device family, not a backend type:
+go-xkms refuses a configuration naming `BackendConfigs["avr"]` with
+`ErrFeatureNotCompiled` and a Key ID beginning `avr:` with `ErrInvalidBackendType`,
+as long as no other module in the process registers a backend as `avr`.
 
 ## Other exported names of `xkms/avr`
 
@@ -215,7 +214,7 @@ its type and its key's store type.
 | `FormatDICE` | the attestation format `AttestKey` produces |
 | `DefaultRequestTimeout` | 30 s, the bound on one command |
 | `Config.Validate()` | checks a configuration and fills in its defaults |
-| `Backend.Type()` | the name the backend was constructed under, `tfw` or `avr` |
+| `Backend.Type()` | `BackendType`, `"tfw"` |
 | `Backend.Capabilities()` | go-xkms capabilities, from what the device reported |
 | `Backend.Caps()` | the device's CAPS reply, read at construction |
 | `Backend.Identity(ctx)` | the element's serial, revision and zone locks, as an `*Identity` |
@@ -288,10 +287,9 @@ record is updated in the same commit.
 | Symbol | Signature | Contract |
 |---|---|---|
 | `xkms.RegisterAVRBackend` | `func RegisterAVRBackend() error` | Registers the backend with go-xkms as `tfw`. The package's `init` has already called it; a second call is refused with `types.ErrBackendTypeRegistered`. |
-| `xkms.RegisterAVRLegacyBackend` | `func RegisterAVRLegacyBackend() error` | Registers the backend as `avr` as well; called by `init` and refused a second time in the same way. |
 | `xkms.NewAVRBackend` | `var NewAVRBackend = avr.NewBackend` | Connects a backend to an already-open device. |
 | `xkms.DefaultAVRConfig` | `var DefaultAVRConfig = avr.DefaultConfig` | Returns a configuration addressing the identity key of an ordinary device. |
-| `xkms.AVRBackendType`, `xkms.AVRLegacyBackendType` | `const AVRBackendType = avr.BackendType`, `const AVRLegacyBackendType = avr.LegacyBackendType` | The two names the backend registers under, `tfw` and `avr`. |
+| `xkms.AVRBackendType` | `const AVRBackendType = avr.BackendType` | The one name the backend registers under, `tfw`. |
 | `xkms.AVRConfigKeyDevice`, `xkms.AVRConfigKeyConfig` | `const` `"device"`, `"config"` | The keys of the backend's entry in `AutoConfig.BackendConfigs`: the attached `*tfw.Device`, required, and the `*AVRConfig`, optional. |
 | `xkms.AVRDefaultKeyCN` | `const AVRDefaultKeyCN = avr.DefaultKeyCN` | The common name of the identity key when the configuration names none. |
 | `xkms.AVRDefaultRequestTimeout` | `const AVRDefaultRequestTimeout = avr.DefaultRequestTimeout` | Bounds one command. |
@@ -320,8 +318,7 @@ record is updated in the same commit.
 |---|---|---|
 | `avr.NewBackend` | `func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backend, error)` | Connects the backend to an already-open device. |
 | `avr.NewKeyProvider` | `func NewKeyProvider(config map[string]interface{}) (types.KeyProvider, error)` | The backend's go-xkms factory: builds a `Backend` from `AutoInitialize`'s configuration map. |
-| `avr.NewLegacyKeyProvider` | `func NewLegacyKeyProvider(config map[string]interface{}) (types.KeyProvider, error)` | The factory of the `avr` registration: its backend reports `LegacyBackendType`. |
-| `avr.BackendType`, `avr.LegacyBackendType` | `const BackendType types.BackendType = "tfw"`, `const LegacyBackendType types.BackendType = "avr"` | The two names the backend registers under. |
+| `avr.BackendType` | `const BackendType types.BackendType = "tfw"` | The one name the backend registers under. |
 | `avr.ConfigKeyDevice`, `avr.ConfigKeyConfig` | `const ConfigKeyDevice = "device"`, `const ConfigKeyConfig = "config"` | The keys `NewKeyProvider` reads from its configuration map. |
 | `avr.DefaultKeyCN` | `const DefaultKeyCN = "avr-device-id"` | The common name of the identity key when `Config` names none. |
 | `avr.DefaultRequestTimeout` | `const DefaultRequestTimeout = 30 * time.Second` | Bounds one command. |

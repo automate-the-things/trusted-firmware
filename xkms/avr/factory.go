@@ -35,17 +35,6 @@ const (
 // not read. The device holds its one key in the element and there is nothing
 // for the host to store.
 func NewKeyProvider(config map[string]interface{}) (types.KeyProvider, error) {
-	return newKeyProvider(config, BackendType)
-}
-
-// NewLegacyKeyProvider is NewKeyProvider for the "avr" registration: the
-// backend it builds reports LegacyBackendType, as go-xkms requires of a
-// provider constructed under that name, so "avr:..." Key IDs keep resolving.
-func NewLegacyKeyProvider(config map[string]interface{}) (types.KeyProvider, error) {
-	return newKeyProvider(config, LegacyBackendType)
-}
-
-func newKeyProvider(config map[string]interface{}, backendType types.BackendType) (types.KeyProvider, error) {
 	raw, ok := config[ConfigKeyDevice]
 	if !ok || raw == nil {
 		return nil, ErrNilDevice
@@ -76,6 +65,5 @@ func newKeyProvider(config map[string]interface{}, backendType types.BackendType
 	if err != nil {
 		return nil, err
 	}
-	b.backendType = backendType
 	return b, nil
 }

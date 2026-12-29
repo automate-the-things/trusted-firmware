@@ -5,8 +5,8 @@
 
 // Package registration_test pins what a consumer gets from a BLANK import of
 // the adapter module and nothing else: the AVR backend registered with
-// go-xkms under "tfw" and the legacy "avr", constructed by AutoInitialize from
-// its BackendConfigs entry, and the name held against a second claim.
+// go-xkms under "tfw" and no other name, and constructed by AutoInitialize from
+// its BackendConfigs entry.
 //
 // It is its own package so the import below is the only one that could have
 // registered anything.
@@ -96,24 +96,7 @@ func (l *capsLink) Write(p []byte) (int, error) {
 func (l *capsLink) Read(p []byte) (int, error) { return l.rx.Read(p) }
 
 func TestAutoInitializeConstructsTheAVRBackend(t *testing.T) {
-	device := tfw.New(&capsLink{}, tfw.WithTimeout(time.Second))
-	config := avr.DefaultConfig()
-	config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	goxkms.Reset()
-	t.Cleanup(func() {
-		_ = goxkms.Close()
-		goxkms.Reset()
-	})
-
-	require.NoError(t, goxkms.AutoInitialize(&goxkms.AutoConfig{
-		BackendConfigs: map[goxkms.BackendType]map[string]interface{}{
-			tfwType: {
-				avr.ConfigKeyDevice: device,
-				avr.ConfigKeyConfig: config,
-			},
-		},
-	}))
+	require.NoError(t, autoInitialize(t, tfwType, tfw.New(&capsLink{}, tfw.WithTimeout(time.Second))))
 
 	backend, err := goxkms.GetBackend(tfwType)
 	require.NoError(t, err, "AutoInitialize did not construct the tfw backend")
@@ -124,16 +107,73 @@ func TestAutoInitializeConstructsTheAVRBackend(t *testing.T) {
 	assert.Equal(t, types.StoreType(tfwType), backend.Type())
 }
 
-// go-xkms v0.67.0-alpha removed its built-in "avr" backend; the adapter claims
-// the name, so a Key ID stored as "avr:..." still parses, names a backend
-// AutoInitialize builds from BackendConfigs["avr"], and resolves to it.
-func TestAnExistingAVRKeyIDResolvesThroughAutoInitialize(t *testing.T) {
-	const avrType = "avr"
-	assert.True(t, goxkms.IsBackendSupported(avrType))
-	assert.True(t, types.StoreType(avrType).IsValid())
+// "avr" names the device family in this module, not a backend type: go-xkms
+// answers for it as it does for a type nobody registered.
+func TestAVRIsNotABackendType(t *testing.T) {
+	for _, name := range []goxkms.BackendType{"avr", "nobody-registered-this"} {
+		t.Run(string(name), func(t *testing.T) {
+			assert.False(t, name.IsValid())
+			assert.False(t, goxkms.IsBackendSupported(name))
+			assert.NotContains(t, goxkms.SupportedBackends(), name)
+			assert.False(t, types.StoreType(name).IsValid())
 
+			_, err := goxkms.RequireBackend(name)
+			requireNotCompiled(t, err)
+		})
+	}
+}
+
+// A configuration that names "avr" is refused whole: AutoInitialize does not
+// start without the backend the caller asked for.
+func TestAConfigurationNamingAVRIsRefused(t *testing.T) {
+	err := autoInitialize(t, "avr", tfw.New(&capsLink{}, tfw.WithTimeout(time.Second)))
+	requireNotCompiled(t, err)
+}
+
+// The device's key answers to its "tfw" Key ID, read from the element, and the
+// same Key ID written with "avr" is refused rather than resolved to it.
+func TestAKeyIDNamesTFWAndNotAVR(t *testing.T) {
+	const rest = ":idevid:ecdsa-p256:" + avr.DefaultKeyCN
 	identity, point := deviceIdentity(t)
-	device := tfw.New(&capsLink{point: point}, tfw.WithTimeout(time.Second))
+	require.NoError(t, autoInitialize(t, tfwType, tfw.New(&capsLink{point: point}, tfw.WithTimeout(time.Second))))
+
+	key, err := goxkms.KeyByID(context.Background(), tfwType+rest)
+	require.NoError(t, err)
+	requireDeviceKey(t, key, identity)
+
+	_, _, _, _, err = goxkms.ParseKeyID("avr" + rest)
+	requireInvalidBackendType(t, err)
+	_, err = goxkms.KeyByID(context.Background(), "avr"+rest)
+	requireInvalidBackendType(t, err)
+}
+
+// A key listed by the provider names that provider, so handing the listed
+// attributes back to Key reaches the device even when the default backend is
+// another one: a software key of the same name must not answer for it.
+func TestListedKeysRouteBackToTheirBackend(t *testing.T) {
+	identity, point := deviceIdentity(t)
+	require.NoError(t, autoInitialize(t, tfwType, tfw.New(&capsLink{point: point}, tfw.WithTimeout(time.Second))))
+
+	backend, err := goxkms.GetBackend(tfwType)
+	require.NoError(t, err)
+	listed, err := backend.KeyProvider().ListKeys(context.Background())
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, tfwType, listed[0].Backend)
+
+	resolved, err := goxkms.BackendFor(listed[0])
+	require.NoError(t, err)
+	assert.Same(t, backend.KeyProvider(), resolved.KeyProvider(),
+		"the listed attributes resolved to another backend than the one that listed them")
+	key, err := goxkms.Key(context.Background(), listed[0])
+	require.NoError(t, err)
+	requireDeviceKey(t, key, identity)
+}
+
+// autoInitialize starts go-xkms with the software backend as the default and
+// device under the BackendConfigs entry name, and resets go-xkms afterwards.
+func autoInitialize(t *testing.T, name goxkms.BackendType, device *tfw.Device) error {
+	t.Helper()
 	config := avr.DefaultConfig()
 	config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -142,77 +182,33 @@ func TestAnExistingAVRKeyIDResolvesThroughAutoInitialize(t *testing.T) {
 		_ = goxkms.Close()
 		goxkms.Reset()
 	})
-
-	require.NoError(t, goxkms.AutoInitialize(&goxkms.AutoConfig{
+	return goxkms.AutoInitialize(&goxkms.AutoConfig{
+		DefaultBackend: "software",
 		BackendConfigs: map[goxkms.BackendType]map[string]interface{}{
-			avrType: {
+			name: {
 				avr.ConfigKeyDevice: device,
 				avr.ConfigKeyConfig: config,
 			},
 		},
-	}))
-
-	backend, err := goxkms.GetBackend(avrType)
-	require.NoError(t, err, "AutoInitialize did not construct the avr backend")
-	require.NotNil(t, backend.KeyProvider())
-	assert.IsType(t, &avr.Backend{}, backend.KeyProvider())
-	assert.Equal(t, types.BackendType(avrType), backend.KeyProvider().Type())
-	assert.Equal(t, types.StoreType(avrType), backend.Type())
-
-	// The Key ID a deployment stored names the configured key, and looking it
-	// up returns the device's own key, read from the element.
-	kid := "avr:idevid:ecdsa-p256:" + config.KeyCN
-	name, _, _, _, err := goxkms.ParseKeyID(kid)
-	require.NoError(t, err)
-	require.Equal(t, avrType, name)
-	key, err := goxkms.KeyByID(context.Background(), kid)
-	require.NoError(t, err, "the stored avr Key ID did not resolve to the device key")
-	requireDeviceKey(t, key, identity)
+	})
 }
 
-// A key listed by the "avr" or the "tfw" provider names that provider, so
-// handing the listed attributes back to Key reaches the device even when the
-// default backend is another one: a software key of the same name must not
-// answer for it.
-func TestListedKeysRouteBackToTheirBackend(t *testing.T) {
-	for _, name := range []string{"avr", tfwType} {
-		t.Run(name, func(t *testing.T) {
-			identity, point := deviceIdentity(t)
-			device := tfw.New(&capsLink{point: point}, tfw.WithTimeout(time.Second))
-			config := avr.DefaultConfig()
-			config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+// requireNotCompiled asserts err is go-xkms's refusal of a backend type nobody
+// registered.
+func requireNotCompiled(t *testing.T, err error) {
+	t.Helper()
+	var refusal *goxkms.FeatureNotCompiledError
+	require.ErrorAs(t, err, &refusal)
+	require.ErrorIs(t, err, goxkms.ErrFeatureNotCompiled)
+}
 
-			goxkms.Reset()
-			t.Cleanup(func() {
-				_ = goxkms.Close()
-				goxkms.Reset()
-			})
-			require.NoError(t, goxkms.AutoInitialize(&goxkms.AutoConfig{
-				DefaultBackend: "software",
-				BackendConfigs: map[goxkms.BackendType]map[string]interface{}{
-					goxkms.BackendType(name): {
-						avr.ConfigKeyDevice: device,
-						avr.ConfigKeyConfig: config,
-					},
-				},
-			}))
-
-			backend, err := goxkms.GetBackend(name)
-			require.NoError(t, err)
-			listed, err := backend.KeyProvider().ListKeys(context.Background())
-			require.NoError(t, err)
-			require.Len(t, listed, 1)
-			assert.Equal(t, name, listed[0].Backend)
-
-			resolved, err := goxkms.BackendFor(listed[0])
-			require.NoError(t, err)
-			assert.Same(t, backend.KeyProvider(), resolved.KeyProvider(),
-				"the listed attributes resolved to another backend than the one that listed them")
-			key, err := goxkms.Key(context.Background(), listed[0])
-			require.NoError(t, err)
-			requireDeviceKey(t, key, identity)
-		})
-	}
+// requireInvalidBackendType asserts err is go-xkms's refusal of a Key ID whose
+// backend segment names no registered type.
+func requireInvalidBackendType(t *testing.T, err error) {
+	t.Helper()
+	var refusal *goxkms.ErrValidation
+	require.ErrorAs(t, err, &refusal)
+	require.ErrorIs(t, err, goxkms.ErrInvalidBackendType)
 }
 
 // deviceIdentity is a P-256 identity key for the fake device and its public

@@ -28,7 +28,7 @@ what CI runs.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
-| 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw`, and as `avr` for Key IDs written `avr:...`; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`, `RegisterAVRLegacyBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType` |
+| 1 | S: registered through go-xkms's `RegisterExternalBackend` as type `tfw` and no other; importing `xkms` is enough | done | `register.go` (`init`, `RegisterAVRBackend`) | `registration/registration_test.go: TestBlankImportMakesTFWABackendType`, `TestAVRIsNotABackendType`, `TestAConfigurationNamingAVRIsRefused`, `TestAKeyIDNamesTFWAndNotAVR`, `TestListedKeysRouteBackToTheirBackend` |
 | 2 | E: a refused registration panics; a second `RegisterAVRBackend` is `types.ErrBackendTypeRegistered` | done | `register.go` | `register_internal_test.go: TestARefusedRegistrationPanics` |
 | 3 | E: the registry's factory builds the backend from `ConfigKeyDevice` / `ConfigKeyConfig`; a wrong type is `ErrInvalidFactoryConfig` | done | `avr/factory.go` (`NewKeyProvider`) | `avr/factory_test.go: TestNewKeyProviderRefusesTheWrongTypes`; `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` |
 | 4 | S: `quicbaasd` registers the adapter in its composition (go-quicbaas row `hardware-backend-composition`) | partial | `avr/factory.go` (this side); the composition is go-quicbaas's | `registration/registration_test.go: TestAutoInitializeConstructsTheAVRBackend` (this side only) |
@@ -102,9 +102,8 @@ prefix — `AVRBackend`, `AVRConfig`, `NewAVRBackend`, `DefaultAVRConfig`,
 `AVRSecurityEventRecord`, `ErrAVR<Name>` (among them
 `ErrAVRSecurityEventMismatch`; `ErrDeviceIDKeyMismatch` and
 `ErrSecurityEventsUnavailable` have no `ErrAVR` alias) — and `xkms/register.go`
-adds `AVRBackendType`, `AVRLegacyBackendType`, `AVRConfigKeyDevice`,
-`AVRConfigKeyConfig`, `RegisterAVRBackend` and `RegisterAVRLegacyBackend`. They are
-not in `sdk/go`: that module carries no AVR backend symbols, because it must not
+adds `AVRBackendType`, `AVRConfigKeyDevice`, `AVRConfigKeyConfig` and
+`RegisterAVRBackend`. They are not in `sdk/go`: that module carries no AVR backend symbols, because it must not
 depend on go-xkms. The device itself comes from `trusted-firmware/sdk/go`, which
 a consumer imports directly.
 
@@ -118,10 +117,11 @@ started without the backend would fail later, on a device, far from the cause. A
 second call to `RegisterAVRBackend` returns an error satisfying
 `errors.Is(err, types.ErrBackendTypeRegistered)`.
 
-The registry type is `tfw`. go-xkms has no built-in `avr` backend of its own,
-so `init` also registers `avr` (`RegisterAVRLegacyBackend`, factory
-`avr.NewLegacyKeyProvider`) and a Key ID or configuration written `avr:...`
-resolves to this backend, which then reports `avr` as its type.
+The registry type is `tfw`, and it is the only one. `avr` names the device
+family; go-xkms answers for it as a backend as it does for any type nobody
+registered: `ErrFeatureNotCompiled` for a configuration, `ErrInvalidBackendType`
+for a Key ID. The adapter does not reserve the name: if another module in the
+process registers a backend as `avr`, both resolve to that backend.
 
 `GenerateKey`, `Signer`, `Decrypter`, `DeleteKey` and `RotateKey` exist to
 satisfy `types.KeyProvider` and always refuse. Each refusal names a permanent
@@ -287,10 +287,9 @@ test fails in microseconds instead of spinning to the SDK's read deadline.
 protocol. One drives `Health`, `Identity`, `GetKey` and `AttestKey` from many
 goroutines at once and requires every caller to get its own reply: without the
 `wire` mutex the SDK's shared receive buffer panics, and `-race` reports the
-unsynchronised sequence counter directly. Others check that the `tfw` and `avr`
-registrations of one device share one wire and that closing one backend keeps
-it, and attach a link that blocks until the read deadline, as a serial port
-does, to check that `RequestTimeout` bounds the read instead of the SDK's
+unsynchronised sequence counter directly. Others check that two providers on
+one device share one wire and that closing one backend keeps it, and attach a
+link that blocks until the read deadline, as a serial port does, to check that `RequestTimeout` bounds the read instead of the SDK's
 10-second default.
 
 ## Test vectors

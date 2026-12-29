@@ -114,13 +114,11 @@ func TestConcurrentCallsDoNotConsumeEachOthersReplies(t *testing.T) {
 	}
 }
 
-// TestBothRegistrationNamesShareOneWire is the migration case: one device in
-// both the "tfw" and the "avr" configuration entry, so AutoInitialize calls
-// both factories on the same *tfw.Device. The two providers it gets back are
-// one conversation, and must hold one lock: two private locks would let a call
-// through one name consume a reply to a call through the other, or interleave
-// the pages of two alias certificates.
-func TestBothRegistrationNamesShareOneWire(t *testing.T) {
+// TestTwoProvidersOnOneDeviceShareOneWire: two providers built on the same
+// *tfw.Device are one conversation, and must hold one lock. Two private locks
+// would let a call through one consume a reply to a call through the other, or
+// interleave the pages of two alias certificates.
+func TestTwoProvidersOnOneDeviceShareOneWire(t *testing.T) {
 	device := newAliasDevice(t)
 	nonce := bytes.Repeat([]byte{0x5A}, tfw.AliasNonceLen)
 	certificate := device.mint(t, nonce)
@@ -138,23 +136,23 @@ func TestBothRegistrationNamesShareOneWire(t *testing.T) {
 	shared := newTestDevice(link)
 	entry := map[string]interface{}{ConfigKeyDevice: shared, ConfigKeyConfig: config}
 
-	current, err := NewKeyProvider(entry)
+	first, err := NewKeyProvider(entry)
 	require.NoError(t, err)
-	legacy, err := NewLegacyKeyProvider(entry)
+	second, err := NewKeyProvider(entry)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		require.NoError(t, current.Close())
-		require.NoError(t, legacy.Close())
+		require.NoError(t, first.Close())
+		require.NoError(t, second.Close())
 		wiresMu.Lock()
 		defer wiresMu.Unlock()
 		assert.NotContains(t, wires, shared, "the last Close must let go of the device's lock")
 	})
-	require.Same(t, current.(*Backend).wire, legacy.(*Backend).wire,
-		"two names for one device must hold one lock")
+	require.Same(t, first.(*Backend).wire, second.(*Backend).wire,
+		"two providers on one device must hold one lock")
 
 	attrs := &types.KeyAttributes{CN: DefaultKeyCN}
 	var calls []func() error
-	for _, provider := range []*Backend{current.(*Backend), legacy.(*Backend)} {
+	for _, provider := range []*Backend{first.(*Backend), second.(*Backend)} {
 		b := provider
 		calls = append(calls,
 			func() error {
@@ -193,7 +191,7 @@ func TestBothRegistrationNamesShareOneWire(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		require.NoError(t, err, "a call through one name was answered with a reply meant for the other")
+		require.NoError(t, err, "a call through one provider was answered with a reply meant for the other")
 	}
 }
 
