@@ -104,6 +104,11 @@ class SbomOne(unittest.TestCase):
         main = self._object("main", "src/main.c")
         self.assertIn("bench.d", self.refused(main, os.path.join(self.tmp, "bench.o")))
 
+    def test_an_image_that_links_tfm_libraries_is_refused(self):
+        out = self.refused(self._object("main", "src/main.c"), board="mps2-an505",
+                           make_vars=["TZ=1"])
+        self.assertIn("no .d file names", out)
+
     def test_version_and_commit_come_from_the_pin_file(self):
         found = self.components(
             self._object("uECC", f"{UECC}/uECC.c"), self._object("ed25519", f"{DONNA}/ed25519.c"),
