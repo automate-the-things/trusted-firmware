@@ -179,8 +179,17 @@ XKMS_TAGS           ?= codec_json
 XKMS_COVERAGE_FLOOR ?= 90
 XKMS_SIM_DIR        ?= $(abspath build/host)
 
+# The recorder of the pinned device frames (xkms/avr/internal/record) builds
+# only with the record tag, so no go test compiles it. It drives xkms/avr, so a
+# selection of any xkms package vets them all.
+## xkms-vet: go vet on xkms/ with the tags of its simulator tests and of its frame recorder
+xkms-vet:
+	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go vet) \
+	 cd $(XKMS_DIR) && $(GO) vet$(call go-tags,-tags,$(XKMS_TAGS) tfwsim record) ./... && \
+	  echo "$(XKMS_DIR): vet clean"
+
 ## xkms-test: run the xkms adapter's tests, all but the e2e package
-xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
+xkms-test: xkms-vet tfwsim tfwsim-atecc608a dice-psa-evidence
 ifneq ($(call go-pkgs-everything,$(GO_TEST_PKGS)),)
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
 	  $$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) ./... | grep -v '/e2e$$')
@@ -261,5 +270,5 @@ go-tags-bridge-prereqs:
 verify-vectors:
 	@./scripts/verify-vectors.sh
 
-.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-test xkms-test-v1 xkms-e2e-soft xkms-coverage hw-enroll \
+.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-vet xkms-test xkms-test-v1 xkms-e2e-soft xkms-coverage hw-enroll \
         go-tags-selftest go-tags-bridge-prereqs
