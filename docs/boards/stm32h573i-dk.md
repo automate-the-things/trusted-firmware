@@ -291,7 +291,12 @@ builds this board's to program no option byte
    TFM_WORK=<dir>` builds BL2 (MCUboot) and TF-M v2.3.1 with our DICE
    partition on fixed test inputs: a development image, never for a shipped
    board, and the one whose DeviceID key the host can derive for step 6. `make
-   tfm-secure` builds the same without the test inputs.
+   tfm-secure` builds the same without the test inputs and without TF-M's dummy
+   provisioning data, and it and `make tfm-image-set` refuse an image that still
+   holds any
+   ([why](../manifest-device-layers/engineering.md#mcuboots-measurements-under-tf-m)).
+   The hashes of the signing keys BL2 trusts are part of that data, so they are
+   written when the board is provisioned.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
    reads the non-secure code and data region from the TF-M build
    (`scripts/tfm-ns-layout.sh`), links our application there with
@@ -341,11 +346,12 @@ builds this board's to program no option byte
    - `APP_REFERENCE` is the approved image's reference, read over serial as
      for `make hw-enroll`
      ([the application reference](../development/hardware-enrollment.md#the-application-reference)).
-     For the development image it is also the last 32 bytes of the header's
-     `TFW_DICE_SMOKE_ATTEST_HEAD`.
+     It is the hash of step 4's signed image, which `make tfm-image-expected
+     TFM_SIGNED=<signed image>` reads: the last 32 bytes of
+     `TFW_DICE_SMOKE_ATTEST_HEAD` in the header it names.
    - `CRI_DIGEST` is optional and adds the two rows that check the request's
-     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` for the
-     development image.
+     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` in the same
+     header, for the development image.
 
 What the run shows and what it does not:
 

@@ -97,11 +97,17 @@ ADR #15 option (b1) and follow-up F1 (#608). The secure
 world is TF-M v2.3.1 Profile Medium with BL2 (MCUboot) and our DICE layer
 as an Application RoT partition (`src/tz/tfm`, built by `make tfm-secure
 BOARD=stm32h573i-dk`). `scripts/tfm-measure.sh` measures it on the
-STM32H573I-DK: two secure trees, both without TF-M's Initial Attestation
-(the DICE build turns it off), one with the partition; the partition is
-the secure image's growth and, separately, its own input sections in
-`tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`). `make scripts-test`
-runs `scripts/test_tfm_measure.py` over a fixture map.
+STM32H573I-DK: two secure trees, one plain and one with the partition and
+TF-M's Initial Attestation service. The partition reads the hash of the
+image BL2 booted from that service's token, and the build closes the service
+to the non-secure side
+([MCUboot's measurements under TF-M](../manifest-device-layers/engineering.md#mcuboots-measurements-under-tf-m)).
+The secure image's growth is therefore the partition's and the service's
+together; the partition's own share is its input sections in `tfm_s.map`
+(`libtfm_app_rot_partition_tfw_dice.a`). `make scripts-test`
+runs `scripts/test_tfm_measure.py` over a fixture map. The figures below are
+from trees with Initial Attestation off and count neither the service nor the
+read of its token.
 
 On the STM32H573I-DK BL2 is MCUboot: `mk/boot.mk` carries a soft tfw-boot row
 for the board (`stm32h573i-dk:soft:soft:p256-soft:0:0`) and none for its
@@ -156,9 +162,14 @@ reusing the job's fetch), builds the non-secure smoke image
 `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
 wrapper and boots BL2, the secure image and the smoke image with
 `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
-through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+through `psa_call` and asks TF-M's attestation service for a token, which
+must be refused. It passes only on `tfw-dice-smoke: PASS`, the key
 matching the one `make tfm-smoke-expected` derives on the host from the
-same development inputs. CI's tfm-secure job runs the smoke.
+same development inputs. An image cannot hold its own hash, so the smoke
+prints the evidence frame, and `scripts/tfm-smoke-attest-check.py` compares
+the firmware hash in it with the one in the signed smoke image
+(`make tfm-image-expected TFM_SIGNED=<signed image>`) and checks its
+signature. CI's tfm-secure job runs the smoke.
 profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
 randomized one), which the partition signs with, so without it `ATTEST`
 answers `TFW_ERR_CRYPTO`. For every platform, `scripts/tfm-build.sh`
@@ -204,12 +215,13 @@ boots BL2, the secure image and ours on one QEMU `mps2-an521`
 QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
 identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
 `ATTEST_CSR`. The frame and the certificate are verified against the
-development DeviceID key `make tfm-smoke-expected` derives on the host
+development DeviceID key `make tfm-image-expected` derives on the host
 (`DEVICEID`), and the certification request against the certificate's
 subject, the per-boot alias key, over the digest the same target derives
-(`CRI_DIGEST`). Then `TestTFMWire/enrol` (`xkms/e2e/tfm_wire_test.go`)
-enrols the image through go-xkms, with the development inputs' firmware
-hash as the application reference (`APP_REFERENCE`). The rows
+from the signed image (`CRI_DIGEST`). Then `TestTFMWire/enrol`
+(`xkms/e2e/tfm_wire_test.go`) enrols the image through go-xkms, with the
+signed image's own hash as the application reference (`APP_REFERENCE`). The
+rows
 it leaves out are named in the script's header with their reasons: the
 soft and element tiers' refusals, the firmware-measurement row (BL2
 measures the image here, not tfw-boot), `TestTFMWire/wire`, which the

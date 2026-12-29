@@ -144,8 +144,10 @@ A layer's digest is the hash of the image itself: the SHA-256 MCUboot (BL2)
 verified the image by, over its header, its body and its protected TLVs, which
 the signed image carries in its `IMAGE_TLV_SHA256` (0x10). The DICE partition
 takes it from BL2's boot record, as TF-M's Initial Attestation service returns
-it. This is read from the sources at the pins in `scripts/tfm-pins.sh`. It has
-not been run: no build here turns the service on.
+it. This is read from the sources at the pins in `scripts/tfm-pins.sh`.
+`scripts/tfm-build.sh` turns the service on in every build, because the
+partition's manifest names it as a dependency. The read has not been run under
+TF-M: it is tested on the host, on tokens of the shape TF-M's sources write.
 
 | Way | Answer | Where, in TF-M's source |
 |---|---|---|
@@ -190,7 +192,9 @@ What binds the partition and the build:
   build without `--dev-inputs` leaves all of it out of BL2 and the secure image
   and refuses either image when it still holds any of the secrets or the hashes
   of TF-M's public test keys. `make tfm-image-set` refuses such a set too, so
-  none is flashed. The device's own values are written when it is provisioned.
+  none is flashed. The device's own values are written when it is provisioned. A
+  BL2 built with the public signing key itself (`MCUBOOT_BUILTIN_KEY`), and not
+  with its hash, is not refused for that key: it is not provisioning data.
 - **The reader is strict.** It takes the `COSE_Sign1` form, the one the build
   uses. It refuses a token that is truncated or not in the
   shape TF-M writes, a component that is missing or named twice, an algorithm
@@ -200,22 +204,27 @@ What binds the partition and the build:
 - **The reference** is the hash in the signed image, which the build recomputes
   before it writes it to the reference CoSWID.
 
-`src/tz/tfm/dice_boot_record.c` checks one answer of the Measured Boot service, and
-no image links it; slice 4 of [plan 1555](../plans/1555.md) replaces it with the
-reader of the token. Until the partition reads the token, a development build signs the fixed firmware measurement of
-`src/tz/tfm/dice_inputs_dev.c`. What the read needs:
+`src/tz/tfm/dice_boot_record.c` is the reader. A development build signs the
+non-secure image's hash from it as the firmware measurement; the other inputs of
+`src/tz/tfm/dice_inputs_dev.c` are fixed test values. The secure image's hash is
+read and checked with it, and no layer carries it yet. What the read rests on:
 
-- in `scripts/tfm-build.sh`: `TFM_PARTITION_INITIAL_ATTESTATION=ON` with the
-  manifest list above, and BL2's boot records left on
+- in `scripts/tfm-build.sh`: `TFM_PARTITION_INITIAL_ATTESTATION=ON`, the
+  manifest list that `scripts/tfm-attest-manifest.py` writes, and BL2's boot
+  records left on
   (`CONFIG_TFM_BOOT_STORE_ENCODED_MEASUREMENTS`, on by default);
 - in `src/tz/tfm/tfw_dice.yaml`: `TFM_ATTESTATION_SERVICE` in `dependencies`;
-- an Initial Attestation Key, by the rule below;
-- in `test/tfm/ns_dice_smoke/`: another way to the expected firmware
-  measurement. An image cannot hold its own measurement, so the smoke image
-  prints the evidence and the host compares it, and the digest of the
-  ATTEST_CSR request that depends on it, with the signed image's hash;
-- the run on QEMU `mps2-an521` that shows the evidence carries the signed
-  non-secure image's measurement (`make integration-test-tfm-wire`).
+- an Initial Attestation Key, by the rule above: TF-M's dummy key in a
+  development build, and in any other the one the device is provisioned with;
+- in `test/tfm/ns_dice_smoke/`: an image cannot hold its own measurement, so the
+  smoke image prints the evidence and the host compares it with the signed
+  image's hash (`scripts/tfm-smoke-attest-check.py`). `make tfm-image-expected
+  TFM_SIGNED=<signed image>` derives what depends on that hash, the digest of
+  the ATTEST_CSR request among it;
+- still to be done: the run on QEMU `mps2-an521` that shows the evidence carries
+  the signed non-secure image's measurement (`make integration-test-tfm-wire`),
+  and the refusal of a non-secure call to the service
+  (`scripts/tfm-qemu-smoke.sh`).
 
 ### The two images under TF-M as a pair
 
@@ -317,9 +326,9 @@ test file.
 | 7 | E: every claims-set length stays a constant pinned by a vector, versions 1 and 2 at or under 255 | done | `src/caps/uccs.h`, `src/caps/uccs_v2.h`, `src/caps/uccs_v3.h` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v2.c`, `test/unit/test_uccs_v3.c` |
 | 8 | E: `sdk/go` decodes each layer and the root, and `ApplicationEvidence` still answers on every version | done | `sdk/go/appevidence.go`, `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` |
 | 9 | E: the SDK's decoders survive every mutation of the new vector | done | — | `sdk/go/cbor_mutate_test.go: TestDeviceLayersMutations` |
-| 10 | E: a layer's digest is the hash of the image itself, in the algorithm its hash-entry names; a register's value or any other value derived from the hash is never written as a digest | done for `"fw"` and `"app"`; under TF-M with slices 4 and 6 of plan 1555 | `src/tz/tfm/dice_boot_record.c` | `test/unit/test_dice_boot_record.c`; `make integration-test-tfm-wire` |
-| 11 | E: under TF-M the attestation service answers the DICE partition and refuses the non-secure side, and its token never leaves the partition | slice 4 of plan 1555 | `scripts/tfm-build.sh` | `scripts/test_tfm_build.py`; `scripts/tfm-qemu-smoke.sh` |
-| 12 | E: the key of TF-M's attestation token is one per device; a build without `--dev-inputs` never holds any of the platform's dummy provisioning data, the hardware unique key included | slice 4 of plan 1555; the key's provisioning is row `device-provisioning`'s | `scripts/tfm-build.sh` | `scripts/test_tfm_build.py: test_a_release_build_that_holds_dummy_provisioning_data_is_refused`; `scripts/test_tfm_flash_mk.py: test_a_release_set_with_dummy_provisioning_data_is_refused` |
+| 10 | E: a layer's digest is the hash of the image itself, in the algorithm its hash-entry names; a register's value or any other value derived from the hash is never written as a digest | done for `"fw"` and `"app"`; under TF-M the firmware measurement is built and its run on QEMU is open, and the layers come with slice 6 of plan 1555 | `src/tz/tfm/dice_boot_record.c` | `test/unit/test_dice_boot_record.c`; `make integration-test-tfm-wire` |
+| 11 | E: under TF-M the attestation service answers the DICE partition and refuses the non-secure side, and its token never leaves the partition | built; its run on QEMU is open | `scripts/tfm-build.sh`, `scripts/tfm-attest-manifest.py`, `src/tz/tfm/dice_boot_record.c` | `scripts/test_tfm_build.py: test_the_attestation_service_is_closed_to_the_non_secure_side`; `scripts/tfm-qemu-smoke.sh` |
+| 12 | E: the key of TF-M's attestation token is one per device; a build without `--dev-inputs` never holds any of the platform's dummy provisioning data, the hardware unique key included | the refusal of dummy data is built, and its run on a TF-M build is open; the key's provisioning is row `device-provisioning`'s | `scripts/tfm-build.sh`, `scripts/tfm-dummy-data.py` | `scripts/test_tfm_build.py: test_a_release_build_that_holds_dummy_provisioning_data_is_refused`; `scripts/test_tfm_flash_mk.py: test_a_release_set_with_dummy_provisioning_data_is_refused` |
 | 13 | E: under TF-M each image has a reference CoSWID of its own; a new non-secure image changes neither the secure image's reference nor the evidence's `tag-id` | slice 6 of plan 1555 | `scripts/ref_coswid.py`, `mk/release.mk` | `scripts/test_ref_coswid.py: test_each_image_under_tfm_has_its_own_reference` |
 | 14 | E: under TF-M each image names its own version and the least version of the other it was released and tested with, and BL2 installs no update that breaks the pair | slice 8 of plan 1555 | `scripts/tfm-build.sh`, `scripts/tfm-ns-sign.sh` | `scripts/test_tfm_build.py`, `scripts/test_tfm_ns_sign.py`; `make integration-test-tfm-pair` |
 

@@ -1,11 +1,23 @@
 ### Added
 
-- **The check for what MCUboot measured under TF-M** (row
-  `manifest-device-layers`). At the pinned TF-M, a partition outside its tree
-  is refused the boot data itself and may read the measurements from TF-M's
-  Measured Boot service. `src/tz/tfm/dice_boot_record.c` takes one answer of
-  that service and gives the secure or the non-secure image's value, and
-  refuses an answer that names another component or none, or is not 32 bytes.
-  No image links it yet: the DICE partition's development build still signs a
-  fixed firmware measurement.
-  `docs/manifest-device-layers/engineering.md` has what the build needs.
+- **The DICE partition reads the image hashes BL2 recorded** (#1555, row
+  `manifest-device-layers`). `src/tz/tfm/dice_boot_record.c` takes the secure
+  and the non-secure image's hash from the token of TF-M's Initial Attestation
+  service and refuses every token that is not in the shape TF-M writes. A
+  development build signs the non-secure image's hash as the firmware
+  measurement in place of a fixed value; a refused or absent token gives 32 zero
+  bytes. `make tfm-image-expected TFM_SIGNED=<signed image>` derives what a
+  development image must answer.
+
+### Security
+
+- **TF-M's attestation service is closed to the non-secure side** (#1555).
+  `scripts/tfm-build.sh` hands TF-M a copy of the service's manifest that
+  refuses non-secure clients, and stops when the pinned manifest is not the one
+  this was read from. TF-M is not patched.
+- **A release build under TF-M holds no dummy provisioning data** (#1555).
+  `scripts/tfm-build.sh` without `--dev-inputs` leaves TF-M's dummy hardware
+  unique key, attestation key, seeds and trusted key hashes out, and it and
+  `make tfm-image-set` refuse an image that still holds any of the secrets or the
+  hash of a public test key. The device's own values are written when it is
+  provisioned.
