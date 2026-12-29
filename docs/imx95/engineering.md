@@ -364,9 +364,19 @@ Enclave's messaging, and one command. It lives beside the SCMI transport in
     version, a wrong tag, another command, a wrong size and a status other
     than success.
   - After a header it refuses, it reads and drops the rest of that response,
-    so that the next call does not take it for its own answer. It drops at
-    most fourteen words in all, and stops at the first word that does not
-    come within the poll bound.
+    as many words as the header says, so that the next call does not take it
+    for its own answer.
+  - A response that does not come whole within the poll bound is still owed.
+    The layer keeps what is owed, and the next call takes the rest and drops
+    it before it sends. If the rest does not come within the bound, that call
+    is refused with the timeout code and nothing is sent.
+    - A request sent only in part refuses every call until `tfw_ele_init`. A
+      request of which no word was sent owes nothing.
+    - One record serves the image, so a response owed on one MU refuses a
+      call on another.
+    - `tfw_ele_settle` takes what is owed and sends nothing. The provider
+      calls it before it uses its buffers again, since the enclave may write
+      them until it has answered.
   - It also refuses an MU with no transmit or receive register and a
     request longer than fourteen words (`TFW_ELE_MSG_WORDS`).
   - `tfw_ele_get_info_parse` reads the identity, lifecycle, firmware hash
@@ -572,7 +582,7 @@ Section 9.12 signs with it.
   its caller keeps, a `struct tfw_ele_key_gen` (id, type, lifetime, usage,
   algorithm, group, buffer size and address), and returns the key id. The
   enclave writes the public key into the caller's buffer, as GET_INFO's
-  buffer is written. The HAL holds no state.
+  buffer is written. The HAL keeps no handle and no key id.
   - Three result codes:
     - `TFW_ELE_E_KEY_MGMT` (12) for handle 0, refused unsent as the library
       refuses it (`src/common/hsm_api/hsm_key_generate.c` line 36), or the
@@ -647,8 +657,8 @@ board's `ele` row links the provider, built and not run.
   `struct tfw_ele_sign`: the key id, the key's type and size as the caller
   generated it, the scheme, the digest's address, and the signature buffer's
   address and size. The enclave writes r||s into the caller's buffer, as
-  section 9.11's public key is written. The HAL holds no state. A request
-  is at most `TFW_ELE_MSG_WORDS` (14) words.
+  section 9.11's public key is written. The HAL keeps no handle and no key
+  id. A request is at most `TFW_ELE_MSG_WORDS` (14) words.
   - A key id alone does not say the key's type. The caller passes the type and
     size it generated the key with. A type other than NIST, a size other than
     256 or a scheme other than ECDSA with SHA-256 is `TFW_ELE_E_KEY_TYPE` (13),
@@ -736,8 +746,8 @@ board's `ele` row links the provider, built and not run.
   returns the service's; `tfw_ele_sign_ver_close` sends it back.
   `tfw_ele_sign_verify` takes that handle and a `struct tfw_ele_verify`: the
   key's type and size, the scheme, and the key's, the digest's and the
-  signature's addresses, with the key's and signature's sizes. The HAL holds
-  no state and owns no buffer.
+  signature's addresses, with the key's and signature's sizes. The HAL keeps
+  no handle and no key id, and owns no buffer.
   - The export carries no key type, so the caller says it. A type other than
     NIST or a size other than 256 is `TFW_ELE_E_KEY_TYPE` (13), unsent; so is
     a verify with another scheme. A buffer, key or signature under 64 bytes
@@ -779,7 +789,7 @@ links it in CI on Arm's toolchain; nothing runs on the board yet.
 | The boot: AHAB alone, the row's plan (`docs/plans/1440.md`, slice 8) | the layout done: no tfw-boot region, the application at the ITCM's base; the resource table kept (below) | `boards/frdm-imx95-m7/profile.mk` (no `BOOT_*`, `APP_BASE`), `board_profile.h` (`TFW_BOOT_REGION_SIZE` 0, `TFW_APP_REGION_BASE` 0), `scripts/board-check.py` (`mimx9596-m7`, no `boot_end`) | `scripts/test_provenance.py` (`ItcmSlotBoard`), `scripts/test_board_check.py` |
 | The SCMI client (slice 2 of section 7) | met (host, register model); called at start-up by `console_pins.c` for the console's clock and pads, on the channel `board_profile.h` names; not run on the board; no reset id is published (question 21) | `src/hal/cortex-m/imx95/scmi.c`, `scmi_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_scmi.c` (each command's bytes, every status: `test_every_status_code_reads_back_as_numbered`, `test_a_wrong_message_or_type_is_refused`); `test/unit/test_imx95_scmi_mu.c` (`test_a_wrong_token_is_refused`, `test_a_wrong_protocol_is_refused`, `test_a_channel_left_busy_after_the_send_times_out`, `test_a_reply_longer_than_the_channel_is_refused`) |
 | Tier value 5 (slice 4) | done: `TFW_CRYPTO_SOC_ENCLAVE` is 5, extend-only, shared with row `mcxn947` | `include/tfw/types.h`, the Go mirror `CryptoSoCEnclave` in `sdk/go/` | `sdk/go/header_mirrors_test.go` (`TestCryptoTiersMatchTypesH`, its `TFW_CRYPTO_SOC_ENCLAVE` case); `test/unit/test_ele_crypto_provider.c`: `test_tier_is_soc_enclave` |
-| The enclave's message layer and GET_INFO (the first piece of slice 5, section 9.7) | met (host, register model); the message layer carries every enclave call; GET_INFO itself is `hsm_port.c`'s, in the `soft:HSM=1` row, not sent while the MU base is zero (question 3) | `src/hal/cortex-m/imx95/ele_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_ele_mu.c` (`test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_wrong_tag_is_refused`, `test_a_wrong_version_is_refused`, `test_a_wrong_size_is_refused_unread`, `test_a_refused_response_is_drained_for_the_next_call`, `test_a_drain_stops_at_the_longest_message`, `test_a_drain_ends_where_the_response_does`, `test_a_late_word_does_not_answer_the_next_call`, `test_a_failure_status_is_refused_with_its_word`, `test_a_response_that_never_comes_times_out`, `test_the_information_buffer_parses`) |
+| The enclave's message layer and GET_INFO (the first piece of slice 5, section 9.7) | met (host, register model); the message layer carries every enclave call; GET_INFO itself is `hsm_port.c`'s, in the `soft:HSM=1` row, not sent while the MU base is zero (question 3) | `src/hal/cortex-m/imx95/ele_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_ele_mu.c` (`test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_wrong_tag_is_refused`, `test_a_wrong_version_is_refused`, `test_a_wrong_size_is_refused_unread`, `test_a_refused_response_is_drained_for_the_next_call`, `test_a_drain_takes_every_word_sent_of_too_long_a_response`, `test_a_drain_ends_where_the_response_does`, `test_a_late_word_does_not_answer_the_next_call`, `test_an_owed_reply_is_taken_before_the_next_request_is_sent`, `test_nothing_is_sent_while_the_owed_reply_does_not_come`, `test_a_request_sent_in_part_refuses_every_call_until_init`, `test_a_failure_status_is_refused_with_its_word`, `test_a_response_that_never_comes_times_out`, `test_the_information_buffer_parses`) |
 | The enclave session, open and close (the second piece of slice 5, section 9.8) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run, and by `hsm_port.c` in the `soft:HSM=1` row, where every id is zero (question 3) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_open_returns_the_handle`, `test_a_good_close_sends_the_handle`, `test_the_handles_flow_session_to_key_store_and_back`, `test_a_refused_open_leaves_the_handle`, `test_a_close_the_enclave_refuses_is_a_handle_error`, `test_an_open_answered_short_is_refused_unread`, `test_a_close_answered_long_is_refused_unread`, `test_an_open_answered_as_a_close_is_refused`, `test_a_close_answered_as_an_open_is_refused`, `test_an_open_never_answered_times_out`, `test_a_close_never_answered_times_out`) |
 | The enclave key store, open and close (the third piece of slice 5, section 9.9) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run, and by `hsm_port.c` in the `soft:HSM=1` row (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_key_store_create_returns_the_handle`, `test_a_key_store_load_sends_no_flag`, `test_a_good_key_store_close_sends_the_handle`, `test_the_handles_flow_session_to_key_store_and_back`, `test_a_refused_key_store_open_leaves_the_handle`, `test_a_key_store_open_on_a_closed_session_is_a_session_error`, `test_a_key_store_open_with_no_session_is_not_sent`, `test_a_key_store_close_the_enclave_refuses_is_a_handle_error`, `test_a_key_store_open_answered_short_is_refused_unread`, `test_a_key_store_close_answered_long_is_refused_unread`, `test_a_key_store_open_answered_as_a_close_is_refused`, `test_a_key_store_close_answered_as_a_session_close_is_refused`, `test_a_key_store_open_never_answered_times_out`, `test_a_key_store_close_never_answered_times_out`) |
 | The enclave key management service, open and close (the fourth piece of slice 5, section 9.10) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run, and by `hsm_port.c` in the `soft:HSM=1` row (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_key_management_open_returns_the_handle`, `test_a_key_management_open_on_a_closed_store_is_a_key_store_error`, `test_a_key_management_open_with_no_store_is_not_sent`, `test_a_key_management_open_answered_with_handle_0_is_a_key_management_error`, `test_a_good_key_management_close_sends_the_handle`, `test_the_handles_flow_session_to_key_management_and_back`) |
