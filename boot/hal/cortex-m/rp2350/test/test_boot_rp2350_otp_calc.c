@@ -285,12 +285,29 @@ static void test_a_row_with_one_set_bit_is_written_inverted(void)
     TEST_ASSERT_EQUAL_HEX32(0x230001u, rp_otp_row(0xF02u));
 }
 
+/* Nothing is written for a buffer off its row's alignment, a part of a row or
+ * a row past the array. */
+static void test_otp_access_refuses_a_buffer_that_is_not_whole_rows(void)
+{
+    uint32_t rows[2] = { 0x000001u, 0x000001u };
+
+    TEST_ASSERT_EQUAL_INT(RP_OTP_BAD_ALIGNMENT,
+                          otp_access((uint8_t *)rows + 1, 4u, 0xF10u | TFW_RP_OTP_IS_WRITE));
+    TEST_ASSERT_EQUAL_INT(RP_OTP_INVALID_ARG,
+                          otp_access(rows, 6u, 0xF10u | TFW_RP_OTP_IS_WRITE));
+    TEST_ASSERT_EQUAL_INT(RP_OTP_INVALID_ARG,
+                          otp_access(rows, sizeof rows, 0xFFFu | TFW_RP_OTP_IS_WRITE));
+    TEST_ASSERT_EQUAL_HEX32(0u, rp_otp_row(0xF10u));
+    TEST_ASSERT_EQUAL_HEX32(0x141414u, rp_otp_row(0xFFFu));
+}
+
 static void test_a_power_cut_stops_after_the_nth_bit(void)
 {
     rp_otp_cut_after(2u);
     (void)write_raw(0xF10u, 0x000007u);
     TEST_ASSERT_FALSE(rp_otp_powered());
-    (void)write_raw(0xF11u, 0x000001u);
+    TEST_ASSERT_EQUAL_INT(RP_OTP_NOT_PERMITTED, write_raw(0xF11u, 0x000001u));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFFu, TFW_RP_OTP_RAW_GUARDED(0xF10u));
     TEST_ASSERT_EQUAL_HEX32(0x000003u, rp_otp_row(0xF10u));
     TEST_ASSERT_EQUAL_HEX32(0x000000u, rp_otp_row(0xF11u));
 
@@ -300,8 +317,9 @@ static void test_a_power_cut_stops_after_the_nth_bit(void)
     TEST_ASSERT_EQUAL_HEX32(0x000007u, rp_otp_row(0xF10u));
 }
 
-/* §13.5.4: a lock word answers to its own page's lock. E15: the ROM holds it
- * to page 62's or 63's as well. E28: a key on page 62 reaches words 0 to 31. */
+/* §13.5.4: a lock word answers to its own page's lock and is always readable.
+ * E15: the ROM holds a write to page 62's or 63's lock as well. E28: a key on
+ * page 62 reaches words 0 to 31. */
 static void test_a_lock_word_has_its_own_lock_and_the_errata_s(void)
 {
     TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_SW_LOCK_CLOSED;
@@ -312,11 +330,16 @@ static void test_a_lock_word_has_its_own_lock_and_the_errata_s(void)
     TFW_RP_OTP_SW_LOCK(63u) = 0x1u;
     TEST_ASSERT_EQUAL_INT(RP_OTP_NOT_PERMITTED, write_raw(0xFF5u, 0x3C3C3Cu));
     TEST_ASSERT_EQUAL_INT(0, write_raw(0xF87u, 0x040404u));
+    TFW_RP_OTP_SW_LOCK(63u) = 0x3u;
+    TEST_ASSERT_EQUAL_UINT32(0u, faults_raw(0xFF5u));
 
-    /* PAGE62_LOCK0: write key 1, inaccessible without it. */
+    /* PAGE60_LOCK0 and PAGE62_LOCK0: write key 1, inaccessible without it. */
     rp_otp_reset();
+    TEST_ASSERT_EQUAL_INT(0, write_raw(0xFF8u, 0x414141u));
     TEST_ASSERT_EQUAL_INT(0, write_raw(0xFFCu, 0x414141u));
     rp_otp_reset();
+    TEST_ASSERT_EQUAL_UINT32(1u, faults_raw(0xF00u));
+    TEST_ASSERT_EQUAL_UINT32(0u, faults_raw(0xEC0u));
     TEST_ASSERT_EQUAL_UINT32(1u, faults_raw(0xF80u));
     TEST_ASSERT_EQUAL_UINT32(1u, faults_raw(0xFBFu));
     TEST_ASSERT_EQUAL_UINT32(0u, faults_raw(0xFC0u));
@@ -352,6 +375,7 @@ int main(void)
     RUN_TEST(test_the_ecc_corrects_one_bit_and_a_guarded_read_faults_on_two);
     RUN_TEST(test_a_guarded_ecc_read_faults_on_the_row_beside_it);
     RUN_TEST(test_a_row_with_one_set_bit_is_written_inverted);
+    RUN_TEST(test_otp_access_refuses_a_buffer_that_is_not_whole_rows);
     RUN_TEST(test_a_power_cut_stops_after_the_nth_bit);
     RUN_TEST(test_a_lock_word_has_its_own_lock_and_the_errata_s);
     RUN_TEST(test_one_copy_of_a_lock_is_out_voted_and_a_read_alias_takes_no_write);
