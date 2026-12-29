@@ -99,7 +99,7 @@ endif
 # Offline, from the module cache the image pre-fetched. The tags are the module's own, never
 # GO_BUILD_TAGS: a stage's test tags do not change what a release links.
 sbom-go-run = GOFLAGS='-mod=readonly$(2)' GOPROXY=off GOMODCACHE=$(DEPS_SEED_GOMODCACHE) \
-	  python3 -B scripts/sbom_go.py $(1) $(REL_DIR)/sbom/$(subst /,-,$(1))
+	  python3 -B scripts/sbom_go.py $(GO) $(1) $(REL_DIR)/sbom/$(subst /,-,$(1))
 .PHONY: sbom-go
 sbom-go:
 	$(call require-tools,$(GO) cyclonedx-gomod cyclonedx python3)
@@ -281,7 +281,8 @@ endif
 sbom:
 	@n=0; \
 	for b in $(FIRMWARE_BOARDS); do \
-	  for t in $$($(MAKE) -s board-tiers BOARD=$$b); do \
+	  tiers=$$($(MAKE) -s board-tiers BOARD=$$b) || exit 1; \
+	  for t in $$tiers; do \
 	    $(MAKE) --no-print-directory sbom-one BOARD=$$b CRYPTO=$$t \
 	        SOURCE_COMMIT=$(SOURCE_COMMIT) || exit 1; \
 	    n=$$((n+1)); \

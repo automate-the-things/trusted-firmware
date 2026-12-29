@@ -108,7 +108,7 @@ static uint32_t ecc_syndrome(uint32_t row)
 
 /* Reads undo the polarity, then the code (§13.6.1). One flipped bit is found
  * by the flip that brings the syndrome to 0; two leave the syndrome's top bit
- * clear, which no one flip answers. Returns 0 when the row cannot be
+ * clear, which no one flip answers (§13.6.2). Returns 0 when the row cannot be
  * corrected, with the data as it is: the datasheet gives an unguarded read of
  * such a row no value. */
 static int ecc_decode(uint32_t raw, uint16_t *data)
@@ -286,7 +286,15 @@ static int rom_otp_access(uint8_t *buf, uint32_t buf_len, uint32_t row_and_flags
         if (!write) {
             word = sensed(row);
             if (ecc) {
-                (void)ecc_decode(word, &half);
+                /* A row the ECC cannot correct: a guarded read takes a bus
+                 * fault (§13.1.1), and the ROM's own section names no answer
+                 * (§5.4.8.21). The model takes the fault and never answers
+                 * OK; the status is its choice, so no caller may rest on it. */
+                if (!ecc_decode(word, &half)) {
+                    faults++;
+                    memset(buf, 0xFF, sizeof half);
+                    return RP_OTP_NOT_PERMITTED;
+                }
                 memcpy(buf, &half, sizeof half);
             } else {
                 memcpy(buf, &word, sizeof word);
@@ -328,8 +336,10 @@ void rp_otp_reset(void)
      * programmed since has no effect before this. */
     for (page = 0u; page < PAGES; page++) {
         sw_lock[page] = (uint8_t)(voted(LOCK_ROWS + 2u * page + 1u) & 0xFu);
-        /* With a key registered and none entered, bit 6 gives the level
-         * (§13.5.2). */
+        /* With a key registered and none entered, bit 6 gives the level of
+         * reads and writes alike (§13.5.2). The section makes no difference
+         * between a read key (bits 5:3) and a write key (2:0) here, so a page
+         * with only a write key can be closed to reads. */
         keys = voted(LOCK_ROWS + 2u * page);
         key_lock[page] = (uint8_t)((keys & 0x3Fu) == 0u ? READ_WRITE :
                                    (keys & 0x40u) != 0u ? INACCESSIBLE : READ_ONLY);

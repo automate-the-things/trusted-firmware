@@ -52,8 +52,7 @@ static int32_t header_refused(uint32_t h, uint32_t command, uint32_t rsp_words)
  * TFW_ELE_MSG_WORDS at most, so that the next call does not take them for its
  * own answer. If the response stops part way there is nothing more to drain:
  * the first word missing at the poll bound ends this, so a wrong size costs
- * one bound. A word that comes after that stays in its register, and the next
- * call reads it there in place of its own: as its header if it is in RR 0. */
+ * one bound. A word that comes after that is drop_late's, in the next call. */
 static void drain(const struct tfw_ele_chan *c, uint32_t nrr, uint32_t h)
 {
     uint32_t k, size = TFW_ELE_HDR_SIZE(h);
@@ -63,6 +62,21 @@ static void drain(const struct tfw_ele_chan *c, uint32_t nrr, uint32_t h)
     }
     for (k = 1u; k < size && wait_bit(c, TFW_IMX95_MU_RSR, 1u << (k % nrr)); k++) {
         (void)MU(c, TFW_IMX95_MU_RR + 4u * (k % nrr));
+    }
+}
+
+/* Read and drop what an earlier call left in the receive registers when it
+ * gave up, TFW_ELE_MSG_WORDS words at most. It takes what is there and waits
+ * for nothing: an MU with nothing left over costs no poll bound. The words
+ * may start at any register, where the earlier call stopped. */
+static void drop_late(const struct tfw_ele_chan *c, uint32_t nrr)
+{
+    uint32_t k;
+
+    for (k = 0u; k < TFW_ELE_MSG_WORDS; k++) {
+        if ((MU(c, TFW_IMX95_MU_RSR) & (1u << (k % nrr))) != 0u) {
+            (void)MU(c, TFW_IMX95_MU_RR + 4u * (k % nrr));
+        }
     }
 }
 
@@ -83,6 +97,7 @@ int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd
         return TFW_ELE_E_MU;
     }
 
+    drop_late(c, nrr);
     for (k = 0u; k < size; k++) {
         if (!wait_bit(c, TFW_IMX95_MU_TSR, 1u << (k % ntr))) {
             return TFW_ELE_E_TIMEOUT;
@@ -303,6 +318,7 @@ void tfw_ele_key_generate_cmd(struct tfw_ele_msg *m, uint32_t mgmt, const struct
     m->w[1] = mgmt;
     m->w[2] = k->key_id;
     m->w[3] = (uint32_t)k->pub_size | ((uint32_t)k->group << 16);
+    /* 256 bits for the HMAC key too: HSM_KEY_SIZE_HMAC_256 */
     m->w[4] = (k->key_type & 0xFFFFu) | (TFW_ELE_KEY_BITS_P256 << 16);
     m->w[5] = k->lifetime;
     m->w[6] = k->usage;
@@ -320,15 +336,17 @@ int32_t tfw_ele_key_generate(const struct tfw_ele_chan *c, uint32_t mgmt,
     struct tfw_ele_msg cmd, rsp;
     uint32_t word = 0u;
     uint32_t *const sp = (status != NULL) ? status : &word;
+    const int hmac = k->key_type == TFW_ELE_KEY_TYPE_HMAC;
     int32_t rc;
 
     if (mgmt == 0u) {
         return TFW_ELE_E_KEY_MGMT;
     }
-    if (k->key_type != TFW_ELE_KEY_TYPE_ECC_NIST || k->lifetime != TFW_ELE_LIFETIME_VOLATILE) {
+    if ((!hmac && k->key_type != TFW_ELE_KEY_TYPE_ECC_NIST) ||
+        k->lifetime != TFW_ELE_LIFETIME_VOLATILE) {
         return TFW_ELE_E_KEY_TYPE;
     }
-    if (k->pub_size < TFW_ELE_P256_PUB_LEN) {
+    if (hmac ? (k->pub_size != 0u || k->pub_addr != 0u) : k->pub_size < TFW_ELE_P256_PUB_LEN) {
         return TFW_ELE_E_BUFFER;
     }
     tfw_ele_key_generate_cmd(&cmd, mgmt, k);
@@ -425,6 +443,97 @@ int32_t tfw_ele_sign_generate(const struct tfw_ele_chan *c, uint32_t sgen,
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SIGN_GENERATE_RSP_WORDS, &rsp, sp);
     if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_SIGN_GEN;
+    }
+    return rc;
+}
+
+void tfw_ele_mac_open_cmd(struct tfw_ele_msg *m, uint32_t store)
+{
+    msg_start(m, TFW_ELE_MAC_OPEN, TFW_ELE_MAC_OPEN_CMD_WORDS);
+    m->w[1] = store;
+    /* w[2] input_address_ext, w[3] output_address_ext, w[4] flags and
+     * reserved: all zero */
+    msg_crc(m, TFW_ELE_MAC_OPEN_CMD_WORDS);
+}
+
+void tfw_ele_mac_close_cmd(struct tfw_ele_msg *m, uint32_t handle)
+{
+    msg_start(m, TFW_ELE_MAC_CLOSE, TFW_ELE_MAC_CLOSE_CMD_WORDS);
+    m->w[1] = handle;
+}
+
+int32_t tfw_ele_mac_open(const struct tfw_ele_chan *c, uint32_t store, uint32_t *handle,
+                         uint32_t *status)
+{
+    struct tfw_ele_msg cmd, rsp;
+    uint32_t word = 0u;
+    uint32_t *const sp = (status != NULL) ? status : &word;
+    int32_t rc;
+
+    if (store == 0u) {
+        return TFW_ELE_E_KEY_STORE;
+    }
+    tfw_ele_mac_open_cmd(&cmd, store);
+    rc = tfw_ele_call(c, &cmd, TFW_ELE_MAC_OPEN_RSP_WORDS, &rsp, sp);
+    if (rc == 0) {
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_MAC);
+    } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
+        rc = TFW_ELE_E_KEY_STORE;
+    }
+    return rc;
+}
+
+int32_t tfw_ele_mac_close(const struct tfw_ele_chan *c, uint32_t handle, uint32_t *status)
+{
+    struct tfw_ele_msg cmd, rsp;
+    int32_t rc;
+
+    tfw_ele_mac_close_cmd(&cmd, handle);
+    rc = tfw_ele_call(c, &cmd, TFW_ELE_MAC_CLOSE_RSP_WORDS, &rsp, status);
+    return rc == TFW_ELE_E_STATUS ? TFW_ELE_E_HANDLE : rc;
+}
+
+void tfw_ele_mac_generate_cmd(struct tfw_ele_msg *m, uint32_t mac, const struct tfw_ele_mac *g)
+{
+    msg_start(m, TFW_ELE_MAC_ONE_GO, TFW_ELE_MAC_ONE_GO_CMD_WORDS);
+    m->w[1] = mac;
+    m->w[2] = g->key_id;
+    m->w[3] = g->data_addr;
+    m->w[4] = g->mac_addr;
+    m->w[5] = g->data_size;
+    m->w[6] = (uint32_t)g->mac_size | (TFW_ELE_MAC_FLAG_GENERATE << 16);
+    m->w[7] = g->algo;
+    /* w[8] key_size and key_type: zero, for a key the enclave holds, not a
+     * plaintext one; w[9] and w[10] the context and w[11] reserved: zero */
+    msg_crc(m, TFW_ELE_MAC_ONE_GO_CMD_WORDS);
+}
+
+int32_t tfw_ele_mac_generate(const struct tfw_ele_chan *c, uint32_t mac,
+                             const struct tfw_ele_mac *g, uint32_t *status)
+{
+    struct tfw_ele_msg cmd, rsp;
+    uint32_t word = 0u;
+    uint32_t *const sp = (status != NULL) ? status : &word;
+    int32_t rc;
+
+    if (mac == 0u) {
+        return TFW_ELE_E_MAC;
+    }
+    if (g->algo != TFW_ELE_ALGO_HMAC_SHA256) {
+        return TFW_ELE_E_KEY_TYPE;
+    }
+    if (g->mac_size < TFW_ELE_SHA256_LEN) {
+        return TFW_ELE_E_BUFFER;
+    }
+    tfw_ele_mac_generate_cmd(&cmd, mac, g);
+    rc = tfw_ele_call(c, &cmd, TFW_ELE_MAC_ONE_GO_RSP_WORDS, &rsp, sp);
+    if (rc == 0) {
+        /* w[2] is the verification status, a generation's to ignore */
+        if ((rsp.w[3] & 0xFFFFu) != TFW_ELE_SHA256_LEN) {
+            rc = TFW_ELE_E_MAC_SIZE;
+        }
+    } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
+        rc = TFW_ELE_E_MAC;
     }
     return rc;
 }

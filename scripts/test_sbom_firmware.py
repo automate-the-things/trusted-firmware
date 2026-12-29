@@ -8,6 +8,7 @@
 # and DPKG_QUERY answer for the installed packages), so this runs where there
 # is no avr-gcc. The validator is the real one: a missing `cyclonedx` fails.
 
+import hashlib
 import json
 import os
 import re
@@ -25,11 +26,15 @@ DONNA = "src/third_party/ed25519-donna"
 LWIP = "third_party/lwip"
 
 FAKE_CC = """#!/bin/sh
-[ "$1" = -dumpversion ] && echo 0.0.0-fake
+case $1 in
+-dumpversion) echo 0.0.0-fake ;;
+-print-file-name=libc.a) echo %s ;;
+esac
 """
+# Answers for one installed package, which owns the libc.a that FAKE_CC names.
 FAKE_DPKG_QUERY = """#!/bin/sh
-for package; do :; done
-echo "9.9-$package"
+for last; do :; done
+if [ "$1" = -S ]; then echo "%s:all: $last"; else echo "%s 9.9-$last"; fi
 """
 
 
@@ -44,8 +49,15 @@ class SbomOne(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         self.rel = os.path.join(self.tmp, "release")
-        self.cc = self._tool("fake-gcc", FAKE_CC)
-        self.dpkg_query = self._tool("dpkg-query", FAKE_DPKG_QUERY)
+        self.libc = os.path.join(self.tmp, "libc.a")
+        with open(self.libc, "w", encoding="ascii"):
+            pass
+        self.cc = self._tool("fake-gcc", FAKE_CC % self.libc)
+        self.install("avr-libc")
+
+    def install(self, package, status="installed"):
+        """Let package own the compiler's libc.a, in dpkg's status."""
+        self.dpkg_query = self._tool("dpkg-query", FAKE_DPKG_QUERY % (package, status))
 
     def _tool(self, name, body):
         path = os.path.join(self.tmp, name)
@@ -131,9 +143,59 @@ class SbomOne(unittest.TestCase):
         for board, libc, package in (("atmega2560", "avr-libc", "avr-libc"),
                                      ("mps2-an505", "newlib-nano", "libnewlib-arm-none-eabi")):
             with self.subTest(board):
+                self.install(package)
                 found = self.components(main, board=board)
                 self.assertEqual({n: c["version"] for n, c in found.items()},
                                  {"fake-gcc": "0.0.0-fake", libc: "9.9-" + package})
+
+    def test_the_libc_is_the_installed_package_of_the_compilers_libc(self):
+        main = self._object("main", "src/main.c")
+        self.install("picolibc-avr")
+        self.assertIn("picolibc-avr", self.refused(main))
+        self.install("avr-libc", status="config-files")
+        self.assertIn("config-files", self.refused(main))
+        self.install("avr-libc")
+        # gcc prints the bare name of a file it does not find.
+        self._tool("fake-gcc", FAKE_CC % "libc.a")
+        self.assertIn("libc.a", self.refused(main))
+
+    def test_a_vendored_tree_names_its_patches_and_its_pin_file(self):
+        found = self.components(
+            self._object("uECC", f"{UECC}/uECC.c"), self._object("ed25519", f"{DONNA}/ed25519.c"),
+            self._object("tcp", f"{LWIP}/src/core/tcp.c"))
+        patches = re.findall(r"^- `(patches/\S+\.patch)`", read(_MANIFEST), re.M)
+        self.assertTrue(patches)
+        self.assertEqual([p["diff"]["url"] for p in found["micro-ecc"]["pedigree"]["patches"]],
+                         [f"{UECC}/{p}" for p in patches])
+        for name, pin_file in (("micro-ecc", _MANIFEST), ("ed25519-donna", _MANIFEST),
+                               ("lwIP", f"{LWIP}/VERSION")):
+            with self.subTest(name):
+                if name != "micro-ecc":
+                    self.assertNotIn("patches", found[name]["pedigree"])
+                reference, = found[name]["externalReferences"]
+                digest = hashlib.sha256(read(pin_file).encode()).hexdigest()
+                self.assertEqual((reference["url"], reference["hashes"]),
+                                 (pin_file, [{"alg": "SHA-256", "content": digest}]))
+
+    def test_the_default_version_is_the_version_file(self):
+        bom = self.bom(self._object("main", "src/main.c"))
+        self.assertEqual(bom["metadata"]["component"]["version"], read("VERSION").strip())
+
+    def test_a_board_whose_tiers_cannot_be_read_fails_make_sbom(self):
+        # The board that fails comes first, so the tiers of the next one are still written.
+        fake = self._tool("make", """#!/bin/sh
+case "$*" in
+*board-tiers*BOARD=broken*) exit 1 ;;
+*board-tiers*) echo soft ;;
+esac
+""")
+        for boards, code in (("good", 0), ("broken good", 2)):
+            with self.subTest(boards):
+                run = subprocess.run(
+                    ["make", "-s", "--no-print-directory", "-C", _ROOT, "sbom", f"MAKE={fake}",
+                     f"FIRMWARE_BOARDS={boards}", f"REL_DIR={self.rel}"],
+                    capture_output=True, text=True, check=False)
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
 
     def test_the_bom_validates(self):
         main = self._object("main", "src/main.c")
@@ -164,24 +226,83 @@ class Table(unittest.TestCase):
         with open(_TABLE, encoding="utf-8") as f:
             self.table = json.load(f)
 
+    def everything(self, status="installed"):
+        """The run of sbom_firmware.py --all, with each package in dpkg's status."""
+        with tempfile.TemporaryDirectory() as tmp:
+            dpkg_query = os.path.join(tmp, "dpkg-query")
+            with open(dpkg_query, "w", encoding="ascii") as f:
+                f.write(FAKE_DPKG_QUERY % ("", status))
+            os.chmod(dpkg_query, 0o755)
+            return subprocess.run(
+                ["python3", "-B", os.path.join(_HERE, "sbom_firmware.py"), "--all", "--name", "all",
+                 "--version", "1", "--source-commit", "0", "--dpkg-query", dpkg_query],
+                capture_output=True, text=True, check=False)
+
+    def test_all_lists_every_entry_but_the_go_modules(self):
+        run = self.everything()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        found = {c["name"]: c for c in json.loads(run.stdout)["components"]}
+        entries = {e["name"]: e for e in self.table if e.get("sbom") != "sbom-go"}
+        self.assertEqual(set(found), set(entries))
+        self.assertLess(len(entries), len(self.table))
+        self.assertEqual({n: c["scope"] for n, c in found.items()},
+                         {n: e.get("scope", "required") for n, e in entries.items()})
+        # One of each form of pin: a package, a shell script, a makefile.
+        self.assertEqual(found["libgcc-avr"]["version"], "9.9-gcc-avr")
+        tag, commit = re.search(r"^TFM_TAG=(\S+)\nTFM_COMMIT=(\S+)", read("scripts/tfm-pins.sh"), re.M).groups()
+        self.assertEqual((found["TF-M"]["version"], found["TF-M"]["pedigree"]["commits"]),
+                         (tag, [{"uid": commit}]))
+        self.assertEqual(found["OP-TEE"]["version"],
+                         re.search(r"^OPTEE_RELEASE *:= (\S+)", read("mk/optee.mk"), re.M)[1])
+        # An SPDX identifier, an SPDX expression and other words.
+        self.assertEqual([found[n]["licenses"] for n in ("Unity", "libgcc-avr", "newlib-nano", "ed25519-donna")],
+                         [[{"license": {"id": "MIT"}}],
+                          [{"expression": "GPL-3.0-or-later WITH GCC-exception-3.1"}],
+                          [{"expression": "LicenseRef-newlib"}],
+                          [{"license": {"name": "public domain"}}]])
+
+    def test_all_refuses_a_package_that_is_not_installed(self):
+        run = self.everything(status="not-installed")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("not-installed", run.stderr)
+
+    def test_every_pin_and_package_has_an_entry(self):
+        known = {(e["pin_file"], e[key]) for e in self.table if "pin_file" in e
+                 for key in ("version_key", "commit_key") if key in e}
+        # mk/arch/esp32.mk pins the same ESP-IDF, and BASE_DIGEST is what the BASE_IMAGE tag named.
+        known |= {("scripts/tool-pins.sh", "ESP_IDF_VERSION"), ("scripts/tool-pins.sh", "BASE_IMAGE")}
+        pins = {(path, key) for path in ("scripts/tool-pins.sh", "scripts/tfm-pins.sh",
+                                         "mk/optee.mk", "mk/arch/esp32.mk")
+                for key in re.findall(r"(?m)^([A-Z]\w*_(?:VERSION|IMAGE|DIGEST|TAG|RELEASE|COMMIT|PIN)) *:?=", read(path))}
+        self.assertEqual(pins - known, set())
+        packages = {line.partition("#")[0].strip() for line in read("docker/packages.txt").splitlines()} - {""}
+        self.assertEqual({e["package"] for e in self.table if "package" in e}, packages)
+
+    def test_a_licence_names_the_file_it_was_read_from(self):
+        for e in self.table:
+            with self.subTest(e["name"]):
+                self.assertEqual("licence" in e, bool(e.get("licence_file")))
+
     def test_every_vendored_tree_has_an_entry(self):
         trees = {f"{parent}/{e.name}"
                  for parent in ("src/third_party", "third_party", "test/third_party")
                  for e in os.scandir(os.path.join(_ROOT, parent)) if e.is_dir()}
         self.assertEqual({c["tree"] for c in self.table if "tree" in c}, trees)
         for c in self.table:
-            for key in ("pin_file", "licence_file"):
+            # The licence file of a package or a tool is not in the repository.
+            for key in ("pin_file", "licence_file") if "tree" in c else ("pin_file",):
                 if key in c:
                     self.assertTrue(os.path.isfile(os.path.join(_ROOT, c[key])), c[key])
 
     def test_no_entry_holds_a_version(self):
         keys = {"name", "tree", "package", "pin_file", "pin_section", "version_key",
-                "commit_key", "licence", "licence_file"}
+                "commit_key", "licence", "licence_file", "scope", "sbom"}
         for c in self.table:
             with self.subTest(c["name"]):
                 self.assertLessEqual(set(c), keys)
                 for key, value in c.items():
-                    self.assertNotRegex(value, r"\d+\.\d+|[0-9a-f]{8,}", key)
+                    if key != "licence":  # an SPDX identifier holds one
+                        self.assertNotRegex(value, r"\d+\.\d+|[0-9a-f]{8,}", key)
 
 
 if __name__ == "__main__":

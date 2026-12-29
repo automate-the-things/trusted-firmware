@@ -127,8 +127,9 @@ without the `tfwsim` tag. `xkms-coverage` tests every `xkms/` package except
 floor. Its device-attest-01 checks run in `xkms/avr` against simulator frames
 recorded once as literals (`xkms/avr/device_attest_vectors_test.go`, with the
 command that recorded them). The simulator suites run in `make integration-test`:
-`sdk-test` runs the cross-implementation suite. `xkms-test` runs every `xkms/`
-package except `xkms/e2e`. `xkms-test-v1` and `xkms-e2e-soft` run named
+`sdk-test` runs the cross-implementation suite. `xkms-test` runs every
+`xkms/` package's tests except `xkms/e2e`'s, then `xkms-vet`, which vets the
+frame recorder that no test compiles. `xkms-test-v1` and `xkms-e2e-soft` run named
 `xkms/e2e` tests against the simulators. `TestHardwareEnrollment`, the board
 run, is `make hw-enroll`'s alone.
 
@@ -219,9 +220,21 @@ whatever the architecture file names — nothing in `mk/release.mk` says `avr`.
 `make sbom` writes one CycloneDX SBOM for each board and tier,
 `build/release/<board>-<tier>.cdx.json`, and `cyclonedx validate` checks it. It
 lists the vendored trees that the `.d` files of the image's objects name, each at
-the version and commit of its pin file, then the compiler and the C library as
-installed. A vendored source that `scripts/sbom-components.json` does not name
-fails the target. `make sbom-one BOARD=<board> CRYPTO=<tier>` writes one file.
+the version and commit of its pin file, with the local patches it carries and the
+SHA-256 of the pin file, which holds the digests of the vendored files; then the
+compiler and the installed package of the C library that compiler links. A source
+under a `third_party` directory that `scripts/sbom-components.json` does not name
+fails the target; third-party code anywhere else is not detected.
+`make sbom-one BOARD=<board> CRYPTO=<tier>` writes one file.
+
+`make licence-check` holds the licence of every dependency to
+[`docs/licence-allowlist`](../licence-allowlist), offline, in the toolchain
+image. It reads the SBOMs that `make sbom-go` writes with the dependencies of the
+tests, and one of every entry of `scripts/sbom-components.json`. That file gives
+each licence that no tool detects, with the file it was read from; a dependency
+whose licence nobody has read is `unknown`, which no line of the list covers.
+There is one line for each failure, and `make` prints `Error 1` for a dependency
+off the list, `Error 2` for a malformed list or a missing input. No stage runs it.
 
 ## The simulator
 

@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Automate The Things, LLC
 //
 // This file is part of trusted-firmware.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -9,10 +12,10 @@ package avr
 // (#283): claims sets that carry the security-event record's Detached
 // Submodule Digest under submods "a6", recorded once and frozen beside the
 // version-1 frames in device_attest_vectors_test.go. Captured by
-// testdata/record/record_test.go, run as
+// internal/record/record_test.go, run as
 //
 //	make tfwsim-atecc608a
-//	cd xkms && TFWSIM_DIR=$PWD/../build/host go test -tags tfwsim -count=1 -v ./avr/testdata/record
+//	cd xkms && TFWSIM_DIR=$PWD/../build/host go test -tags record,tfwsim -count=1 -v ./avr/internal/record
 //
 // and pasted verbatim; the same rules as the version-1 frames hold (literals,
 // replaced whole, never to make a failing test pass). Both answer

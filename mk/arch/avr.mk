@@ -192,6 +192,32 @@ ARCH_LOCK_OPEN = \
     echo "  Nothing was drawn or written. See docs/security/fuses-and-lockbits.md" >&2; exit 1;; esac; \
   echo "$@: the lock byte reads $$lock: LB1 and LB2 are unprogrammed$${held:+ (programmed:$$held)}, so the part is not locked"
 
+# Why each of the two goals is refused on this board, and empty where it may run (mk/boot.mk's BOOT_ARCH_GATE). A UDS is placed only where LB1 and LB2 are at bits 0 and 1, where the part has them, so that no BOOT_LOCK_PROGRAMMED from a command line turns ARCH_LOCK_OPEN's guard to other bits.
+ARCH_LOCK_CHECK_REFUSED = $(if $(strip $(BOOT_LOCK_PROGRAMMED)),,boards/$(BOARD)/profile.mk names no BOOT_LOCK_PROGRAMMED, so nothing says which lock bits protect the UDS on this part; the profile names the data sheet they come from)
+ARCH_LOCK_OPEN_REFUSED = $(if $(and $(filter 0:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter 1:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),,boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board (0:LB1 and 1:LB2, their bits in every AVR lock byte), so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
+
+# First in `make boot-provision-uds`. The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
+ARCH_UDS_PRECHECK = \
+  if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
+    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
+  fi
+
+# Last in it, once the UDS is on the part. The EESAVE fuse is read back: BOOT_EEPROM_RESTORE=1 flashes a part without it, and the next chip erase would take that part's EEPROM. Then what is left to do, with the programmer that wrote the part, so lock-check reads the same one. No makefile writes a lock bit.
+ARCH_LOCK_NAMES = $(foreach pair,$(BOOT_LOCK_PROGRAMMED),$(lastword $(subst :, ,$(pair))))
+ARCH_LOCK_LAST_STEP = \
+  fuse=$$($(ARCH_ISP) -q -q -U $(BOOT_EESAVE_FUSE):r:-:h) || fuse=""; \
+  case "$$fuse" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
+    *) echo "$@: NOT PROVISIONED: could not read $(BOOT_EESAVE_FUSE) back: avrdude printed '$$fuse'" >&2; exit 1;; esac; \
+  if [ $$(( (fuse >> $(BOOT_EESAVE_BIT)) & 1 )) -ne 0 ]; then \
+    echo "$@: REFUSED, and NOT PROVISIONED. tfw-boot is on the part and EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse)." >&2; \
+    echo "  A released part keeps its EEPROM through a chip erase. Program EESAVE, then run make $@ again:" >&2; \
+    echo "    $(ARCH_ISP) -U $(BOOT_EESAVE_FUSE):w:$$(printf '0x%02x' $$(( fuse & ~(1 << $(BOOT_EESAVE_BIT)) & 0xff ))):m" >&2; \
+    exit 1; \
+  fi; \
+  echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
+  printf '  Last, once the signed application is on it: program the lock bits %s by hand (docs/device-provisioning/user.md, step 9), then make lock-check BOARD=%s ISP_PROG=%q ISP_PORT=%q\n' \
+    '$(ARCH_LOCK_NAMES)' '$(BOARD)' $(call BOOT_SHQ,$(ISP_PROG)) $(call BOOT_SHQ,$(ISP_PORT))
+
 # `make board-restore` (mk/board-restore.mk): the board as it left the factory,
 # its stock bootloader and the FACTORY_* fuse and lock bytes of its profile.mk,
 # recorded on its page under docs/development/bench/. The hex is checked against

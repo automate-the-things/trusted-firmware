@@ -30,6 +30,8 @@ $(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft, atecc608a or enclave)
 endif
 # boot_els.c is the enclave tier's, not the SoC's: off every other tier's link.
 BOOT_SOC_SRCS := $(filter-out %/boot_els.c,$(BOOT_SOC_SRCS))
+# rp2350/boot_otp.c and rp_otp.c take the device secret from OTP: no tier links them yet, and beside cdi_soft.c they would define the CDI functions twice.
+BOOT_SOC_SRCS := $(filter-out %/rp2350/boot_otp.c %/rp2350/rp_otp.c,$(BOOT_SOC_SRCS))
 
 # The signature backend.
 BOOT_MEASURING_GOAL := $(filter bootloader-budget boot-core-size,$(MAKECMDGOALS))
@@ -605,6 +607,17 @@ $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc: $(RP2350_BOOT_TEST_DIR)/test_boot_rp
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
 	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
 	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+# Layer 0 over the same model: the read and the lock of the UDS page, rp_otp.c and boot_otp.c. The ROM's lookup is wrapped so the test can take otp_access away.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_otp
+$(BOOT_TEST_DIR)/test_boot_rp2350_otp: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp.c boot/hal/cortex-m/rp2350/boot_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp.h boot/hal/cortex-m/rp2350/rp_otp_calc.h \
+        test/model/cortex-m/rp2350/otp_model.c test/model/cortex-m/rp2350/otp_model.h \
+        src/hal/cortex-m/rp2350/soc_regs.h src/crypto/sha256_small.c test/mock/cdi_residue.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
+	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
+	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) -Wl,--wrap=tfw_rp_rom_func $(EXTRA_LDFLAGS)
 
 # Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
@@ -663,6 +676,7 @@ $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
 BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DIR)/test_boot_rp2350_rom \
                            $(BOOT_TEST_DIR)/test_rp2350_hal_soc $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc \
+                           $(BOOT_TEST_DIR)/test_boot_rp2350_otp \
                            $(BOOT_TEST_DIR)/test_boot_nrf54l_uart $(BOOT_TEST_DIR)/test_boot_nrf54l_rram \
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
@@ -1220,14 +1234,14 @@ BOOT_ROW  := $(BOARD):$(BOOT_TIER):$(BOOT_MEASURE):$(BOOT_SIG):$(BOOT_OTA):$(BOO
 BOOT_FITS := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # A literal comma, which $(if) would otherwise read as its argument separator.
 BOOT_COMMA := ,
-# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs lock bits make lock-check can read, or its UDS could never be shown to be locked: LB1 and LB2 at bits 0 and 1, where the part has them, so that no BOOT_LOCK_PROGRAMMED from a command line turns ARCH_LOCK_OPEN's guard to other bits.
+# $(call BOOT_ARCH_GATE,<goal>,<variable>): stop <goal> with the reason mk/arch/$(ARCH).mk holds in <variable>, which is empty where the goal may run on this board. Only a value from a makefile counts, so a file that defines none, a command line and an environment open nothing.
+BOOT_ARCH_GATE = $(if $(filter file,$(origin $(2))),$(if $(strip $($(2))),$(error $(1): REFUSED. $($(2)))),$(error $(1): REFUSED. mk/arch/$(ARCH).mk does not define $(2) (it is: $(origin $(2))), so nothing says whether $(1) may run on $(BOARD). Only that file sets it: leave it off the command line and out of the environment))
+# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs a protection make lock-check can read, or its UDS could never be shown to be locked: the architecture file says which board has one.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
 ifeq ($(filter $(BOARD):soft:%,$(BOOT_SUPPORTED)),)
 $(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPORTED (mk/boot.mk), so no tfw-boot of its own holds a UDS in flash$(if $(BOOT_FITS),. Its rows are: $(BOOT_FITS)). See docs/device-provisioning/user.md)
 endif
-ifeq ($(and $(filter 0:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter 1:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),)
-$(error boot-provision-uds: REFUSED. boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board (0:LB1 and 1:LB2, their bits in every AVR lock byte), so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
-endif
+$(call BOOT_ARCH_GATE,boot-provision-uds,ARCH_LOCK_OPEN_REFUSED)
 endif
 BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
 ifneq ($(BOOT_GATED_GOAL),)
@@ -1315,18 +1329,6 @@ endif
 
 # $(call BOOT_SHQ,<text>): <text> as one single-quoted shell word.
 BOOT_SHQ = '$(subst ','\'',$(1))'
-# What is left once the UDS is on the part, with the programmer that wrote it, so lock-check reads the same part. This makefile writes no lock bit.
-BOOT_LOCK_NAMES = $(foreach pair,$(BOOT_LOCK_PROGRAMMED),$(lastword $(subst :, ,$(pair))))
-BOOT_UDS_LAST_STEP = \
-  printf '  Last, once the signed application is on it: program the lock bits %s by hand (docs/device-provisioning/user.md, step 9), then make lock-check BOARD=%s ISP_PROG=%q ISP_PORT=%q\n' \
-    '$(BOOT_LOCK_NAMES)' '$(BOARD)' $(call BOOT_SHQ,$(ISP_PROG)) $(call BOOT_SHQ,$(ISP_PORT))
-
-# The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
-BOOT_ISP_LOCAL = \
-  if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
-    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
-  fi
-
 # BOOT_PUBKEY's 64 bytes against the bench key's, in $$tmp/bench.pub. The bench key's private half is on a bench, so a part that trusts it is not a released part.
 BOOT_NOT_BENCH = \
   cmp -s "$$tmp/pub" "$$tmp/bench.pub"; \
@@ -1335,22 +1337,10 @@ BOOT_NOT_BENCH = \
     0) echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is the bench key's public half, development only; nothing was flashed" >&2; exit 1;; \
     *) echo "$@: could not compare BOOT_PUBKEY=$$BOOT_PUBKEY with the bench key; nothing was flashed" >&2; exit 1;; esac
 
-# The EESAVE fuse, read back once the UDS is on the part: BOOT_EEPROM_RESTORE=1 flashes a part without it, and the next chip erase would take that part's EEPROM.
-BOOT_EESAVE_HELD = \
-  fuse=$$($(ARCH_ISP) -q -q -U $(BOOT_EESAVE_FUSE):r:-:h) || fuse=""; \
-  case "$$fuse" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
-    *) echo "$@: NOT PROVISIONED: could not read $(BOOT_EESAVE_FUSE) back: avrdude printed '$$fuse'" >&2; exit 1;; esac; \
-  if [ $$(( (fuse >> $(BOOT_EESAVE_BIT)) & 1 )) -ne 0 ]; then \
-    echo "$@: REFUSED, and NOT PROVISIONED. tfw-boot is on the part and EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse)." >&2; \
-    echo "  A released part keeps its EEPROM through a chip erase. Program EESAVE, then run make $@ again:" >&2; \
-    echo "    $(ARCH_ISP) -U $(BOOT_EESAVE_FUSE):w:$$(printf '0x%02x' $$(( fuse & ~(1 << $(BOOT_EESAVE_BIT)) & 0xff ))):m" >&2; \
-    exit 1; \
-  fi
-
-# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is.
+# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is. The steps on the part itself are mk/arch/$(ARCH).mk's: ARCH_UDS_PRECHECK before anything is read, ARCH_LOCK_OPEN before the UDS is drawn, ARCH_LOCK_LAST_STEP once it is written.
 ## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
 boot-provision-uds: $(BOOT_TARGET).elf
-	@set -o pipefail; $(BOOT_ISP_LOCAL); \
+	@set -o pipefail; $(ARCH_UDS_PRECHECK); \
 	 if [ ! -f "$$BENCH_PUBKEY" ]; then \
 	   echo "$@: REFUSED. BENCH_PUBKEY names no file (\"$$BENCH_PUBKEY\"): it is the bench key's public half in PEM, which BOOT_PUBKEY must not be." >&2; \
 	   echo "  On the bench: openssl pkey -in <the bench key> -pubout -out <file>. Nothing was drawn or written" >&2; exit 1; \
@@ -1366,17 +1356,13 @@ boot-provision-uds: $(BOOT_TARGET).elf
 	 $(ARCH_LOCK_OPEN); \
 	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
 	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
-	 $(BOOT_EESAVE_HELD); \
-	 echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
-	 $(BOOT_UDS_LAST_STEP)
+	 $(ARCH_LOCK_LAST_STEP)
 
 .PHONY: boot-provision-uds
 
 ## lock-check: read the lock bits back over ISP; refuse unless they lock the UDS
 ifneq ($(filter lock-check,$(MAKECMDGOALS)),)
-ifeq ($(BOOT_LOCK_PROGRAMMED),)
-$(error lock-check: REFUSED. boards/$(BOARD)/profile.mk names no BOOT_LOCK_PROGRAMMED, so nothing says which lock bits protect the UDS on this part; the profile names the data sheet they come from)
-endif
+$(call BOOT_ARCH_GATE,lock-check,ARCH_LOCK_CHECK_REFUSED)
 endif
 
 lock-check:

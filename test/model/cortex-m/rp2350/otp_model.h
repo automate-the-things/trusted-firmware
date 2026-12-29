@@ -11,8 +11,9 @@
  * disagrees with the model instead of moving it.
  *
  * Not modelled: entering an access key, the RMA flag, the SBPI programming
- * registers and the critical flags. rp_otp_reg answers NULL for a register it
- * does not hold.
+ * registers and the critical flags. A store to a read alias is a bus fault on
+ * the part; the model sees it only when the value differs from the one the
+ * alias reads. rp_otp_reg answers NULL for a register it does not hold.
  */
 #ifndef RP_OTP_MODEL_H
 #define RP_OTP_MODEL_H

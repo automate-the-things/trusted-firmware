@@ -29,6 +29,9 @@ ARCH_BOOT_START_LDFLAGS :=
 ARCH_FLASH      = $(ARCH_ESP_REFUSE)
 ARCH_BOOT_FLASH = $(ARCH_ESP_REFUSE)
 ARCH_LOCK_CHECK = $(ARCH_ESP_REFUSE)
+# Why make lock-check and make boot-provision-uds are refused (mk/boot.mk's BOOT_ARCH_GATE).
+ARCH_LOCK_CHECK_REFUSED = $(BOARD) is an ESP-IDF board, and nothing here reads back the protection of its eFuses
+ARCH_LOCK_OPEN_REFUSED  = $(ARCH_LOCK_CHECK_REFUSED)
 
 # `make board-restore` (mk/board-restore.mk): the whole flash written back from the image read before the project's first write, recorded on the board's page under docs/development/bench/.
 ESPTOOL ?= python3 -m esptool
