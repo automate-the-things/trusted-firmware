@@ -5,10 +5,15 @@
 #
 # Its own workflow, so ci.yml and its literal `CI Gate` job stay as the CI
 # template has them. Nothing here is, or renders as, `CI Gate`: the one
-# check this workflow posts is `ESP32 QEMU dispatch`, which no branch
-# protection requires. The pull_request trigger fires only on a change to
+# check to read is `ESP32 QEMU dispatch`, which no branch protection
+# requires. The pull_request trigger fires only on a change to
 # this file: GitHub dispatches only a workflow that is on the default
 # branch, so that run is the proof of an edit before it merges.
+#
+# The esp32 image is built at most once per run here too: preflight looks for
+# main's published build, esp32-image builds it on a miss, and the test takes
+# that one image. Both jobs carry ci.yml's names, because the test's steps
+# read their outputs.
 #
 # The steps are ci.yml's esp32-qemu-test steps, as they are:
 # scripts/test_esp32_qemu_dispatch.py fails when the two differ (`if:` keys
@@ -31,8 +36,126 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  preflight:
+    name: Preflight [the esp32 image]
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      esp32_ref: ${{ steps.esp32_image.outputs.ref }}
+      esp32_hit: ${{ steps.esp32_image.outputs.hit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Resolve the esp32 image once
+        id: esp32_image
+        if: ${{ github.server_url == 'https://github.com' }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ref=$(scripts/ci-image-cache.sh resolve esp32); then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "esp32 image: $ref (main's build of this content hash)"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=esp32-image::no published esp32 image for this content hash; the esp32-image job builds it once for this run"
+          fi
+
+  # As ci.yml's esp32-image job.
+  esp32-image:
+    name: ESP32 image [build once, hand to the jobs]
+    needs: [preflight]
+    if: ${{ needs.preflight.outputs.esp32_hit == 'false' }}
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk' }}
+    # A cold build takes 8 to 11 minutes hosted and about 22 on a pool
+    # runner; the save, the compression and the upload of the image follow.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # The tag suffix the consumers name the image by (mk/docker.mk
+      # IMAGE_CLASS): the handed-over image loads under their local tag.
+      IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact }}
+      id: ${{ steps.save.outputs.id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # As in every job that builds an image: disk, then the masks.
+      - name: Free the hosted runner's disk in the background (v1.86.0)
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk (v1.86.0)
+        run: scripts/ci-free-disk.sh wait
+
+      # docker-build-esp32, not docker-image-esp32: the build never takes an
+      # image it finds under the tag, which on a shared daemon may be the
+      # build of another run, and of another trust class.
+      - name: Build the esp32 image once
+        run: |
+          bp=
+          if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
+            bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
+          fi
+          make docker-build-esp32 ${bp:+"$bp"}
+
+      # `save` checks that the image's history carries no private address
+      # before it writes the file. docker load reads gzip as it is.
+      - name: Hand the esp32 image to the run's jobs
+        id: save
+        run: |
+          d="${RUNNER_TEMP:?}/handoff-esp32"
+          mkdir -p "$d"
+          id=$(scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
+          gz=gzip
+          if command -v pigz >/dev/null 2>&1; then gz=pigz; fi
+          "$gz" -1 -f "$d/esp32.tar" </dev/null
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "artifact=esp32-image-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ steps.save.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32/esp32.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Tear down
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
+
   esp32-qemu-dispatch:
     name: ESP32 QEMU dispatch
+    # The builder skips on a hit; a builder that failed skips this job.
+    needs: [preflight, esp32-image]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.esp32-image.result == 'success' || needs.esp32-image.result == 'skipped') }}
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk' }}
     # As ci.yml's esp32-qemu-test (run 245908's measure, ruling 220(j)).
     timeout-minutes: 120
@@ -112,12 +235,49 @@ jobs:
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
+      # The image is the run's: main's published build, whose digest preflight
+      # resolved once, or the esp32-image job's one build. That build is looked
+      # for on this runner's daemon first, by its id, and downloaded only when
+      # the daemon lacks it, so jobs that share a host load it once. The
+      # artifact is this run's own, by the name the builder wrote.
+      - name: Look for the run's esp32 image on the daemon
+        id: esp32_held
+        if: ${{ needs.esp32-image.outputs.id != '' }}
+        env:
+          IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+        run: |
+          held=false
+          if docker image inspect "$IMAGE_ID" >/dev/null 2>&1; then held=true; fi
+          echo "held=$held" >> "$GITHUB_OUTPUT"
+      - name: Download the run's esp32 image
+        id: dl_esp32
+        if: ${{ needs.esp32-image.outputs.artifact != '' && steps.esp32_held.outputs.held != 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 10       # a stalled download fails the step, not the job's ceiling
+        continue-on-error: true   # a failed try is retried once
+        with:
+          name: ${{ needs.esp32-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32
+      - name: Download the run's esp32 image, retried once (v1.86.3)
+        id: dl_esp32_retry
+        if: ${{ needs.esp32-image.outputs.artifact != '' && steps.esp32_held.outputs.held != 'true' && steps.dl_esp32.outcome != 'success' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 10
+        continue-on-error: true   # the next step names the image it lacks, and fails
+        with:
+          name: ${{ needs.esp32-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-esp32
       - name: Reuse the esp32 image
         env:
-          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
-          # main's build of this content hash from ghcr.io (packages: read)
-          # before it builds; a miss builds, as before.
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
+          # On github.com this job never builds the image: with neither of the
+          # run's two sources it fails and names the job that builds it. The
+          # forge has no such job; there it is pulled from the forge's
+          # registry, or built.
+          IMAGE_BUILD: ${{ github.server_url == 'https://github.com' && 'never' || '' }}
+          IMAGE_REF: ${{ needs.preflight.outputs.esp32_ref }}
+          IMAGE_TAR: ${{ (steps.dl_esp32.outcome == 'success' || steps.dl_esp32_retry.outcome == 'success') && format('{0}/handoff-esp32/esp32.tar.gz', runner.temp) || '' }}
+          IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -127,6 +287,7 @@ jobs:
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
           fi
           make docker-image-esp32 ${bp:+"$bp"}
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"   # loaded: its disk goes to the build
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
 
       # The esp32-qemu firmware, built in the esp32 image and run under
@@ -138,3 +299,4 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/docker-config"
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"

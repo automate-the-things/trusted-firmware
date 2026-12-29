@@ -43,8 +43,8 @@ QUEUE_REF = "refs/heads/gh-readonly-queue/main/pr-1-" + "0" * 40
 EVALUATE, TRUTHY = verdict.expression_evaluator()
 
 # The jobs of a push to main: all of them, and those of a docs-only push.
-PUSH_JOBS = {"preflight", "toolchain", "image", "unit", "lint", "cortex-m", "esp32-build", "esp32-qemu-test",
-             "optee-stack", "optee", "lint-gates", "integration-image", "integration",
+PUSH_JOBS = {"preflight", "toolchain", "image", "unit", "lint", "cortex-m", "esp32-image", "esp32-build",
+             "esp32-qemu-test", "optee-stack", "optee", "lint-gates", "integration-image", "integration",
              "publish-integration-image", "signatures", "template-harness", "ci-gate"}
 DOCS_PUSH_JOBS = {"preflight", "image", "lint-gates", "signatures", "ci-gate"}
 
@@ -228,9 +228,14 @@ class Run:
         steps = {"diff": scope, "guard": {"verdict": "run"}, "toolchain": {"hit": "false"},
                  "runner": {"runner": '"ubuntu-latest"', "runner_docker": '"ubuntu-latest"'}}
         ctx = dict(self.ctx, steps={k: {"outputs": v} for k, v in steps.items()})
+        # No esp32 image in the registry either, on a run whose step asks.
+        asks = [s for s in self.jobs["preflight"]["steps"] if s.get("id") == "esp32_image"][0]["if"]
+        if TRUTHY(evaluate(asks, ctx)):
+            ctx["steps"]["esp32_image"] = {"outputs": {"hit": "false"}}
         self.outputs = {"preflight": {k: env_text(evaluate(v, ctx))
                                       for k, v in self.jobs["preflight"]["outputs"].items()},
-                        "toolchain": {"artifact": "toolchain"}, "integration-image": {"artifact": "it"}}
+                        "toolchain": {"artifact": "toolchain"}, "integration-image": {"artifact": "it"},
+                        "esp32-image": {"artifact": "esp32", "id": "sha256:e"}}
         self.forced = forced or {}
         self.results = {}
         for name in self.jobs:
@@ -278,7 +283,7 @@ class DocsOnlyPush(unittest.TestCase):
         self.assertEqual(run.ran(), DOCS_PUSH_JOBS)
         r = run.gate()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for name in ("toolchain", "unit", "lint", "cortex-m", "tfm-secure", "esp32-build", "esp32-qemu-test",
+        for name in ("toolchain", "unit", "lint", "cortex-m", "tfm-secure", "esp32-image", "esp32-build", "esp32-qemu-test",
                      "optee-stack", "optee", "integration-image", "integration", "template-harness"):
             self.assertIn("SKIP %s (docs-only push to main: only the docs checks run)" % name, r.stdout)
 
@@ -378,6 +383,9 @@ class CompanionPaths(unittest.TestCase):
 
 RETRIED = ", retried once (v1.86.3)"
 RECORD = "Record the download path (v1.86.3)"
+# These have no fallback: a download that fails twice fails the job, in the
+# step after it, which names the image and the job that builds it.
+ESP32_JOBS = ("esp32-build", "esp32-qemu-test")
 
 
 class Downloads(unittest.TestCase):
@@ -404,7 +412,7 @@ class Downloads(unittest.TestCase):
                 self.assertEqual((retry["name"], retry["id"]), (first["name"] + RETRIED, first["id"] + "_retry"))
                 self.assertEqual((retry["uses"], retry["with"]), (first["uses"], first["with"]))
         self.assertEqual(sorted(jobs), sorted(["image", "unit", "lint", "cortex-m", "tfm-secure", "optee",
-                                               "lint-gates", "integration", "soak"]
+                                               "lint-gates", "integration", "soak", "esp32-build", "esp32-qemu-test"]
                                               + ["publish-integration-image"] * 2))
 
     def test_retry_runs_only_after_a_failed_download(self):
@@ -412,7 +420,8 @@ class Downloads(unittest.TestCase):
             for artifact, outcome, want in (("a", "failure", True), ("a", "success", False),
                                             ("", "skipped", False)):
                 ctx = context()
-                ctx["needs"] = {n: {"outputs": {"artifact": artifact}} for n in ("toolchain", "integration-image")}
+                ctx["needs"] = {n: {"outputs": {"artifact": artifact}}
+                                for n in ("toolchain", "integration-image", "esp32-image")}
                 ctx["steps"] = {first["id"]: {"outcome": outcome}, "probe": {"outputs": {"has_target": "true"}}}
                 with self.subTest(job=name, step=first["name"], artifact=artifact, outcome=outcome):
                     if "if" in first:
@@ -428,6 +437,14 @@ class Downloads(unittest.TestCase):
                     self.assertIsNone(retry.get("continue-on-error"))
                     continue
                 self.assertEqual(retry.get("continue-on-error"), "true")
+                if name in ESP32_JOBS:
+                    self.assertEqual(after["name"], "Reuse the esp32 image")
+                    self.assertIsNone(after.get("continue-on-error"))
+                    ctx = context()
+                    ctx["steps"] = {s["id"]: {"outcome": "failure"} for s in (first, retry)}
+                    self.assertEqual(evaluate(after["env"]["IMAGE_BUILD"], ctx), "never")
+                    self.assertEqual(env_text(evaluate(after["env"]["IMAGE_TAR"], ctx)), "")
+                    continue
                 self.assertEqual(after["name"], RECORD)
                 self.assertEqual(after.get("if"), first.get("if"))
                 self.assertEqual(after["env"], {"WHAT": first["name"],
@@ -435,7 +452,7 @@ class Downloads(unittest.TestCase):
                                                 "RETRY": OPEN + " steps.%s.outcome }}" % retry["id"]})
 
     def test_the_run_says_which_path_was_taken(self):
-        scripts = {after["run"] for name, _, _, after in self.pairs() if name != "optee"}
+        scripts = {after["run"] for name, _, _, after in self.pairs() if name not in ("optee",) + ESP32_JOBS}
         self.assertEqual(len(scripts), 1)
         script = scripts.pop()
         for first, retry, says, warns in (
@@ -470,7 +487,7 @@ ON_PREFLIGHT = (
 LIGHT_BEFORE = {"preflight": ON_PREFLIGHT, "row": ON_GATE, "template-harness": ON_BATCH, "gitleaks": ON_BATCH,
                 "ci-gate": ON_GATE, "queue-sweep": "'ubuntu-latest'"}
 HOSTED_JOBS = {"toolchain", "publish-integration-image", "signatures"}
-POOL_JOBS = {"image", "unit", "lint", "cortex-m", "tfm-secure", "esp32-build", "esp32-qemu-test", "optee-stack",
+POOL_JOBS = {"image", "unit", "lint", "cortex-m", "tfm-secure", "esp32-image", "esp32-build", "esp32-qemu-test", "optee-stack",
              "optee", "lint-gates", "integration-image", "integration", "soak"}
 # (event, ref, head repository, a run of this repository's own code)
 EVENTS = (("push", MAIN, "", True), ("push", "refs/heads/feature", "", False), ("merge_group", QUEUE_REF, "", True),
