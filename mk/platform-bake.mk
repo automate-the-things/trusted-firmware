@@ -63,10 +63,10 @@ $(PLATBAKE_OBJS): $(ALIAS_V3_LAYOUT_H)
 endif
 $(PLATBAKE_DIR)/%.o: %.c $(PLATBAKE_SRC_DIR)/bake.h
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
+	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
 $(PLATBAKE_GEN)/block.o: $(PLATBAKE_GEN)/block.c $(PLATBAKE_SRC_DIR)/bake.h
-	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
+	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
 $(PLATBAKE_TARGET).elf: $(PLATBAKE_OBJS)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(PLATBAKE_OBJS)
@@ -81,6 +81,9 @@ $(PLATBAKE_DIR)/%.o: FORCE
 $(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
 endif
+
+# See the same line in mk/firmware.mk: the headers each object read.
+-include $(PLATBAKE_OBJS:.o=.d)
 
 # Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it:
 # the bake image is built and then read (sized, or programmed) by one make holding

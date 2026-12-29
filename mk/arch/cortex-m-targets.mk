@@ -349,6 +349,8 @@ $(CM_QEMU_DIR)/hsm_sets: test/integration/cortex-m/hsm_sets.c tools/suit-emit/em
 	   -Iinclude -Isrc -Isrc/crypto -Itools/suit-emit -Isrc/third_party/micro-ecc $(UECC_DEFS) \
 	   -o $@ $^
 	@echo "built $@"
+# The headers the signers and the sets read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(CM_QEMU_DIR)/cm_image.d $(CM_DK_DIR)/cm_image.d $(CM_QEMU_DIR)/hsm_sets.d
 
 # TZ=1: the TrustZone-M split, a -mcmse secure image with its NSC veneer import library and a non-secure image linked against it, for boards whose profile.mk names TZ_MAP.
 TZ_DIR      = $(BUILD_DIR)/tz/$(BOARD)

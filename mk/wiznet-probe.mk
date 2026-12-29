@@ -24,7 +24,10 @@ $(WIZPROBE_OBJS): $(ALIAS_V3_LAYOUT_H)
 endif
 $(WIZPROBE_DIR)/%.o: %.c $(WIZPROBE_SRC_DIR)/wizprobe.h
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_CFLAGS) -I$(WIZPROBE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
+	@$(ARCH_CC) $(FW_CFLAGS) -I$(WIZPROBE_SRC_DIR) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+
+# See the same line in mk/firmware.mk: the headers each object read.
+-include $(WIZPROBE_OBJS:.o=.d)
 
 ifeq ($(ALIAS_V3_OUTER),)
 $(WIZPROBE_TARGET).elf: $(WIZPROBE_OBJS)

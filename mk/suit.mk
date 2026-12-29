@@ -14,6 +14,8 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS)
+# The headers it read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(SUIT_EMIT_BIN).d
 
 # Under ALIAS_UCCS_V3=1, outside the image's lock, suit-tbs and image-tbs run again under it
 # (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
@@ -86,6 +88,8 @@ $(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) tools/image-seal/seal.h boot/boot_image.h 
 	   -Iinclude -Iboot -Isrc/core -Isrc/crypto -Isrc/proto -Itools/image-seal -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_SEAL_STAGE_LEN=$(IMAGE_SEAL_STAGE) \
 	   -o $@ $(IMAGE_SEAL_SRCS)
+# The headers it read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(IMAGE_SEAL_BIN).d
 
 image-seal-row:
 	@if [ -z "$(IMAGE_SEAL_ROW)" ]; then \

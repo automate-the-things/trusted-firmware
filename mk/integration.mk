@@ -12,10 +12,12 @@ integration-test-simavr: $(INT_DIR)/harness $(TARGET).elf
 
 $(INT_DIR)/harness: test/integration/simavr/harness.c src/proto/crc16.c src/proto/crc16_update.c
 	@mkdir -p $(INT_DIR)
-	@$(CC) -std=c11 -g -O1 -Wall -Wextra \
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra \
 	   -Iinclude -Isrc/proto -I$(BOARD_DIR) -DTFW_BOARD_HEADER='"board_profile.h"' \
 	   -o $@ $^ -lsimavr -lelf
 	@echo "built $@"
+# The headers the harness read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(INT_DIR)/harness.d
 
 ## integration-dir: print the directory `integration-test-simavr` builds its harness in, for the flags given (used by scripts/test_build_dirs.py)
 integration-dir:
