@@ -51,6 +51,8 @@ typedef struct {
     esp_err_t            metadata_err;
     uint8_t              no_hash;      /* metadata reports no appended SHA-256, when set */
     esp_err_t            read_err;     /* esp_partition_read's answer, when set */
+    unsigned             read_skip;    /* the reads that succeed before read_err is answered */
+    unsigned             desc_reads, sha_reads; /* the calls for a slot's description and digest */
     esp_err_t            set_boot_err;
     esp_err_t            mark_err;
     tfw_status_t         auth_err;     /* tfw_esp_part_write's answer, when set */
@@ -79,6 +81,17 @@ void mock_esp_reset(void);
  * description at 0x20 carrying `secure_version`, a body, and the trailing
  * digest. */
 void mock_esp_image(uint8_t *buf, uint32_t len, uint32_t secure_version);
+
+/* How long the sealed image is whose trailer ends at `at` and whose envelope
+ * has env_len bytes: the envelope's u16 length and the envelope, padded to a
+ * sector, then the signature sector (docs/esp32-p4/architecture.md, 2.2). */
+uint32_t mock_esp_sealed_len(uint32_t at, uint16_t env_len);
+
+/* What follows the trailer of a sealed image, written into buf from `at` to
+ * mock_esp_sealed_len(at, env_len), which buf must hold. The envelope and the
+ * signature are filler: layer 0 and ESP-IDF's loader verify them, not the
+ * application. */
+void mock_esp_seal(uint8_t *buf, uint32_t at, uint16_t env_len);
 
 /* The partition record of slot i, as esp_ota hands it out. */
 const esp_partition_t *mock_esp_slot(uint8_t i);
