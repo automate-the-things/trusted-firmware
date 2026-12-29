@@ -1143,8 +1143,9 @@ reference value. A gap there is filed against go-xkms.
 - The 32U4: measure the 328P design on it (6.4).
 - The manifest check runs at `OTA_ACTIVATE` on the 2560's element tier
   (`src/core/suit.c`, `src/core/ota_manifest.c`, `tools/suit-emit/`,
-  `tools/image-seal/`). The 2560 application's size with it is 28 802 B,
-  3 772 B more than without ([engineering.md](engineering.md#the-manifest-check-on-the-atmega2560), "The manifest check on the ATmega2560"). What
+  `tools/image-seal/`). The check costs the 2560 application flash
+  and RAM; the measured sizes with and without it are in
+  [engineering.md](engineering.md#the-manifest-check-on-the-atmega2560). What
   remains:
   - go-xkms signing the emitted Sig_structure with the board id's key, and
     returning raw `r||s`.
