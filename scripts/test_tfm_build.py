@@ -8,7 +8,9 @@ Initial Attestation service, then checks the secure image's symbols. Each run
 here gives it a PATH whose git, cmake, arm-none-eabi-gcc and arm-none-eabi-nm
 are stubs, as scripts/test_tfm_measure.py does: git reports the HEAD the case
 chose, cmake logs its calls, and arm-none-eabi-nm prints the symbols the case
-wrote. The build tree holds the api_ns export scripts/test_tfm_fwu_facts.py
+wrote. The map of the link names the inputs the case chose, for the real
+scripts/sbom_firmware.py, and cyclonedx is a stub too.
+The build tree holds the api_ns export scripts/test_tfm_fwu_facts.py
 writes, which the script hands to the real scripts/tfm-fwu-facts.sh, and the
 compile record of the one file that uses BL2's option-byte switches, which the
 real scripts/tfm-build-sets-ob.py preprocesses again with the host's cc. No
@@ -61,6 +63,20 @@ cat "$STUB/symbols"
 """
 
 OK = "#!/bin/sh\nexit 0\n"
+
+GCC = "#!/bin/sh\necho 13.2.1\n"
+
+CYCLONEDX = """#!/bin/bash
+# Logs each call, and answers with the status the case chose.
+echo "$*" >>"$STUB/cyclonedx.log"
+echo "validated"
+exit "$(cat "$STUB/cyclonedx.status")"
+"""
+
+# What the secure image's link names: the partition, its load information and TF-M.
+LINKED = ["secure_fw/partitions/tfw_dice/libtfm_app_rot_partition_tfw_dice.a(tfw_dice.o)",
+          "secure_fw/CMakeFiles/tfm_s.dir/__/generated/load_info_tfw_dice.o",
+          "platform/libplatform_s.a(uart_stdout.o)"]
 
 # A secure image with the partition and PSA Crypto in it; an undefined
 # symbol's line has no address.
@@ -116,10 +132,11 @@ def write_bl2_record(work, left):
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
                    work_rel="work", dev=False, platform=PLATFORM, spe_config=SPE_CONFIG,
-                   ob_left=()):
+                   ob_left=(), linked=LINKED, validated=0):
         """Runs the script with PLATFORM and the case's work directory
         (after --dev-inputs when dev), whose build exported spe_config and
-        left the option-byte switches ob_left on (None: no compile record)."""
+        left the option-byte switches ob_left on (None: no compile record),
+        whose link named linked (None: no map), and cyclonedx's status."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
@@ -131,13 +148,20 @@ class TfmBuildTest(unittest.TestCase):
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
         write(os.path.join(work, "build", "bin", "bl2.axf"), "")
         write(os.path.join(work, "build", "bin", "tfm_s.axf"), "")
+        # The SBOM an earlier build left.
+        write(os.path.join(work, "build", "bin", "tfm_s.cdx.json"), "stale")
+        if linked is not None:
+            write(os.path.join(work, "build", "bin", "tfm_s.map"), "Linker script and memory map\n\n"
+                  + "".join(" .text  0x0c000000  0x10 %s\n" % i for i in linked))
         write_export(work, spe_config=spe_config)
         if ob_left is not None:
             write_bl2_record(work, ob_left)
         write(os.path.join(stub, "bin", "git"), GIT, exe)
         write(os.path.join(stub, "bin", "cmake"), CMAKE, exe)
-        write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), OK, exe)
+        write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), GCC, exe)
         write(os.path.join(stub, "bin", "arm-none-eabi-nm"), NM, exe)
+        write(os.path.join(stub, "bin", "cyclonedx"), CYCLONEDX, exe)
+        write(os.path.join(stub, "cyclonedx.status"), str(validated))
         write(os.path.join(stub, "head"), head + "\n")
         write(os.path.join(stub, "symbols"), "".join(s + "\n" for s in symbols))
         write(os.path.join(stub, "cmake.log"), "")
@@ -175,6 +199,35 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
         self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
                       proc.stdout)
+
+    def test_the_secure_image_gets_its_sbom(self):
+        proc, work, _, _ = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sbom = os.path.join(work, "build", "bin", "tfm_s.cdx.json")
+        self.assertIn("SBOM: %s\n" % sbom, proc.stdout)
+        with open(sbom, encoding="utf-8") as f:
+            bom = json.load(f)
+        self.assertEqual([(c["name"], c["version"]) for c in bom["components"]],
+                         [("arm-none-eabi-gcc", "13.2.1"), ("TF-M", pin("TFM_TAG"))])
+        with open(os.path.join(REPO, "VERSION"), encoding="utf-8") as f:
+            self.assertEqual(bom["metadata"]["component"]["version"], f.read().strip())
+        with open(os.path.join(os.path.dirname(work), "stub", "cyclonedx.log"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"^validate .*--fail-on-errors --input-file \S+\n$")
+
+    def test_a_secure_image_without_its_sbom_is_refused(self):
+        # No map of the link, a component the table does not name, and an SBOM
+        # that does not validate.
+        for case, said in (({"linked": None}, "tfm_s.map"),
+                           ({"linked": LINKED + ["lib/libother.a(x.o)"]}, "lib/libother.a(x.o)"),
+                           ({"validated": 1}, "validated")):
+            with self.subTest(case=case):
+                proc, work, _, _ = self.run_script(**case)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(said, proc.stderr)
+                self.assertIn("no SBOM of ", proc.stderr)
+                self.assertNotIn("secure image:", proc.stdout)
+                left = os.listdir(os.path.join(work, "build", "bin"))
+                self.assertEqual([n for n in left if "cdx" in n], [])
 
     def test_every_secure_image_gets_the_deterministic_ecdsa_config(self):
         # #1586: the DICE partition signs ATTEST with deterministic ECDSA,

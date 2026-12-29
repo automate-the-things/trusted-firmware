@@ -23,6 +23,8 @@
 # A platform that asks for firmware update is then held to
 # scripts/tfm-fwu-facts.sh: the update path's needs of the build (#1692), and
 # stm/stm32h573i_dk to a BL2 that programs no option byte.
+# The secure image's SBOM, build/bin/tfm_s.cdx.json, comes last, from the map
+# of its link; cyclonedx validates it.
 set -euo pipefail
 
 die() { echo "tfm-build: $*" >&2; exit 1; }
@@ -173,6 +175,21 @@ fi
 		TFM_ENABLE_SET_OB TFM_WRP_PROTECT_ENABLE TFM_HDP_PROTECT_ENABLE ||
 	die "the $PLATFORM build's BL2 programs option bytes, or stops where WRP or HDP is not set"
 
+# TF-M's secure_fw/CMakeLists.txt has the link write its map to bin/tfm_s.map.
+# The partition's archive and its generated load information are our own code.
+SBOM=$BUILD/bin/tfm_s.cdx.json
+rm -f "${SBOM:?}"
+if ! { python3 -B "$HERE/sbom_firmware.py" --name "tfm_s-${PLATFORM//\//-}" \
+	--version "$(<"$REPO/VERSION")" --source-commit "$(git -C "$REPO" rev-parse HEAD)" \
+	--dpkg-query dpkg-query --cc arm-none-eabi-gcc --build tfm --map "$BUILD/bin/tfm_s.map" \
+	--own libtfm_app_rot_partition_tfw_dice.a --own 'load_info_tfw_dice*' >"${SBOM:?}.new" &&
+	cyclonedx validate --input-format json --input-version v1_6 --fail-on-errors \
+		--input-file "$SBOM.new" >&2 &&
+	mv -fT "${SBOM:?}.new" "${SBOM:?}"; }; then
+	rm -f "${SBOM:?}.new"
+	die "no SBOM of $SECURE"
+fi
+
 echo "TF-M $TFM_TAG ($TFM_COMMIT), $PLATFORM, $PROFILE, CMAKE_BUILD_TYPE=$BUILD_TYPE"
 if [ "$DEV_INPUTS" = ON ]; then
 	echo "DEVELOPMENT IMAGE: the DICE partition runs on fixed test inputs; its evidence is development evidence"
@@ -183,3 +200,4 @@ fi
 	echo "DEVELOPMENT BL2: it programs no option byte and runs without WRP and HDP on its own pages; never for a shipped board"
 echo "BL2: $BL2"
 echo "secure image: $SECURE"
+echo "SBOM: $SBOM"
