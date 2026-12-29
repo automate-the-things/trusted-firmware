@@ -133,6 +133,7 @@ When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's stat
 | `sdk/go/tfwsim/ethernet.go` | `StartElementEthernet`: the element simulator dialling a loopback `tfw.Listener` |
 | `test/model/w5x00_model.c` | Register model of both chips behind the mock SPI |
 | `sdk/go/tcp.go`, `sdk/go/netcfg.go` | Listener and network block |
+| `scripts/tfm-ns-needs.py` | Reads what TF-M leaves a Non-secure image that drives the STM32H5's MAC: [below](#what-tf-m-leaves-the-non-secure-image) |
 
 ## Invariants
 
@@ -148,8 +149,83 @@ When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's stat
   chip is polled a bounded number of times.
 - A failure in the Ethernet path keeps that link down; it never blocks serial.
 
+## What TF-M leaves the Non-secure image
+
+On the STM32H573I-DK's TF-M build the application is the Non-secure image, and
+TF-M decides what of the MAC's hardware it may touch.
+`scripts/tfm-ns-needs.py PLATFORM WORK NEED...` reads that from the platform's
+own source in `WORK/tf-m`, the checkout `make tfm-secure` makes, and needs no
+finished build. It prints a line for each need granted. It stops with the
+need's name when the Secure side keeps one, or when the source states it in a
+form the script does not know.
+
+On the pinned TF-M (`scripts/tfm-pins.sh`):
+
+```console
+$ python3 scripts/tfm-ns-needs.py stm/stm32h573i_dk "$WORK" \
+      eth pa1 pa2 pa7 pc1 pc4 pc5 pg11 pg12 pg13 \
+      gpioa-clk gpioc-clk gpiog-clk eth-clk sbs-pmcr ns-data
+eth=ns
+pa1=ns
+pa2=ns
+pa7=ns
+pc1=ns
+pc4=ns
+pc5=ns
+pg11=ns
+pg12=ns
+pg13=ns
+gpioa-clk=ns
+gpioc-clk=ns
+gpiog-clk=ns
+eth-clk=ns
+sbs-pmcr=ns
+ns-data=ns
+$ python3 scripts/tfm-ns-needs.py stm/stm32h573i_dk "$WORK" rng
+tfm-ns-needs.py: rng: the Secure side keeps it: HAL_GTZC_TZSC_ConfigPeriphAttributes(GTZC_PERIPH_RNG, GTZC_TZSC_PERIPH_SEC | GTZC_TZSC_PERIPH_PRIV);
+```
+
+What decides each need. The files are under
+`platform/ext/target/stm/common/stm32h5xx/`; the sections are RM0481 Rev 6's.
+
+| Need | Decided by |
+|---|---|
+| `eth`, `rng` | BL2 writes the whole of `GTZC1_TZSC_SECCFGR3` (`bl2/low_level_security.c`), then the secure image changes one peripheral at a time (`secure/target_cfg.c`). Neither names the MAC. The secure image makes the RNG Secure and privileged. |
+| the pins | `pinmux_init_cfg` clears each port's `GPIOx_SECCFGR` with the port's clock on. |
+| `gpioa-clk`, `gpioc-clk`, `gpiog-clk` | A port's clock enable is Secure once one of its pins is (3.6.1, "Secure clock and reset (RCC)"). |
+| `eth-clk` | The MAC's clock enables are Secure exactly when `GTZC1_TZSC_SECCFGR3` makes the MAC Secure (the same section). |
+| `sbs-pmcr` | `ETH_SEL_PHY` in `SBS_PMCR` follows the MAC's own security (14.5.9). The SBS clock enable is Secure once the SBS holds a Secure function; nothing in the platform writes `SBS_SECCFGR`, whose reset value holds none (14.5.8). |
+| `ns-data` | `gtzc_init_cfg` opens `NS_DATA_START` for `NS_DATA_SIZE` bytes in SRAM1: 192 KiB at `0x20000000` (`stm32h573i_dk/include/region_defs.h`). |
+
+The SAU opens the peripherals' and SRAM1's Non-secure aliases, without which
+none of these grants could be used; the script checks both regions.
+
+### The bus clock TF-M leaves
+
+**240 MHz**, on HCLK and on all three peripheral buses. BL2's `SetSysClock`
+(`Device/Source/Templates/system_stm32h5xx.c`) runs PLL1 from the 64 MHz HSI
+with `PLL1M` 8, `PLL1N` 60 and `PLL1P` 2, and leaves every bus prescaler at 1:
+64 / 8 × 60 / 2. The comments beside it say 250 MHz; the values it writes do
+not give that. The secure image does not change the clock.
+
+This port's STM32H5 code is written for the undivided HSI, and two of its
+values are wrong at 240 MHz:
+
+- The MDIO clock divider, `CR` in `ETH_MACMDIOAR`. Divided by 42, 240 MHz makes
+  an MDC of 5.7 MHz, above the 2.5 MHz IEEE 802.3 allows. The divider that
+  fits is 102 (`CR` = `0100`), which makes 2.35 MHz.
+- `TFW_CM_CPU_HZ`, 64 MHz: the console's baud rate and SysTick are computed
+  from it.
+
+No file of the platform writes `RCC_SECCFGR`, whose reset value leaves the
+oscillators, the PLLs, the prescalers and the system clock switch Non-secure
+(11.8.47).
+
 ## Tests
 
+- `scripts/test_tfm_ns_needs.py`: `scripts/tfm-ns-needs.py` on a checkout in
+  the pinned source's form: a line per need granted, a refusal by name of one
+  the Secure side keeps, and a refusal of each form the script does not know.
 - `test_w5100` and `test_w5500`: the socket logic and each chip's driver against
   the register model, including the wrong-chip refusal.
 - `test_link_eth`: the allow-list over every id, frame binding, events to serial
