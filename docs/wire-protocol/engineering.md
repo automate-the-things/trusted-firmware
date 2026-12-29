@@ -1,6 +1,6 @@
 # Wire protocol — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 ## Exported surface
@@ -170,9 +170,10 @@ value one for one; the full inventory is `api.md`.
 - **The golden vectors are literals, asserted equal across languages by
   `make verify-vectors`.** A failure there is a wire break, not a test to
   update.
-- **No wait on a peripheral register is unbounded.** `hal_bus.c`'s I2C and SPI
-  paths both poll with a spin limit (`TWI_SPIN_LIMIT`, `SPI_SPIN_LIMIT`) and
-  return `TFW_ERR_TIMEOUT` rather than loop forever; `PULSE_IN` bounds the same
+- **No wait on a peripheral register is unbounded.** The AVR's
+  `src/hal/avr/hal_bus.c` polls I2C and SPI under one spin limit (`SPIN_LIMIT`),
+  and the Cortex-M ports' I2C waits have bounds of their own; each returns
+  `TFW_ERR_TIMEOUT` rather than loop forever. `PULSE_IN` bounds the same
   way at the capability layer. A bus held by a stuck peripheral -- a shorted
   clock, a slave holding the line -- costs one refused command, not the
   device's ability to answer any other.
