@@ -46,3 +46,5 @@ BOARD_ROWS        := soft:I2C=0 soft:PERIPH=0
 # Written over USB with picotool, the board in BOOTSEL mode, as the onboarding ADR has it: the Pico 2 W has no on-board debug probe.
 CM_FLASH_TOOL  := picotool
 CM_FLASH_BASE  := 0x10000000
+# Why make lock-check and make boot-provision-uds are refused (mk/arch/cortex-m.mk).
+CM_LOCK_NONE_WHY := has only a development row on the soft tier: its device secret moves to the OTP (\#1893)

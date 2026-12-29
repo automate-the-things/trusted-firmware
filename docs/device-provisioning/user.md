@@ -1,6 +1,6 @@
 # Device provisioning — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 This is a bench procedure: physical access to the part, on a jig, never over
@@ -265,8 +265,11 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
 
    A board with no soft-root row in `BOOT_SUPPORTED` (`mk/boot.mk`) is
    refused: the ATmega328P and ATmega32U4 are element tier only. So is a board
-   whose profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, which is
-   every Cortex-M board: nothing there can tell whether the part is locked.
+   where nothing can tell whether the part is locked: an AVR board whose
+   profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, and every
+   Cortex-M board. Each Cortex-M board is refused with its own reason, listed
+   in [`fuses-and-lockbits.md`](../security/fuses-and-lockbits.md), "The
+   protection, per Cortex-M board".
    The target writes no lock bit. Until step 9 is done and the
    `make lock-check` line the target prints passes, a programmer can read the
    UDS and the part is not provisioned.

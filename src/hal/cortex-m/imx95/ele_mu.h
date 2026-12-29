@@ -6,8 +6,9 @@
  * registers, one response back through its receive registers, polled with a
  * bounded wait. The commands here are GET_INFO, the open and close of the
  * session, the key store and the key management service, KEY_GENERATE for
- * one NIST P-256 key, the signature generation and verification services and
- * their SIGN_GENERATE and SIGN_VERIFY, PUB_KEY_EXPORT, key delete, get event,
+ * a NIST P-256 key or an HMAC key, the signature generation and verification
+ * services and their SIGN_GENERATE and SIGN_VERIFY, the MAC service and its
+ * one-go HMAC-SHA256, PUB_KEY_EXPORT, key delete, get event,
  * device attestation and GET_RANDOM.
  *
  * NXP RM00284 Rev. 4.5, "EdgeLock Enclave Hardware Security Module API", is
@@ -128,7 +129,7 @@
 #define TFW_ELE_KEY_GENERATE_CMD_WORDS 12u
 #define TFW_ELE_KEY_GENERATE_RSP_WORDS 4u
 
-/* The one key this client generates: NIST P-256, its public key the 64
+/* The key pair this client generates: NIST P-256, its public key the 64
  * bytes x then y (include/hsm/internal/hsm_key.h lines 112 and 173;
  * test/common/test_key_generate.c line 57), held in the enclave for the
  * life of its key store, never persistent (docs/imx95/engineering.md
@@ -142,6 +143,14 @@
 #define TFW_ELE_USAGE_SIGN_HASH       0x00001000u   /* HSM_KEY_USAGE_SIGN_HASH */
 #define TFW_ELE_USAGE_VERIFY_HASH     0x00002000u   /* HSM_KEY_USAGE_VERIFY_HASH */
 #define TFW_ELE_ALGO_ECDSA_SHA256     0x06000609u   /* PERMITTED_ALGO_ECDSA_SHA256 */
+
+/* The symmetric key this client generates: HMAC, 256 bits
+ * (HSM_KEY_SIZE_HMAC_256), as volatile as the pair and with no public half,
+ * so no public key buffer. A MAC is made over the message, not a digest, so
+ * its use is the message's (hsm_key.h; hsm_common_def.h). */
+#define TFW_ELE_KEY_TYPE_HMAC         0x1100u       /* HSM_KEY_TYPE_HMAC */
+#define TFW_ELE_USAGE_SIGN_MSG        0x00000400u   /* HSM_KEY_USAGE_SIGN_MSG */
+#define TFW_ELE_ALGO_HMAC_SHA256      0x03800009u   /* ALGO_HMAC_SHA256 */
 
 /* SIGNATURE_GENERATION_OPEN and SIGNATURE_GENERATION_CLOSE
  * (SAB_SIGNATURE_GENERATION_OPEN_REQ, SAB_SIGNATURE_GENERATION_CLOSE_REQ;
@@ -188,6 +197,36 @@
 #define TFW_ELE_SIGN_INPUT_DIGEST     0x00u         /* HSM_OP_GENERATE_SIGN_FLAGS_INPUT_DIGEST */
 #define TFW_ELE_SHA256_LEN            32u
 #define TFW_ELE_P256_SIG_LEN          64u
+
+/* MAC_OPEN, MAC_CLOSE and the one-go MAC (SAB_MAC_OPEN_REQ,
+ * SAB_MAC_CLOSE_REQ, SAB_MAC_REQ; src/common/include/sab_msg_def.h). The
+ * structures are sab_mac.h's (src/common/sab_msg/include) in the
+ * PSA_COMPLIANT layout, filled in src/common/sab_msg/sab_mac.c. The open
+ * request is the header, the key store handle, the input and output address
+ * extensions, a word whose first byte is the flags, and a CRC word; its
+ * response the header, the status word and the MAC handle. The close request
+ * is the header and that handle, its response the header and the status word.
+ * The one-go request is the header, the MAC handle, the key id, the
+ * payload's address, the MAC buffer's address, the payload's size, a word
+ * whose low half is the MAC buffer's size and high half the flags, the
+ * algorithm, a word whose halves are a plaintext key's size and type, the
+ * context's address, a word whose low half is its size, a reserved word, and
+ * a CRC word; the response is the header, the status word, the verification
+ * status, and a word whose low half is the MAC's size. */
+#define TFW_ELE_MAC_OPEN             0x50u
+#define TFW_ELE_MAC_CLOSE            0x51u
+#define TFW_ELE_MAC_ONE_GO           0x52u
+#define TFW_ELE_MAC_OPEN_CMD_WORDS   6u
+#define TFW_ELE_MAC_OPEN_RSP_WORDS   3u
+#define TFW_ELE_MAC_CLOSE_CMD_WORDS  2u
+#define TFW_ELE_MAC_CLOSE_RSP_WORDS  2u
+#define TFW_ELE_MAC_ONE_GO_CMD_WORDS 13u
+#define TFW_ELE_MAC_ONE_GO_RSP_WORDS 4u
+
+/* The one flag this client sets: generate, not verify (include/common/mac.h
+ * bit 0). The MAC's size is in bytes, and the key is the enclave's, never a
+ * plaintext one. */
+#define TFW_ELE_MAC_FLAG_GENERATE 0x1u
 
 /* A request longer than four words ends in a CRC word, the XOR of every word
  * before it (sab_msg_def.h line 146, SAB_STORAGE_NB_WORDS_MAX_WO_CRC;
@@ -237,6 +276,8 @@
 #define TFW_ELE_E_SIGN_GEN  15 /* no signature generation service: handle 0, or unknown */
 #define TFW_ELE_E_SIGN_VER  16 /* no signature verification service: handle 0, or unknown */
 #define TFW_ELE_E_SIG_BAD   17 /* the enclave verified the signature, and it does not hold */
+#define TFW_ELE_E_MAC       20 /* no MAC service: handle 0, or unknown */
+#define TFW_ELE_E_MAC_SIZE  21 /* the enclave reports a MAC that is not 32 bytes */
 
 struct tfw_ele_chan {
     uintptr_t mu;   /* the ELE MU's base as the M7 sees it */
@@ -248,7 +289,10 @@ struct tfw_ele_msg {
 
 uint32_t tfw_ele_header(uint32_t command, uint32_t size, uint32_t tag);
 
-/* Send `cmd` and read the response into `rsp`. The response must carry
+/* Send `cmd` and read the response into `rsp`. The words an earlier call
+ * left in the receive registers when it gave up are read and dropped first,
+ * TFW_ELE_MSG_WORDS at most, so none is read as this call's answer; one that
+ * comes only after that is met by the checks here. The response must carry
  * version 0x06, the response tag, the command's id and `rsp_words` as its
  * size, and the status word must say success; `status`, when set, gets the
  * status word whenever one was read. The words after a refused header are
@@ -335,20 +379,21 @@ int32_t tfw_ele_key_mgmt_close(const struct tfw_ele_chan *c, uint32_t handle, ui
 
 /* What KEY_GENERATE is asked for. The public key buffer is the caller's:
  * `pub_addr` is its address as the enclave sees it and `pub_size` its size
- * in bytes, and the enclave writes the public key there. */
+ * in bytes, and the enclave writes the public key there. An HMAC key has no
+ * public key, and both are 0. */
 struct tfw_ele_key_gen {
     uint32_t key_id;      /* the id asked for; 0 lets the enclave choose */
-    uint32_t key_type;    /* TFW_ELE_KEY_TYPE_ECC_NIST */
+    uint32_t key_type;    /* TFW_ELE_KEY_TYPE_ECC_NIST or TFW_ELE_KEY_TYPE_HMAC */
     uint32_t lifetime;    /* TFW_ELE_LIFETIME_VOLATILE */
     uint32_t usage;       /* TFW_ELE_USAGE_ bits */
     uint32_t algo;        /* the permitted algorithm */
     uint16_t group;       /* the key group, 0 to 99 */
-    uint16_t pub_size;    /* at least TFW_ELE_P256_PUB_LEN */
+    uint16_t pub_size;    /* at least TFW_ELE_P256_PUB_LEN for a P-256 key */
     uint32_t pub_addr;
 };
 
 /* KEY_GENERATE's request: on the key management service `mgmt`, the key
- * `k` describes, a P-256 key's size in bits, lifecycle, flags and private key
+ * `k` describes, its size 256 bits, lifecycle, flags and private key
  * size zero, its CRC word computed. */
 void tfw_ele_key_generate_cmd(struct tfw_ele_msg *m, uint32_t mgmt, const struct tfw_ele_key_gen *k);
 
@@ -356,9 +401,10 @@ void tfw_ele_key_generate_cmd(struct tfw_ele_msg *m, uint32_t mgmt, const struct
  * which the caller opened and keeps. Refused unsent: key management handle
  * 0, TFW_ELE_E_KEY_MGMT, as the library refuses it
  * (src/common/hsm_api/hsm_key_generate.c line 36); a key type other than
- * NIST P-256 or a lifetime other than volatile, TFW_ELE_E_KEY_TYPE; a buffer
- * smaller than TFW_ELE_P256_PUB_LEN, TFW_ELE_E_BUFFER. The enclave's failure
- * with the unknown-handle rating, a service closed, is TFW_ELE_E_KEY_MGMT.
+ * NIST P-256 or HMAC or a lifetime other than volatile, TFW_ELE_E_KEY_TYPE;
+ * a buffer smaller than TFW_ELE_P256_PUB_LEN for a P-256 key, or any buffer
+ * for an HMAC key, TFW_ELE_E_BUFFER. The enclave's failure with the
+ * unknown-handle rating, a service closed, is TFW_ELE_E_KEY_MGMT.
  * On 0, `key_id` gets the enclave's key id and the public key is in the
  * caller's buffer; on any refusal `key_id` is left as it was. Every other
  * refusal is tfw_ele_call's. */
@@ -413,6 +459,52 @@ void tfw_ele_sign_generate_cmd(struct tfw_ele_msg *m, uint32_t sgen, const struc
  * caller's buffer. Every other refusal is tfw_ele_call's. */
 int32_t tfw_ele_sign_generate(const struct tfw_ele_chan *c, uint32_t sgen,
                               const struct tfw_ele_sign *s, uint32_t *status);
+
+/* MAC_OPEN's request on the key store `store`, the flags and the address
+ * extensions zero, its CRC word computed; MAC_CLOSE's for the handle the open
+ * returned. */
+void tfw_ele_mac_open_cmd(struct tfw_ele_msg *m, uint32_t store);
+void tfw_ele_mac_close_cmd(struct tfw_ele_msg *m, uint32_t handle);
+
+/* Open a MAC service on the key store `store`, which the caller opened and
+ * keeps. Key store handle 0 is TFW_ELE_E_KEY_STORE unsent; the enclave's
+ * failure with the unknown-handle rating, a store closed, is
+ * TFW_ELE_E_KEY_STORE too. On 0 `*handle` is the service's handle; on any
+ * refusal it is left as it was. A success that hands back handle 0 is
+ * TFW_ELE_E_MAC. Every other refusal is tfw_ele_call's. */
+int32_t tfw_ele_mac_open(const struct tfw_ele_chan *c, uint32_t store, uint32_t *handle,
+                         uint32_t *status);
+
+/* Close the MAC service `handle`. The enclave's refusal is TFW_ELE_E_HANDLE,
+ * with the status word in `status`; every other refusal is tfw_ele_call's. */
+int32_t tfw_ele_mac_close(const struct tfw_ele_chan *c, uint32_t handle, uint32_t *status);
+
+/* What the one-go MAC is asked for. The addresses are the enclave's view of
+ * the caller's buffers: it reads the message and writes the MAC. */
+struct tfw_ele_mac {
+    uint32_t key_id;      /* the id KEY_GENERATE returned */
+    uint32_t algo;        /* TFW_ELE_ALGO_HMAC_SHA256 */
+    uint32_t data_addr;   /* the message, not its digest */
+    uint32_t data_size;   /* in bytes */
+    uint32_t mac_addr;
+    uint16_t mac_size;    /* the MAC buffer's, at least TFW_ELE_SHA256_LEN */
+};
+
+/* The one-go MAC's request on the MAC service `mac`: a generation, the
+ * plaintext key and context fields zero, its CRC word computed. */
+void tfw_ele_mac_generate_cmd(struct tfw_ele_msg *m, uint32_t mac, const struct tfw_ele_mac *g);
+
+/* Have the enclave MAC the message `g` describes under a key it holds, on
+ * the MAC service `mac`, which the caller opened and keeps. Refused unsent:
+ * MAC handle 0, TFW_ELE_E_MAC; an algorithm other than HMAC-SHA256,
+ * TFW_ELE_E_KEY_TYPE; a buffer smaller than TFW_ELE_SHA256_LEN,
+ * TFW_ELE_E_BUFFER. The enclave's failure with the unknown-handle rating, a
+ * service closed, is TFW_ELE_E_MAC; a success that reports a MAC of another
+ * size than TFW_ELE_SHA256_LEN is TFW_ELE_E_MAC_SIZE. On 0 the MAC is in the
+ * caller's buffer; on any refusal what is there is not a MAC, and the caller
+ * wipes it. Every other refusal is tfw_ele_call's. */
+int32_t tfw_ele_mac_generate(const struct tfw_ele_chan *c, uint32_t mac,
+                             const struct tfw_ele_mac *g, uint32_t *status);
 
 /* PUB_KEY_EXPORT, the library's SAB_PUB_KEY_RECOVERY_REQ (sab_msg_def.h line
  * 44; "Public Key Recovery is now also known as Public Key Exportation",

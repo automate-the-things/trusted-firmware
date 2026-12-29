@@ -1,6 +1,6 @@
 # ADR: OTA image format, trust and device state
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED for the decisions marked ACCEPTED; the parts marked
@@ -324,7 +324,7 @@ it adds no command and no trailer version. It settles open question 5.
 | AVR soft | `rollback_floor` in reserved EEPROM | an old signed image replayed over the wire; **not** code on the device or ISP. Of the AVR boards only the ATmega2560 has a soft-tier boot row (`BOOT_SUPPORTED` in `mk/boot.mk`, P-256 in software, no receive session); the ATmega328P and ATmega32U4 have none (decision 6) |
 | SE052F, OPTIGA Trust M (future rows) | the element's monotonic counter object | as the ATECC608C |
 | ESP32-P4 (and the ESP32 QEMU board) | layer 0's software floor: a two-copy, CRC-checked record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`). The eFuse secure version, through ESP-IDF's anti-rollback, joins it only behind `TFW_L0_FUSE_FLOOR` (each held against its own number), 1 for a target in `ESP_ANTI_ROLLBACK_TARGETS` (today the esp32c3 QEMU machine) and off on the P4 board; no eFuse is burned, and none advances it before the first v1 production release candidate | the record: an old signed image replayed over the wire; **not** code on the device or someone who can write the flash, as the AVR soft tier. The eFuse, where on: one-way bits; a small fixed number of steps for the part's life |
-| Cortex-M33 under TF-M (STM32H5, nRF54L15, MCXN947, RP2350) | MCUboot's per-image security counter, in TF-M's non-volatile counters | code in the non-secure world |
+| Cortex-M33 under TF-M (STM32H5, nRF54L15, MCXN947, RP2350) | MCUboot's per-image security counter, in TF-M's non-volatile counters. BL2 alone reads and raises it; the update partition compares an update with the number of the last confirmed image ([plan 1692](../plans/1692.md#the-floor-and-the-report)) | code in the non-secure world |
 | Cortex-M33 under option (a), Cortex-M7 without an SoC root of trust | a counter in OTP or secure flash, chosen in each port's ADR | code in the non-secure world, or outside the MPU region on the M7 |
 | i.MX 95 M7 | the install-time gate holds the manifest's sequence against `rollback_floor`, a software floor with no fuse (`src/core/ota_gate_imx95.c`); the boot's floor is pending #15, with the facts found in decision 12 | decision 12 |
 
@@ -594,7 +594,7 @@ where only one fits, its image links one link file, chosen by its profile, as
   application's stager verifies at `OTA_END` (`src/core/ota_stage.c`, below).
 - `OTA_INFO`'s `state` is the slot state of
   [architecture.md](architecture.md#device-state-machine). Its `flags`:
-  - bit 0: the last trial ended (`src/core/ota_ctl.c`'s `OTA_STATE` is `FAILED`),
+  - bit 0: the last trial ended (the platform block's `ota_state` is `FAILED`),
     whether by a refusal at evaluation or an unconfirmed trial
     (`src/core/ota_ctl.c`);
   - bit 1: the fall-back followed a refusal at evaluation, not an unconfirmed
@@ -745,7 +745,7 @@ The machine is drawn in
   - On AVR the watchdog's longest period is 8 s, which is why the deadline
     itself is the application's.
 - **What a failed trial reports.** The rolled-back image sets `OTA_INFO`'s
-  `flags`: bit 0, set because the `OTA_STATE` it clears to is `FAILED`
+  `flags`: bit 0, set because the platform block's `ota_state` is `FAILED`
   (`src/core/ota_ctl.c`); and bit 1, "refused at evaluation", beside it
   when the fall-back followed a refusal rather than an unconfirmed trial: the
   platform block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h`),

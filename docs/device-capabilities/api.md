@@ -1,6 +1,6 @@
 # Device capabilities: API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -108,8 +108,16 @@ NO_TONE    req  (pin ignored if present)                      resp  (none)
 
 `duty=0` disconnects the pin from its compare unit rather than driving it
 low. An accepted `PWM_WRITE` makes the pin an output at any duty, 0 included. One
-with a duty above 0 that the HAL refuses leaves the pin's mode as it was. `TONE`
-is refused on every pin except the board's single `TFW_TONE_PIN`.
+with a duty above 0 that the HAL refuses leaves the pin's mode as it was.
+
+`TONE` sounds on the board's single `TFW_TONE_PIN` and is refused on every other
+pin. It checks the pin first, at any `hz`:
+
+- A pin number the board does not have is `TFW_ERR_BAD_PIN`.
+- A reserved or in-use pin, such as a UART pin, or one SPI or I2C holds
+  ([Buses](#buses)), is `TFW_ERR_RESERVED_PIN`. The ATmega328P's tone pin is
+  MOSI, so this is its answer too once SPI is on.
+- Any other pin that is not the tone pin is `TFW_ERR_UNSUPPORTED`.
 
 On the ATmega328P and ATmega2560 the tone and two of the PWM pins share Timer2,
 and the first to take it keeps it:
@@ -129,8 +137,8 @@ A pin has one owner on every board, and these answer `TFW_ERR_BUSY`:
 `NO_TONE` while the tone pin has an armed timer answers `TFW_OK` and leaves the
 pin held.
 
-Once SPI is on, both answer `TFW_ERR_RESERVED_PIN` on its pins ([Buses](#buses)).
-Once I2C is on, `PWM_WRITE` answers it on SDA and SCL.
+Once SPI or I2C is on, `PWM_WRITE` and `TONE` answer `TFW_ERR_RESERVED_PIN` on
+its pins ([Buses](#buses)).
 
 ## Pulse
 
@@ -169,7 +177,8 @@ EEPROM_WRITE  req  addr:u16  data:blob                         resp  (none)
 
 `len`/`len(data)` is bounded by `TFW_EEPROM_CHUNK` (8). A write any byte of
 which falls in `0x000`-`0x13F` (`TFW_BOOT_EE_LEN`, 320 bytes; on the ATmega2560
-it takes in the swap journal at `0x0E0`-`0x0E9`) is refused
+and the MPS2 two-slot builds it takes in the swap journal at `0x0E0`-`0x0E9`
+and the confirm request at `0x0EA`-`0x134`) is refused
 (`TFW_ERR_PROTECTED_REGION`). A read of those bytes passes `tfw_auth_gate`: it
 needs an authenticated session on a build that has one
 (`TFW_ERR_AUTH_REQUIRED` otherwise). A write any byte of which falls in the
@@ -263,7 +272,7 @@ until reset, also when no device answered that transfer. The pins:
 | ATmega2560 | 20 | 21 |
 | ATmega32U4 | 2 | 3 |
 
-- On a held pin, `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`,
+- On a held pin, `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`, `TONE`,
   `ONEWIRE_RESET`, `ONEWIRE_WRITE` and `ONEWIRE_READ` answer
   `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works.
 - While an armed timer or PWM is on SDA or SCL, the first I2C command answers

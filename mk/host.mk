@@ -115,7 +115,7 @@ HOST_CFLAGS   += -I$(UECC_DIR)
 SOFT_ID_SRCS  := src/crypto/soft/id_p256.c src/crypto/deviceid_p256.c
 
 $(HOST_DIR)/uECC.o: $(UECC_DIR)/uECC.c | $(HOST_DIR)
-	@$(CC) $(UECC_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) $(UECC_CFLAGS) -c -o $@ $<
 
 # One binary per test file: Unity's convention, and it means a segfault in one
 # suite cannot take the others' results with it.
@@ -206,7 +206,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c test/unit/test_dice_core.c \
                             test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c test/unit/test_dice_client_psa.c \
                             test/unit/test_ota_fwu_psa.c test/unit/test_mcuboot_image.c test/unit/test_attest_root.c \
-                            test/unit/test_ota_gate_trailer.c, \
+                            test/unit/test_ota_gate_trailer.c test/unit/test_hsslms.c, \
                             $(wildcard test/unit/test_*.c))
 TEST_BINS   := $(patsubst test/unit/%.c,$(HOST_DIR)/%,$(TEST_SRCS))
 # The crypto tiers' mutation suites (#163) have their own links below.
@@ -279,7 +279,7 @@ $(HOST_DIR):
 	@mkdir -p $(HOST_DIR)
 
 $(HOST_DIR)/unity.o: $(UNITY_DIR)/unity.c | $(HOST_DIR)
-	@$(CC) $(UNITY_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) $(UNITY_CFLAGS) -c -o $@ $<
 
 $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
@@ -319,6 +319,15 @@ $(HOST_DIR)/test_i2c_pins_32u4: $(filter-out src/caps/tone.c,$(I2C_PINS_SRCS)) \
                                 src/caps/tone_none.c boards/atmega32u4/board.c \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(I2C_PINS_32U4_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# TONE on those pins, on the two of the boards that have it. The pattern rule
+# builds test_i2c_pins_tone for the ATmega328P.
+$(HOST_DIR)/test_i2c_pins_tone_2560: test/unit/test_i2c_pins_tone.c \
+                                     $(filter-out test/unit/test_i2c_pins.c,$(I2C_PINS_SRCS)) \
+                                     boards/atmega2560/board.c \
+                                     $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(I2C_PINS_2560_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The ATECC608A driver against the software element. A separate link because
@@ -1279,9 +1288,11 @@ $(HOST_DIR)/test_imx95_hsm_image_ids: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(IMX95_HSM_IMAGE_IDS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The model enclave (#1440 slice 2) signs with micro-ecc, the model's uECC.o.
+# The model enclave (#1440 slice 2) signs with micro-ecc, the model's uECC.o,
+# and its MAC is src/crypto/sha256.c's HMAC.
 $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_model.c \
                         test/model/imx95_ele_model.c src/hal/cortex-m/imx95/ele_mu.c \
+                        src/crypto/sha256.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1826,6 +1837,12 @@ $(HOST_DIR)/test_verify_p256: test/unit/test_verify_p256.c src/crypto/soft/verif
                               src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The HSS/LMS verify on RFC 8554's test cases. The suite is the provider: its
+# tfw_crypto_sha256 counts the hashes.
+$(HOST_DIR)/test_hsslms: test/unit/test_hsslms.c src/crypto/hsslms.c \
+                         src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # test_h5_pka  the STM32H5 PKA driver (#544) and its provider against a model
 #              answered by micro-ecc; the provider's software verify renamed as
 #              mk/firmware.mk renames it, its SoC registers the model's
@@ -2186,7 +2203,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_suit_integrated_unbound \
                     $(HOST_DIR)/test_suit_golden \
                     $(HOST_DIR)/test_hsm_payload \
-                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_notice $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 \
+                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_notice $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 $(HOST_DIR)/test_hsslms \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
                     $(HOST_DIR)/boot/test_boot_p256_rom $(HOST_DIR)/boot/test_boot_flash_span \
                     $(HOST_DIR)/boot/test_boot_rp2350_flash \
@@ -2207,6 +2224,7 @@ $(HOST_DIR)/test_tfwsim_boot_option: test/unit/main/test_tfwsim_boot_option.c to
 	  -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4
+HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_tone_2560
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
 HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate
@@ -2714,7 +2732,8 @@ coverage:
 	@# (test_boot_p256_slot). So is src/crypto/sha256_small.c, the boot's hash
 	@# (test_sha256_small, host and boot, and the soft tiers' links). So is
 	@# src/crypto/deviceid_p256.c, the P-256 DeviceID from a UDS, against RFC
-	@# 6979 and pinned vectors (test_deviceid_p256).
+	@# 6979 and pinned vectors (test_deviceid_p256). So is
+	@# src/crypto/hsslms.c, the HSS/LMS verify, against RFC 8554 (test_hsslms).
 	@# src/net/ is in: w5x00.c, w5100.c and w5500.c against the software W5100 /
 	@# W5500 (test_w5100, test_w5500 and their _nocs links), netcfg.c through
 	@# test_link_eth. So is src/store/spi_nor.c, on the software NOR part
@@ -2754,7 +2773,7 @@ coverage:
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
 	       --filter 'boot/boot_le\.h' --filter 'boot/recovery/(recovery_ota|session_none)\.c' \
-	       --filter 'src/crypto/(sha256|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
+	       --filter 'src/crypto/(sha256|hsslms|deviceid_p256|soft/provider|soft/uds_flash|soft/id_p256|soft/id_hmac|none/provider|atecc608a/atecc|atecc608a/provider|auto/provider)\.c' \
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
 	       --filter 'src/store/(spi_nor|mem)\.c' --filter 'src/crypto/soft/verify_p256\.c' \
@@ -3618,7 +3637,8 @@ host-dir:
 # The .d files mk/ccdeps.sh wrote. After every rule in the file so nothing here
 # becomes the default goal; mk/boot.mk's land in $(HOST_DIR)/boot and are read
 # by the same line. -include, because the first build has none.
--include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d)
+-include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d \
+                     $(TFWSIM_AUTO_DIR)/*.d $(dir $(TFWSIM_BOOT_MAIN))*.d)
 
 .PHONY: host-test test-asan test-asan-host test-asan-boot coverage clean-host host-dir tfwsim tfwsim-atecc608a tfwsim-manifest tfwsim-prov tfwsim-auto tfwsim-otaboot lint \
         lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-no-vtable lint-grep-selftest lint-actionlint

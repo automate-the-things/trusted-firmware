@@ -70,6 +70,7 @@
 #include "core/ota_auth.h"
 #include "core/ota_trial.h"
 #include "core/auth_session.h"
+#include "core/suit.h"
 #include "core/update_request.h"
 #include "caps/sys.h"
 #include "crc16.h"
@@ -83,6 +84,10 @@
 /* The eFuse field's 16 bits, one for each secure version: ESP_SEC_VER_MAX in
  * mk/arch/esp32-targets.mk, which bounds what the build stamps. */
 #define SECURE_VERSION_MAX  16u
+
+/* espsecure.py pads the image it signs to this length and appends a signature
+ * block of the same length (docs/esp32-p4/architecture.md, section 2.2). */
+#define SIGNATURE_SECTOR    4096u
 
 static uint8_t                state;
 static uint32_t               total;
@@ -233,12 +238,10 @@ tfw_status_t tfw_stage_cmd_status(tfw_reader_t *r, tfw_writer_t *w)
     return TFW_OK;
 }
 
-/* The floor layer 0 gates with (#52): both tfw_floor copies, parsed by layer
- * 0's own l0_floor.c. Read only: the application never writes the record;
- * layer 0 raises it at a verified confirm. No tfw_floor partition (a new
- * application on the old table) is the eFuse secure version, the old
- * bootloader's floor, and sets *old_table. A record that does not parse, or a
- * failed read, is an error and the caller refuses (decision 8: fail closed). */
+/* The floor in the tfw_floor record, by layer 0's parser (l0_floor.h): 0 where
+ * none was ever written, TFW_ERR_CRC where one was lost or a copy cannot be
+ * read. With no tfw_floor partition it is the eFuse secure version, and
+ * *old_table is 1. */
 static tfw_status_t floor_now(uint32_t *floor, uint8_t *old_table)
 {
     uint8_t      a[TFW_L0_FLOOR_LEN];
@@ -294,18 +297,45 @@ static tfw_status_t read_trailer(const esp_partition_t *p, uint32_t len, uint32_
                ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
+/* What follows the trailer in a sealed image lies in the first `len` bytes of p
+ * too: the envelope's u16 length and the envelope, the padding, and the
+ * signature sector. TFW_ERR_RANGE when it does not, or when layer 0 would
+ * refuse the length (l0_gate.c). image_len is one read_trailer took. */
+static tfw_status_t sealed_fits(const esp_partition_t *p, uint32_t len, uint32_t image_len)
+{
+    const uint32_t at = image_len + TFW_BOOT_TRAILER_LEN;
+    uint8_t        raw[2];
+    uint32_t       env_len;
+    uint32_t       signature;
+
+    if (len - at < sizeof raw) {
+        return TFW_ERR_RANGE;
+    }
+    if (esp_partition_read(p, at, raw, sizeof raw) != ESP_OK) {
+        return TFW_ERR_INTERNAL;
+    }
+    env_len = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8);
+    if (env_len == 0u || env_len > TFW_SUIT_ENVELOPE_MAX) {
+        return TFW_ERR_RANGE;
+    }
+    signature = (at + (uint32_t)sizeof raw + env_len + SIGNATURE_SECTOR - 1u)
+                / SIGNATURE_SECTOR * SIGNATURE_SECTOR;
+    return signature + SIGNATURE_SECTOR <= len ? TFW_OK : TFW_ERR_RANGE;
+}
+
 /* The ended image's trailer v1, as layer 0's tfw_l0_gate will read it at the
  * trial boot: just past the digest ESP-IDF appended, bound to this board, at
- * or above the floor, naming the image's span and that digest. So an
- * image layer 0 would refuse on any of these is refused here, with the same
- * status, before anything is written. The parser's length bound is the board
- * profile's geometry, which layer 0 builds with too. esp_image_get_metadata's
- * image_len ends at the appended digest (esp_image_format.c,
+ * or above the floor, naming the image's span and that digest, with an
+ * envelope and the signature sector after it (sealed_fits). So an image layer
+ * 0 would refuse on any of these is refused here, with the same status, before
+ * anything is written. The parser's length bound is the board profile's
+ * geometry, which layer 0 builds with too. esp_image_get_metadata's image_len
+ * ends at the appended digest (esp_image_format.c,
  * process_appended_hash_and_sig); esp_image_verify's would reach past the
- * signature. The trailer must lie inside the stream this session uploaded,
- * as ota_stage.c's is its last TFW_BOOT_TRAILER_LEN bytes: flash past it
- * holds whatever an earlier session left. That bound comes before the reads;
- * a digest inside it that cannot be read is TFW_ERR_INTERNAL. */
+ * signature. The whole sealed image must lie inside the stream this session
+ * uploaded: flash past it holds whatever an earlier session left. Each part's
+ * bound comes before its read; a part inside it that cannot be read is
+ * TFW_ERR_INTERNAL. */
 static tfw_status_t check_staged(void)
 {
     esp_app_desc_t       desc;
@@ -352,6 +382,10 @@ static tfw_status_t check_staged(void)
     if (tr.image_len != image_len - TFW_BOOT_MEASURE_LEN
         || memcmp(tr.measurement, hash, TFW_BOOT_MEASURE_LEN) != 0) {
         return TFW_ERR_CRYPTO;
+    }
+    st = sealed_fits(slot, total, image_len);
+    if (st != TFW_OK) {
+        return st;
     }
 #if CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK
     if (desc.secure_version > SECURE_VERSION_MAX) {
@@ -542,9 +576,9 @@ static tfw_status_t describe(const esp_partition_t *p, uint32_t len, uint32_t *v
     uint32_t           image_len = 0u;
     tfw_status_t       st;
 
-    if (esp_ota_get_partition_description(p, &desc) != ESP_OK ||
-        esp_partition_get_sha256(p, hash) != ESP_OK ||
-        image_end(p, len, &image_len) != TFW_OK) {
+    if (image_end(p, len, &image_len) != TFW_OK ||
+        esp_ota_get_partition_description(p, &desc) != ESP_OK ||
+        esp_partition_get_sha256(p, hash) != ESP_OK) {
         return TFW_ERR_INTERNAL;
     }
     st = read_trailer(p, len, image_len, raw);

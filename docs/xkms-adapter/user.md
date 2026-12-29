@@ -84,8 +84,10 @@ device says about its own root of trust.
 - `avr backend: unrecognised crypto tier` — the firmware is newer than this
   host. The device still attaches; its keys are reported `unattested` until the
   host learns the tier, which is the safe direction to be wrong in.
-- `avr backend: device has no crypto provider` — the device reports no crypto
-  provider at all, so there is no identity key to address.
+- `avr backend: device has no crypto provider` — there is no identity key this
+  host can address: the device reports no crypto provider, or a crypto tier this
+  host does not recognise. `ListKeys` returns none, and `GetKey` and `AttestKey`
+  answer this error. On an unrecognised tier, upgrade the host.
 - `avr backend: command requires an authenticated session` — the firmware
   answers this command only inside an authenticated session.
 - `avr backend: target is platform-reserved on the device` — the write names a
@@ -125,6 +127,9 @@ go-xkms's, not this backend's; what each check means to you:
   other way is refused.
 - **The chain.** You configured roots and this device does not descend from
   them.
+- **The anchor.** The certificate carries a version-2 claims set, the one with
+  the security-event digest, and you configured neither a trust store nor
+  `DeviceIDKey`. Configure one ([`api.md`](api.md#attestation)).
 - **The operational flags.** The certificate claims a state outside the flags
   you permitted (`PermittedFlags` in the attestation configuration).
 

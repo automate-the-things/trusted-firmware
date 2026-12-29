@@ -36,8 +36,8 @@ functions, Go `Test` functions or Python methods in the files named.
 |---|---|---|---|---|
 | R1 | The firmware core as a HAL port on the Pico 2 W (the application) | **partial**: built in CI, host-tested over register models; never run on the board; OTA_CONFIRM's request reaches tfw-boot's platform block, host-tested only (see "The application's EEPROM") | `src/hal/cortex-m/rp2350/hal_soc.c`, `hal_uart.c`, `hal_gpio.c`; `boards/rp2350-pico2w/board.c`, `profile.mk` | `test/unit/test_board_rp2350-pico2w.c` `test_the_pins_are_the_header_gpios_in_order`; `test/unit/test_rp2350_soc.c` `test_uart_divisors_at_115200_from_12mhz`; `test/unit/test_rp2350_reset.c` `test_the_watchdog_timer_is_a_watchdog_whatever_else` |
 | R2 | The core's boot stage on the board (tfw-boot, row `rp2350-pico2w:soft:soft:p256-soft:0:0`) | **partial**: built and size-checked in CI, host-tested; never run on the board | `mk/boot.mk` (`BOOT_SUPPORTED`); `boot/hal/cortex-m/rp2350/rp_flash_rom.c`, `rp_flash.c`, `boot_uart.c` | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c` `test_a_sector_is_erased_and_programmed_in_the_roms_order`; `test/unit/boot/test_boot_rp2350_map.c` `test_the_platform_block_is_the_last_sector`; `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c` `test_init_releases_uart0_and_sets_115200_8n1` |
-| R3 | DICE evidence on the part's OTP | **not started**: tfw-boot's row is the soft tier, holding the soft DeviceID seed; no OTP is read, and the UDS page, layer 0 and the lock are the owner's (ADR open questions 1-3) | `boot/boot_cdi.h` (the generic CDI the board would feed); no RP2350 OTP code | none for the RP2350; the generic derivation is `test/unit/boot/test_boot_cdi_soft_uds.c` `test_a_provisioned_uds_derives_the_device_seed` |
-| R4 | Secure boot | **not started** for the boot ROM's own secure boot (the key fingerprint in OTP); tfw-boot verifies the application's P-256 signature in software (R2), and the IMAGE_DEF block is unsigned by design | `src/hal/cortex-m/rp2350/soc_calc.h` (IMAGE_DEF), `mk/arch/cortex-m/rp2350.ld` | `test/unit/test_rp2350_soc.c` `test_image_def_is_the_minimal_secure_arm_exe_block` (pins the unsigned block) |
+| R3 | DICE evidence on the part's OTP | **not started**: tfw-boot's row is the soft tier, holding the soft DeviceID seed; no OTP is read, and the UDS page, layer 0 and the lock are the owner's (ADR open questions 1-3). The soft row is a development row: `make lock-check` and `make boot-provision-uds` refuse the board, because its device secret moves to the OTP (#1893) | `boot/boot_cdi.h` (the generic CDI the board would feed); `boot/hal/cortex-m/rp2350/rp_otp_calc.h` (the OTP's constants and arithmetic, which no image uses); `CM_LOCK_NONE_WHY` in `boards/rp2350-pico2w/profile.mk` | the generic derivation is `test/unit/boot/test_boot_cdi_soft_uds.c` `test_a_provisioned_uds_derives_the_device_seed`; the refusals are in `scripts/test_lock_check.py` and `scripts/test_boot_flash_uds.py` |
+| R4 | Secure boot | **not started** for the boot ROM's own secure boot (the key fingerprint in OTP); tfw-boot verifies the application's P-256 signature in software (R2), and the IMAGE_DEF block every image links is unsigned. The signed block's layout is built and no image links it | `src/hal/cortex-m/rp2350/soc_calc.h` (IMAGE_DEF, `tfw_rp_image_def_signed`), `mk/arch/cortex-m/rp2350.ld` | `test/unit/test_rp2350_soc.c` `test_image_def_is_the_minimal_secure_arm_exe_block` (pins the unsigned block), `test_signed_image_def_equals_its_vector` (pins the signed one) |
 | R5 | Enrolment through go-xkms into go-trusted-platform | **not started** on this board: it has no Ethernet and no transport is chosen (ADR open question 5); the enrolment path exists for other roots | `xkms/` (the adapter); no RP2350 transport | none for the RP2350; the path is `xkms/e2e/soft_enroll_test.go` `TestSoftRootEnrollsThroughDeviceAttest01` |
 | R6 | The onboarding ADR, docs-only (#128) | **done** (PROPOSED; its open questions wait on the owner) | `docs/multi-arch/adr-rp2350-pico2w-onboarding.md` | docs only; no test applies |
 | R7 | The AVR gate lifted: the firmware features enabled on the board | **done** in the build and on the host (`I2C ?= 1`, `PERIPH ?= 1`); not run on the board | `boards/rp2350-pico2w/profile.mk`, `board_profile.h`; `src/hal/cortex-m/rp2350/hal_bus.c`, `hal_pwm.c`, `hal_adc.c`, `hal_tone.c`, `hal_eeprom.c` | `scripts/test_rp2350_rows_mk.py` `test_the_default_row_links_every_peripheral`; `test/unit/test_rp2350_i2c.c` `test_write_then_read_with_restart`; `test/unit/test_rp2350_pwm.c` `test_pwm_duty_compare_values`; `test/unit/test_rp2350_adc.c` `test_one_read_per_channel_converts_its_gpio`; `test/unit/test_rp2350_tone.c` `test_irq_toggles_and_rearms_from_target`; `test/unit/test_rp2350_eeprom.c` `test_a_user_address_lands_at_its_byte_of_the_user_sector` |
@@ -58,14 +58,17 @@ The list keeps its slice numbers, which the rest of this page cites.
    `xkms/e2e/soft_enroll_test.go`; the go-trusted-platform side is that
    project's.
 5. **DICE on OTP** (`docs/plans/1893.md`, slices 1, 5, 6, 8 and 10; an OTP write
-   on a board waits for the version 1 release candidate): an OTP read and page lock under
-   `boot/hal/cortex-m/rp2350/` feeding `boot/boot_cdi.h`, a new `BOOT_SUPPORTED`
-   row in `mk/boot.mk`, proven by a new host test over an OTP model and, on silicon, by a bench run.
+   on a board waits for the version 1 release candidate): the OTP read and page lock under
+   `boot/hal/cortex-m/rp2350/`, which feed `boot/boot_cdi.h`, are built and
+   proven by a host test over an OTP model; still to do are the write of the
+   page, a new `BOOT_SUPPORTED` row in `mk/boot.mk` that links the read and, on
+   silicon, a bench run.
 6. **Boot-ROM secure boot** (owner decision, ADR open question 1; an OTP write,
-   needs hardware): a signed IMAGE_DEF in `src/hal/cortex-m/rp2350/soc_calc.h`
-   and `mk/arch/cortex-m/rp2350.ld` and the signing step in the board's
-   `profile.mk`, proven by a new case in `test/unit/test_rp2350_soc.c` and a
-   bench boot with the key fingerprint burnt.
+   needs hardware): room for the signed IMAGE_DEF in
+   `mk/arch/cortex-m/rp2350.ld` and the signing step in the board's
+   `profile.mk`, over the layout `src/hal/cortex-m/rp2350/soc_calc.h` has,
+   proven by a new case in `scripts/test_cortex_m_dk_set.py` and a bench boot
+   with the key fingerprint burnt.
 7. **The crypto tier** (owner decision, ADR open question 4 and ADR #15 open
    question 5): the `CAPS` tier an OTP-plus-TrustZone key reports, set in
    `boards/rp2350-pico2w/board_profile.h`, proven by a case in
@@ -87,7 +90,7 @@ silicon, so every bench row belongs to the first run (slice 3) or later.
 | R1, EEPROM and confirm | bench | `test/unit/test_rp2350_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector`, `test_a_45_ms_write_advances_the_clock_45_ms` | write a user byte, send a confirm request, then reset | the byte survives, the clock loses no time, and tfw-boot reads the request |
 | R7 | bench | `test/unit/test_rp2350_i2c.c`: `test_write_then_read_with_restart`; `test/unit/test_rp2350_pwm.c`: `test_pwm_duty_compare_values`; `test/unit/test_rp2350_adc.c`: `test_one_read_per_channel_converts_its_gpio`; `test/unit/test_rp2350_tone.c`: `test_irq_toggles_and_rearms_from_target` | each peripheral against a known device or instrument | the I2C device answers; duty, voltage and frequency are within the stated tolerance |
 | R3 | host, then bench | `test/unit/boot/test_boot_cdi_soft_uds.c`: `test_a_provisioned_uds_derives_the_device_seed` (generic) | blocked, slice 5: the OTP read and page lock over a model; writing or locking OTP on a board needs the owner's written decision | the seed equals the pinned one; after the lock the application cannot read the page |
-| R4 | host, then bench | `test/unit/test_rp2350_soc.c`: `test_image_def_is_the_minimal_secure_arm_exe_block` (unsigned) | blocked, slice 6: a signed IMAGE_DEF case; burning the key fingerprint needs the owner's written decision | the signed block equals its vector; on the board an unsigned image does not boot |
+| R4 | host, then bench | `test/unit/test_rp2350_soc.c`: `test_image_def_is_the_minimal_secure_arm_exe_block` (unsigned), `test_signed_image_def_equals_its_vector`, `test_the_load_map_covers_the_image_and_the_block_up_to_the_signature` | blocked, slice 6: an image that carries the signed block; burning the key fingerprint needs the owner's written decision | the signed block equals its vector; on the board an unsigned image does not boot |
 | R5 | host, then bench | `xkms/e2e/soft_enroll_test.go`: `TestSoftRootEnrollsThroughDeviceAttest01` (another root) | blocked, slice 4: the chosen transport over a model, then an enrolment | the board receives a certificate for its own key |
 
 This project runs no emulated tier for the RP2350. The crypto tier (slice 7)
@@ -208,6 +211,8 @@ tfw-boot rp2350-pico2w flash   7536 / 32768    ram  4420 / 524288 (soft tier, p2
 | Host test | the flash map by literal under the board's profile: 4 MiB, tfw-boot, the application, the platform block in the last sector | `test/unit/boot/test_boot_rp2350_map.c` |
 | Host test | the boot UART over a register model (`boot/hal/cortex-m/test/cm_regs.h`): 115200 8N1 from 12 MHz (IBRD 6, FBRD 33, §12.1.7.1), UART0 out of reset through the SET/CLR aliases, GPIO0/1 function 2 and their pads, TX/RX through UARTDR, an unreachable baud left in reset, the pins returned at handoff; every address a literal from §12.1.8, §7.5.3, §9.11 | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c` |
 | Host test | `rp_flash_rom.c` whole over a model of the ROM's function table and a 4 MiB flash: the six functions looked up by the codes as literals (`0x4649` `0x5845` `0x4552` `0x5052` `0x4346` `0x5843`); one sector erased (4096 bytes, block 4096, `0x20`) and programmed in 256-byte pages in the order `IF EX RE RP FC CX`, every ROM call with interrupts masked and erase and program only with XIP off; the last sector written; a misaligned offset, one past the flash and a ROM missing each function in turn refused with nothing called; XIP on and the interrupt mask restored after every path | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c` |
+| Host test | the OTP constants and arithmetic (`rp_otp_calc.h`) over a model of the part's OTP block: ECC and raw rows, the read aliases, the lock words and SW_LOCK, `otp_access` and a power cut between two bits. No image reads or writes the OTP | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_otp_calc.c`, `test/model/cortex-m/rp2350/otp_model.c` |
+| Host test | tfw-boot's read and lock of the device secret's page, page 60 (`rp_otp.c`, `boot_otp.c`), over the same model: the CDI and the device seed equal the soft tier's from one UDS; page 60 is closed to both security states after `tfw_boot_cdi_init`, also when the read failed; a blank page, one torn at any bit, one with a wrong complement, a row that is not ECC or another row written boots without an identity; no byte of the secret is left on the stack. No image links these files | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_otp.c` |
 
 The I2C master (row `rp2350`) is host-tested over a register model of I2C0
 (`test/unit/test_rp2350_i2c.c`, through the same stand-in `cm_regs.h`): a
@@ -227,20 +232,22 @@ it overflows the 32 KiB region.
 The write path is `picotool` 2.0.0 or later over USB, the board held in
 BOOTSEL (`CM_FLASH_TOOL := picotool`). `make board-record BOARD=rp2350-pico2w
 CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
-(`picotool save -r`) and dumps the OTP (`picotool otp dump`); `make flash` and
-`make boot-flash` refuse until that record exists, then write with
-`picotool load -v` and read back to compare; `make board-restore` with
+(`picotool save -r`) and dumps the OTP (`picotool otp dump`); `make flash`,
+`make boot-flash` and `make bench-flash` refuse until that record exists, then
+write with `picotool load -v` and read back to compare; `make board-restore` with
 `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes the record back.
 No OTP write, ever. None of these recipes has run on the board. With the
 plain images these goals write, tfw-boot halts: it has no pinned key and finds
 no platform block. `make cortex-m-dk-image BOARD=rp2350-pico2w` builds the
-signed set, with both, and checks it; `make bench-flash` does not write this
-board yet: that is the first bench run (slice 3). Steps:
+signed set, with both, and checks it; `make bench-flash BOARD=rp2350-pico2w
+CM_PROBE_SERIAL=<serial>` writes that set's three parts, tfw-boot at
+`0x10000000`, the application at `0x10008000` and the platform block at
+`0x103FF000`, and leaves the user EEPROM sector as it was. Steps:
 [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
-Not built: any transport for enrolment, and any OTP or secure-boot use. OTP and
-secure boot wait for the owner's decision (the ADR's open question 1): an OTP
-write cannot be undone.
+Not built: any transport for enrolment, and any image that uses the OTP or
+secure boot. Both wait for the owner's decision (the ADR's open question 1): an
+OTP write cannot be undone.
 
 ### The application's EEPROM
 
@@ -309,9 +316,11 @@ each group in the source as well.
 | UART0 `0x40070000`, PL011 offsets; FR TXFE 7, TXFF 5, RXFE 4, BUSY 3; LCR_H `0x70`; CR `0x301`; IMSC `0x50`; ICR `0x7FF`; IRQ 33 | §12.1.8 tables 1081-1089; §3.2 table 95 | matched |
 | The divisor arithmetic: 125 MHz at 115200 = IBRD 67, FBRD 52; divisors latch on the LCR_H write after them (both drivers write it last) | §12.1.7.1 | matched; a literal in `test_rp2350_soc.c` |
 | IMAGE_DEF: `0xFFFFDED3`, IMAGE_TYPE `0x42` size 1, flags EXE `0x1`, Secure `0x20`, Arm `0x000`, RP2350 `0x1000`; LAST `0x1FF`; link 0; `0xAB123579`; within the first 4 KiB | §5.9.1 table 487; §5.9.3.1 tables 492-493; §5.1.12 | matched |
+| The signed IMAGE_DEF: LOAD_MAP `0x06`, relative, entries of storage address, runtime address and size; HASH_DEF `0x47` size 2, SHA-256 `0x01`; SIGNATURE `0x09` size `0x21`, secp256k1 `0x01`, key then signature; HASH_VALUE `0x4B`; at most 384 bytes | §5.9.1; §5.9.2.2-§5.9.2.4 tables 489-491; §5.9.3.2 table 494; the item order and the hashed words §5.10.2 | matched; the byte order inside the key and the signature is not stated there |
 | Boot ROM: lookup pointer halfword at `0x16`; code `c1 \| c2 << 8`; `IF` `EX` `RE` `RP` `FC` `CX` and their signatures; sector 4096, page 256, erase `20h` | §5.4.1 table 464; §5.4.8.3-.11 | matched |
 | I2C0 `0x40090000`; IC_CON, IC_TAR, IC_DATA_CMD (CMD 8, STOP 9, RESTART 10), FS_SCL_HCNT/LCNT, RAW_INTR_STAT (TX_ABRT 6, STOP_DET 9), the CLR_ registers, ENABLE (ABORT 1), STATUS, TX_ABRT_SOURCE, ENABLE_STATUS, FS_SPKLEN; RESETS I2C0 bit 4; GPIO4/5 F3 I2C0 | §12.2.17 tables 1108-1146; §7.5.3 table 566; §9.4 table 677 | read for row `rp2350` |
 | The SCL counts: LCNT > SPKLEN+7, HCNT > SPKLEN+5, low LCNT+1 and high HCNT+SPKLEN+7 cycles; fast mode 1300 ns low, 600 ns high; spikes 50 ns, SPKLEN at least 1 | §12.2.14.1, figure 94; §12.2.14.2.1; §12.2.11 | read for row `rp2350`; literals in `test_rp2350_soc.c` |
+| OTP `0x40120000`: SW_LOCKn `+4n`, SEC 1:0, NSEC 3:2; guarded reads, ECC `0x40138000`, raw `0x4013C000`; a page's lock words from row `0xF80 + 2n`; `otp_access` code `OA`, IS_WRITE `0x10000`, IS_ECC `0x20000`; the parity masks of an ECC row; pages 3 to 60 free for the user | §2.2 table 13; §13.1; §13.5.3; §13.6.2; §13.7; §13.9 table 1452; §5.4.8.21 | read for row `rp2350`; literals in `test_boot_rp2350_otp_calc.c` |
 | Pico 2 W pins: GPIO23 radio power, 24 SPI data/IRQ, 25 SPI CS, 29 SPI CLK/ADC3; GPIO26-28 ADC-capable | [DS] §2.1 | matched |
 
 **Not in the datasheets.** Each is looked up in pico-sdk tag 2.1.1

@@ -83,7 +83,8 @@ fi
 # still agree. TFWV_CAPS_PIN13_REPLY meets CapsPin13Reply as capspin13reply. A
 # name's value is all that follows it on its line, so what is not one literal of
 # \xHH throughout, or one number for a status, is refused by name on either side
-# and never dropped. Only a length and an offset are left out: the C tests alone
+# and never dropped, and so are two names of one side that meet the other side
+# as the same name. Only a length and an offset are left out: the C tests alone
 # need them.
 c_family() {
   sed -nE "s/^#define[[:blank:]]+(TFWV_$1_[A-Za-z0-9_]*)[[:blank:]]*/\1 /p" "$C" |
@@ -95,21 +96,34 @@ g_family() {
 }
 # Literals that passed the check as "name bytes", the bytes in lowercase hex.
 decode() { sed -E 's/^TFWV_//; s/u$//; s/["_]|\\x//g' | tr 'A-Z' 'a-z' | sort; }
+# The names that decode makes the same as an earlier one, each with that one.
+clashes() {
+  awk '{ key = tolower($1); gsub(/_/, "", key)
+         if (key in first) print first[key] " and " $1; else first[key] = $1 }'
+}
 
 compare() { # compare <what> <C family> <Go family>
-  local c g c_odd g_odd side hex='"(\\x[0-9A-Fa-f]{2})+"'
+  local c g c_odd g_odd c_same g_same side hex='"(\\x[0-9A-Fa-f]{2})+"'
+  local string_status='/^[A-Za-z0-9_]+status "/I{p;d}'
   c=$(c_family "$2"); g=$(g_family "$3")
   if [ -z "$c" ]; then echo "no $1 vectors found in $C"; fail=1; return; fi
 
-  c_odd=$(sed -nE "/^([A-Z0-9_]+ $hex|[A-Z0-9_]+_STATUS [0-9]+u)\$/!p" <<< "$c")
-  g_odd=$(sed -nE "/^([A-Za-z0-9]+ $hex|[A-Za-z0-9]+Status [0-9]+)\$/!p" <<< "$g")
+  c_odd=$(sed -nE "$string_status; /^([A-Z0-9_]+ $hex|[A-Z0-9_]+_STATUS [0-9]+u)\$/!p" <<< "$c")
+  g_odd=$(sed -nE "$string_status; /^([A-Za-z0-9]+ $hex|[A-Za-z0-9]+Status [0-9]+)\$/!p" <<< "$g")
   for side in "$C:$c_odd" "$G:$g_odd"; do
     if [ -n "${side#*:}" ]; then
-      echo "$1 vector(s) in ${side%%:*} that are neither \\xHH throughout nor a status number:"
+      echo "$1 vector(s) in ${side%%:*} that are not \\xHH throughout, or one number for a status:"
       sed 's/^/  /' <<< "${side#*:}"; fail=1
     fi
   done
-  if [ -n "$c_odd$g_odd" ]; then return; fi
+  c_same=$(clashes <<< "$c"); g_same=$(clashes <<< "$g")
+  for side in "$C:$c_same" "$G:$g_same"; do
+    if [ -n "${side#*:}" ]; then
+      echo "$1 vectors in ${side%%:*} whose names differ only in case or underscores:"
+      sed 's/^/  /' <<< "${side#*:}"; fail=1
+    fi
+  done
+  if [ -n "$c_odd$g_odd$c_same$g_same" ]; then return; fi
 
   c=$(decode <<< "$c"); g=$(decode <<< "$g")
   if [ "$c" != "$g" ]; then

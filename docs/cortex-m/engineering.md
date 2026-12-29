@@ -438,6 +438,16 @@ unimplemented, so it reads low. The tests are in `sdk/go/cmd/tfwctl/`
 (`pwm_qemu_test.go`, `tone_qemu_test.go`, `pulse_qemu_test.go`,
 `onewire_qemu_test.go`).
 
+**Version 3 of the claims set.** `cortex-m-qemu-v3-wire` boots the base row's
+tfw-boot with the mps2-an505 application built with `ALIAS_UCCS_V3=1`
+([row `manifest-device-layers`](../manifest-device-layers/engineering.md)). The
+board sets `HSM := 1`, so the certificate also carries the digest of the
+security-event record. The row runs `TestFirmwareAliasCarriesTheRecordDigest`,
+which compares that digest with the record the device answers, and
+`TestQEMUVersion3NamesTheRunningFirmware` (`device_layers_qemu_test.go`): the
+one layer is `fw`, with the measurement the device's `ATTEST` evidence names.
+`mps2-an500` links no alias certificate, so it has no such row.
+
 The OPTIGA Trust M tier's Cortex-M cost: mps2-an505 carries `optiga:I2C=1` in
 `BOARD_ROWS` beside `atecc608a:I2C=1`, as the ATmega2560 carries
 `optiga:ETH=1` and `optiga:ETH=0`. `make firmware-matrix` size-checks the row
@@ -780,7 +790,7 @@ the security-event record it keeps (#283).
 | `AttestEvidenceFrame`, `EvidenceFrameRejectsTamperingAndOtherKeys` | runs (bit 10, Attest) | runs (bit 10, Attest) |
 | `SoftwareTierStillCannotIssueACertificate` | runs, on `boot-unprovisioned.bin`: `ERR_NOT_PROVISIONED` | runs: `ERR_UNKNOWN_CMD` |
 | `AttestCertIsDICEEvidenceBoundToTheCallersNonce`, `AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement`, `AttestCertSignatureVerifiesUnderTheDeviceIDKey`, `AttestCertSignatureRejectsTamperingAndOtherKeys`, `AttestCertDiffersWithTheNonce`, `EvidenceAndCertificateShareOneKey` | runs (bit 13, AliasCert) | left out: CAPS lacks bit 13 (AliasCert) |
-| `AliasCarriesTheRecordDigest` | runs: the certificate's claims set names the record `HSM_RECORD_READ` answers, before and after a reported signal | left out: CAPS lacks bit 13 (AliasCert), and it keeps no record |
+| `AliasCarriesTheRecordDigest` | runs: the certificate's claims set names the record `HSM_RECORD_READ` answers, before and after a reported signal; again on the version-3 image | left out: CAPS lacks bit 13 (AliasCert), and it keeps no record |
 | `ElementReportsItsRootOfTrust`, `BlankElementRefusesToAttest` | left out: not an element | left out: CAPS lacks bit 13 (AliasCert) |
 | `AuthSessionIsAdvertisedByTheElementTier`, `AnOperatorSignatureOpensTheSession`, `ASignatureFromAnotherKeyDoesNotOpenTheSession`, `ASignatureBoundToAnotherDevicesSerialIsRefused`, `EachAuthTakesAFreshChallenge` | left out: CAPS lacks bit 14 (AuthSession) | left out: CAPS lacks bit 14 (AuthSession) |
 | `AttestCSRPrintsTheSignatureAsHex`, `AttestCSRRefusesBWithNoCertificateMintedForIt`, `CapsNamesAttestCSROnADeviceThatOffersIt` | runs (bit 15, AttestCSR) | left out: CAPS lacks bit 15 (AttestCSR) |
@@ -969,8 +979,8 @@ given on the command line and never written into the repository:
    `CM_PROBE_SERIAL`, refuse to write while no whole record of that board and
    probe exists. Each converts the image to binary, writes it and reads it back
    to compare. `make boot-flash` refuses an image that leaves the boot region.
-   On `stm32h573i-dk` and `frdm-mcxn947`, `make bench-flash` writes the
-   signed set `make cortex-m-dk-image` packed, under the same checks:
+   On `stm32h573i-dk`, `frdm-mcxn947` and `rp2350-pico2w`, `make bench-flash`
+   writes the signed set `make cortex-m-dk-image` packed, under the same checks:
    `bench.hex`, or the HEX `BENCH_FLASH_HEX` names. It reads the HEX once and
    splits it into its boot, application and platform block, each held to its
    region (the boot region, the slot, the platform block's one sector, from

@@ -35,7 +35,7 @@ says the same with the bench runs beside it.
 | The ATECC608C element tier runs once the owner wires it | not started: the owner's wiring; nothing waits on it (slice 5) | `src/crypto/atecc608a/provider.c` | `test_crypto_auto.c` `test_an_element_that_answers_is_chosen` (host only) |
 | `ETH=1` is the ATmega2560 default; the shieldless bench Mega is an explicit `ETH=0` row | done | `ETH ?= 1` and `BOARD_ROWS` in `boards/atmega2560/profile.mk` | `scripts/test_build_dirs.py` `test_firmware_defaults`; every row built by `make firmware-matrix` |
 | The soft-crypto 328P Ethernet node is withdrawn; the 328P builds Ethernet on its element tier only | done | `boards/atmega328p/profile.mk` (`BOARD_ROWS := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500`, `BOARD_REFUSED_TIERS := soft auto`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
-| The 328P element image fits its 28 672-byte budget with `ETH=1`, on the W5100 and the W5500 | done | `FLASH_BUDGET` and `BOARD_ROWS` in `boards/atmega328p/profile.mk`; `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 22 964 / 28 672 bytes and 1 023 / 1 024 of RAM, `ATTEST_CSR` included; every row built by `make firmware-matrix` |
+| The 328P element image fits its 28 672-byte budget with `ETH=1`, on the W5100 and the W5500 | done | `FLASH_BUDGET` and `BOARD_ROWS` in `boards/atmega328p/profile.mk`; `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 23 072 / 28 672 bytes and 1 024 / 1 024 of RAM, `ATTEST_CSR` included; every row built by `make firmware-matrix` |
 | `sdk/go` gains a TCP transport beside serial | done | `sdk/go/tcp.go` | `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot`; `sdk/go/tfwsim/fake_test.go` `TestStartElementEthernetAcceptsTheConnectionTheDeviceOpens` |
 | Serial or network chosen at build time by object list, never `#if` in logic | done | `LINK_SRCS` in `mk/firmware.mk` (`link_eth.c` or `link_serial.c`); `TFW_PIN_ETH` in `include/tfw/board.h` uses the flag as a value | `lint-conditionals` in `mk/host.mk` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | not started here: that repository's side (slice 2) | none in this repository | none in this repository |
@@ -72,7 +72,7 @@ and test that proves it, or why it is open.
 | The ATECC608C element tier runs once the owner wires it | open: the owner's wiring; nothing waits on it |
 | `ETH=1` is the ATmega2560 default; the shieldless Mega is an explicit `ETH=0` row | `ETH ?= 1` and `BOARD_ROWS` (`soft:ETH=0 atecc608a:ETH=0 auto:ETH=0 optiga:ETH=1 optiga:ETH=0 auto:ETH=1,DHCP=1`) in `boards/atmega2560/profile.mk` (the three `ETH=0` rows are the shieldless Mega; the optiga rows and `auto:ETH=1,DHCP=1` are measurements, `profile.mk` lines 51-52), built by `make firmware-matrix` and `make board-sweep` |
 | The soft-crypto 328P Ethernet node is withdrawn; the element tier builds Ethernet | `boards/atmega328p/profile.mk` has `BOARD_TIERS := atecc608a` and `BOARD_REFUSED_TIERS := soft auto`, so no soft-crypto 328P image builds, and `BOARD_ROWS := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500`, so `make firmware-matrix` builds the element tier with Ethernet on either chip |
-| The 328P element image fits its flash and RAM budgets with `ETH=1` | `FLASH_BUDGET := 28672` (the application region below tfw-boot) and `RAM_BUDGET := 1024` in `boards/atmega328p/profile.mk`, and its `BOARD_ROWS` size-check the `ETH=1` element images against them. [Flash and RAM](#flash-and-ram): 22 964 / 28 672 bytes of flash and 1 023 / 1 024 of RAM on the W5100, 23 014 on the W5500, `ATTEST_CSR` included, measured with avr-gcc 14.2.0 |
+| The 328P element image fits its flash and RAM budgets with `ETH=1` | `FLASH_BUDGET := 28672` (the application region below tfw-boot) and `RAM_BUDGET := 1024` in `boards/atmega328p/profile.mk`, and its `BOARD_ROWS` size-check the `ETH=1` element images against them. [Flash and RAM](#flash-and-ram): 23 072 / 28 672 bytes of flash and 1 024 / 1 024 of RAM on the W5100, 23 120 on the W5500, `ATTEST_CSR` included, measured with avr-gcc 14.2.0 |
 | `sdk/go` gains a TCP transport beside serial | `sdk/go/tcp.go`; `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot` and the rest of the file |
 | Serial or network chosen at build time by object list, never `#if` in logic | `mk/firmware.mk` links `link_eth.c` or `link_serial.c` (both define `tfw/link.h`); `TFW_FEATURE_ETHERNET` is used only as a value (`include/tfw/board.h`), never in an `#if` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | open: go-trusted-platform's side, that repository's |
@@ -133,6 +133,7 @@ When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's stat
 | `sdk/go/tfwsim/ethernet.go` | `StartElementEthernet`: the element simulator dialling a loopback `tfw.Listener` |
 | `test/model/w5x00_model.c` | Register model of both chips behind the mock SPI |
 | `sdk/go/tcp.go`, `sdk/go/netcfg.go` | Listener and network block |
+| `scripts/tfm-ns-needs.py` | Reads what TF-M leaves a Non-secure image that drives the STM32H5's MAC: [below](#what-tf-m-leaves-the-non-secure-image) |
 
 ## Invariants
 
@@ -148,8 +149,83 @@ When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's stat
   chip is polled a bounded number of times.
 - A failure in the Ethernet path keeps that link down; it never blocks serial.
 
+## What TF-M leaves the Non-secure image
+
+On the STM32H573I-DK's TF-M build the application is the Non-secure image, and
+TF-M decides what of the MAC's hardware it may touch.
+`scripts/tfm-ns-needs.py PLATFORM WORK NEED...` reads that from the platform's
+own source in `WORK/tf-m`, the checkout `make tfm-secure` makes, and needs no
+finished build. It prints a line for each need granted. It stops with the
+need's name when the Secure side keeps one, or when the source states it in a
+form the script does not know.
+
+On the pinned TF-M (`scripts/tfm-pins.sh`):
+
+```console
+$ python3 scripts/tfm-ns-needs.py stm/stm32h573i_dk "$WORK" \
+      eth pa1 pa2 pa7 pc1 pc4 pc5 pg11 pg12 pg13 \
+      gpioa-clk gpioc-clk gpiog-clk eth-clk sbs-pmcr ns-data
+eth=ns
+pa1=ns
+pa2=ns
+pa7=ns
+pc1=ns
+pc4=ns
+pc5=ns
+pg11=ns
+pg12=ns
+pg13=ns
+gpioa-clk=ns
+gpioc-clk=ns
+gpiog-clk=ns
+eth-clk=ns
+sbs-pmcr=ns
+ns-data=ns
+$ python3 scripts/tfm-ns-needs.py stm/stm32h573i_dk "$WORK" rng
+tfm-ns-needs.py: rng: the Secure side keeps it: HAL_GTZC_TZSC_ConfigPeriphAttributes(GTZC_PERIPH_RNG, GTZC_TZSC_PERIPH_SEC | GTZC_TZSC_PERIPH_PRIV);
+```
+
+What decides each need. The files are under
+`platform/ext/target/stm/common/stm32h5xx/`; the sections are RM0481 Rev 6's.
+
+| Need | Decided by |
+|---|---|
+| `eth`, `rng` | BL2 writes the whole of `GTZC1_TZSC_SECCFGR3` (`bl2/low_level_security.c`), then the secure image changes one peripheral at a time (`secure/target_cfg.c`). Neither names the MAC. The secure image makes the RNG Secure and privileged. |
+| the pins | `pinmux_init_cfg` clears each port's `GPIOx_SECCFGR` with the port's clock on. |
+| `gpioa-clk`, `gpioc-clk`, `gpiog-clk` | A port's clock enable is Secure once one of its pins is (3.6.1, "Secure clock and reset (RCC)"). |
+| `eth-clk` | The MAC's clock enables are Secure exactly when `GTZC1_TZSC_SECCFGR3` makes the MAC Secure (the same section). |
+| `sbs-pmcr` | `ETH_SEL_PHY` in `SBS_PMCR` follows the MAC's own security (14.5.9). The SBS clock enable is Secure once the SBS holds a Secure function; nothing in the platform writes `SBS_SECCFGR`, whose reset value holds none (14.5.8). |
+| `ns-data` | `gtzc_init_cfg` opens `NS_DATA_START` for `NS_DATA_SIZE` bytes in SRAM1: 192 KiB at `0x20000000` (`stm32h573i_dk/include/region_defs.h`). |
+
+The SAU opens the peripherals' and SRAM1's Non-secure aliases, without which
+none of these grants could be used; the script checks both regions.
+
+### The bus clock TF-M leaves
+
+**240 MHz**, on HCLK and on all three peripheral buses. BL2's `SetSysClock`
+(`Device/Source/Templates/system_stm32h5xx.c`) runs PLL1 from the 64 MHz HSI
+with `PLL1M` 8, `PLL1N` 60 and `PLL1P` 2, and leaves every bus prescaler at 1:
+64 / 8 × 60 / 2. The comments beside it say 250 MHz; the values it writes do
+not give that. The secure image does not change the clock.
+
+This port's STM32H5 code is written for the undivided HSI, and two of its
+values are wrong at 240 MHz:
+
+- The MDIO clock divider, `CR` in `ETH_MACMDIOAR`. Divided by 42, 240 MHz makes
+  an MDC of 5.7 MHz, above the 2.5 MHz IEEE 802.3 allows. The divider that
+  fits is 102 (`CR` = `0100`), which makes 2.35 MHz.
+- `TFW_CM_CPU_HZ`, 64 MHz: the console's baud rate and SysTick are computed
+  from it.
+
+No file of the platform writes `RCC_SECCFGR`, whose reset value leaves the
+oscillators, the PLLs, the prescalers and the system clock switch Non-secure
+(11.8.47).
+
 ## Tests
 
+- `scripts/test_tfm_ns_needs.py`: `scripts/tfm-ns-needs.py` on a checkout in
+  the pinned source's form: a line per need granted, a refusal by name of one
+  the Secure side keeps, and a refusal of each form the script does not know.
 - `test_w5100` and `test_w5500`: the socket logic and each chip's driver against
   the register model, including the wrong-chip refusal.
 - `test_link_eth`: the allow-list over every id, frame binding, events to serial
@@ -394,16 +470,16 @@ default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 
 | Image | Flash / budget | RAM / budget | Result |
 |---|---|---|---|
-| ATmega328P, `CRYPTO=atecc608a` | 17 370 / 28 672 | 882 / 1 024 | passes |
-| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 22 964 / 28 672 | 1 023 / 1 024 | passes |
-| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 23 014 / 28 672 | 1 023 / 1 024 | passes |
-| ATmega2560, `CRYPTO=atecc608a ETH=0` | 19 750 / 65 536 | 1 106 / 2 048 | passes |
-| ATmega2560, `CRYPTO=atecc608a ETH=1` (W5100) | 29 384 / 65 536 | 1 198 / 2 048 | passes |
-| ATmega2560, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 29 438 / 65 536 | 1 198 / 2 048 | passes |
-| ATmega2560, `CRYPTO=atecc608a ETH=1 DHCP=1` | 33 450 / 65 536 | 1 242 / 2 048 | passes |
-| ATmega2560, `ETH=0` | 30 106 / 65 536 | 1 473 / 2 048 | passes |
-| ATmega2560, `ETH=1` (W5100) | 39 702 / 65 536 | 1 565 / 2 048 | passes |
-| ATmega2560, `ETH=1 DHCP=1` | 43 760 / 65 536 | 1 609 / 2 048 | passes |
+| ATmega328P, `CRYPTO=atecc608a` | 17 472 / 28 672 | 883 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 23 072 / 28 672 | 1 024 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 23 120 / 28 672 | 1 024 / 1 024 | passes |
+| ATmega2560, `CRYPTO=atecc608a ETH=0` | 19 888 / 65 536 | 1 107 / 2 048 | passes |
+| ATmega2560, `CRYPTO=atecc608a ETH=1` (W5100) | 29 522 / 65 536 | 1 199 / 2 048 | passes |
+| ATmega2560, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 29 576 / 65 536 | 1 199 / 2 048 | passes |
+| ATmega2560, `CRYPTO=atecc608a ETH=1 DHCP=1` | 33 588 / 65 536 | 1 243 / 2 048 | passes |
+| ATmega2560, `ETH=0` | 30 194 / 65 536 | 1 474 / 2 048 | passes |
+| ATmega2560, `ETH=1` (W5100) | 39 790 / 65 536 | 1 566 / 2 048 | passes |
+| ATmega2560, `ETH=1 DHCP=1` | 43 848 / 65 536 | 1 610 / 2 048 | passes |
 
 The 328P is element-only: `BOARD_REFUSED_TIERS` refuses `CRYPTO=soft` and
 `CRYPTO=auto` on it at build time. Its one tier, the element, builds Ethernet
@@ -417,8 +493,8 @@ says why neither loses a byte, 80 bytes). `make firmware-matrix` builds both
 
 The RAM column counts static data, the 112-byte handoff block at the top of
 RAM included. The stack runs from `__stack`, just below that block
-(`mk/arch/avr.mk`), down to the end of static data: 1 025 bytes on both
-`ETH=1` images and 1 166 on the serial one. `size-check` runs
+(`mk/arch/avr.mk`), down to the end of static data: 1 024 bytes on both
+`ETH=1` images and 1 165 on the serial one. `size-check` runs
 `scripts/avr-stack-depth.py` on every 328P image and fails the build when
 the deepest path, with the deepest interrupt on top, does not fit. The script
 reads the linked image's disassembly: every push and frame allocation per
@@ -427,13 +503,13 @@ handlers read out of its table in flash. On the W5100 image the deepest path
 is `OTA_ACTIVATE`'s: `main`, which the dispatcher is inlined into,
 `tfw_otactl_cmd_activate`, its signature check, `tfw_sha256_final` and
 SHA-256's block transform, 972 bytes with return addresses, plus 8 for the
-deepest interrupt, 980, leaving 45. The W5500 image needs 975 and leaves 50;
-the serial image needs 905 and leaves 261.
+deepest interrupt, 980, leaving 44. The W5500 image needs 975 and leaves 49;
+the serial image needs 905 and leaves 260.
 
 On the Mega's `CRYPTO=atecc608a` image, Ethernet costs 9 634 bytes of flash and
 92 of RAM. The DHCP client costs 4 066 bytes of flash there and 4 058 on the
 `auto` image, and 44 of RAM on both (`DHCP=1` against the same build without it). Its static state is 38
 bytes (34, plus 4 for the lease length renewal keeps; the probe and DHCPDECLINE
 add none). The Mega's `DHCP=1` image is a firmware-matrix row
-(`auto:ETH=1,DHCP=1`), so CI builds it against the budgets; it leaves 21 776
-bytes of flash and 439 of RAM.
+(`auto:ETH=1,DHCP=1`), so CI builds it against the budgets; it leaves 21 688
+bytes of flash and 438 of RAM.

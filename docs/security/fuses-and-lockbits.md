@@ -1,6 +1,6 @@
 # Fuses and lock bits
 
-> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 >
 > Several settings on this page are **irreversible**. Read the whole page before
@@ -87,6 +87,34 @@ runs from the boot section and needs both things `BLB0` can take away:
 So `0x0C`: `BLB1` and `LB` mode 3, `BLB0` mode 1. The boot section is protected
 by `BLB1`; nothing is lost by leaving `BLB0` open, because the application
 section holds nothing the application itself may not read.
+
+## The protection, per Cortex-M board
+
+No Cortex-M board has a protection of its UDS that a tool here reads back, so
+`make lock-check` and `make boot-provision-uds` refuse each one with its own
+reason, before a probe is asked anything. The reason is `CM_LOCK_NONE_WHY`: the
+board's `profile.mk` sets it, or `mk/arch/cortex-m.mk` gives the default.
+
+| Board | Where the UDS sits, or will | Why both are refused |
+|---|---|---|
+| `stm32h573i-dk` | flash, in `tfw-boot`'s region | no lock check yet. The candidates are the product state (`OPTSR_CUR`), `WRP1R_CUR` and `HDP1R_CUR`; they are **not confirmed**, because ST RM0481 is not in [`docs/reference/`](../reference/README.md) |
+| `nrf54l15-dk` | not decided ([its page](../boards/nrf54l15-dk.md), R3) | no lock check yet. The candidate is `UICR` `BOOTCONF`; it is **not confirmed**, because the Nordic data sheet is not in [`docs/reference/`](../reference/README.md) |
+| `rp2350-pico2w` | the OTP (#1893) | the soft row is a development row, with its UDS in flash |
+| `frdm-mcxn947` | the EdgeLock secure subsystem (#426) | the soft row is a development row. The `enclave` row holds no UDS in flash |
+| `mps2-an505`, `mps2-an500` | nowhere: emulated | nothing to lock |
+
+`nucleo-h563zi` and `frdm-imx95-m7` have no soft-root `tfw-boot`, so
+`make boot-provision-uds` refuses them for that, and `make lock-check` because
+they have no lock check yet. The ESP32 boards are refused in the same two ways:
+nothing here reads back the protection of their eFuses.
+
+Each architecture file, `mk/arch/<arch>.mk`, says why a target may not run, in
+`ARCH_LOCK_CHECK_REFUSED` and `ARCH_LOCK_OPEN_REFUSED`; an empty value lets it
+run. A file that defines neither is refused, and so is a value from the command
+line or the environment.
+
+**Never set an option byte, a protection or an OTP bit to get past a refusal.**
+Several cannot be undone, and none makes these targets run.
 
 ## Brown-out detection is a security setting here, not a reliability one
 

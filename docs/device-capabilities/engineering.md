@@ -1,6 +1,6 @@
 # Device capabilities: engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -95,8 +95,8 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   above. It is off after boot, and the first `I2C_CONFIG` or `I2C_XFER` the
   device accepts switches it on and takes the two pins the board profile names
   (`TFW_I2C_PIN_SDA`, `_SCL`). A transfer nobody answers was accepted, and keeps
-  them. From then on `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE` and
-  the 1-Wire commands answer `TFW_ERR_RESERVED_PIN` on them, and `DIGITAL_READ`
+  them. From then on `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`, `TONE`
+  and the 1-Wire commands answer `TFW_ERR_RESERVED_PIN` on them, and `DIGITAL_READ`
   still works. While a timed hold or PWM is on SDA or SCL the first I2C command
   answers `TFW_ERR_BUSY`, and a refused command takes nothing. The ATmega328P,
   ATmega2560 and ATmega32U4 profiles name their pins; a board that names none
@@ -114,10 +114,15 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   in the `CAPS` pin page, because a host that cannot tell them apart moves a
   load to a different pin when the correct fix is a different build.
 - **`TONE` is refused on every pin except `TFW_TONE_PIN`.** One timer, one
-  output-compare pin; there is no bit-banged fallback.
+  output-compare pin; there is no bit-banged fallback. `tfw_gpio_resolve` runs
+  before the comparison with `TFW_TONE_PIN`, so a pin number outside the table
+  answers what `tfw_board_pin` answers, a reserved pin or one SPI or I2C holds
+  answers `TFW_ERR_RESERVED_PIN`, and only an ordinary pin answers
+  `TFW_ERR_UNSUPPORTED`.
 - **An EEPROM write must clear the reserved region for its *entire* span,
   not just its start address.** The region is `0x000`-`0x13F`, which on the
-  ATmega2560 takes in the swap journal at `0x0E0`-`0x0E9`. A write beginning at
+  ATmega2560 and the MPS2 two-slot builds takes in the swap journal at
+  `0x0E0`-`0x0E9` and the confirm request at `0x0EA`-`0x134`. A write beginning at
   `0x13C` for 8 bytes is refused whole, not written in part. The bound is
   `TFW_BOOT_EE_LEN` (`0x140`, 320 bytes).
 - **A write that touches the network block (`0x140`-`0x15F`,
@@ -180,7 +185,7 @@ the dispatcher and CRC errors from the framer.
 | status | when |
 |---|---|
 | `TFW_ERR_BAD_PIN` | pin index does not exist on this board |
-| `TFW_ERR_UNSUPPORTED` | pin exists but lacks the capability (no ADC channel, no compare unit, tone on the wrong pin), or the feature was compiled out |
+| `TFW_ERR_UNSUPPORTED` | pin exists but lacks the capability (no ADC channel, no compare unit, tone on an ordinary pin that is not the tone pin), or the feature was compiled out |
 | `TFW_ERR_RESERVED_PIN` | pin is `/RESET` or claimed by this build (UART, soft-UART bit clock); MOSI, SCK or SS once SPI is on; SDA or SCL once I2C is on; also a reserved 1-Wire pin |
 | `TFW_ERR_PROTECTED_REGION` | target is platform-reserved: an EEPROM write into `0x000`-`0x13F` (`TFW_BOOT_EE_LEN`), the I2C reserved or element address, the OPTIGA Trust M address on a build that links it, a reserved SPI chip-select, MOSI or SCK as the chip-select, SDA or SCL as the chip-select once I2C is on, or any `I2C_CONFIG` on an element build |
 | `TFW_ERR_AUTH_REQUIRED` | an EEPROM read of `0x000`-`0x13F`, or a write into the network block, with no authenticated session, on a build that has one |
@@ -235,12 +240,12 @@ the file that meets it and the host test that holds it.
 | the pin scheduler as wire commands | met | `src/caps/sched.c` | `test_sched.c` `test_a_deadline_across_the_millisecond_wrap_is_honoured`, `test_a_reserved_pin_cannot_be_scheduled` |
 | analog read | met | `src/caps/analog.c` | `test_analog.c` `test_reading_an_analog_pin_uses_the_right_channel` |
 | PWM | met | `src/caps/pwm.c` | `test_pwm.c` `test_a_duty_of_zero_disconnects_rather_than_holding_low`, `test_a_pwm_write_the_hal_refuses_leaves_the_pin_mode` |
-| tone | met | `src/caps/tone.c` | `test_pwm.c` `test_tone_starts_and_stops` |
+| tone | met | `src/caps/tone.c` | `test_pwm.c` `test_tone_starts_and_stops`, `test_tone_on_a_reserved_pin_that_is_not_the_tone_pin_is_reserved`, `test_tone_on_an_ordinary_pin_that_is_not_the_tone_pin_is_unsupported` |
 | pulse | met | `src/caps/pulse.c` | `test_pulse.c` `test_pulse_in_returns_the_measured_width`, `test_capture_returns_the_intervals_a_host_turns_into_bits` |
 | EEPROM | met | `src/caps/storage.c` | `test_storage.c` `test_a_round_trip_through_the_user_area` |
 | I²C, SPI and 1-Wire | met | `src/caps/bus.c` | `test_bus.c` `test_an_i2c_transfer_reaches_the_addressed_device`, `test_an_spi_transfer_is_full_duplex`, `test_a_onewire_sensor_exchange_needs_no_sensor_code_in_firmware` |
 | SPI holds MOSI, SCK and SS from its first use until reset | met | `src/caps/bus.c` `tfw_bus_spi_take`; `src/caps/gpio.c` `tfw_gpio_resolve` | `test_bus.c` `test_the_first_spi_command_switches_spi_on_with_the_defaults`, `test_spi_does_not_take_a_pin_under_a_hold_pwm_or_tone`, `test_timer_pwm_tone_and_onewire_on_an_spi_pin_are_reserved`, `test_an_spi_driver_takes_the_pins_at_its_start`, `test_an_spi_driver_that_finds_a_pin_held_drives_none`, `test_a_transfer_after_a_driver_runs_with_the_hosts_spi_config`, `test_a_boot_forgets_who_held_the_bus_and_its_settings`; `sdk/go/spi_boot_tfwsim_test.go`; `test_gpio.c` `test_pin_mode_and_digital_write_on_an_spi_pin_are_reserved` |
-| I2C holds SDA and SCL from its first command until reset | met | `src/caps/bus.c` `tfw_bus_i2c_take`; `src/caps/gpio.c` `tfw_gpio_resolve` | `test_i2c_pins.c` `test_the_first_i2c_xfer_switches_i2c_on_at_the_default_rate_and_keeps_the_pins`, `test_pin_mode_digital_write_timer_pwm_and_onewire_on_a_kept_i2c_pin_are_reserved`, `test_an_i2c_command_under_a_hold_on_sda_or_scl_is_busy_and_takes_nothing`, `test_a_refused_i2c_command_takes_no_pin`; each AVR board's `test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits` |
+| I2C holds SDA and SCL from its first command until reset | met | `src/caps/bus.c` `tfw_bus_i2c_take`; `src/caps/gpio.c` `tfw_gpio_resolve` | `test_i2c_pins.c` `test_the_first_i2c_xfer_switches_i2c_on_at_the_default_rate_and_keeps_the_pins`, `test_pin_mode_digital_write_timer_pwm_and_onewire_on_a_kept_i2c_pin_are_reserved`, `test_an_i2c_command_under_a_hold_on_sda_or_scl_is_busy_and_takes_nothing`, `test_a_refused_i2c_command_takes_no_pin`; `test_i2c_pins_tone.c` `test_tone_on_a_kept_i2c_pin_is_reserved`; each AVR board's `test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits` |
 | every command refuses a payload outside its bounds, and a HAL or bus error reaches the host with no reply bytes | met | `src/core/dispatch.c`, `src/caps/*.c` | `test_caps_faults.c` `test_every_capability_refuses_a_payload_outside_its_bounds` and its bus, EEPROM and gpio fault tests |
 | the HAL is substituted at link time, never through a vtable | met, enforced | `include/tfw/hal.h`; `mk/host.mk` links `test/mock/hal_mock.c` in place of `src/hal/<arch>/`; `make lint-no-vtable` (in `make lint`) refuses a function pointer that stands for a HAL function | a `hal.h` function the mock lacks fails `make host-test`; `make lint-grep-selftest` plants a table and must see the gate fail, and a callback parameter must pass |
 | a held pin reverts on time whether or not the host is present | met | `src/caps/sched.c` `tfw_sched_poll`; `src/caps/pwm.c` `tfw_pwm_release`; `src/caps/tone.c` `tfw_tone_release` | `test_sched.c` `test_a_timed_pin_reverts_without_the_host`, `test_a_revert_the_hal_refuses_keeps_the_timer_and_the_next_sweep_retries`, `test_a_hold_on_a_pin_under_pwm_disconnects_it_and_reverts_on_time`, `test_pwm_write_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time`, `test_a_hold_on_the_tone_pin_stops_the_tone_and_reverts_on_time`, `test_tone_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time`; `test_sched_no_pwm_tone.c` `test_a_hold_arms_and_reverts_with_the_stand_ins_linked`; `test_caps_faults.c` `test_a_cancel_that_cannot_apply_the_final_level_keeps_the_timer`, `test_a_failed_rearm_keeps_the_first_deadline` |
@@ -250,11 +255,13 @@ the file that meets it and the host test that holds it.
 
 Unit tests (`test/unit/test_gpio.c`, `test_sched.c`, `test_analog.c`,
 `test_pwm.c`, `test_pulse.c`, `test_storage.c`, `test_bus.c`,
-`test_i2c_pins.c`, `test_caps_faults.c`) run on the host
+`test_i2c_pins.c`, `test_i2c_pins_tone.c`, `test_caps_faults.c`) run on the host
 against `test/mock/hal_mock.c` and drive commands through `tfw_dispatch()`
 exactly as the framer would — no serial, no board. `test_i2c_pins.c` is built
 three times, against the ATmega328P, ATmega2560 and ATmega32U4 profiles, and
-names SDA and SCL by the profile's macros. Time-dependent behaviour
+names SDA and SCL by the profile's macros. `test_i2c_pins_tone.c` is built for
+the first two, because the ATmega32U4 has no tone.
+Time-dependent behaviour
 (the scheduler's 49.7-day wrap) is asserted by setting the mock clock
 (`tfw_mock_set_millis`, `tfw_mock_advance`) rather than waiting for it. Mock
 state is inspected through `tfw_mock_pin_level`, `tfw_mock_pin_is_output`,

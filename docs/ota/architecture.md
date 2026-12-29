@@ -1,6 +1,6 @@
 # OTA — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED where the ADR's decisions are ACCEPTED; PROPOSED
@@ -160,7 +160,7 @@ Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
    arms the watchdog and boots it once on trial. The application calls
    `tfw_app_after_update`.
 5. The control plane attests the device within the trial timeout
-   (`TFW_OTA_TRIAL_TIMEOUT_S`, 60 s on every board) and appraises `FWHash`
+   (`TFW_OTA_TRIAL_TIMEOUT_S`, 60 s on every board that sets it) and appraises `FWHash`
    through go-quicbaas. If the appraisal passes it sends `OTA_AUTH` and
    `OTA_CONFIRM` (`0x6E`). The application writes the confirm request,
    `TFW_BOOT_CONFIRM_LEN` (75) bytes at EEPROM `0x0EA`–`0x134` on the 2560.
@@ -192,9 +192,9 @@ network input.
 
 | Board | Boot | Application | Transports in the shipped image |
 |---|---|---|---|
-| ATmega2560 | serial session, swap-move, trial; or store read, swap-move, trial, with the confirm request. Each fits the 8 192-byte boot section; both together do not ("The 2560 with OTA and the store", below). `make bootloader-check` prints each row's size | `ETH=1`, stager, manifest reader: 29 384 of 65 536 with `CRYPTO=atecc608a`, 39 702 with the default `auto` | both |
-| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. `make bootloader-check` prints the sizes | `ETH=1`, stager: 22 964 (W5100). No manifest reader: `mk/firmware.mk` refuses `OTA_MANIFEST=1` on this board | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
-| ATmega32U4 | verify only, the base row: 3 700 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 710 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); with the stager 18 522 of 14 336, 4 186 over, so no image ships it | follow-up |
+| ATmega2560 | serial session, swap-move, trial; or store read, swap-move, trial, with the confirm request. Each fits the 8 192-byte boot section; both together do not ("The 2560 with OTA and the store", below). `make bootloader-check` prints each row's size | `ETH=1`, stager, manifest reader: 29 522 of 65 536 with `CRYPTO=atecc608a`, 39 790 with the default `auto` | both |
+| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. `make bootloader-check` prints the sizes | `ETH=1`, stager: 23 072 (W5100). No manifest reader: `mk/firmware.mk` refuses `OTA_MANIFEST=1` on this board | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
+| ATmega32U4 | verify only, the base row: 3 700 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 710 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); with the stager 18 626 of 14 336, 4 290 over, so no image ships it | follow-up |
 
 ### Slot layout per board class
 
@@ -208,11 +208,11 @@ rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([below](#atmega2560-ab-by-swap-move)) |
 | ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (it overflows its 4 096-byte boot section); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager does not fit the 14 336-byte budget ([engineering.md](engineering.md#the-32u4-measured)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
-| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started ([plan 1692](../plans/1692.md)) |
+| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | the staging and install session over PSA Firmware Update (`src/tz/ota_fwu_psa.c`) and `make tfm-ota-image` are written; the session runs on the host only (`test/unit/test_ota_fwu_psa.c`), and no image links it. The trial, the confirm and `OTA_INFO` are not written ([plan 1692](../plans/1692.md)) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
 | Cortex-M on tfw-boot (mps2-an500) | per part | the store row and the A/B row (`BOOT_SUPPORTED`); no `BOOT_OTA=1` row | rows in `BOOT_SUPPORTED` |
-| STM32H573I-DK on tfw-boot | 2 MB | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
-| i.MX 95 M7 (frdm-imx95-m7) | 256 KiB ITCM | AHAB, pending #15 (ADR decision 12) | not started |
+| STM32H573I-DK, Pico 2 W, nRF54L15-DK and FRDM-MCXN947 on tfw-boot | per part | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
+| i.MX 95 M7 (frdm-imx95-m7) | 256 KiB ITCM | AHAB, pending #15 (ADR decision 12) | the install-time check of the trailer, the manifest and the floor is written (`src/core/ota_gate_imx95.c`) and runs on the host; no image stages an update or links it |
 
 ## Device state machine
 
@@ -446,7 +446,7 @@ ADR decision 5. It advances only at settle, never on a trial boot.
 | AVR element (ATECC608C), every shipped AVR board | the element's monotonic counter 0, `TFW_ATECC_COUNTER_BOOT` |
 | AVR soft | `rollback_floor`, 4 bytes at platform-block offset 40 (`0x028`–`0x02B`, `TFW_BOOT_EE_O_ROLLBACK_FLOOR`), inside tfw-boot's `[0x000, 0x140)` ([../secure-boot/api.md](../secure-boot/api.md#reserved-eeprom)); it holds against a replayed image, not against code on the device |
 | ESP32 (ESP32-P4 board, QEMU) | layer 0's software floor: a two-copy record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), written only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`); it holds against a remote downgrade, not against someone who can write the flash ([user.md](user.md#the-esp32-floor)). ESP-IDF's eFuse anti-rollback runs on the esp32c3 QEMU machine only (`ESP_ANTI_ROLLBACK_TARGETS`, `boards/esp32-qemu/profile.mk`), where `TFW_L0_FUSE_FLOOR` holds the fuse against the image's `secure_version` and the record against its `image_version` (`mk/arch/esp32-targets.mk`); the flag is off on every other target and both boards |
-| Cortex-M33 under TF-M | MCUboot's security counter in TF-M's non-volatile counters |
+| Cortex-M33 under TF-M | MCUboot's security counter in TF-M's non-volatile counters, which BL2 alone reads and raises; the update partition refuses an image below the last confirmed one's number before the install ([plan 1692](../plans/1692.md#the-floor-and-the-report)) |
 
 No new EEPROM byte is needed. Every OTA record (`boot_state` at offset 48, the
 swap journal, the confirm request) is already inside `[0x000, 0x140)`
@@ -1102,5 +1102,7 @@ already decided are recorded in the ADR, "Still PROPOSED: open questions".
    (ADR decision 5); none before the first v1 production release candidate, no
    fuse burn on any board before it, and a fuse simulation tier first. The
    floor every release raises is the software record in `tfw_floor`
-   ([api.md](api.md), "ESP32"). Layer 0 and ESP-IDF's bootloader raise it,
-   after a confirmed trial only.
+   ([api.md](api.md), "ESP32"). Layer 0 alone raises it,
+   after a confirmed trial only. The eFuse floor is a second one, which
+   ESP-IDF's bootloader raises where its anti-rollback is on: today the esp32c3
+   under QEMU only.

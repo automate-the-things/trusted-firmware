@@ -95,6 +95,18 @@ coswid-ref:
 	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1
 endif
 
+## sbom-go: a CycloneDX SBOM of each Go module (<name>.cdx.json, and <name>.test.cdx.json with what only its tests link) in build/release/sbom
+# Offline, from the module cache the image pre-fetched. The tags are the module's own, never
+# GO_BUILD_TAGS: a stage's test tags do not change what a release links.
+sbom-go-run = GOFLAGS='-mod=readonly$(2)' GOPROXY=off GOMODCACHE=$(DEPS_SEED_GOMODCACHE) \
+	  python3 -B scripts/sbom_go.py $(GO) $(1) $(REL_DIR)/sbom/$(subst /,-,$(1))
+.PHONY: sbom-go
+sbom-go:
+	$(call require-tools,$(GO) cyclonedx-gomod cyclonedx python3)
+	@$(call sbom-go-run,$(SDK_DIR))
+	@$(call sbom-go-run,$(XKMS_DIR), -tags=$(subst $(go_tags_space),$(go_tags_comma),$(strip $(XKMS_TAGS))))
+	@$(call sbom-go-run,test/integration/esp32)
+
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's rule runs this one
 # again under it, so the HEX it measures, the ELF and HEX it hashes and the manifest it writes are
 # one build's (review #1645 round 5).
@@ -263,19 +275,40 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
-## sbom: what this image is built from, by content hash
-sbom:
-	@mkdir -p $(REL_DIR)
-	@printf '{\n  "format": "trusted-firmware/sbom/v1",\n' > $(REL_DIR)/sbom.json
-	@printf '  "version": "%s",\n' "$$(cat VERSION)" >> $(REL_DIR)/sbom.json
-	@printf '  "toolchain": { "arch": "%s", "compiler": "%s", "version": "%s", "libc": "%s" },\n' \
-	   "$(ARCH)" "$(ARCH_CC)" "$$($(ARCH_CC) -dumpversion)" "$(ARCH_LIBC)" >> $(REL_DIR)/sbom.json
-	@printf '  "vendored": [\n' >> $(REL_DIR)/sbom.json
-	@grep -oE '^    [0-9a-f]{64}  [A-Za-z0-9_.-]+$$' test/third_party/MANIFEST.md \
-	   | sed 's/^    //' \
-	   | awk '{printf "    { \"file\": \"%s\", \"sha256\": \"%s\" }%s\n", $$2, $$1, (NR==n?"":",")}' n=$$(grep -cE '^    [0-9a-f]{64}  ' test/third_party/MANIFEST.md) \
-	   >> $(REL_DIR)/sbom.json
-	@printf '  ]\n}\n' >> $(REL_DIR)/sbom.json
-	@echo "sbom: $(REL_DIR)/sbom.json"
+.PHONY: provenance provenance-one
 
-.PHONY: provenance provenance-one sbom
+## sbom: one CycloneDX SBOM for each board and tier, from the sources its objects read
+sbom:
+	@n=0; \
+	for b in $(FIRMWARE_BOARDS); do \
+	  tiers=$$($(MAKE) -s board-tiers BOARD=$$b) || exit 1; \
+	  for t in $$tiers; do \
+	    $(MAKE) --no-print-directory sbom-one BOARD=$$b CRYPTO=$$t \
+	        SOURCE_COMMIT=$(SOURCE_COMMIT) || exit 1; \
+	    n=$$((n+1)); \
+	  done; \
+	done; \
+	[ "$$n" -gt 0 ] || { echo "sbom: no board and tier: nothing written"; exit 1; }; \
+	echo "sbom: $$n SBOM(s) in $(REL_DIR)"
+
+CYCLONEDX  ?= cyclonedx
+DPKG_QUERY ?= dpkg-query
+
+# The .d files beside the image's objects name every source and header it read
+# (scripts/sbom_firmware.py). The file is published only when it validates. A TZ=1
+# image links TF-M's prebuilt libraries, which no .d file names, so it is refused.
+sbom-one: export TFW_REL_VERSION = $(value VERSION)
+sbom-one: $(TARGET).elf
+	@$(if $(filter 1,$(TZ)),echo "sbom: TZ=1 links TF-M libraries that no .d file names: nothing written" >&2; exit 1,:)
+	@mkdir -p $(REL_DIR)
+	@set -e; out="$(REL_DIR)/$(REL_NAME).cdx.json"; \
+	 t=$$(mktemp -d "$$out.XXXXXX"); trap 'rm -rf "$${t:?}"' EXIT; \
+	 python3 -B scripts/sbom_firmware.py --name "$(REL_NAME)" --version "$$TFW_REL_VERSION" \
+	   --source-commit "$(SOURCE_COMMIT)" --cc "$(ARCH_CC)" --libc "$(ARCH_LIBC)" \
+	   --dpkg-query "$(DPKG_QUERY)" $(patsubst %.o,%.d,$(FW_OBJS) $(APP_FW_OBJS)) > "$$t/bom.json"; \
+	 $(CYCLONEDX) validate --input-format json --input-version v1_6 --fail-on-errors \
+	   --input-file "$$t/bom.json"; \
+	 mv -fT "$$t/bom.json" "$$out"
+	@echo "  $(REL_DIR)/$(REL_NAME).cdx.json"
+
+.PHONY: sbom sbom-one

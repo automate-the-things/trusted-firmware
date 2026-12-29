@@ -627,6 +627,12 @@ class HwTestTfmWiring(unittest.TestCase):
         self.assertIn("-run '^TestTFMWire$'", out)
         self.assertIn("./e2e/", out)
 
+    def test_hw_tfm_hands_the_wire_test_its_board_list(self):
+        # TestTFMWire skips a board the list does not name, so a list that
+        # did not reach it would pass a run that enrolled nothing.
+        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1", f"DEVICEID={DEVICEID}")
+        self.assertIn("TFW_HW_TFM_BOARDS='stm32h573i-dk mps2-an505'", out)
+
     def test_wire_test_off_by_default(self):
         out = self.run_n(f"BOARD={BOARD}")
         self.assertIn('[ "0" = 1 ]', out)
