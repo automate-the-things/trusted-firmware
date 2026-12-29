@@ -37,6 +37,9 @@
 /* An image that runs on into the slot's second sector, which an upload of the
  * first sector alone leaves as it was. */
 #define LONG_APP_LEN (MOCK_ESP_SECTOR + APP_LEN)
+#define ENV_LEN  230u     /* the manifest envelope's length */
+/* The whole upload of an image of app bytes, its signature sector included. */
+#define SEALED(app) mock_esp_sealed_len((app) + TFW_BOOT_TRAILER_LEN, ENV_LEN)
 
 static uint8_t img[MOCK_ESP_SLOT_LEN];
 static uint8_t running[MOCK_ESP_SLOT_LEN];
@@ -139,7 +142,8 @@ static void stage(uint32_t len, uint32_t secure_version)
 }
 
 /* The layout the build signs (mk/arch/esp32-targets.mk): ESP-IDF's image of
- * app bytes, digest appended, then trailer v1 naming that digest and its span.
+ * app bytes, digest appended, then trailer v1 naming that digest and its span,
+ * then the envelope, padding and signature sector.
  * secure_version is the app description's (ESP_SECURE_VERSION), version the
  * trailer's (ESP_IMAGE_VERSION). */
 static void signed_image(uint32_t app, uint32_t secure_version, uint32_t version)
@@ -156,13 +160,14 @@ static void signed_image(uint32_t app, uint32_t secure_version, uint32_t version
     put32(&t[TFW_BOOT_TR_IMAGE_LEN], app - TFW_BOOT_MEASURE_LEN);
     memcpy(&t[TFW_BOOT_TR_MEASUREMENT], &img[app - TFW_BOOT_MEASURE_LEN], TFW_BOOT_MEASURE_LEN);
     memset(&t[TFW_BOOT_TR_SIGNATURE], 0x5A, TFW_BOOT_SIG_LEN);   /* layer 0's to verify */
+    mock_esp_seal(img, app + TFW_BOOT_TRAILER_LEN, ENV_LEN);
 }
 
 /* img as it stands, streamed whole and ended. */
 static void stage_img(uint32_t app)
 {
-    TEST_ASSERT_EQUAL(TFW_OK, begin(app + TFW_BOOT_TRAILER_LEN));
-    stream(0u, app + TFW_BOOT_TRAILER_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, begin(SEALED(app)));
+    stream(0u, SEALED(app));
     TEST_ASSERT_EQUAL(TFW_OK, end());
 }
 
@@ -781,7 +786,7 @@ static void test_activate_needs_an_ota_auth_just_before(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_CMD_OTA_AUTH, NULL, 0u, out, sizeof out));
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, activate(0u));
     expect_nothing_activated();
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);   /* still activatable */
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));   /* still activatable */
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
 }
 
@@ -805,10 +810,10 @@ static void test_activate_needs_an_ended_image(void)
 {
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, authorized_activate(0u));   /* idle */
     signed_image(APP_LEN, 2u, 2u);
-    TEST_ASSERT_EQUAL(TFW_OK, begin(APP_LEN + TFW_BOOT_TRAILER_LEN));
+    TEST_ASSERT_EQUAL(TFW_OK, begin(SEALED(APP_LEN)));
     stream(0u, APP_LEN);
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, authorized_activate(0u));   /* receiving */
-    stream(APP_LEN, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    stream(APP_LEN, SEALED(APP_LEN));
     mock_esp.end_err = ESP_ERR_OTA_VALIDATE_FAILED;
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, end());
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, authorized_activate(0u));   /* failed */
@@ -860,7 +865,7 @@ static void test_activate_refuses_a_trailer_layer_0_would_refuse(void)
         stage_img(APP_LEN);
         TEST_ASSERT_EQUAL_MESSAGE(cases[i].st, authorized_activate(0u), "case");
         expect_nothing_activated();
-        expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+        expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
     }
 }
 
@@ -1136,20 +1141,27 @@ static void test_info_reports_no_trailer_past_the_uploaded_length(void)
 }
 
 /* The digest past a short upload is the earlier image's, never this one's:
- * OTA_INFO answers no digest at all, with an appended digest or without. */
+ * OTA_INFO answers no digest at all, with an appended digest or without, and
+ * reads neither the digest nor the description before it knows the extent. */
 static void test_info_on_an_image_past_the_upload_is_internal(void)
 {
     uint8_t out[INFO_LEN];
 
     stage_the_first_sector_again();
     memset(out, 0xEE, sizeof out);
+    mock_esp.desc_reads = 0u;
+    mock_esp.sha_reads  = 0u;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
     TEST_ASSERT_EACH_EQUAL_UINT8(0xEEu, out, INFO_LEN);
     mock_esp.no_hash = 1u;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
     TEST_ASSERT_EACH_EQUAL_UINT8(0xEEu, out, INFO_LEN);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.desc_reads);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.sha_reads);
     mock_esp.no_hash = 0u;
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.desc_reads);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.sha_reads);
 
     /* The image sent whole answers again. */
     stage_img(LONG_APP_LEN);
@@ -1169,6 +1181,72 @@ static void test_activate_reads_no_trailer_past_the_upload(void)
     expect_nothing_activated();
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
     expect_status(TFW_STAGE_COMPLETE, MOCK_ESP_SECTOR);
+}
+
+/* The same image again, its trailer whole but the upload short of the
+ * signature sector's end. The slot can still hold that sector from the first
+ * upload, and it is not this one's: only the whole sealed image activates. */
+static void test_activate_wants_the_whole_sealed_image_uploaded(void)
+{
+    const uint32_t env    = APP_LEN + TFW_BOOT_TRAILER_LEN;   /* its length's first byte */
+    const uint32_t cuts[] = { env, env + 1u, env + 2u, env + 2u + ENV_LEN,
+                              MOCK_ESP_SECTOR, SEALED(APP_LEN) - 1u };
+    uint8_t  out[INFO_LEN];
+    unsigned i;
+
+    for (i = 0u; i < sizeof cuts / sizeof cuts[0]; i++) {
+        setUp();
+        stage_signed(2u);
+        TEST_ASSERT_EQUAL(TFW_OK, begin(cuts[i]));
+        stream(0u, cuts[i]);
+        TEST_ASSERT_EQUAL(TFW_OK, end());
+        TEST_ASSERT_EQUAL_MESSAGE(TFW_ERR_RANGE, authorized_activate(0u), "cut");
+        expect_nothing_activated();
+        TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
+        expect_status(TFW_STAGE_COMPLETE, cuts[i]);
+        /* OTA_INFO still names the version: the trailer was uploaded. */
+        TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+        TEST_ASSERT_EQUAL_UINT32(2u, get32(&out[8]));
+    }
+    stage_img(APP_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+/* Layer 0 refuses an envelope length outside 1..TFW_SUIT_ENVELOPE_MAX (320),
+ * erased flash among them, at the trial boot: refused here first. */
+static void test_activate_refuses_an_envelope_length_layer_0_would_refuse(void)
+{
+    static const struct { uint16_t len; tfw_status_t st; } cases[] = {
+        { 0u,      TFW_ERR_RANGE },
+        { 1u,      TFW_OK },
+        { 320u,    TFW_OK },
+        { 321u,    TFW_ERR_RANGE },
+        { 0xFFFFu, TFW_ERR_RANGE },
+    };
+    unsigned i;
+
+    for (i = 0u; i < sizeof cases / sizeof cases[0]; i++) {
+        setUp();
+        signed_image(APP_LEN, 2u, 2u);
+        img[APP_LEN + TFW_BOOT_TRAILER_LEN]      = (uint8_t)cases[i].len;
+        img[APP_LEN + TFW_BOOT_TRAILER_LEN + 1u] = (uint8_t)(cases[i].len >> 8);
+        stage_img(APP_LEN);
+        TEST_ASSERT_EQUAL_MESSAGE(cases[i].st, authorized_activate(0u), "envelope length");
+        TEST_ASSERT_EQUAL_UINT(cases[i].st == TFW_OK ? 1u : 0u, mock_esp.auth_writes);
+        TEST_ASSERT_EQUAL_UINT(cases[i].st == TFW_OK ? 1u : 0u, mock_esp.set_boots);
+    }
+}
+
+static void test_an_unreadable_envelope_length_is_internal(void)
+{
+    stage_signed(2u);
+    mock_esp.read_err  = ESP_FAIL;
+    mock_esp.read_skip = 1u;   /* the trailer's read */
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_activate(0u));
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.read_skip);
+    expect_nothing_activated();
+    mock_esp.read_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
 }
 
 /* Version 0 says no trailer was found, never that the look for one failed. */
@@ -1271,7 +1349,7 @@ static void test_an_image_that_ends_inside_its_digest_is_refused(void)
     put32(&mock_esp.flash[1][MOCK_ESP_O_END], TFW_BOOT_MEASURE_LEN);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
     expect_nothing_activated();
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
 }
 
 static void test_an_image_that_ends_past_the_slot_is_refused(void)
@@ -1280,17 +1358,17 @@ static void test_an_image_that_ends_past_the_slot_is_refused(void)
     put32(&mock_esp.flash[1][MOCK_ESP_O_END], (uint32_t)mock_esp_slot(1u)->size + 1u);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
     expect_nothing_activated();
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
 }
 
 static void test_an_image_with_no_room_for_its_trailer_is_refused(void)
 {
     stage_signed(2u);
     put32(&mock_esp.flash[1][MOCK_ESP_O_END],
-          (uint32_t)mock_esp_slot(1u)->size - TFW_BOOT_TRAILER_LEN + 1u);
+          SEALED(APP_LEN) - TFW_BOOT_TRAILER_LEN + 1u);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
     expect_nothing_activated();
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
 }
 
 static void test_a_slot_whose_digest_cannot_be_read_is_internal(void)
@@ -1299,7 +1377,7 @@ static void test_a_slot_whose_digest_cannot_be_read_is_internal(void)
     mock_esp.len[1] = TFW_BOOT_MEASURE_LEN;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_activate(0u));
     expect_nothing_activated();
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
 }
 
 static void test_a_slot_with_no_app_description_is_internal(void)
@@ -1308,7 +1386,7 @@ static void test_a_slot_with_no_app_description_is_internal(void)
     mock_esp.flash[1][0x20] ^= 0x01u;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_activate(0u));
     expect_nothing_activated();
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
 }
 
 static void test_stage_activate_with_no_ended_image_sets_no_boot_slot(void)
@@ -1339,7 +1417,7 @@ static void test_info_on_an_ended_session_with_no_description_is_internal(void)
     memset(out, 0xEE, sizeof out);
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
     TEST_ASSERT_EACH_EQUAL_UINT8(0xEEu, out, INFO_LEN);
-    expect_status(TFW_STAGE_COMPLETE, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    expect_status(TFW_STAGE_COMPLETE, SEALED(APP_LEN));
 }
 
 /* ------------------------------------------------- OTA_CONFIRM and the trial */
@@ -1604,6 +1682,9 @@ int main(void)
     RUN_TEST(test_info_reports_no_trailer_past_the_uploaded_length);
     RUN_TEST(test_info_on_an_image_past_the_upload_is_internal);
     RUN_TEST(test_activate_reads_no_trailer_past_the_upload);
+    RUN_TEST(test_activate_wants_the_whole_sealed_image_uploaded);
+    RUN_TEST(test_activate_refuses_an_envelope_length_layer_0_would_refuse);
+    RUN_TEST(test_an_unreadable_envelope_length_is_internal);
     RUN_TEST(test_info_on_an_image_esp_idf_cannot_walk_is_internal);
     RUN_TEST(test_a_confirm_of_an_image_esp_idf_cannot_walk_writes_no_request);
     RUN_TEST(test_the_application_never_writes_the_floor);
