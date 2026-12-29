@@ -11,11 +11,15 @@
  * it clears MB once the driver has polled it busy_polls times. The
  * addresses are the driver's, not confirmed against RM0481. A board has not
  * run them.
+ *
+ * Built twice (mk/host.mk): at the 64 MHz this firmware sets, and as
+ * test_h5_eth_mdio_regs_tfm at the 240 MHz TF-M leaves.
  */
 #include <stdint.h>
 #include <string.h>
 
 #include "unity.h"
+#include "tfw/config.h"
 #include "soc_regs.h"
 #include "regfile_model.h"
 #include "h5_mdio_model.h"
@@ -24,6 +28,8 @@
 #define AHB1ENR    (TFW_H5_RCC_BASE + 0x88u)
 #define SBS_PMCR   (0x44000400u + 0x100u)
 #define GOC_WRITE  (0x1u << 2)
+/* MACMDIOAR CR, bits 11:8: HCLK over 42 at 64 MHz, over 102 at 240 MHz. */
+#define CR         ((TFW_CM_CPU_HZ == 240000000uL ? 0x4u : 0x0u) << 8)
 
 /* The init state the register file holds at the first captured command. */
 static uint32_t first_pmcr, first_ahb1, first_moder_a, first_moder_c, commands;
@@ -70,7 +76,7 @@ void test_a_read_names_the_phy_and_register_and_waits_on_mb(void)
     regfile_model_poke(MACMDIODR, 0x5A5A5A5Au);   /* stale until MB clears */
     reply = 0xABCD1234u;
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_read(0x01u, 0x02u, &v));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x02u << 16) | GOC_READ | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x02u << 16) | CR | GOC_READ | MB, issued);
     TEST_ASSERT_EQUAL_UINT32(3u, seen);
     TEST_ASSERT_EQUAL_HEX16(0x1234u, v);
     TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(MACMDIOAR) & MB);
@@ -80,7 +86,7 @@ void test_a_write_loads_dr_then_issues_the_write_and_waits_on_mb(void)
 {
     regfile_model_poke(MACMDIODR, 0x5A5A5A5Au); /* stale */
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_write(0x1Fu, 0x00u, 0x8000u));
-    TEST_ASSERT_EQUAL_HEX32((0x1Fu << 21) | GOC_WRITE | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x1Fu << 21) | CR | GOC_WRITE | MB, issued);
     TEST_ASSERT_EQUAL_HEX32(0x8000u, issued_dr);
     TEST_ASSERT_EQUAL_HEX32(0x8000u, regfile_model_peek(MACMDIODR));
     TEST_ASSERT_EQUAL_UINT32(3u, seen);
@@ -131,13 +137,13 @@ void test_a_phy_or_register_past_five_bits_is_masked(void)
     uint16_t v = 0u;
 
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_read(0x21u, 0x3Fu, &v));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x1Fu << 16) | GOC_READ | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x1Fu << 16) | CR | GOC_READ | MB, issued);
 }
 
 void test_a_write_masks_a_phy_or_register_past_five_bits(void)
 {
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_write(0x21u, 0x3Fu, 0x1234u));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x1Fu << 16) | GOC_WRITE | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x1Fu << 16) | CR | GOC_WRITE | MB, issued);
     TEST_ASSERT_EQUAL_HEX32(0x1234u, issued_dr);
 }
 
@@ -146,7 +152,7 @@ void test_a_write_after_a_read_issues_a_write_on_its_own_phy_and_register(void)
     uint16_t v = 0u;
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_read(0x1Fu, 0x1Fu, &v));
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_write(0x01u, 0x00u, 0x8000u));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | GOC_WRITE | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | CR | GOC_WRITE | MB, issued);
     TEST_ASSERT_EQUAL_HEX32(0x8000u, issued_dr);
     TEST_ASSERT_EQUAL_UINT32(6u, seen);
 }
@@ -155,7 +161,7 @@ void test_a_write_after_a_write_drops_the_previous_phy_and_register(void)
 {
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_write(0x1Fu, 0x1Fu, 0xFFFFu));
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_write(0x01u, 0x00u, 0x8000u));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | GOC_WRITE | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | CR | GOC_WRITE | MB, issued);
     TEST_ASSERT_EQUAL_HEX32(0x8000u, issued_dr);
     TEST_ASSERT_EQUAL_UINT32(6u, seen);
 }
@@ -187,7 +193,7 @@ void test_a_write_waits_out_a_command_still_busy_then_issues_its_own(void)
     /* A read still in flight: the write must wait it out, not refuse. */
     regfile_model_poke(MACMDIOAR, (0x1Fu << 21) | (0x1Fu << 16) | GOC_READ | MB);
     TEST_ASSERT_EQUAL_INT(0, tfw_h5_eth_mdio_write(0x01u, 0x00u, 0x8000u));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | GOC_WRITE | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | CR | GOC_WRITE | MB, issued);
     TEST_ASSERT_EQUAL_HEX32(0x8000u, issued_dr);
     TEST_ASSERT_EQUAL_UINT32(6u, seen);   /* 3 on the old read, 3 on its own */
 }
@@ -206,7 +212,7 @@ void test_a_command_that_never_ends_fails_the_read(void)
 
     busy_polls = NEVER;
     TEST_ASSERT_EQUAL_INT(-1, tfw_h5_eth_mdio_read(0x01u, 0x02u, &v));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x02u << 16) | GOC_READ | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | (0x02u << 16) | CR | GOC_READ | MB, issued);
     TEST_ASSERT_EQUAL_HEX16(0xA5A5u, v);
 }
 
@@ -214,7 +220,7 @@ void test_a_command_that_never_ends_fails_the_write(void)
 {
     busy_polls = NEVER;
     TEST_ASSERT_EQUAL_INT(-1, tfw_h5_eth_mdio_write(0x01u, 0x00u, 0x8000u));
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | GOC_WRITE | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 21) | CR | GOC_WRITE | MB, issued);
 }
 
 void test_init_selects_rmii_and_keeps_the_rest_of_pmcr(void)
@@ -489,7 +495,7 @@ void test_probe_inits_and_reports_the_first_phy_that_answers(void)
     TEST_ASSERT_EQUAL_size_t(38u, tfw_h5_eth_probe(buf, sizeof buf));
     TEST_ASSERT_EQUAL_STRING("eth: phy addr=0 id=0007:0007 link=up\r\n", buf);
     /* last command: the second BMSR read at address 0 */
-    TEST_ASSERT_EQUAL_HEX32((0x01u << 16) | GOC_READ | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x01u << 16) | CR | GOC_READ | MB, issued);
     /* the MDIO init ran before the first command: RMII selected, MAC clocks on */
     TEST_ASSERT_EQUAL_HEX32(0x4u << 21, first_pmcr & (0x7u << 21));
     TEST_ASSERT_EQUAL_HEX32((0x1u << 19) | (0x1u << 20) | (0x1u << 21),
@@ -505,7 +511,7 @@ void test_probe_with_no_phy_scans_all_32_addresses_and_says_none(void)
     TEST_ASSERT_EQUAL_size_t(15u, tfw_h5_eth_probe(buf, sizeof buf));
     TEST_ASSERT_EQUAL_STRING("eth: phy none\r\n", buf);
     /* last command: PHYID2 at address 31 */
-    TEST_ASSERT_EQUAL_HEX32((0x1Fu << 21) | (0x03u << 16) | GOC_READ | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x1Fu << 21) | (0x03u << 16) | CR | GOC_READ | MB, issued);
     /* the MDIO pins were on their alternate function at the first command */
     TEST_ASSERT_EQUAL_HEX32(0x2u, (first_moder_a >> 4) & 0x3u);   /* PA2 MDIO */
     TEST_ASSERT_EQUAL_HEX32(0x2u, (first_moder_c >> 2) & 0x3u);   /* PC1 MDC */
@@ -526,7 +532,7 @@ void test_probe_on_a_mac_that_never_finishes_says_none(void)
     TEST_ASSERT_EQUAL_STRING("eth: phy none\r\n", buf);
     /* only PHYID1 at address 0 was issued */
     TEST_ASSERT_EQUAL_UINT32(1u, commands);
-    TEST_ASSERT_EQUAL_HEX32((0x02u << 16) | GOC_READ | MB, issued);
+    TEST_ASSERT_EQUAL_HEX32((0x02u << 16) | CR | GOC_READ | MB, issued);
     /* the first read's post-wait, then 31 pre-waits, MDIO_SPIN polls each */
     TEST_ASSERT_EQUAL_UINT32(32u * 100000u, seen);
 }

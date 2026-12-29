@@ -6,10 +6,10 @@
 # Tfw-boot's own hardware layer, flash, EEPROM, UART, handoff placement, jump and reset, one file per architecture, named for it.
 BOOT_HAL_DIR := boot/hal/$(ARCH)
 
-# The SoC's half of the bootloader's HAL, on an architecture that splits its HAL by SoC as mk/firmware.mk's HAL_SOC_DIR does: every .c under boot/hal/<arch>/<soc>/, the SoC file both images share for what $(HAL_DIR)/hal_early.c asks of the part (the watchdog and the reset cause, on Cortex-M), the SoC's register-free tables where it has them (nrf54l's soc_tables.c: the baud table, the PSEL encoding, the revision and the RRAM's bounds), and its reset-cause decode where it has a register for one (nrf54l's soc_reset.c), and its LPUART divisor search where it has one (mcxn94x's lpuart_baud.c, the arithmetic both images' UARTs share).
+# The SoC's half of the bootloader's HAL, on an architecture that splits its HAL by SoC as mk/firmware.mk's HAL_SOC_DIR does: every .c under boot/hal/<arch>/<soc>/, the SoC file both images share for what $(HAL_DIR)/hal_early.c asks of the part (the watchdog and the reset cause, on Cortex-M), its core clock where that is a file of its own (stm32h5's hal_clock.c), the SoC's register-free tables where it has them (nrf54l's soc_tables.c: the baud table, the PSEL encoding, the revision and the RRAM's bounds), and its reset-cause decode where it has a register for one (nrf54l's soc_reset.c), and its LPUART divisor search where it has one (mcxn94x's lpuart_baud.c, the arithmetic both images' UARTs share).
 BOOT_SOC_SRCS := $(if $(SOC),$(wildcard $(BOOT_HAL_DIR)/$(SOC)/*.c $(HAL_DIR)/$(SOC)/hal_soc.c \
-                                        $(HAL_DIR)/$(SOC)/soc_tables.c $(HAL_DIR)/$(SOC)/soc_reset.c \
-                                        $(HAL_DIR)/$(SOC)/lpuart_baud.c))
+                                        $(HAL_DIR)/$(SOC)/hal_clock.c $(HAL_DIR)/$(SOC)/soc_tables.c \
+                                        $(HAL_DIR)/$(SOC)/soc_reset.c $(HAL_DIR)/$(SOC)/lpuart_baud.c))
 
 
 # The tier, chosen at LINK time exactly as CRYPTO is for the application.
@@ -535,14 +535,22 @@ $(BOOT_TEST_DIR)/test_boot_l0_floor_fuse: test/unit/boot/test_boot_l0_floor.c \
 $(BOOT_TEST_DIR)/test_boot_stm32h5_flash: test/unit/boot/test_boot_stm32h5_flash.c \
         boot/hal/cortex-m/stm32h5/h5_flash.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# The STM32H5 SoC bring-up both images link, src/hal/cortex-m/stm32h5/hal_soc.c, over a register model under the stm32h573i-dk profile: the clock raise's wait states before the divider, the watchdog's keys.
+# The STM32H5 SoC bring-up both images link, src/hal/cortex-m/stm32h5/hal_soc.c and hal_clock.c, over a register model under the stm32h573i-dk profile: the clock raise's wait states before the divider, the watchdog's keys.
 BOOT_TEST_STM32H5_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/stm32h573i-dk,\
                              $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_h5_hal_soc
 $(BOOT_TEST_DIR)/test_h5_hal_soc: src/hal/cortex-m/stm32h5/test/test_h5_hal_soc.c \
-        src/hal/cortex-m/stm32h5/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+        src/hal/cortex-m/stm32h5/hal_soc.c src/hal/cortex-m/stm32h5/hal_clock.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/stm32h5 \
 	   -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The same early hook in the image TF-M boots (TFM_NS=1), with hal_clock_tfm.c in hal_clock.c's place: the clock, the voltage range and the wait states BL2 set are left alone.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_h5_hal_clock_tfm
+$(BOOT_TEST_DIR)/test_h5_hal_clock_tfm: src/hal/cortex-m/stm32h5/test/test_h5_hal_clock_tfm.c \
+        src/hal/cortex-m/stm32h5/hal_soc.c src/hal/cortex-m/stm32h5/hal_clock_tfm.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) $(STM32H5_TFM_DEFS) -I$(CM_BOOT_TEST_DIR) \
+	   -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The RP2350's sector read-modify-write (row rp2350): the arithmetic every tfw-boot flash write goes through, over a RAM flash the test supplies in place of rp_flash_rom.c's boot ROM calls.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_flash
 $(BOOT_TEST_DIR)/test_boot_rp2350_flash: boot/hal/cortex-m/rp2350/test/test_boot_rp2350_flash.c \

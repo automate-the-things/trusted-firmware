@@ -12,7 +12,7 @@
  *   init   ADC bus clock on, kernel clock HCLK (no PLL, TFW_CM_CPU_HZ
  *          stays the core's); an ADC found enabled is stopped and disabled
  *          first (ADSTP, ADDIS, ADEN reading 0, bounded like every poll);
- *          common clock HCLK / 2; out of deep power-down,
+ *          common clock HCLK over h5_calc.h's divider; out of deep power-down,
  *          regulator on and its start-up waited; INP0's pin switch on;
  *          single-ended calibration; ADEN, then ADRDY. 12 bits, right
  *          aligned, single conversion, an overrun overwrites.
@@ -116,7 +116,7 @@ tfw_status_t tfw_hal_adc_init(void)
     }
 
     TFW_H5_ADC12_CCR = (TFW_H5_ADC12_CCR & ~(TFW_H5_ADC_CCR_CKMODE | TFW_H5_ADC_CCR_PRESC)) |
-                       (TFW_H5_ADC_PRESC_CODE << TFW_H5_ADC_CCR_PRESC_POS);
+                       (tfw_h5_adc_presc((uint32_t)TFW_CM_CPU_HZ) << TFW_H5_ADC_CCR_PRESC_POS);
 
     TFW_H5_ADC1_CR = 0u;                           /* DEEPPWD off */
     TFW_H5_ADC1_CR = TFW_H5_ADC_CR_ADVREGEN;
@@ -130,7 +130,7 @@ tfw_status_t tfw_hal_adc_init(void)
     if (!wait_cr(TFW_H5_ADC_CR_ADCAL, 0u)) {
         return TFW_ERR_TIMEOUT;
     }
-    spin(tfw_h5_adc_cal_en_spins());
+    spin(tfw_h5_adc_cal_en_spins((uint32_t)TFW_CM_CPU_HZ));
 
     TFW_H5_ADC1_ISR = TFW_H5_ADC_ISR_ADRDY;
     cr_set(TFW_H5_ADC_CR_ADEN);

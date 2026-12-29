@@ -2128,10 +2128,11 @@ $(HOST_DIR)/test_mps2_map_s: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/
 # region (STM32H5_TFM_NS_CODE_*, overridable to try another), and without them.
 STM32H5_TFM_NS_CODE_START ?= 0x08088400uL
 STM32H5_TFM_NS_CODE_SIZE  ?= 0x0008FC00uL
+STM32H5_TFM_DEFS = -DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(STM32H5_TFM_NS_CODE_START) \
+                   -DTFW_H5_TFM_NS_CODE_SIZE=$(STM32H5_TFM_NS_CODE_SIZE)
 $(HOST_DIR)/test_stm32h5_map_ns: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/stm32h573i-dk -DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(STM32H5_TFM_NS_CODE_START) \
-	  -DTFW_H5_TFM_NS_CODE_SIZE=$(STM32H5_TFM_NS_CODE_SIZE) \
+	@$(HOST_CC) -Iboards/stm32h573i-dk $(STM32H5_TFM_DEFS) \
 	  $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ test/unit/test_stm32h5_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_stm32h5_map_s: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2181,6 +2182,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
                     $(HOST_DIR)/test_stm32h5_rng \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \
+                    $(HOST_DIR)/test_h5_eth_mdio_regs_tfm $(HOST_DIR)/test_stm32h5_adc_tfm \
                     $(HOST_DIR)/test_h5_eth_mac \
                     $(HOST_DIR)/test_h5_eth_wire $(HOST_DIR)/test_h5_wire_transport \
                     $(HOST_DIR)/test_h5_wire_connect $(HOST_DIR)/test_h5_netif \
@@ -2845,8 +2847,12 @@ lint-arch-dirs = src/hal/$(1) $(if $(filter $(2),$(LINT_NO_BOOT_BOARDS)),,boot/h
 # A SoC whose HAL files are built only in a named row is analysed in that row:
 # the rp2350's PWM, converter, tone and flash EEPROM are PERIPH=1 only (the
 # SPEC gate, boards/rp2350-pico2w/profile.mk), and under the default header
-# TFW_EEPROM_SIZE is 0.
+# TFW_EEPROM_SIZE is 0. The stm32h5's hal_clock_tfm.c is built under TFM_NS=1
+# only, whose header has the clock it asserts: it is left out of the stm32h5
+# rows and analysed in a run of its own (LINT_H5_TFM_SRCS).
 LINT_SOC_DEFS_rp2350 := -DTFW_CM_PERIPH=1
+LINT_H5_TFM_SRCS := src/hal/cortex-m/stm32h5/hal_clock_tfm.c
+LINT_SOC_DEFS_stm32h5 := $(addprefix -i ,$(LINT_H5_TFM_SRCS))
 lint-field = $(word $(2),$(subst :, ,$(1)))
 lint-other-socs = $(foreach o,$(filter-out $(1),$(LINT_ARCH_RUNS)),$(if $(filter $(call lint-field,$(1),1),$(call lint-field,$(o),1)),-i src/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3) -i boot/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3)))
 
@@ -2871,6 +2877,9 @@ lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-d
 	          -Iboards/$(word 2,$(subst :, ,$(r))) -Iboot $(call lint-other-socs,$(r)) \
 	          $(LINT_SOC_DEFS_$(word 3,$(subst :, ,$(r)))) \
 	          $(call lint-arch-dirs,$(word 1,$(subst :, ,$(r))),$(word 2,$(subst :, ,$(r)))) && echo "cppcheck $(r) clean" &&) true
+	@$(LINT_CPPCHECK) -Isrc/hal/cortex-m -Iboot/hal/cortex-m -Iboards/stm32h573i-dk -Iboot \
+	          $(STM32H5_TFM_DEFS) $(LINT_H5_TFM_SRCS)
+	@echo "cppcheck cortex-m:stm32h573i-dk:stm32h5 TFM_NS=1 clean"
 	@echo "cppcheck clean"
 
 # The grep gates. Two of them used to live only in the CI workflow, which made
@@ -3976,14 +3985,17 @@ $(HOST_DIR)/test_stm32h5_i2c: test/unit/test_stm32h5_i2c.c src/hal/cortex-m/stm3
 
 # The stm32h5's ADC1 driver against the register model in its test, which
 # includes hal_adc.c and claims cm_regs.h's guard first; the board's profile
-# replaces the host board's, for its channel count and core clock.
-$(HOST_DIR)/test_stm32h5_adc: test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm32h5/hal_adc.c \
+# replaces the host board's, for its channel count and core clock. The _tfm
+# build is the same suite at the clock TF-M leaves.
+$(HOST_DIR)/test_stm32h5_adc_tfm: STM32H5_ADC_DEFS = $(STM32H5_TFM_DEFS)
+$(HOST_DIR)/test_stm32h5_adc $(HOST_DIR)/test_stm32h5_adc_tfm: \
+                              test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm32h5/hal_adc.c \
                               src/hal/cortex-m/stm32h5/soc_regs.h src/hal/cortex-m/stm32h5/h5_calc.h \
                               test/model/cortex-m/stm32h5_reg_model.h \
                               src/core/board_lookup.c boards/stm32h573i-dk/board.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m -Iboards/stm32h573i-dk \
-	    -Itest/model/cortex-m \
+	    -Itest/model/cortex-m $(STM32H5_ADC_DEFS) \
 	    $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) $(EXTRA_CFLAGS) \
 	    -o $@ test/unit/test_stm32h5_adc.c src/core/board_lookup.c boards/stm32h573i-dk/board.c \
 	    $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
@@ -4046,6 +4058,12 @@ $(HOST_DIR)/test_h5_eth_mdio_regs: test/unit/test_h5_eth_mdio_regs.c \
                                    src/hal/cortex-m/stm32h5/hal_eth_mdio.c \
                                    $(HOST_DIR)/regfile_model_mdio.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The same suite at the clock TF-M leaves (TFM_NS=1): MDC's divider changes.
+$(HOST_DIR)/test_h5_eth_mdio_regs_tfm: test/unit/test_h5_eth_mdio_regs.c \
+                                   src/hal/cortex-m/stm32h5/hal_eth_mdio.c \
+                                   $(HOST_DIR)/regfile_model_mdio.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(STM32H5_TFM_DEFS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The STM32H5 Ethernet MAC/DMA driver (#581) over a fake register block and
 # fake descriptor rings: ring wrap, the OWN hand-off and the tail pointers.
@@ -4130,13 +4148,13 @@ $(HOST_DIR)/test_h5_netif: test/unit/test_h5_netif.c src/hal/cortex-m/stm32h5/ha
 	  -Isrc/hal/cortex-m/stm32h5/lwip-port $(HOST_CFLAGS) $(EXTRA_CFLAGS) -w \
 	  -o $@ $@.o $@.netif.o $@.yield.o $@.rng.o $@.sha.o $@.netcfg.o $@.crc.o $@.crcu.o $(H5_NETIF_LWIP) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
-# The STM32H5 SoC hooks (hal_soc.c) on the same register file; the wrap lets
-# the suite log each IWDG key in order. The defsyms bind the names the suite
+# The STM32H5 SoC hooks (hal_soc.c, hal_clock.c) on the same register file; the
+# wrap lets the suite log each IWDG key in order. The defsyms bind the names the suite
 # calls to the hooks, so the suite spells no Cortex-M name (lint-arch-leak):
 # the portable watchdog pair forwards as hal_sys.c does, and the reset marker
 # is the suite's own.
 $(HOST_DIR)/test_stm32h5_soc: test/unit/test_stm32h5_soc.c src/hal/cortex-m/stm32h5/hal_soc.c \
-                              src/hal/cortex-m/stm32h5/soc_reset.c \
+                              src/hal/cortex-m/stm32h5/hal_clock.c src/hal/cortex-m/stm32h5/soc_reset.c \
                               test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ \
 	   -Wl,--wrap=tfw_cm_model_reg \
