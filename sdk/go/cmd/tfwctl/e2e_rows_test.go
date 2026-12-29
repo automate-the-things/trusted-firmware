@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -204,6 +205,19 @@ var boardImages = map[string]boardImage{
 		// connect resets nothing and events stay on the UART, and a TCP
 		// peer gets the Ethernet allow-list only.
 		tcpParts: partTCP | partEthAllowList,
+	},
+	// The default image this checkout builds (boards/nucleo-h563zi/
+	// board_profile.h, mk/firmware.mk): the three LEDs, CAPS gpio sched
+	// attest, the soft tier, no stager, no provisioned identity. Every other
+	// family is off, so its refusal row runs.
+	"nucleo-h563zi": {
+		caps: tfw.FeatureGPIO | tfw.FeatureSched | tfw.FeatureAttest,
+		tier: softTier,
+		// Held as on the STM32H573I-DK: the bench set's boot carries a UDS.
+		drop: map[string]string{"TestFirmwareAttestRefusedUnprovisioned": "#570"},
+		// The STM32H573I-DK's bound: the same software P-256 on the same core
+		// at the same 64 MHz. Not measured on this board.
+		attestTimeout: 45 * time.Second,
 	},
 	// The default image this checkout builds for the FRDM-MCXN947
 	// (boards/frdm-mcxn947/board_profile.h and profile.mk, mk/firmware.mk's
@@ -559,6 +573,49 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 	}
 }
 
+// make hw-test BOARD=nucleo-h563zi runs exactly these rows: the image has
+// GPIO, the scheduler and attest, and refuses every other family. The Pin,
+// Write and Timer rows take the board's LEDs from peerBoards.
+func TestTheNucleoRunsItsRowList(t *testing.T) {
+	const board = "nucleo-h563zi"
+	rows, err := firmwareRows(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := boardRun(t, board, false)
+	var got []string
+	for _, r := range rows {
+		if run.MatchString(r) {
+			got = append(got, r)
+		}
+	}
+	want := []string{
+		"TestFirmwareAppIsAnUnknownCommandWithoutAnApplication",
+		"TestFirmwareAttestCSRReportsADeviceThatCannotIssueOne",
+		"TestFirmwareCaps",
+		"TestFirmwareElementWithoutTheCapsBitIsRefusedAsUnsupported",
+		"TestFirmwarePin", "TestFirmwarePing", "TestFirmwarePingAfterAMalformedBurst",
+		"TestFirmwarePingDeliversTheBootEventWithNoBootWait",
+		"TestFirmwareRefusesAnalogItsCapsLacks", "TestFirmwareRefusesAttestCSRItsCapsLacks",
+		"TestFirmwareRefusesEEPROMItsCapsLacks", "TestFirmwareRefusesI2CItsCapsLacks",
+		"TestFirmwareRefusesOneWireItsCapsLacks", "TestFirmwareRefusesPWMItsCapsLacks",
+		"TestFirmwareRefusesPulseItsCapsLacks", "TestFirmwareRefusesSPIItsCapsLacks",
+		"TestFirmwareRefusesTheAuthSessionItsCapsLacks",
+		"TestFirmwareSoftwareTierStillCannotIssueACertificate",
+		"TestFirmwareSys", "TestFirmwareTimer", "TestFirmwareWrite",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s runs\n%s\nwant\n%s", board, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	b, ok := peerBoards[board]
+	if !ok {
+		t.Fatalf("%s has no pin facts in peerBoards", board)
+	}
+	if b.ledPin != 0 || b.ledPort != 0 || b.ledBit != 0 || b.timerPin != 1 || b.txPin >= 0 || b.spiSelect >= 0 {
+		t.Errorf("%s: pin facts %+v, want LD1 on PB0, the timer on LD2, no UART pin and no SPI select", board, b)
+	}
+}
+
 // A held row is one its board's image serves, named in firmwareRowNeeds: a
 // hold on a row the list would not run anyway, or on a renamed row, holds
 // nothing.
@@ -854,6 +911,7 @@ func TestSelectBoardRowsDoesNothingUnasked(t *testing.T) {
 func TestAttestTimeoutIsPerBoard(t *testing.T) {
 	for board, want := range map[string]time.Duration{
 		"stm32h573i-dk": 45 * time.Second, // the measured 27.7 s, with margin (#570)
+		"nucleo-h563zi": 45 * time.Second, // the STM32H573I-DK's
 		"atmega2560":    suiteTimeout,
 		"no-such-board": suiteTimeout,
 		"":              suiteTimeout, // tfwsim

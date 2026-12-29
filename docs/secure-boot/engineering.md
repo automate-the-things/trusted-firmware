@@ -326,6 +326,7 @@ mps2-an500:soft:soft:p256-soft:0:0
 mps2-an500:soft:soft:p256-soft:0:1
 mps2-an500:soft:soft:p256-soft:0:1:ab
 stm32h573i-dk:soft:soft:p256-soft:0:0
+nucleo-h563zi:soft:soft:p256-soft:0:0
 rp2350-pico2w:soft:soft:p256-soft:0:0
 nrf54l15-dk:soft:soft:p256-soft:0:0
 frdm-mcxn947:soft:soft:p256-soft:0:0

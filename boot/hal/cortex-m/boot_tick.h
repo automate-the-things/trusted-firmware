@@ -7,8 +7,8 @@
  * state when the application's tfw_hal_tick_init takes it.
  *
  * NOT MEASURED. Of the supported Cortex-M rows (mps2-an505, mps2-an500,
- * stm32h573i-dk, rp2350-pico2w, nrf54l15-dk and frdm-mcxn947, mk/boot.mk),
- * mps2-an505:soft:soft:p256-soft has BOOT_OTA on, yet no test pins the
+ * stm32h573i-dk, nucleo-h563zi, rp2350-pico2w, nrf54l15-dk and frdm-mcxn947,
+ * mk/boot.mk), mps2-an505:soft:soft:p256-soft has BOOT_OTA on, yet no test pins the
  * figure here as the simavr suite does on AVR. A row with BOOT_OTA on
  * measures the pass (under QEMU, or on the board) and replaces the figure.
  */

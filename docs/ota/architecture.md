@@ -211,7 +211,7 @@ rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 | Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | the staging and install session over PSA Firmware Update (`src/tz/ota_fwu_psa.c`) and `make tfm-ota-image` are written; the session runs on the host only (`test/unit/test_ota_fwu_psa.c`), and no image links it. The trial, the confirm and `OTA_INFO` are not written ([plan 1692](../plans/1692.md)) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
 | Cortex-M on tfw-boot (mps2-an500) | per part | the store row and the A/B row (`BOOT_SUPPORTED`); no `BOOT_OTA=1` row | rows in `BOOT_SUPPORTED` |
-| STM32H573I-DK, Pico 2 W, nRF54L15-DK and FRDM-MCXN947 on tfw-boot | per part | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
+| STM32H573I-DK, NUCLEO-H563ZI, Pico 2 W, nRF54L15-DK and FRDM-MCXN947 on tfw-boot | per part | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
 | i.MX 95 M7 (frdm-imx95-m7) | 256 KiB ITCM | AHAB, pending #15 (ADR decision 12) | the install-time check of the trailer, the manifest and the floor is written (`src/core/ota_gate_imx95.c`) and runs on the host; no image stages an update or links it |
 
 ## Device state machine
