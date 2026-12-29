@@ -99,7 +99,7 @@ gets two more class ids beside its image class id, derived the same way:
 They are literals in the board profile, like the image class id. The verifier
 is told which class it expects and refuses any other with
 `TFW_ERR_UNSUPPORTED`, as `tfw_suit_gate` refuses a foreign binding. Binding
-to one device rather than one board (`suit-parameter-device-identifier`, -37
+to one device rather than one board (`suit-parameter-device-identifier`, -38
 §8.4.8.5) is question 7.
 
 ### D3. The tenant's P-256 public key, in the M7 image — PROPOSED
