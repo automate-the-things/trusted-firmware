@@ -365,7 +365,7 @@ $(BOOT_TEST_DIR)/donna_shim.o: boot/verify/donna_shim.c | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -c -o $@ $<
 
 $(BOOT_TEST_DIR)/donna.o: src/third_party/ed25519-donna/ed25519.c | $(BOOT_TEST_DIR)
-	@$(CC) -std=gnu11 -g -O1 $(BOOT_DONNA_HOST) \
+	@$(HOST_CC) -std=gnu11 -g -O1 $(BOOT_DONNA_HOST) \
 	   -Isrc/third_party/ed25519-donna $(EXTRA_CFLAGS) -c -o $@ $<
 
 # The element-backed backends, against the software element.
@@ -443,7 +443,7 @@ $(BOOT_TEST_DIR)/test_sha256_small_mutate: test/unit/boot/test_sha256_small_muta
 UECC_WORD ?= 1
 UECC_HOST_DEFS := $(UECC_DEFS) $(if $(UECC_WORD),-DuECC_WORD_SIZE=$(UECC_WORD))
 $(BOOT_TEST_DIR)/uecc.o: src/third_party/micro-ecc/uECC.c | $(BOOT_TEST_DIR)
-	@$(CC) -std=gnu11 -g -O1 $(UECC_HOST_DEFS) $(EXTRA_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) -std=gnu11 -g -O1 $(UECC_HOST_DEFS) $(EXTRA_CFLAGS) -c -o $@ $<
 
 # Every Wycheproof P-256 P1363 vector against micro-ecc, and the shipping backend's contract, and a trailer v1 signed as the element tier signs.
 $(BOOT_TEST_DIR)/test_boot_p256_soft: test/unit/boot/test_boot_p256_soft.c \
@@ -1428,6 +1428,8 @@ $(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c test/integr
 $(BOOT_INT_DIR)/uECC.o: src/third_party/micro-ecc/uECC.c
 	@mkdir -p $(BOOT_INT_DIR)
 	@$(HOST_CC) -std=gnu11 -O1 $(UECC_DEFS) -Isrc/third_party/micro-ecc -c -o $@ $<
+# The headers the two read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(BOOT_INT_DIR)/boot_harness.d $(BOOT_INT_DIR)/uECC.o.d
 
 ## integration-test-boot: run tfw-boot under simavr
 BOOT_INT_SOFT_ROW := BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 \
@@ -1546,6 +1548,7 @@ endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -DP256_STAGES_UECC_OPT=$(FW_UECC_OPT)u -o $@ $< -lsimavr -lelf
+-include $(P256_STAGES_DIR)/p256_stages_harness.d
 # The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
 p256-stages-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-hang-exec p256-stages-exec
@@ -1572,12 +1575,14 @@ UECC_VECTOR_LEVELS := 1 2
 ifeq ($(BOARD),atmega2560)
 $(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
+	@sh mk/ccdeps.sh $(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
 	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
+-include $(wildcard $(UECC_VECTORS_DIR)/*.elf.d)
 endif
 $(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+-include $(UECC_VECTORS_DIR)/uecc_vectors_harness.d
 uecc-avr-vectors-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 uecc-avr-vectors-exec
 uecc-avr-vectors-exec: $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf) \

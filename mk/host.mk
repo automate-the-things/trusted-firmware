@@ -115,7 +115,7 @@ HOST_CFLAGS   += -I$(UECC_DIR)
 SOFT_ID_SRCS  := src/crypto/soft/id_p256.c src/crypto/deviceid_p256.c
 
 $(HOST_DIR)/uECC.o: $(UECC_DIR)/uECC.c | $(HOST_DIR)
-	@$(CC) $(UECC_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) $(UECC_CFLAGS) -c -o $@ $<
 
 # One binary per test file: Unity's convention, and it means a segfault in one
 # suite cannot take the others' results with it.
@@ -279,7 +279,7 @@ $(HOST_DIR):
 	@mkdir -p $(HOST_DIR)
 
 $(HOST_DIR)/unity.o: $(UNITY_DIR)/unity.c | $(HOST_DIR)
-	@$(CC) $(UNITY_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) $(UNITY_CFLAGS) -c -o $@ $<
 
 $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
@@ -3635,7 +3635,8 @@ host-dir:
 # The .d files mk/ccdeps.sh wrote. After every rule in the file so nothing here
 # becomes the default goal; mk/boot.mk's land in $(HOST_DIR)/boot and are read
 # by the same line. -include, because the first build has none.
--include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d)
+-include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d \
+                     $(TFWSIM_AUTO_DIR)/*.d $(dir $(TFWSIM_BOOT_MAIN))*.d)
 
 .PHONY: host-test test-asan test-asan-host test-asan-boot coverage clean-host host-dir tfwsim tfwsim-atecc608a tfwsim-manifest tfwsim-prov tfwsim-auto tfwsim-otaboot lint \
         lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-no-vtable lint-grep-selftest lint-actionlint
