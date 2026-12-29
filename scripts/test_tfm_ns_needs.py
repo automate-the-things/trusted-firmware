@@ -234,6 +234,12 @@ class NsNeeds(unittest.TestCase):
                 "pa1", (TARGET, pinmux, helper % "GPIOA->SECCFGR = 0x2;")),
             "the port's clock is off at the write": (
                 "pa1", (TARGET, "  __HAL_RCC_GPIOA_CLK_ENABLE();\n", "")),
+            "the port's clock is turned off again before the write": (
+                "pa1", (TARGET, PORT_A,
+                        "  __HAL_RCC_GPIOA_CLK_DISABLE();\n" + PORT_A)),
+            "the port's clock may be turned off again before the write": (
+                "pa1", (TARGET, PORT_A,
+                        "  if (x) __HAL_RCC_GPIOA_CLK_DISABLE();\n" + PORT_A)),
             "the port's clock enable is defined away": (
                 "pa1", (TARGET, pinmux,
                         "#define __HAL_RCC_GPIOA_CLK_ENABLE()\n" + pinmux)),

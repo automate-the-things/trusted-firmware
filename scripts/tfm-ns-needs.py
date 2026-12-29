@@ -286,11 +286,12 @@ class Platform:
         if write.group(1) != "=" or not value:
             raise unknown("`%s` in %s" % (write.group(), self.target.name))
         # A port without its clock ignores the write and keeps its reset
-        # value, every pin Secure.
-        clock = r"\b__HAL_RCC_GPIO%s_CLK_ENABLE\s*\(\s*\)\s*;" % port
-        if not any(on.start() < write.start()
-                   and self.target.runs_in("pinmux_init_cfg", on)
-                   for on in self.target.find(clock)):
+        # value, every pin Secure: the last switch before the write decides.
+        switches = [switch for switch in self.target.find(
+            r"\b__HAL_RCC_GPIO%s_CLK_(ENABLE|DISABLE)\s*\(\s*\)\s*;" % port)
+                    if switch.start() < write.start()]
+        if (not switches or switches[-1].group(1) != "ENABLE"
+                or not self.target.runs_in("pinmux_init_cfg", switches[-1])):
             raise unknown("GPIO%s's SECCFGR written without its clock" % port)
         bits = int(value.group(1), 0)
         if bits if pin is None else bits >> pin & 1:
