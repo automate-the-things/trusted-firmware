@@ -164,7 +164,8 @@ HAL_OPTIONAL := $(foreach d,$(HAL_DIR) $(HAL_SOC_DIR),$(d)/hal_tone.c $(d)/hal_p
                   $(d)/hal_bus.c $(d)/hal_uart.c $(d)/hal_uart_soft.c $(d)/hsm_port.c \
                   $(d)/hsm_intake.c $(d)/hal_eeprom.c $(d)/hal_eth_netif.c \
                   $(d)/hal_eth_wire.c $(d)/hal_eth_wire_tcp.c \
-                  $(d)/hal_eth_sign_yield.c) $(ARCH_HAL_OPTIONAL) \
+                  $(d)/hal_eth_sign_yield.c \
+                  $(d)/hal_clock.c $(d)/hal_clock_tfm.c) $(ARCH_HAL_OPTIONAL) \
                 $(SOC_EEPROM_SRCS_$(SOC))
 
 # Provisioning commands are a JIG image, never a production one.
@@ -331,6 +332,8 @@ TFM_NS_SRCS :=
 TFM_NS_LIBS :=
 FW_SLOT_TFW_BOOT  = $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 endif
+# The SoC's core clock, on a SoC that has it apart (stm32h5): set by this image, or under TF-M left as its BL2 set it.
+CLOCK_SRCS := $(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/$(if $(filter 1,$(TFM_NS)),hal_clock_tfm.c,hal_clock.c)))
 
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
@@ -761,7 +764,7 @@ FW_SRCS := $(sort \
   src/caps/analog.c $(STORAGE_SRCS) $(EEPROM_HAL_SRCS) src/caps/attest.c \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
   $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
-  $(BOARD_DIR)/board.c $(UART_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(BOARD_DIR)/board.c $(UART_SRCS) $(CLOCK_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
   $(if $(HAL_SOC_DIR),$(if $(wildcard $(HAL_SOC_DIR)/scmi_mu.c),src/core/crc32.c)) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 

@@ -11,7 +11,8 @@
  * host build tests them (test/unit/test_stm32h5_calc.c) and both images
  * include them: the application's SoC files and tfw-boot's UART. A register
  * write is the caller's; nothing here can be wrong in a way only a board
- * would show.
+ * would show. tfw_h5_clock_early, declared below, is the one exception: the
+ * hook that puts this arithmetic's clock in force.
  */
 #ifndef TFW_CM_STM32H5_CALC_H
 #define TFW_CM_STM32H5_CALC_H
@@ -19,6 +20,12 @@
 #include <stdint.h>
 
 #include "../cm_tone.h"
+
+/* Makes TFW_CM_CPU_HZ the clock the core and every bus run at, for
+ * tfw_cm_soc_early (hal_soc.c): hal_clock.c, or hal_clock_tfm.c in the image
+ * TF-M boots, which finds that clock running. It runs before .data and .bss
+ * exist and touches no global (hal_early.h). */
+void tfw_h5_clock_early(void);
 
 /* The USART's BRR for `baud` from its kernel clock, oversampling by 16 (OVER8
  * 0): the clock over the rate, rounded to the nearest. The USART takes 16 to
