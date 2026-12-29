@@ -407,8 +407,8 @@ class TestVerifyVectors(unittest.TestCase):
         return self.run_script()
 
     def assertRefused(self, r, what, rel, name):
-        self.assertFails(r, f"{what} vector(s) in {rel} that are neither \\xHH throughout"
-                            f" nor a status number:\n  {name} ")
+        self.assertFails(r, f"{what} vector(s) in {rel} that are not \\xHH throughout,"
+                            f" or one number for a status:\n  {name} ")
 
     @staticmethod
     def first_byte(new):
@@ -509,6 +509,40 @@ class TestVerifyVectors(unittest.TestCase):
                                      f"  {rel}: appcmdunknownstatus 8")
                 else:
                     self.assertRefused(r, "APP_CMD", rel, name)
+
+    # (28) A status is a number: a string whose hex digits are the other side's
+    # decimal ones is refused by name, however the name spells its last word.
+    def test_status_string_fails(self):
+        macro, const = "TFWV_APPCMD_STOPPED_STATUS", "AppCmdStoppedStatus"
+        for rel, old, name in (
+                (C, macro, macro), (C, macro, "TFWV_APPCMD_STOPPEDSTATUS"),
+                (G, const, const), (G, const, "AppCmdStoppedstatus")):
+            with self.subTest(rel, name=name):
+                self.setUp()
+                self.edit(rel, rf"^(#define |\t){old}\b",
+                          lambda l: re.sub(r"\b19u?$", r'"\\x19"', l.replace(old, name)))
+                self.assertRefused(self.run_script(), "APP_CMD", rel, name)
+
+    # (29) Two names of one side that compare as the same name are refused by
+    # name, also where the other side has the same two values under them.
+    def test_family_names_that_become_one_fail(self):
+        twin = {C: lambda n: "".join(n.rsplit("_", 1)),
+                G: lambda n: n[:-1] + n[-1].upper()}
+
+        def add_twin(rel):
+            def fn(line):
+                name = re.search(r"\w+", line.removeprefix("#define")).group()
+                return line + "\n" + self.first_byte(r"\xee")(line.replace(name, twin[rel](name)))
+            return fn
+
+        for rels in ((C,), (G,), (C, G)):
+            r = self.run_families(*((rel, add_twin(rel)) for rel in rels))
+            for what, macro, const in FAMILIES:
+                for rel, name in ((C, macro), (G, const)):
+                    with self.subTest(what, rels=rels, rel=rel):
+                        clash = (f"{what} vectors in {rel} whose names differ only in case or"
+                                 f" underscores:\n  {name} and {twin[rel](name)}\n")
+                        self.assertEqual((r.returncode, clash in r.stdout), (1, rel in rels))
 
 
 if __name__ == "__main__":
