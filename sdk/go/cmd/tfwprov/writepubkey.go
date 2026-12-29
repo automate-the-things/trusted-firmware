@@ -43,7 +43,13 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 	}
 	// The firmware answers RANGE for any other slot before it touches the
 	// element, which writePubKey would report as a slotUnknown.
-	if slot != int(tfw.SlotImageSigning) && slot != int(tfw.SlotSecureBootKey) {
+	var id uint8
+	switch slot {
+	case int(tfw.SlotImageSigning):
+		id = tfw.SlotImageSigning
+	case int(tfw.SlotSecureBootKey):
+		id = tfw.SlotSecureBootKey
+	default:
 		return fmt.Errorf("--write-pubkey requires --slot %d (image signing) or --slot %d (secure boot), the element's public-key slots",
 			tfw.SlotImageSigning, tfw.SlotSecureBootKey)
 	}
@@ -61,7 +67,7 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 	// By here the write has reported its own result; a Close error on the
 	// way out changes nothing written to the device.
 	defer func() { _ = link.Close() }()
-	return writePubKey(context.Background(), tfw.New(link, tfw.WithTimeout(timeout)), uint8(slot), key)
+	return writePubKey(context.Background(), tfw.New(link, tfw.WithTimeout(timeout)), id, key)
 }
 
 // slotUnknown is what a failed write leaves. One status covers the words of a
