@@ -109,6 +109,7 @@ FIH_RET_TYPE(enum tfm_hal_status_t) tfm_hal_set_up_static_boundaries(
     gtzc_init_cfg();
     sau_and_idau_cfg();
     pinmux_init_cfg();
+    FIH_RET(fih_int_encode(TFM_HAL_SUCCESS));
 }
 """,
 }
@@ -198,6 +199,14 @@ class NsNeeds(unittest.TestCase):
                 "eth", (BL2, BL2_WRITE, "#ifdef X\n%s\n#endif" % BL2_WRITE)),
             "BL2 does not call its writer": (
                 "eth", (BL2, "  gtzc_init_cfg();\n", "")),
+            "BL2 may leave before it calls its writer": (
+                "eth", (BL2, "  gtzc_init_cfg();\n",
+                        "  if (x) { return; }\n  gtzc_init_cfg();\n")),
+            "the secure image may leave before the call": (
+                "pa1", (ISOLATION, "    pinmux_init_cfg();\n",
+                        "    if (x) FIH_RET(e);\n    pinmux_init_cfg();\n")),
+            "the pin's register may be jumped over": (
+                "pa1", (TARGET, PORT_A, "  if (x) goto out;\n" + PORT_A)),
             "the attributes come from a variable": (
                 "rng", (TARGET, RNG_SECURE, "GTZC_PERIPH_RNG, att")),
             "the peripheral comes from a variable": (

@@ -51,6 +51,8 @@ COMMENT_OR_TEXT = re.compile(
     re.DOTALL)
 NUMBER = re.compile(r"(0[xX][0-9a-fA-F]+|0|[1-9][0-9]*)[uUlL]*")
 ASSIGN = r"\s*([-+|&^]?=)(?!=)\s*([^;]*);"
+# What leaves a function before its end; FIH_RET is TF-M's hardened return.
+EXIT = re.compile(r"\b(?:return|goto|FIH_RET)\b")
 
 
 class Refused(Exception):
@@ -114,6 +116,8 @@ class Source:
         """Whether the statement at `match` always runs when `function` does."""
         start, end = self.body(function)
         if not start <= match.start() < end or self.conditional[match.start()]:
+            return False
+        if EXIT.search(self.text, start, match.start()):
             return False
         above, since = [], start
         for mark in re.finditer(r"[;{}]", self.text[start:match.start()]):
