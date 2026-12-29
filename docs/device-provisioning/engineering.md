@@ -200,7 +200,10 @@ also asked with `ETH=0` and with `ETH=1`. Then come every extra row of
 `firmware-matrix-list` and the example application (`test/app/example`) on
 each board's first tier. Each of these is asked with `PROVISION=0`, and with
 `PROVISION=1` too unless make's `provision-backend` answers `none`: such a tier
-has no provisioning backend, and make refuses its `PROVISION=1`.
+has no provisioning backend, and make refuses its `PROVISION=1`. A matrix row
+that sets `PROVISION=1` itself ([below](#the-provisioning-images-size)) is a jig
+image: it is asked once, as one, and its board's production images are asked as
+before.
 
 - A production image (`PROVISION=0`) links no provisioning unit:
   `src/caps/provision.c`, any `src/caps/provision_*.c` and any
@@ -228,6 +231,23 @@ holds it to R5. It asks make for every board's bake list
 element's driver, an architecture's own provider, other element code, and the
 bus the element sits on. Each list must hold `tools/platform-bake/bake.c`, or
 the probe read nothing.
+
+### The provisioning image's size
+
+The ATmega328P and the ATmega2560 each name their provisioning image as a row
+(`atecc608a:PROVISION=1` in `BOARD_ROWS`, `boards/<board>/profile.mk`), so
+`make firmware-matrix`, and with it `make build`, builds it and fails when it is
+over the board's flash or RAM budget. On the ATmega328P the same check reads the
+deepest stack path. `scripts/test_board_rows.py` holds both rows in the list.
+
+| Image | Flash, bytes | RAM, bytes |
+|---|---|---|
+| `BOARD=atmega328p CRYPTO=atecc608a PROVISION=1` | 19 250 / 28 672 | 883 / 1 024 |
+| `BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1` | 31 310 / 65 536 | 1 199 / 2 048 |
+
+Measured with avr-gcc 14.2.0. The ATmega2560's is the Ethernet image, that
+board's default. The rows are not in a release: `make provenance` records each
+board's tiers (`board-tiers`), never the matrix.
 
 ## Invariants
 

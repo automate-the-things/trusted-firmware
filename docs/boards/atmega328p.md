@@ -37,18 +37,19 @@ A000005); no value on this page is cited to it.
 ### Build rows
 
 The ATmega328P is supported only with a secure element. `make firmware-matrix`
-builds and size-checks three rows:
+builds and size-checks four rows:
 
 | Row | Settings | Source |
 |---|---|---|
 | Element tier, serial (the default) | `CRYPTO=atecc608a` | `BOARD_TIERS`, `CRYPTO ?=` in `profile.mk` |
 | Element tier, Ethernet Shield Rev3 | `CRYPTO=atecc608a ETH=1` | `BOARD_ROWS` |
 | Element tier, Ethernet Shield 2 | `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | `BOARD_ROWS` |
+| The provisioning image, never a production one | `CRYPTO=atecc608a PROVISION=1` | `BOARD_ROWS` |
 
 `CRYPTO=soft` and `CRYPTO=auto` are refused at parse time, before anything
 builds: `BOARD_REFUSED_TIERS := soft auto` in the profile, and the
 `$(error ...)` in `mk/firmware.mk` that reads it. `scripts/test_board_rows.py`
-(`make scripts-test`) holds the board to that, and to the three rows.
+(`make scripts-test`) holds the board to that, and to the four rows.
 
 With no element answering at init the image still runs: `CAPS` reports no
 crypto tier and `ATTEST` answers `TFW_ERR_NOT_PROVISIONED`

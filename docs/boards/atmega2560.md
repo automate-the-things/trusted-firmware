@@ -41,9 +41,11 @@ High Byte table; section number not confirmed).
 with the OTA stager. The default tier is `CRYPTO=auto` (`CRYPTO ?= auto`): one image that runs the element when one
 answers at init, else the soft DICE root. The shieldless bench Mega is a named
 row of its own, `ETH=0`, on every tier (`BOARD_ROWS`).
-`make firmware-matrix` builds and size-checks nine: the six below, plus the two
-OPTIGA Trust M measurement rows (`CRYPTO=optiga`, `ETH=1` and `ETH=0`) and the
-DHCP measurement (`CRYPTO=auto ETH=1 DHCP=1`) (`BOARD_TIERS` and `BOARD_ROWS`). The
+`make firmware-matrix` builds and size-checks ten: the six below, plus the two
+OPTIGA Trust M measurement rows (`CRYPTO=optiga`, `ETH=1` and `ETH=0`), the
+DHCP measurement (`CRYPTO=auto ETH=1 DHCP=1`) and the provisioning image
+(`CRYPTO=atecc608a PROVISION=1`), which is never a production one (`BOARD_TIERS`
+and `BOARD_ROWS`). The
 measurement rows are not a tier; the six are:
 
 | Row | Settings |

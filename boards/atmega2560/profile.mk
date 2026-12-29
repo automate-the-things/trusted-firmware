@@ -52,6 +52,9 @@ BOARD_ROWS     := soft:ETH=0 atecc608a:ETH=0 auto:ETH=0 \
                   optiga:ETH=1 optiga:ETH=0 auto:ETH=1,DHCP=1
 # The two optiga rows are measurements, not a tier (row optiga-trust-m): they build and size-check the OPTIGA Trust M provider on this board, the Ethernet node and the shieldless Mega, so its flash cost is a number.
 
+# The provisioning image tfwprov drives, a jig image and never a production one (scripts/prov-absent-check.py): a row so that size-check holds it to the same budgets.
+BOARD_ROWS     += atecc608a:PROVISION=1
+
 # The SUIT manifest reader and gate: the element-tier image carries src/core/suit.c.
 OTA_MANIFEST   := 1
 
