@@ -30,6 +30,8 @@ $(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft, atecc608a or enclave)
 endif
 # boot_els.c is the enclave tier's, not the SoC's: off every other tier's link.
 BOOT_SOC_SRCS := $(filter-out %/boot_els.c,$(BOOT_SOC_SRCS))
+# rp2350/boot_otp.c and rp_otp.c take the device secret from OTP: no tier links them yet, and beside cdi_soft.c they would define the CDI functions twice.
+BOOT_SOC_SRCS := $(filter-out %/rp2350/boot_otp.c %/rp2350/rp_otp.c,$(BOOT_SOC_SRCS))
 
 # The signature backend.
 BOOT_MEASURING_GOAL := $(filter bootloader-budget boot-core-size,$(MAKECMDGOALS))

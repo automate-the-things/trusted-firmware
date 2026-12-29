@@ -8,7 +8,7 @@
 
 #include "core/secure_zero.h"
 #include "rp_otp.h"
-#include "soc_regs.h"
+#include "rp2350/soc_regs.h"
 
 typedef int (*rp_otp_access_fn)(uint8_t *buf, uint32_t buf_len, uint32_t row_and_flags);
 
