@@ -417,7 +417,7 @@ address change, not measured separately.
 | `0x3E000`–`0x3FFFF` | 8 192 | `tfw-boot`, 7 924 projected, 268 free; measured 9 110 with `ARCH_BOOT_OPT_CFLAGS`, 918 over, so no row has both the session and the store ([architecture.md](architecture.md#limits-and-open-items)) |
 | external SPI store | at least 65 536 + the manifest | the staged network image; no backup area, since the other slot holds the fallback |
 | EEPROM, platform block | `boot_state` @48, `ota_state` @49 | slot and trial states (decision 9) |
-| EEPROM, after the network block | `0x0E0` (`TFW_SWAP_RECORD_ADDR`): the swap record | swap phase and step, so a power cut resumes the swap (decision 7) |
+| EEPROM, after the platform block | `0x0E0` (`TFW_SWAP_RECORD_ADDR`): the swap record | swap phase and step, so a power cut resumes the swap (decision 7) |
 
 The slot size is question 7, settled: 64 KB slots.
 
