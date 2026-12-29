@@ -24,7 +24,7 @@ flowchart TB
 | Module | Consumed by | Mode |
 |---|---|---|
 | `sdk/go` | go-trusted-platform (AVR attestation), go-quicbaas (`cmd/quicbaasd` opens the serial port for the AVR key backend) | Embedded in the host process; talks to the device over the link |
-| `xkms` | No program imports it yet; a program that supports the devices blank-imports it to register the `tfw` backend type (and its legacy name `avr`) in go-xkms | Embedded |
+| `xkms` | No program imports it yet; a program that supports the devices blank-imports it to register the `tfw` backend type in go-xkms | Embedded |
 | Device firmware | Reached only through `sdk/go` | Remote device |
 
 Targets beyond AVR (ESP32, ESP32-P4, STM32H5, nRF54L15, RP2350, MCXN947, the i.MX 95 Cortex-M7, and the QEMU MPS2 AN500 and AN505 machines) are in `boards/` ([multi-arch](../multi-arch/architecture.md)). Device applications live in their own `trusted-firmware-<application>` repositories.

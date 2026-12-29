@@ -94,12 +94,9 @@ func (b *Backend) keyAttributes() *types.KeyAttributes {
 	level := b.attestLevelLogged()
 	return &types.KeyAttributes{
 		CN: b.config.KeyCN,
-		// The registry name a factory built this provider under ("tfw" or
-		// "avr"), so attributes listed here route Key and BackendFor back to
-		// this backend rather than to the default. A Backend from NewBackend
-		// was registered under a name only its caller knows, and leaves it
-		// empty for that caller to stamp.
-		Backend:       string(b.backendType),
+		// The registered name, so attributes listed here route Key and
+		// BackendFor back to this backend rather than to the default.
+		Backend:       string(b.Type()),
 		KeyAlgorithm:  x509.ECDSA,
 		KeyType:       types.KeyTypeIDevID,
 		StoreType:     types.StoreType(b.Type()),

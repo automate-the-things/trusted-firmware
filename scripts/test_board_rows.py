@@ -46,10 +46,12 @@ class NanoRowsTest(unittest.TestCase):
         got = make("firmware-matrix-list")
         self.assertEqual(0, got.returncode, got.stderr)
         nano = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega328p ")]
-        # The element tier, and the same with Ethernet on either shield (#55 Q1, owner rulings of 2026-10-17).
+        # The element tier, the same with Ethernet on either shield (#55 Q1, owner rulings of 2026-10-17),
+        # and its provisioning image (#1895).
         self.assertEqual([["atmega328p", "atecc608a"],
                           ["atmega328p", "atecc608a", "ETH=1"],
-                          ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"]], nano)
+                          ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"],
+                          ["atmega328p", "atecc608a", "PROVISION=1"]], nano)
 
     def test_the_matrix_builds_no_ethernet_on_the_atmega32u4(self):
         # ETH=1 links for this board, but its profile names no such row (docs/boards/atmega32u4.md).
@@ -72,6 +74,18 @@ class NanoRowsTest(unittest.TestCase):
         got = make("board-tiers", "BOARD=atmega2560", "CRYPTO=soft")
         self.assertEqual(0, got.returncode, got.stderr)
         self.assertEqual(["soft", "atecc608a", "auto"], got.stdout.split())
+
+
+class ProvisioningRowsTest(unittest.TestCase):
+    # Issue #1895: firmware-matrix size-checks every row it lists, so a row is
+    # what holds a board's provisioning image to its budget.
+    def test_the_two_element_boards_build_their_provisioning_image(self):
+        got = make("firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        jigs = sorted(line.split() for line in got.stdout.splitlines()
+                      if "PROVISION=1" in line.split())
+        self.assertEqual([["atmega2560", "atecc608a", "PROVISION=1"],
+                          ["atmega328p", "atecc608a", "PROVISION=1"]], jigs)
 
 
 class MeasureSoftCSRTest(unittest.TestCase):

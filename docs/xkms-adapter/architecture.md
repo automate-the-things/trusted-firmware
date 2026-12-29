@@ -50,9 +50,8 @@ go-xkms's `RegisterExternalBackend`, under the type `tfw` with `avr.NewKeyProvid
 as the factory. A program that blank-imports the package gets `tfw` as a backend
 type that go-xkms's `AutoInitialize` constructs from
 `AutoConfig.BackendConfigs["tfw"]`, whose entries are the attached `*tfw.Device`
-and an optional `*avr.Config`. The same `init` registers the type `avr` with
-`avr.NewLegacyKeyProvider`, so configurations and Key IDs that name `avr` still
-resolve; go-xkms has no backend of its own under that name.
+and an optional `*avr.Config`. It registers no other type: `avr` names the device
+family, and go-xkms refuses a configuration or a Key ID that uses it as a backend.
 
 ## The link
 

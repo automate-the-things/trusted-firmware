@@ -1,6 +1,6 @@
 # Device provisioning — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 See [`architecture.md`](architecture.md) for component boundaries and trust
@@ -200,7 +200,10 @@ also asked with `ETH=0` and with `ETH=1`. Then come every extra row of
 `firmware-matrix-list` and the example application (`test/app/example`) on
 each board's first tier. Each of these is asked with `PROVISION=0`, and with
 `PROVISION=1` too unless make's `provision-backend` answers `none`: such a tier
-has no provisioning backend, and make refuses its `PROVISION=1`.
+has no provisioning backend, and make refuses its `PROVISION=1`. A matrix row
+that sets `PROVISION=1` itself ([below](#the-provisioning-images-size)) is a jig
+image: it is asked once, as one, and its board's production images are asked as
+before.
 
 - A production image (`PROVISION=0`) links no provisioning unit:
   `src/caps/provision.c`, any `src/caps/provision_*.c` and any
@@ -228,6 +231,23 @@ holds it to R5. It asks make for every board's bake list
 element's driver, an architecture's own provider, other element code, and the
 bus the element sits on. Each list must hold `tools/platform-bake/bake.c`, or
 the probe read nothing.
+
+### The provisioning image's size
+
+The ATmega328P and the ATmega2560 each name their provisioning image as a row
+(`atecc608a:PROVISION=1` in `BOARD_ROWS`, `boards/<board>/profile.mk`), so
+`make firmware-matrix`, and with it `make build`, builds it and fails when it is
+over the board's flash or RAM budget. On the ATmega328P the same check reads the
+deepest stack path. `scripts/test_board_rows.py` holds both rows in the list.
+
+| Image | Flash, bytes | RAM, bytes |
+|---|---|---|
+| `BOARD=atmega328p CRYPTO=atecc608a PROVISION=1` | 19 250 / 28 672 | 883 / 1 024 |
+| `BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1` | 31 310 / 65 536 | 1 199 / 2 048 |
+
+Measured with avr-gcc 14.2.0. The ATmega2560's is the Ethernet image, that
+board's default. The rows are not in a release: `make provenance` records each
+board's tiers (`board-tiers`), never the matrix.
 
 ## Invariants
 
@@ -406,24 +426,73 @@ Sources:
 [DS40002237A](https://ww1.microchip.com/downloads/en/Appnotes/Migrating-from-the-ATECC608A-to-the-ATECC608B-DS40002237A.pdf),
 [ECC608 Trust Click schematic v100](https://download.mikroe.com/documents/add-on-boards/click/ecc608-trust-click/ecc608-trust-click-schematic.pdf).
 
-**The slot map is an open owner decision.** The `--commit` sequence above
-assumes a blank part. The TFLXTLS is not blank: its zones are locked, so
-`tfwprov --commit` refuses it. Its slot policies (DS40002515B §3.2.3) do not
-match ours:
+### The slot map
+
+The map is decided, option (a1) of
+[the slot-map ADR](adr-trustflex-608c-slot-map.md#decision), and it is not built
+yet. The `--commit` sequence above assumes a blank part. The TFLXTLS is not
+blank: its zones are locked, so `tfwprov --commit` refuses it. Its slot policies
+(DS40002515B §3.2.3) do not match the slots a blank part takes:
 
 - Slot 0 holds a permanent primary key that Microchip generated. It signs
   external messages, so it can serve as the DeviceID, but `ProvGenKey` cannot
   replace it.
 - Slot 1, where `SlotUDS` points, is an internal-sign private key, not a secret,
   so the CDI HMAC fails. The element tier therefore answers `NOT_PROVISIONED`.
-- A 32-byte secret fits only slot 5. That slot takes an encrypted write under
-  the slot-6 I/O protection key, which needs GenDig, and the driver does not
-  implement it.
+- Slot 6, the I/O protection key's, takes a 32-byte secret in a clear write until
+  it is slot-locked, unless Microchip fixed it at manufacture. The firmware uses
+  no command whose output that key protects. Slot 5 takes a secret only in an
+  encrypted write, which needs GenDig, and the driver does not implement it.
 - The secure-boot public key belongs in slot 15, not slot 2.
 
-`SlotUDS` is pinned in `sdk/go/provision.go`, so moving it is a wire-visible
-choice for the owner, not a driver fix. The shipped layout, the options and a
-proposed answer are in [the slot-map ADR](adr-trustflex-608c-slot-map.md).
+| Role | ATmega328P and ATmega2560, which carry the part | Every other board |
+|---|---|---|
+| DeviceID | slot 0, as shipped | slot 0 |
+| UDS | slot 6, seeded, checked, then slot-locked | slot 1 |
+| Image-signing public key | slot 15, written, checked, then slot-locked | slot 2 |
+| Boot counter | counter 0 | counter 0 |
+
+The slot numbers become board-profile data. `SlotUDS` and `SlotImageSigning`
+keep their values in `sdk/go/provision.go`, which gains a constant for slot 6.
+The wire is extended only, in the provisioning image:
+
+| Id | Role | Request and reply |
+|---|---|---|
+| `0x7D` | slot lock: locks the board's UDS slot or image slot, for good | begins `[slot:1]`; the rest is open |
+| `0x7E` | configuration read: one of the zone's four 32-byte blocks; writes nothing | `[block:1]`, 0 to 3; 32 bytes |
+
+`PROV_SEED_UDS` is to accept its own board's UDS slot. `PROV_WRITE_PUBKEY`
+already accepts slot 15.
+
+`tfwprov`'s plan for the part reads the whole configuration zone first and
+stops, before any write, when slot 6 or 15 cannot be written, when either is
+slot-locked already, or when slot 0 is tied to the persistent latch. It then:
+
+1. reads slot 0's public point for the record
+2. seeds the UDS into slot 6
+3. writes the image-signing key into slot 15 and reads it back
+4. checks an HMAC keyed by slot 6 and a stored-mode Verify on slot 15, both
+   before any lock
+5. locks slot 6 — **irreversible**
+6. locks slot 15 — **irreversible**
+
+Not built yet, in the order of [the plan](../plans/1895.md), which also holds
+the choices still open to the owner:
+
+- the slot numbers as board data: `src/crypto/atecc608a/atecc.h` and
+  `boot/verify/verify_atecc608a.c` name slots 0, 1 and 2 for every board, and
+  `PROV_SEED_UDS` refuses slot 6 with `TFW_ERR_RANGE`
+- the two commands: every image answers `TFW_ERR_UNKNOWN_CMD` to `0x7D` and
+  `0x7E`
+- the plan in `tfwprov`: its `--dry-run`, `--commit` and `--verify` know a blank
+  part's slots only
+- the bench read of a real part's configuration zone, with no write. It answers
+  whether slots 6 and 15 can be written and whether slot 0 is latched; that slot
+  6 keys an HMAC and that Verify accepts slot 15 are
+  [open bench questions](adr-trustflex-608c-slot-map.md#open-questions-for-the-owner)
+  too, answered by the checks before the locks
+- the slot locks of one real part and its enrolment, `make hw-enroll`, held
+  until the version 1 release candidate
 
 ## Test strategy
 

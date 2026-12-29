@@ -196,7 +196,10 @@ static TEE_Result tfw_ta_unseal(uint32_t paramTypes, TEE_Param params[4])
     }
     TEE_MemMove(blob, params[0].memref.buffer, blob_len);
     plaintext_len = scratch_len;
-    /* TEE_ERROR_MAC_INVALID is a bad tag and TEE_ERROR_BAD_FORMAT every other refusal. */
+    /*
+     * TEE_ERROR_MAC_INVALID is a bad tag and TEE_ERROR_BAD_FORMAT every other refusal.
+     * refusal names the rule for the host tests; the TA deliberately does not use it.
+     */
     res = tfw_blob_unseal(key, sizeof(key), uuid, sizeof(uuid), blob, blob_len, plaintext,
                           &plaintext_len, &refusal);
     if (res == TEE_SUCCESS && plaintext_len != 0u)

@@ -17,7 +17,6 @@ AVRDeviceKey type = github.com/jeremyhahn/trusted-firmware/xkms/avr.DeviceKey
 AVRFormatDICE const untyped string = "dice"
 AVRHealth type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Health
 AVRIdentity type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Identity
-AVRLegacyBackendType const github.com/jeremyhahn/go-xkms/pkg/types.BackendType = "avr"
 AVRSecurityEventRecord type = github.com/jeremyhahn/trusted-firmware/xkms/avr.SecurityEventRecord
 DefaultAVRConfig var func() *github.com/jeremyhahn/trusted-firmware/xkms/avr.Config
 ErrAVRAuthRequired var error
@@ -58,4 +57,3 @@ ErrAVRUnknownKey var error
 ErrAVRUnsupportedByDevice var error
 NewAVRBackend var func(ctx context.Context, config *github.com/jeremyhahn/trusted-firmware/xkms/avr.Config, device *github.com/jeremyhahn/trusted-firmware/sdk/go.Device) (*github.com/jeremyhahn/trusted-firmware/xkms/avr.Backend, error)
 RegisterAVRBackend func() error
-RegisterAVRLegacyBackend func() error

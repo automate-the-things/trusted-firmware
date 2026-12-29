@@ -92,7 +92,12 @@ digests, published as a TCG RIM or carried in a CoRIM `corim-map` as a
 payload `file-entry` of the same fs-name, the way RFC 9393 sets `evidence`
 (what was observed) against `payload` (what the creator shipped). The
 evidence CoSWID's `tag-id` equals the reference tag's, so the Verifier finds
-the reference by it. The same digests can equally be CoMID
+the reference by it. Where a device's images are updated apart (`"s"` and `"fw"`
+under TF-M), each image has a reference tag of its own that lists its own files:
+RFC 9393 section 2.3 has a tag-id uniquely reference one software component. The
+evidence is the same one CoSWID. Its `tag-id` and `software-version` are those of
+the secure image, which writes it, and the Verifier matches `"fw"` to the
+reference that lists it (the go-xkms profile, section 7). The same digests can equally be CoMID
 `reference-triples` (`environment-map` with `class-map` naming the layer,
 `measurement-map` with `digests`), if go-xkms prefers triples; that choice is
 go-xkms's (open).

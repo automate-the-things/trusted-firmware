@@ -10,6 +10,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -234,6 +235,22 @@ var ethAllowListRows = map[string]bool{
 	"TestFirmwareAppIsAnUnknownCommandWithoutAnApplication": true,
 	"TestFirmwareRefusesAttestCSRItsCapsLacks":              true,
 	"TestFirmwareAttestRefusedUnprovisioned":                true,
+
+	// The identity rows make hw-test HW_TFM=1 selects (mk/go.mk): CAPS,
+	// ATTEST, ATTEST_CERT and ATTEST_CSR, and no other command. The DK's own
+	// image serves none of them, so its run without HW_TFM=1 is unchanged.
+	"TestFirmwareCapsNamesAttestCSROnADeviceThatOffersIt":         true,
+	"TestFirmwareAttestEvidenceFrame":                             true,
+	"TestFirmwareEvidenceFrameRejectsTamperingAndOtherKeys":       true,
+	"TestFirmwareEvidenceAndCertificateShareOneKey":               true,
+	"TestFirmwareAttestCertIsDICEEvidenceBoundToTheCallersNonce":  true,
+	"TestFirmwareAttestCertSignatureVerifiesUnderTheDeviceIDKey":  true,
+	"TestFirmwareAttestCertSignatureRejectsTamperingAndOtherKeys": true,
+	"TestFirmwareAttestCertDiffersWithTheNonce":                   true,
+	"TestFirmwareAttestCSRPrintsTheSignatureAsHex":                true,
+	"TestFirmwareAttestCSRRefusesBWithNoCertificateMintedForIt":   true,
+	"TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest":    true,
+	"TestFirmwareAttestCSRSignatureIsOverTheNonce":                true,
 }
 
 // runImage is the board's image as a run on port sees it: a tcp: port adds
@@ -729,6 +746,66 @@ func TestTheDKOverTCPSelectsOnlyItsAllowListRows(t *testing.T) {
 	}
 	if got := runImage(boardImages["esp32p4-poe"], peer.TCPPrefix+"board:21574"); got.parts&partEthAllowList != 0 {
 		t.Error("esp32p4-poe gained the DK's allow-list")
+	}
+}
+
+// hwTFMRows is the rows make hw-test HW_TFM=1 names for board on port, read
+// from make's own dry run so that no copy of mk/go.mk's lists can drift.
+func hwTFMRows(t *testing.T, board, port string, vars ...string) []string {
+	t.Helper()
+	args := append([]string{"-n", "--no-print-directory", "hw-test", "HW_TFM=1", "BOARD=" + board, "PORT=" + port}, vars...)
+	cmd := exec.CommandContext(t.Context(), "make", args...)
+	cmd.Dir = filepath.Join("..", "..", "..", "..")
+	// make sdk-test runs this test: its flags and a caller's HW_TEST_RUN are
+	// not this run's.
+	for _, kv := range os.Environ() {
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "MAKEFLAGS", "GNUMAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "HW_TEST_RUN", "CRI_DIGEST":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	m := regexp.MustCompile(`-run '\^TestFirmware\(([^)']+)\)\$' \./cmd/tfwctl`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("make %s names no TestFirmware rows for ./cmd/tfwctl:\n%s", strings.Join(args, " "), out)
+	}
+	rows := strings.Split(string(m[1]), "|")
+	for i, r := range rows {
+		rows[i] = "TestFirmware" + r
+	}
+	return rows
+}
+
+// make hw-test HW_TFM=1 names its rows itself (mk/go.mk hw-tfm-rows), so
+// selectBoardRows never filters them. Over tcp-listen: each must still be a
+// row the link serves: on the allow-list, which also keeps out the row that
+// waits for BOOT, since it sends PING.
+func TestTheTFMRowsOverTCPListenAreRowsTheLinkServes(t *testing.T) {
+	const board = "stm32h573i-dk"
+	const port = peer.TCPListenPrefix + "21574"
+	defined, err := firmwareRows(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := runImage(boardImages[board], port)
+	plain := hwTFMRows(t, board, port)
+	// CRI_DIGEST adds the digest rows, so this run names every row.
+	all := hwTFMRows(t, board, port, "CRI_DIGEST=00")
+	if len(all) <= len(plain) {
+		t.Errorf("CRI_DIGEST adds no row: %d with it, %d without", len(all), len(plain))
+	}
+	for _, row := range all {
+		if i := sort.SearchStrings(defined, row); i == len(defined) || defined[i] != row {
+			t.Errorf("HW_TFM=1 names %s, which no file defines", row)
+			continue
+		}
+		if reason := skipReason(img, row); reason != "" {
+			t.Errorf("HW_TFM=1 over %s selects %s: %s", port, row, reason)
+		}
 	}
 }
 

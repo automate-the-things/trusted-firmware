@@ -21,6 +21,7 @@
  *   PWM         the twelve slices' control, divider, compare and wrap registers
  *   ADC         the SAR converter, ADC0-2 on GPIO26-28
  *   UART0       an Arm PL011, the byte link, on GPIO0 (TX) and GPIO1 (RX)
+ *   OTP         the page locks and the guarded read aliases; no image uses it
  *
  * Every block on the APB has the atomic aliases the datasheet describes at
  * +0x1000 (XOR), +0x2000 (set) and +0x3000 (clear) (§2.1.3); SIO has its own set and
@@ -303,5 +304,17 @@
 #define TFW_RP_TIMER1_INTS      TFW_CM_REG(TFW_RP_TIMER1_BASE + 0x48u)
 #define TFW_RP_TIMER_ALARM0     0x1u
 #define TFW_RP_TIMER1_IRQ_0     4u
+
+/* ---- OTP: base §2.2 table 13; SW_LOCK0-63 §13.9 table 1452; the read
+ * aliases §13.1. SW_LOCK(page) ORs what is written into the page's lock until
+ * the block is next reset. A guarded read answers a closed page or a row that
+ * cannot be corrected with a bus fault, where the unguarded aliases give all
+ * ones (§13.1.1), so only the guarded ones are named. ECC_GUARDED(row) is the
+ * data of an even row, low half, and of the row after it; RAW_GUARDED(row) is
+ * one row's 24 bits. Writing to either alias faults. */
+#define TFW_RP_OTP_BASE              0x40120000u
+#define TFW_RP_OTP_SW_LOCK(page)     TFW_CM_REG(TFW_RP_OTP_BASE + 4u * (page))
+#define TFW_RP_OTP_ECC_GUARDED(row)  TFW_CM_REG(TFW_RP_OTP_BASE + 0x18000u + 2u * (row))
+#define TFW_RP_OTP_RAW_GUARDED(row)  TFW_CM_REG(TFW_RP_OTP_BASE + 0x1C000u + 4u * (row))
 
 #endif /* TFW_CM_RP2350_REGS_H */

@@ -63,10 +63,9 @@ type Backend struct {
 	//
 	// The mutex belongs to the DEVICE, not to this backend: every Backend
 	// built on the same *tfw.Device holds the same one (see acquireWire), and a
-	// call takes it through lockWire, which keeps it shared past a Close. A
-	// migration that registers one device under both "tfw" and "avr" gets two
-	// providers, and two private locks over one conversation would let them
-	// consume each other's replies.
+	// call takes it through lockWire, which keeps it shared past a Close. Two
+	// providers with private locks over one conversation would consume each
+	// other's replies.
 	wire   *sync.Mutex
 	device *tfw.Device
 
@@ -87,11 +86,6 @@ type Backend struct {
 	// deviceIDSPKI is the same key as configured, the DER the alias leaf's
 	// SubjectPublicKeyInfo must equal byte for byte.
 	deviceIDSPKI []byte
-
-	// backendType is the name this backend was constructed under: BackendType,
-	// or LegacyBackendType when AutoInitialize built it from the "avr" entry.
-	// Empty reads as BackendType.
-	backendType types.BackendType
 
 	closed atomic.Bool
 }
@@ -276,19 +270,9 @@ func (b *Backend) anchorRoots(store rootSource) error {
 // backend segment of every Key ID it holds ("tfw:<type>:<algorithm>:<cn>").
 const BackendType types.BackendType = "tfw"
 
-// LegacyBackendType is the name the backend also registers under so Key IDs
-// and configurations written as "avr:..." still resolve. go-xkms compiles in no
-// AVR backend of its own and leaves the name to this adapter; a backend
-// AutoInitialize builds from BackendConfigs["avr"] reports this type and stamps
-// it as the store type of its key.
-const LegacyBackendType types.BackendType = "avr"
-
-// Type returns the backend type identifier: the name it was constructed under.
+// Type returns the backend type identifier, BackendType.
 func (b *Backend) Type() types.BackendType {
-	if b.backendType == "" {
-		return BackendType
-	}
-	return b.backendType
+	return BackendType
 }
 
 // Capabilities reports what this backend can do, derived from what the device
