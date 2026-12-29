@@ -65,6 +65,20 @@ make integration-test               # stage 3 in the integration image, under co
 secret, never a build argument or a layer; without them `xkms/`'s modules do
 not resolve and the build fails.
 
+On github.com a CI run builds the `esp32` image at most once. Its tag is the
+hash of its inputs (`make -s esp32-hash`). `toolchain-image.yml` publishes it
+from `main`, and Preflight looks for that build. When there is none, the
+`esp32-image` job builds the image and hands it to the run's ESP32 jobs as an
+artifact. Those jobs run with `IMAGE_BUILD=never`:
+
+| `IMAGE_BUILD` | `make docker-image-<family>` when no copy of the image is found |
+|---|---|
+| unset | builds it |
+| `never` | fails, naming the image and the job that builds it |
+
+Jobs that share a machine take turns over one image, so it is loaded or pulled
+once. A turn is awaited for at most `IMAGE_LOCK_WAIT` seconds (900).
+
 ## The gate
 
 The five stages of handbook ci-standard.md §1, each a target in `mk/stages.mk`,
