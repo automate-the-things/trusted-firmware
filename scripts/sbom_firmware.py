@@ -8,6 +8,12 @@ and the C library. scripts/sbom-components.json says where the version of each
 is pinned and which file shows its licence. A tree the table does not know, a
 pin that cannot be read and a missing .d file are errors: no SBOM is printed.
 
+With --build the image is one ESP-IDF, TF-M or OP-TEE links, and the components
+are what the map of that link (GNU ld's -Map) names. The entry of an object or
+an archive is the one whose "link_<build>" pattern matches it; --own is a
+pattern of this repository's own code, whose vendored trees --source gives. An
+input no pattern matches is an error, and so is a map that records no link.
+
 With --all the components are every entry of the table (make licence-check),
 those with scope "excluded" being used only to build or test. An entry with
 "sbom": "sbom-go" is left out: it gives the licence of a Go module, which the
@@ -15,6 +21,7 @@ SBOMs of make sbom-go list.
 """
 
 import argparse
+import fnmatch
 import glob
 import hashlib
 import json
@@ -68,6 +75,16 @@ def pin(entry, key):
     return values[0]
 
 
+def pinned(entry):
+    """The entry's version, which the file it is also pinned in must repeat."""
+    version = pin(entry, entry["version_key"])
+    if "also_pinned" in entry:
+        other = pin({**entry, "pin_file": entry["also_pinned"]}, entry["version_key"])
+        if other != version:
+            raise Refused(f"{entry['pin_file']} pins {entry['name']} {version}, {entry['also_pinned']} {other}")
+    return version
+
+
 def output(*command):
     """The one line a command prints."""
     try:
@@ -108,14 +125,14 @@ def component(entry, version):
     return out
 
 
-def linked(table, d_files):
-    """The components of the vendored trees the .d files name."""
+def linked(table, files):
+    """The components of the vendored trees that hold files."""
     known = {e["tree"]: e for e in table if "tree" in e}
-    trees = {vendored_tree(s) for d in d_files for s in sources(d)} - {None}
+    trees = {vendored_tree(f) for f in files} - {None}
     unknown = sorted(trees - known.keys())
     if unknown:
         raise Refused(f"{TABLE} has no entry for {', '.join(unknown)}")
-    return [component(known[t], pin(known[t], known[t]["version_key"])) for t in sorted(trees)]
+    return [component(known[t], pinned(known[t])) for t in sorted(trees)]
 
 
 def installed(package, dpkg_query):
@@ -128,6 +145,15 @@ def installed(package, dpkg_query):
     return version
 
 
+def packaged(entry, path, dpkg_query):
+    """The entry's component, at the version of its package, which must own path."""
+    # "<package>[:<architecture>]: <path>"
+    owner = output(dpkg_query, "-S", os.path.realpath(path)).partition(": ")[0].partition(":")[0]
+    if owner != entry["package"]:
+        raise Refused(f"{path} is of the package {owner}, not {entry['package']}")
+    return component(entry, installed(owner, dpkg_query))
+
+
 def libc(table, name, cc, dpkg_query):
     """The C library's component, at the version of the package that owns the
     libc.a the compiler links."""
@@ -137,11 +163,42 @@ def libc(table, name, cc, dpkg_query):
     archive = output(*cc, "-print-file-name=libc.a")
     if not os.path.isabs(archive):
         raise Refused(f"{cc[-1]} finds no libc.a")
-    # "<package>[:<architecture>]: <path>"
-    owner = output(dpkg_query, "-S", os.path.realpath(archive)).partition(": ")[0].partition(":")[0]
-    if owner != entry["package"]:
-        raise Refused(f"{archive} is of the package {owner}, not {entry['package']}")
-    return component(entry, installed(owner, dpkg_query))
+    return packaged(entry, archive, dpkg_query)
+
+
+def inputs(map_file):
+    """What GNU ld's map places: the objects, and each "<archive>(<member>)"."""
+    text = read(map_file)
+    # " <section>  <address>  <size> <input>", the section on a line of its own where it is long.
+    found = set(re.findall(r"(?m) 0x[0-9a-f]+ +0x[0-9a-f]+ (\S.*\.o(?:bj)?\)?)$", text))
+    if not found or "Linker script and memory map\n" not in text:
+        raise Refused(f"{map_file} is no record of a link")
+    return sorted(found)
+
+
+def matches(path, pattern):
+    """Whether pattern, of an object, an archive or "<archive>(<member>)", is the end of path."""
+    return fnmatch.fnmatchcase("/" + path, "*/" + pattern + ("(*)" if pattern.endswith(".a") else ""))
+
+
+def recorded(table, args):
+    """The components of what the map names, but our own code."""
+    owners = {p: e for e in table for p in e.get("link_" + args.build, "").split()}
+    owners.update(dict.fromkeys(args.own))
+    found, unknown = {}, []
+    for path in inputs(args.map):
+        # A member's own pattern goes before its archive's, a longer one before a shorter.
+        best = max((p for p in owners if matches(path, p)), key=lambda p: ("(" in p, len(p)), default=None)
+        if best is None:
+            unknown.append(path)
+        elif owners[best]:
+            entry = owners[best]
+            found.setdefault(entry["name"], (entry, set()))[1].add(path.partition("(")[0])
+    if unknown:
+        raise Refused(f"{TABLE} has no link_{args.build} for {', '.join(unknown)}")
+    for entry, paths in found.values():
+        yield from ([packaged(entry, p, args.dpkg_query) for p in sorted(paths)][:1] if "package" in entry
+                    else [component(entry, pinned(entry))])
 
 
 def everything(table, dpkg_query):
@@ -149,7 +206,7 @@ def everything(table, dpkg_query):
     for entry in table:
         if entry.get("sbom") != "sbom-go":
             version = (installed(entry["package"], dpkg_query) if "package" in entry
-                       else pin(entry, entry["version_key"]))
+                       else pinned(entry))
             yield {**component(entry, version), "scope": entry.get("scope", "required")}
 
 
@@ -158,7 +215,10 @@ def image(table, args):
     cc = args.cc.split()
     compiler = {"type": "application", "name": os.path.basename(cc[-1]),
                 "version": output(*cc, "-dumpversion")}
-    return [*linked(table, args.d_files), compiler, libc(table, args.libc, cc, args.dpkg_query)]
+    files = [s for d in args.d_files for s in sources(d)]
+    files += [os.path.relpath(os.path.join(ROOT, s), ROOT) for s in args.source]
+    rest = recorded(table, args) if args.build else [libc(table, args.libc, cc, args.dpkg_query)]
+    return [*linked(table, files), compiler, *rest]
 
 
 def main():
@@ -166,13 +226,19 @@ def main():
     for option in ("name", "version", "source-commit", "dpkg-query"):
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--all", action="store_true")
+    parser.add_argument("--build", choices=("esp_idf", "tfm", "optee"))
+    parser.add_argument("--map")
+    parser.add_argument("--own", action="append", default=[], metavar="PATTERN")
+    parser.add_argument("--source", action="append", default=[], metavar="FILE")
     parser.add_argument("--cc")
     parser.add_argument("--libc")
     parser.add_argument("d_files", nargs="*", metavar="FILE.d")
     args = parser.parse_args()
-    of_image = (args.cc, args.libc, args.d_files)
-    if any(of_image) if args.all else not all(of_image):
-        parser.error("give either --all, or --cc, --libc and the .d files of an image")
+    given = {o for o in ("all", "build", "map", "own", "source", "cc", "libc", "d_files") if getattr(args, o)}
+    if given - {"own", "source"} not in ({"all"}, {"build", "map", "cc"}, {"cc", "libc", "d_files"}) \
+            or given & {"own", "source"} and not args.build:
+        parser.error("give --all, or --cc with --libc and the .d files of an image, "
+                     "or --cc with --build, --map and any --own and --source")
     try:
         if not args.version or not args.source_commit:
             raise Refused("the image has no VERSION or no SOURCE_COMMIT")
