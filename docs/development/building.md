@@ -113,8 +113,9 @@ without the `tfwsim` tag. `xkms-coverage` tests every `xkms/` package except
 floor. Its device-attest-01 checks run in `xkms/avr` against simulator frames
 recorded once as literals (`xkms/avr/device_attest_vectors_test.go`, with the
 command that recorded them). The simulator suites run in `make integration-test`:
-`sdk-test` runs the cross-implementation suite. `xkms-test` runs every `xkms/`
-package except `xkms/e2e`. `xkms-test-v1` and `xkms-e2e-soft` run named
+`sdk-test` runs the cross-implementation suite. `xkms-test` runs `xkms-vet`,
+which vets every `xkms/` package and the frame recorder, then every `xkms/`
+package's tests except `xkms/e2e`'s. `xkms-test-v1` and `xkms-e2e-soft` run named
 `xkms/e2e` tests against the simulators. `TestHardwareEnrollment`, the board
 run, is `make hw-enroll`'s alone.
 
