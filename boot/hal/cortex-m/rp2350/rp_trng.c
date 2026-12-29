@@ -4,7 +4,6 @@
  * are [RP-DS] release 8's. */
 #include <stdint.h>
 
-#include "core/secure_zero.h"
 #include "rp_trng.h"
 #include "rp2350/soc_regs.h"
 
@@ -67,8 +66,5 @@ tfw_status_t rp_trng_draw(uint32_t *out, uint32_t words)
     }
     /* Stops the oscillator and clears what was not read of the last block. */
     TFW_RP_SET(TFW_RP_RESETS_RESET) = TFW_RP_RESET_TRNG;
-    if (st != TFW_OK) {
-        tfw_secure_zero(out, words * sizeof *out);
-    }
     return st;
 }

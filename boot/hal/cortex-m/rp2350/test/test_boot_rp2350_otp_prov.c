@@ -98,9 +98,16 @@ volatile uint32_t *tfw_cm_model_reg(uint32_t addr)
     return reg;
 }
 
+static void assert_generator_used_as_it_must_be(void)
+{
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, rp_trng_misused(), "the generator, before it was ready");
+}
+
 /* A new part, or the same one with its power back. */
 static void restart(void)
 {
+    /* The count is of the run that ends here. */
+    assert_generator_used_as_it_must_be();
     rp_otp_reset();
     rp_trng_power_up();
     memset(&rom, 0, sizeof rom);
@@ -120,7 +127,7 @@ void setUp(void)
 
 void tearDown(void)
 {
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, rp_trng_misused(), "the generator, before it was ready");
+    assert_generator_used_as_it_must_be();
 }
 
 /* ---- What a run leaves */
