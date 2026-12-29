@@ -60,13 +60,10 @@ func TestConcurrentCallsDoNotConsumeEachOthersReplies(t *testing.T) {
 	// What this pins is which reply a caller gets, not how fast: a crossed
 	// reply fails at once (the fake link answers EOF once its buffer is
 	// drained, and -race reports the unsynchronised access), so it needs no
-	// deadline to surface. linkTimeout is wall clock started once the wire is
-	// held, and on a loaded -race runner the holder of the wire can be
-	// descheduled mid-AttestCert for longer than 50ms: that tripped this test
-	// with "context deadline exceeded" while every reply was its own.
+	// deadline to surface. testConfig's deadline is linkTimeout, one a
+	// descheduled holder of the wire on a loaded -race runner cannot reach.
 	// Deadlines are pinned by the RequestTimeout tests below.
 	config := testConfig()
-	config.RequestTimeout = 30 * time.Second
 	b, err := NewBackend(context.Background(), config, newTestDevice(link))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })
@@ -155,10 +152,9 @@ func TestBothRegistrationNamesShareOneWire(t *testing.T) {
 		answerAttestCertRepeating(certificate)
 
 	// As in TestConcurrentCallsDoNotConsumeEachOthersReplies, a crossed reply
-	// fails at once; the generous timeout keeps a descheduled holder of the
-	// wire on a loaded -race runner from reading as one.
+	// fails at once, and testConfig's linkTimeout keeps a descheduled holder of
+	// the wire on a loaded -race runner from reading as one.
 	config := testConfig()
-	config.RequestTimeout = 30 * time.Second
 	shared := newTestDevice(link)
 	entry := map[string]interface{}{ConfigKeyDevice: shared, ConfigKeyConfig: config}
 

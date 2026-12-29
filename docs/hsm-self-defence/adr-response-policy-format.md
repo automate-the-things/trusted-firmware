@@ -254,7 +254,7 @@ none is renumbered.
    attestation, and their sizes. RM00284 §3.12, §3.13, cited via the OTA ADR
    decision 12, to confirm (architecture.md question 17).
 10. **May a rule pair an A55-reported signal (S4, S5 through Linux) with a
-    wipe?** If not, step 7 refuses such a set (architecture.md question 15).
+    wipe?** **Answered:** no. The engine wipes only for a signal the M7 observes itself, and step 7 refuses a set that pairs S4 with a wipe (architecture.md question 15).
 11. **The signing service and the key.** Which go-xkms row signs with the
     tenant key, and is it the same service that signs images under `ota`?
     *go-xkms.*

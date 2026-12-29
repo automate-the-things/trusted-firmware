@@ -13,6 +13,10 @@ RAM_BUDGET     := 1024
 FLASH_TOTAL    := 32768
 RAM_TOTAL      := 2048
 
+# The stack check (mk/firmware.mk, size-check): the RAM budget counts static data only, and an ATTEST_CSR or OTA_ACTIVATE request runs within a few dozen bytes of the static data (scripts/avr-stack-depth.py prints the path). The least margin is 0: the script already counts every push in a function's body as live at its deepest call and adds the deepest interrupt, and the measurement shows no stack use it leaves out, so a margin above 0 would be a guess, not a figure.
+STACK_CHECK    := 1
+STACK_MIN_LEFT := 0
+
 # Tfw-boot's geometry.
 BOOT_SECTION   := 4096
 BOOT_BASE      := 0x7000

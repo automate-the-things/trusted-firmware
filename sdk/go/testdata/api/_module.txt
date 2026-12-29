@@ -1,0 +1,514 @@
+ADCRefExternal const ADCReference = 1
+ADCRefInternal const ADCReference = 2
+ADCRefVCC const ADCReference = 0
+ADCReference type uint8
+AlgECDSAP256SHA256 const AlgorithmSet = 1
+AlgEd25519 const AlgorithmSet = 2
+AlgHMACSHA256 const AlgorithmSet = 4
+AlgorithmSet type uint16
+AlgorithmSet.Can method AlgorithmSet func(want AlgorithmSet) bool
+AlgorithmSet.String method AlgorithmSet func() string
+AliasNonceLen const untyped int = 32
+AliasUCCS func(der []byte) ([]byte, error)
+AppConfigBase const untyped int = 352
+AppFailed const AppState = 2
+AppIdle const AppState = 0
+AppInfo type struct
+AppInfo.ABI field 2 uint8
+AppInfo.ConfigLen field 7 uint16
+AppInfo.Name field 9 string
+AppInfo.OTASlots field 3 uint8
+AppInfo.Overruns field 1 uint16
+AppInfo.Profile field 10 string
+AppInfo.RequiredCaps field 8 uint32
+AppInfo.State field 0 AppState
+AppInfo.VersionMajor field 4 uint8
+AppInfo.VersionMinor field 5 uint8
+AppInfo.VersionPatch field 6 uint16
+AppRunning const AppState = 1
+AppState type uint8
+AppState.String method AppState func() string
+AppStopped const AppState = 4
+AppUnsupported const AppState = 3
+ApplicationEvidence func(uccs []byte) ([ApplicationEvidenceLen]byte, error)
+ApplicationEvidenceLen const untyped int = 32
+ArgRangeError type struct
+ArgRangeError.Arg field 1 string
+ArgRangeError.Cmd field 0 Cmd
+ArgRangeError.Error method *ArgRangeError func() string
+ArgRangeError.Max field 4 int64
+ArgRangeError.Min field 3 int64
+ArgRangeError.Unit field 5 string
+ArgRangeError.Value field 2 int64
+AttestNonceLen const untyped int = 16
+AuthNonceLen const untyped int = 16
+AuthSignError type struct
+AuthSignError.Err field 1 error
+AuthSignError.Error method *AuthSignError func() string
+AuthSignError.Op field 0 string
+AuthSignError.Unwrap method *AuthSignError func() error
+BoardATmega2560 const BoardID = 2
+BoardATmega328P const BoardID = 1
+BoardATmega32U4 const BoardID = 3
+BoardATtiny85 const BoardID = 4
+BoardESP32P4PoE const BoardID = 128
+BoardESP32QEMU const BoardID = 129
+BoardFRDMIMX95M7 const BoardID = 65
+BoardFRDMMCXN947 const BoardID = 70
+BoardID type uint8
+BoardID.Family method BoardID func() string
+BoardID.String method BoardID func() string
+BoardMPS2AN500 const BoardID = 66
+BoardMPS2AN505 const BoardID = 64
+BoardNRF54L15DK const BoardID = 69
+BoardNUCLEOH563ZI const BoardID = 71
+BoardRP2350Pico2W const BoardID = 68
+BoardSTM32H573IDK const BoardID = 67
+BuildPlatformBlock func(serial [SerialLen]byte, pubkeyHash [PubkeyHashLen]byte, operatorPubkey [OperatorPubkeyLen]byte) [PlatformBlockLen]byte
+CRC16 func(b []byte) uint16
+CRC16Update func(crc uint16, b byte) uint16
+CRCError type struct
+CRCError.Claimed field 1 uint16
+CRCError.Computed field 0 uint16
+CRCError.Error method *CRCError func() string
+CRCError.Is method *CRCError func(target error) bool
+CSRSigLen const untyped int = 64
+Caps type struct
+Caps.Algorithms field 11 AlgorithmSet
+Caps.BoardID field 5 BoardID
+Caps.CryptoTier field 9 CryptoTier
+Caps.Features field 10 uint32
+Caps.FirmwareMajor field 2 uint8
+Caps.FirmwareMinor field 3 uint8
+Caps.FirmwarePatch field 4 uint8
+Caps.Has method Caps func(feature uint32) bool
+Caps.MaxPayload field 8 uint8
+Caps.PinCount field 6 uint8
+Caps.ProtoMajor field 0 uint8
+Caps.ProtoMinor field 1 uint8
+Caps.SchedSlots field 7 uint8
+Cmd type uint8
+CmdADCRef const Cmd = 33
+CmdAnalogRead const Cmd = 32
+CmdAppCmd const Cmd = 7
+CmdAppInfo const Cmd = 6
+CmdAttest const Cmd = 96
+CmdAttestCSR const Cmd = 100
+CmdAttestCert const Cmd = 99
+CmdAuthChallenge const Cmd = 97
+CmdAuthResponse const Cmd = 98
+CmdCaps const Cmd = 0
+CmdDigitalRead const Cmd = 17
+CmdDigitalWrite const Cmd = 18
+CmdEEPROMRead const Cmd = 64
+CmdEEPROMWrite const Cmd = 65
+CmdHSMHeartbeat const Cmd = 118
+CmdHSMLoad const Cmd = 122
+CmdHSMRecordRead const Cmd = 124
+CmdHSMReport const Cmd = 119
+CmdHSMSelect const Cmd = 121
+CmdHSMVerdict const Cmd = 120
+CmdI2CConfig const Cmd = 85
+CmdI2CXfer const Cmd = 80
+CmdNoTone const Cmd = 36
+CmdOTAActivate const Cmd = 109
+CmdOTAAuth const Cmd = 111
+CmdOTABegin const Cmd = 104
+CmdOTAConfirm const Cmd = 110
+CmdOTAData const Cmd = 105
+CmdOTAEnd const Cmd = 106
+CmdOTAInfo const Cmd = 108
+CmdOTAStatus const Cmd = 107
+CmdOneWireRead const Cmd = 84
+CmdOneWireReset const Cmd = 82
+CmdOneWireWrite const Cmd = 83
+CmdPWMWrite const Cmd = 34
+CmdPinMode const Cmd = 16
+CmdPing const Cmd = 1
+CmdProvGenKey const Cmd = 115
+CmdProvInfo const Cmd = 112
+CmdProvLock const Cmd = 114
+CmdProvPubKey const Cmd = 116
+CmdProvSeedUDS const Cmd = 117
+CmdProvWriteConfig const Cmd = 113
+CmdProvWritePubKey const Cmd = 123
+CmdPulseCapture const Cmd = 52
+CmdPulseIn const Cmd = 48
+CmdReset const Cmd = 2
+CmdSPIConfig const Cmd = 86
+CmdSPIXfer const Cmd = 81
+CmdSysInfo const Cmd = 3
+CmdTimerCancel const Cmd = 21
+CmdTimerQuery const Cmd = 22
+CmdTimerSet const Cmd = 20
+CmdTone const Cmd = 35
+CryptoNone const CryptoTier = 0
+CryptoSecureElement const CryptoTier = 2
+CryptoSoCEnclave const CryptoTier = 5
+CryptoSoftware const CryptoTier = 1
+CryptoTPM2 const CryptoTier = 3
+CryptoTier type uint8
+CryptoTier.String method CryptoTier func() string
+CryptoTrustZone const CryptoTier = 4
+Decode func(b []byte) (Frame, int, error)
+DefaultBootWait const time.Duration = 2000000000
+DerivedMAC func(id []byte) net.HardwareAddr
+Device type struct, with unexported fields
+Device.Activate method *Device func(ctx context.Context, now bool) error
+Device.AnalogRead method *Device func(ctx context.Context, pin uint8) (uint16, error)
+Device.AppCommand method *Device func(ctx context.Context, op uint8, args []byte) ([]byte, error)
+Device.AppInfo method *Device func(ctx context.Context) (*AppInfo, error)
+Device.Attest method *Device func(ctx context.Context, nonce []byte) ([]byte, error)
+Device.AttestCSR method *Device func(ctx context.Context, b [AliasNonceLen]byte) ([CSRSigLen]byte, error)
+Device.AttestCert method *Device func(ctx context.Context, nonce []byte) ([]byte, error)
+Device.AuthChallenge method *Device func(ctx context.Context) ([]byte, error)
+Device.AuthResponse method *Device func(ctx context.Context, signer crypto.Signer, nonce, serial []byte) error
+Device.Caps method *Device func(ctx context.Context) (*Caps, error)
+Device.ConfigureSPI method *Device func(ctx context.Context, mode SPIMode, clkdiv SPIClockDiv, lsbFirst bool) error
+Device.Confirm method *Device func(ctx context.Context) error
+Device.DigitalRead method *Device func(ctx context.Context, pin uint8) (bool, error)
+Device.DigitalWrite method *Device func(ctx context.Context, pin uint8, high bool) error
+Device.Do method *Device func(ctx context.Context, cmd Cmd, payload []byte) (Frame, error)
+Device.EEPROMRead method *Device func(ctx context.Context, addr uint16, n uint8) ([]byte, error)
+Device.EEPROMWrite method *Device func(ctx context.Context, addr uint16, data []byte) error
+Device.Events method *Device func() []Frame
+Device.HSMHeartbeat method *Device func(ctx context.Context) (*HSMState, error)
+Device.HSMLoad method *Device func(ctx context.Context, envelope []byte) (*HSMState, error)
+Device.HSMRecordRead method *Device func(ctx context.Context, index byte) (*HSMRecordEntry, error)
+Device.HSMRecordReadAll method *Device func(ctx context.Context) ([]HSMRecordEntry, error)
+Device.HSMReport method *Device func(ctx context.Context, signal byte) (*HSMState, error)
+Device.HSMSelect method *Device func(ctx context.Context, index byte) (*HSMState, error)
+Device.HSMVerdict method *Device func(ctx context.Context, verdict byte) (*HSMState, error)
+Device.I2CTransfer method *Device func(ctx context.Context, addr7 uint8, write []byte, readLen uint8) ([]byte, error)
+Device.NoTone method *Device func(ctx context.Context, pin uint8) error
+Device.OTAActivate method *Device func(ctx context.Context, mode byte) error
+Device.OTAAuth method *Device func(ctx context.Context, sig [OTAAuthSigLen]byte) error
+Device.OTABegin method *Device func(ctx context.Context, total uint32) error
+Device.OTAConfirm method *Device func(ctx context.Context) error
+Device.OTAData method *Device func(ctx context.Context, offset uint32, data []byte) error
+Device.OTAEnd method *Device func(ctx context.Context) error
+Device.OTAInfo method *Device func(ctx context.Context, slot byte) (*SlotInfo, error)
+Device.OTAStatus method *Device func(ctx context.Context) (OTAState, uint32, error)
+Device.OneWireRead method *Device func(ctx context.Context, pin uint8, n uint8) ([]byte, error)
+Device.OneWireReset method *Device func(ctx context.Context, pin uint8) (bool, error)
+Device.OneWireWrite method *Device func(ctx context.Context, pin uint8, data []byte) error
+Device.PWMWrite method *Device func(ctx context.Context, pin uint8, duty uint8) error
+Device.PinInfo method *Device func(ctx context.Context, pin uint8) (*PinInfo, error)
+Device.Ping method *Device func(ctx context.Context, msg []byte) ([]byte, error)
+Device.ProvGenKey method *Device func(ctx context.Context, slot uint8) ([]byte, error)
+Device.ProvInfo method *Device func(ctx context.Context) (*ElementInfo, error)
+Device.ProvLock method *Device func(ctx context.Context, zone uint8, summaryCRC uint16) error
+Device.ProvPubKey method *Device func(ctx context.Context, slot uint8) ([]byte, error)
+Device.ProvSeedUDS method *Device func(ctx context.Context, slot uint8) error
+Device.ProvWriteConfig method *Device func(ctx context.Context, block uint8, data []byte) error
+Device.ProvWritePubKey method *Device func(ctx context.Context, slot uint8, key []byte) error
+Device.PulseCapture method *Device func(ctx context.Context, pin uint8, startHigh bool, maxEdges uint8, timeout time.Duration) ([]uint16, error)
+Device.PulseIn method *Device func(ctx context.Context, pin uint8, high bool, timeout time.Duration) (time.Duration, error)
+Device.ReadNetConfig method *Device func(ctx context.Context) (NetConfig, error)
+Device.Reset method *Device func(ctx context.Context, mode ResetMode) error
+Device.SPITransfer method *Device func(ctx context.Context, cs uint8, write []byte) ([]byte, error)
+Device.SetADCReference method *Device func(ctx context.Context, ref ADCReference) error
+Device.SetI2CClock method *Device func(ctx context.Context, hz uint32) error
+Device.SetPinMode method *Device func(ctx context.Context, pin uint8, mode PinMode) error
+Device.StageImage method *Device func(ctx context.Context, image []byte) error
+Device.SysInfo method *Device func(ctx context.Context) (*SysInfo, error)
+Device.TimerCancel method *Device func(ctx context.Context, pin uint8, applyFinal bool) error
+Device.TimerQuery method *Device func(ctx context.Context, pin uint8) (*TimerState, error)
+Device.TimerSet method *Device func(ctx context.Context, pin uint8, high bool, dur time.Duration) (uint8, error)
+Device.Tone method *Device func(ctx context.Context, pin uint8, hz uint16) error
+Device.Upload method *Device func(ctx context.Context, img *Image, opts ...UploadOption) error
+Device.WriteNetConfig method *Device func(ctx context.Context, c NetConfig) error
+DeviceLayerSet type struct
+DeviceLayerSet.HWModel field 2 []byte
+DeviceLayerSet.Layers field 0 []Layer
+DeviceLayerSet.OEMID field 1 uint64
+DeviceLayers func(uccs []byte) (DeviceLayerSet, error)
+EEPROMChunk const untyped int = 8
+EEPROMReservedEnd const untyped int = 320
+ElementInfo type struct
+ElementInfo.ConfigBlock0 field 4 [32]byte
+ElementInfo.ConfigLocked field 2 bool
+ElementInfo.DataLocked field 3 bool
+ElementInfo.Revision field 0 [4]byte
+ElementInfo.Serial field 1 [9]byte
+EncodeRequest func(seq Seq, cmd Cmd, payload []byte) ([]byte, error)
+EncodeResponse func(seq Seq, cmd Cmd, st Status, payload []byte) ([]byte, error)
+ErrBadCRC var error
+ErrBadFormat var error
+ErrImageBoard var error
+ErrImageEnvelope var error
+ErrImageLength var error
+ErrImageMagic var error
+ErrImagePages var error
+ErrImageVersion var error
+ErrPayloadTooLarge var error
+ErrShortFrame var error
+ErrTimeout var error
+ErrUploadCount var error
+EventBoot const untyped int = 1
+EventCounterWrap const untyped int = 3
+EventDeadman const untyped int = 2
+EvidenceError type struct
+EvidenceError.Error method *EvidenceError func() string
+EvidenceError.Is method *EvidenceError func(target error) bool
+EvidenceError.Reason field 0 string
+EvidenceLen const untyped int = 164
+FeatureAliasCert const uint32 = 8192
+FeatureAnalog const uint32 = 4
+FeatureAttest const uint32 = 1024
+FeatureAttestCSR const uint32 = 32768
+FeatureAuthSession const uint32 = 16384
+FeatureDeadman const uint32 = 2048
+FeatureEEPROM const uint32 = 64
+FeatureGPIO const uint32 = 1
+FeatureI2C const uint32 = 128
+FeatureOneWire const uint32 = 512
+FeaturePWM const uint32 = 8
+FeatureProvision const uint32 = 4096
+FeaturePulse const uint32 = 32
+FeatureSPI const uint32 = 256
+FeatureSched const uint32 = 2
+FeatureTone const uint32 = 16
+Frame type struct
+Frame.Cmd method Frame func() Cmd
+Frame.IsEvent method Frame func() bool
+Frame.IsResponse method Frame func() bool
+Frame.Op field 1 byte
+Frame.Payload field 3 []byte
+Frame.Seq field 0 Seq
+Frame.Status field 2 Status
+FrameError type struct
+FrameError.Error method *FrameError func() string
+FrameError.Is method *FrameError func(target error) bool
+FrameError.Reason field 0 string
+HSMEnvelopeMax const untyped int = 1024
+HSMLoadChunk const untyped int = 60
+HSMLocked const uint8 = 2
+HSMRecordAction const byte = 3
+HSMRecordDecision const byte = 2
+HSMRecordEntry type struct
+HSMRecordEntry.At field 2 uint32
+HSMRecordEntry.Count field 0 uint8
+HSMRecordEntry.Dropped field 1 uint16
+HSMRecordEntry.Kind field 3 uint8
+HSMRecordEntry.Result field 5 uint8
+HSMRecordEntry.What field 4 uint8
+HSMRecordLen const untyped int = 10
+HSMRecordSignal const byte = 1
+HSMSetHeld const uint8 = 1
+HSMSignalHotplug const byte = 5
+HSMSignalIMAViolation const byte = 4
+HSMState type struct
+HSMState.Flags field 0 uint8
+HSMState.Refused field 2 uint32
+HSMState.Selected field 1 uint8
+HSMStateLen const untyped int = 6
+HSMVerdictClear const byte = 0
+HSMVerdictCompromised const byte = 1
+HSMWiped const uint8 = 4
+I2CClockMax const untyped int = 400000
+I2CClockMin const untyped int = 1000
+I2CReservedAddr const untyped int = 96
+Image type struct
+Image.Board field 1 BoardID
+Image.Envelope field 6 []byte
+Image.Flags field 2 byte
+Image.Len field 4 uint32
+Image.Measurement field 5 [32]byte
+Image.Stream field 0 []byte
+Image.Version field 3 uint32
+ImageEnvelopeMax const untyped int = 320
+ImagePage const untyped int = 256
+ImageTrailerLen const untyped int = 128
+ImageTrailerVersion const untyped int = 1
+Layer type struct
+Layer.Measurement field 1 [ApplicationEvidenceLen]byte
+Layer.Name field 0 string
+LinkError type struct
+LinkError.Err field 1 error
+LinkError.Error method *LinkError func() string
+LinkError.Op field 0 string
+LinkError.Unwrap method *LinkError func() error
+Listen func(addr string, opts ...Option) (*Listener, error)
+Listener type struct, with unexported fields
+Listener.Accept method *Listener func() (*TCPDevice, error)
+Listener.Addr method *Listener func() net.Addr
+Listener.Close method *Listener func() error
+MaxPayload const untyped int = 64
+NetConfig type struct
+NetConfig.DHCP field 0 bool
+NetConfig.Endpoint field 5 netip.AddrPort
+NetConfig.Gateway field 4 netip.Addr
+NetConfig.IP field 2 netip.Addr
+NetConfig.MAC field 1 net.HardwareAddr
+NetConfig.MarshalBinary method NetConfig func() ([]byte, error)
+NetConfig.Mask field 3 netip.Addr
+NetConfig.UnmarshalBinary method *NetConfig func(b []byte) error
+NetConfigAddr const untyped int = 320
+NetConfigError type struct
+NetConfigError.Error method *NetConfigError func() string
+NetConfigError.Field field 0 string
+NetConfigError.Reason field 1 string
+NetConfigLen const untyped int = 32
+New func(conn io.ReadWriter, opts ...Option) *Device
+NewListener func(l net.Listener, opts ...Option) *Listener
+OTAActivateAtReset const byte = 0
+OTAActivateResetNow const byte = 1
+OTAAuthSigLen const untyped int = 64
+OTAChunk const untyped int = 60
+OTAComplete const OTAState = 2
+OTAFailed const OTAState = 3
+OTAIdle const OTAState = 0
+OTAInfoLen const untyped int = 44
+OTAReceiving const OTAState = 1
+OTAState type uint8
+OTAState.String method OTAState func() string
+OperatorPubkeyLen const untyped int = 64
+Option type func(*Device)
+PWMAvailable const PWMSupport = 1
+PWMNone const PWMSupport = 0
+PWMSupport type uint8
+PWMSupport.String method PWMSupport func() string
+PWMSystemTick const PWMSupport = 2
+ParseImage func(b []byte) (*Image, error)
+PayloadSizeError type struct
+PayloadSizeError.Error method *PayloadSizeError func() string
+PayloadSizeError.Is method *PayloadSizeError func(target error) bool
+PayloadSizeError.Limit field 1 int
+PayloadSizeError.Size field 0 int
+PinADC const PinFlags = 4
+PinDigital const PinFlags = 1
+PinFlags type uint8
+PinFlags.Has method PinFlags func(want PinFlags) bool
+PinFlags.String method PinFlags func() string
+PinInUse const PinFlags = 64
+PinInfo type struct
+PinInfo.ADCChannel field 6 uint8
+PinInfo.Bit field 4 uint8
+PinInfo.Flags field 1 PinFlags
+PinInfo.HasADC field 5 bool
+PinInfo.HasPort field 2 bool
+PinInfo.PWM field 7 PWMSupport
+PinInfo.Pin field 0 uint8
+PinInfo.Port field 3 uint8
+PinInput const PinMode = 0
+PinInputPullup const PinMode = 2
+PinLED const PinFlags = 128
+PinMode type uint8
+PinOutput const PinMode = 1
+PinPWM const PinFlags = 2
+PinReserved const PinFlags = 32
+PlatformBlockLen const untyped int = 192
+ProtoVersionMajor const uint8 = 2
+ProtoVersionMinor const uint8 = 0
+ProtocolVersionError type struct
+ProtocolVersionError.DeviceMajor field 0 uint8
+ProtocolVersionError.DeviceMinor field 1 uint8
+ProtocolVersionError.Error method *ProtocolVersionError func() string
+ProtocolVersionError.HostMajor field 2 uint8
+ProtocolVersionError.HostMinor field 3 uint8
+PubkeyHashLen const untyped int = 32
+ReadBackError type struct
+ReadBackError.Error method *ReadBackError func() string
+ReadBackError.Got field 2 []byte
+ReadBackError.Slot field 0 uint8
+ReadBackError.Want field 1 []byte
+ResetBootloader const ResetMode = 1
+ResetBrownout const ResetCause = 3
+ResetCause type uint8
+ResetCause.String method ResetCause func() string
+ResetExternal const ResetCause = 2
+ResetMode type uint8
+ResetPanic const ResetCause = 6
+ResetPowerOn const ResetCause = 1
+ResetSoft const ResetMode = 0
+ResetSoftware const ResetCause = 5
+ResetUnknown const ResetCause = 0
+ResetWatchdog const ResetCause = 4
+SOF const untyped int = 165
+SPIClockDiv type uint8
+SPIClockDiv128 const SPIClockDiv = 3
+SPIClockDiv16 const SPIClockDiv = 1
+SPIClockDiv4 const SPIClockDiv = 0
+SPIClockDiv64 const SPIClockDiv = 2
+SPIMode type uint8
+SPIMode0 const SPIMode = 0
+SPIMode1 const SPIMode = 1
+SPIMode2 const SPIMode = 2
+SPIMode3 const SPIMode = 3
+SecurityEventDigest func(uccs []byte) ([]byte, bool, error)
+Seq type uint8
+SeqNone const Seq = 0
+SerialLen const untyped int = 16
+ShortReplyError type struct
+ShortReplyError.Cmd field 0 Cmd
+ShortReplyError.Error method *ShortReplyError func() string
+ShortReplyError.Got field 1 int
+ShortReplyError.Need field 2 int
+SlotDeviceID const uint8 = 0
+SlotFellBack const uint8 = 1
+SlotImageSigning const uint8 = 2
+SlotInfo type struct
+SlotInfo.Active field 1 uint8
+SlotInfo.Flags field 2 uint8
+SlotInfo.Floor field 3 uint32
+SlotInfo.ImageVersion field 5 uint32
+SlotInfo.Measurement field 6 [32]byte
+SlotInfo.Slots field 0 uint8
+SlotInfo.State field 4 uint8
+SlotRefused const uint8 = 2
+SlotSecureBootKey const uint8 = 15
+SlotTrial const uint8 = 4
+SlotUDS const uint8 = 1
+Status type uint8
+Status.AsError method Status func() error
+Status.Error method Status func() string
+Status.String method Status func() string
+StatusErrAuthRequired const Status = 17
+StatusErrBadArgc const Status = 5
+StatusErrBadPin const Status = 6
+StatusErrBadState const Status = 19
+StatusErrBusy const Status = 8
+StatusErrCRC const Status = 1
+StatusErrCrypto const Status = 14
+StatusErrFraming const Status = 2
+StatusErrInternal const Status = 18
+StatusErrNACK const Status = 10
+StatusErrNoSlot const Status = 12
+StatusErrNoStore const Status = 20
+StatusErrNotProvisioned const Status = 15
+StatusErrProtectedRegion const Status = 16
+StatusErrRange const Status = 11
+StatusErrReservedPin const Status = 13
+StatusErrTimeout const Status = 9
+StatusErrTooLong const Status = 3
+StatusErrUnknownCmd const Status = 4
+StatusErrUnsupported const Status = 7
+StatusOK const Status = 0
+SysInfo type struct
+SysInfo.ErrCRC field 3 uint16
+SysInfo.ErrFormat field 4 uint16
+SysInfo.FreeRAM field 1 uint32
+SysInfo.ResetCause field 2 ResetCause
+SysInfo.Uptime field 0 time.Duration
+TCPDevice type struct, with unexported fields
+TCPDevice.Close method *TCPDevice func() error
+TCPDevice.Device embedded 0 *Device
+TCPDevice.RemoteAddr method *TCPDevice func() net.Addr
+TimeoutError type struct
+TimeoutError.Cmd field 0 Cmd
+TimeoutError.Elapsed field 1 time.Duration
+TimeoutError.Error method *TimeoutError func() string
+TimeoutError.Is method *TimeoutError func(target error) bool
+TimerState type struct
+TimerState.Active field 0 bool
+TimerState.HeldLevel field 1 bool
+TimerState.Remaining field 2 time.Duration
+UploadOption type func(*uploadOptions)
+UploadProgress func(fn func(sent, total uint32)) UploadOption
+WithBootWait func(d time.Duration) Option
+WithClock func(clock func() time.Time) Option
+WithTimeout func(d time.Duration) Option
+ZoneConfig const uint8 = 0
+ZoneData const uint8 = 1
+package tfw

@@ -13,7 +13,7 @@ pages [`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md),
 [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md),
 [`../boards/esp32p4-poe.md`](../boards/esp32p4-poe.md).
 
-The `stm32h5`, `nrf54l15` and `esp32-p4` rows in [`../SPEC.md`](../SPEC.md)
+The `stm32h5` and `esp32-p4` rows in [`../SPEC.md`](../SPEC.md)
 cite this ADR. Slices (a) to (c) below are built and tested in simulation and
 on the host; none of them has run on a board ("Implementation slices").
 
@@ -51,7 +51,7 @@ the DICE layer and the DeviceID and alias keys inside the secure world.
 |---|---|---|
 | STM32H5: NUCLEO-H563ZI and STM32H573I-DK | upstream TF-M Profile Medium; not ST's Secure Manager | our DICE layer, an Application RoT partition in TF-M, holds: the CDI derived from the UDS and the measurement of the next layer, the DeviceID key and the alias key. None of them is exported to the non-secure side, which reaches them only through the partition's PSA client calls over TF-M's non-secure-callable (NSC) veneers |
 | nRF54L15 | upstream TF-M Profile Medium, as on the H5 | the same DICE partition, with the keys held through the part's Key Management Unit (KMU) |
-| ESP32-P4 | ESP-TEE, once ESP-IDF supports the P4 | until then the current HMAC-peripheral design ([`esp32-p4-design.md`](esp32-p4-design.md)): the CDI from the eFuse UDS through the HMAC peripheral |
+| ESP32-P4 | ESP-TEE, once ESP-IDF supports the P4 | until then the current HMAC-peripheral design ([`../esp32-p4/architecture.md`](../esp32-p4/architecture.md)): the CDI from the eFuse UDS through the HMAC peripheral |
 | every MCU | no firmware TPM | |
 
 ### Verifier side

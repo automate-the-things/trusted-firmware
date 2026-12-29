@@ -35,7 +35,7 @@
  *
  *   cm_image <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <outdir> <staged.bin>
  *
- * The store row's run (docs/cortex-m/README.md, the OTA cycle) names a fifth
+ * The store row's run (docs/cortex-m/engineering.md, the OTA cycle) names a fifth
  * file: the application the cycle stages. It goes into <outdir> as staged.bin,
  * in the layout OTA stages and boot/boot_stage.c's take() reads -- the image,
  * erased padding to whole pages, the trailer last -- signed at version 2 by
@@ -46,7 +46,7 @@
  *
  *   cm_image <tfw-boot.bin> <tfw-boot.nm> <trusted-firmware.bin> <outdir> <staged.bin> ab
  *
- * The A/B row's run (docs/cortex-m/README.md, two slots) stages the image it
+ * The A/B row's run (docs/cortex-m/engineering.md, two slots) stages the image it
  * runs, so each staged copy carries a short tag after the image's last byte
  * and its measurement differs from app.bin's. staged.bin and activate.sig are
  * as above at version 2, with confirm.sig its OTA_CONFIRM authorization (#231);

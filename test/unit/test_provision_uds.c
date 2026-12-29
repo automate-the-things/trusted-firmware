@@ -6,7 +6,7 @@
  * test/mock/prov_uds_mock.c: PROV_GENKEY burns a UDS drawn by the part and
  * returns the DeviceID point of exactly that UDS, refuses a second time, and
  * no reply of any command carries a byte run of the UDS.
- * docs/multi-arch/esp32-p4-design.md section 2.4 and section 3 row 6.
+ * docs/esp32-p4/architecture.md section 2.4.
  */
 
 #include <string.h>

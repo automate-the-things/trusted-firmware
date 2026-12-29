@@ -27,7 +27,7 @@ import (
 var updateDICEPSAGolden = flag.Bool("update-dice-psa", false,
 	"rewrite testdata/dice-psa/ from test_dice_client_psa in TFWSIM_DIR")
 
-// The DICE PSA token is a public surface (row #1547, docs/public-surfaces.md):
+// The DICE PSA token is a public surface (row #1547, docs/public-surface-stability/):
 // the evidence the TF-M partition path returns (include/tfw/dice_psa.h,
 // TFW_DICE_PSA_VERSION 1) must stay readable by a verifier after the
 // firmware that minted it is replaced. testdata/dice-psa/ keeps one token per

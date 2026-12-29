@@ -447,7 +447,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfwsim.DirEnv` | `const DirEnv = simproc.DirEnv` | The environment variable that points at the directory holding the built simulators. |
 | `tfwsim.TestImage` | `const TestImage = "tfwsim-test-firmware-image-v1"` | The stand-in for the application image tfw-boot measured. |
 | `tfwsim.TestFWHash` | `var TestFWHash = sha256.Sum256([]byte(TestImage))` | The FWHash the element-tier test identity reports in the evidence frame and the alias certificate. |
-| `tfwsim.TestSerial` | `var TestSerial [16]byte` | The DeviceID of the element-tier test identity: 16 bytes, "tfwsim-testid-01". |
+| `tfwsim.TestSerial` | `var TestSerial [tfw.SerialLen]byte` | The DeviceID of the element-tier test identity: 16 bytes, "tfwsim-testid-01". |
 | `tfwsim.Start` | `func Start(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the software-tier simulator and returns a Device speaking to it. |
 | `tfwsim.StartBlankElement` | `func StartBlankElement(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the element-tier simulator with nothing provisioned. |
 | `tfwsim.StartElement` | `func StartElement(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the element-tier simulator provisioned with the test identity. |

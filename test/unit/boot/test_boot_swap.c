@@ -1132,7 +1132,7 @@ static void test_a_confirmed_store_trial_keeps_its_mark(void)
     assert_slots(img_s, img_a);
 }
 
-/* Golden confirm requests (docs/public-surfaces.md), named with the release
+/* Golden confirm requests (docs/public-surface-stability/), named with the release
  * whose application wrote them: the trailer's signed span the request names,
  * the EEPROM confirm record, then the Sig_structure the row key signed (a
  * length byte, then its bytes). The current tfw-boot must take the record at

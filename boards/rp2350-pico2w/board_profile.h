@@ -63,7 +63,8 @@
 #define TFW_TONE_PIN   5u          /* GP7 */
 
 /* The soft root: the UDS in tfw-boot's region, the CDI handed over in SRAM,
- * HMAC evidence (src/crypto/soft/). The OTP root is the owner's to rule on. */
+ * ES256 evidence with the P-256 DeviceID (src/crypto/soft/). The OTP root is
+ * the owner's to rule on. */
 #define TFW_FEATURE_ATTEST 1
 
 /* clk_sys and clk_peri, both the 12 MHz crystal undivided

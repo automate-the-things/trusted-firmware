@@ -44,7 +44,7 @@ func TestOTAStageThroughTfwBoot(t *testing.T) {
 	args := []string{paths["TFW_BOOT_ELF"], paths["TFW_APP_ELF"], "bridge", staged}
 	// TFW_PREV_IMAGE: the running image is one an earlier release recorded
 	// (test/data/release-images/), so this is the update from the previous
-	// release to this one (docs/public-surfaces.md, make
+	// release to this one (docs/public-surface-stability/, make
 	// integration-test-boot-upgrade).
 	if prev := os.Getenv("TFW_PREV_IMAGE"); prev != "" {
 		if _, err := os.Stat(prev); err != nil {

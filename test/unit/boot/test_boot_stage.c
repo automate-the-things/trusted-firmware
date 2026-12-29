@@ -572,7 +572,7 @@ static void test_a_store_silent_in_the_measurement_copies_nothing_and_keeps_the_
     TEST_ASSERT_EQUAL_HEX8((uint8_t)TFW_STAGE_MARK_MAGIC, tfw_nor_model_mem()[MARK]);
 }
 
-/* The external store's records are a public surface (docs/public-surfaces.md):
+/* The external store's records are a public surface (docs/public-surface-stability/):
  * a store an earlier image staged must still be taken by the current tfw-boot.
  * test/data/boot-records/ keeps the MARK, authorization and mode byte, from
  * MARK to the mode byte inclusive, named with the release that wrote them; the

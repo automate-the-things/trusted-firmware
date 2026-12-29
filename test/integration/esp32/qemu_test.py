@@ -107,7 +107,7 @@ What it checks, in order:
      otadata entry VALID naming it, is refused by layer 0's gate and ota_1
      runs, floor 2; release 3 activated and never confirmed rolls back at its
      deadline and leaves the floor at 2.
- 12. With <prov-build-out>: the provisioning image (esp32-p4-design.md
+ 12. With <prov-build-out>: the provisioning image (docs/esp32-p4/architecture.md
      section 2.4) on fresh eFuses with secure boot and no UDS. PROV_GENKEY
      returns a P-256 point and the part logs the burn; PROV_PUBKEY agrees; a
      second PROV_GENKEY is refused. Back in download mode the ROM is in Secure

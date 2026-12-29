@@ -4,7 +4,7 @@
 >
 > SPEC row `mcxn947`; `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/` and
 > `boot/hal/cortex-m/mcxn94x/`. The board as data and the SoC half of the generic Cortex-M port
-> ([`../cortex-m/README.md`](../cortex-m/README.md)). The application and
+> ([`../cortex-m/architecture.md`](../cortex-m/architecture.md)). The application and
 > tfw-boot build; no board has run either, and the probe recipes have never
 > run. The normative contract is [`adding-a-board.md`](adding-a-board.md).
 
@@ -36,7 +36,7 @@ The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN
 | Application builds, in `firmware-matrix` and its own CI step | done | `boards/frdm-mcxn947/profile.mk`, `.github/workflows/ci.yml` step `make firmware BOARD=frdm-mcxn947` | build only: no host test runs the image (QEMU models no MCX part) |
 | tfw-boot row `frdm-mcxn947:soft:soft:p256-soft:0:0` | done | `mk/boot.mk` `BOOT_SUPPORTED` | `bootloader-check` builds it; no test runs the image |
 | tfw-boot polled LPUART4 | done | `boot/hal/cortex-m/mcxn94x/boot_uart.c`, `mcxn_uart.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_uart.c`: `test_start_sets_the_unit_up_as_a_polled_lpuart` |
-| tfw-boot flash writer through the boot ROM driver | done | `boot/hal/cortex-m/mcxn94x/boot_flash.c`, `mcxn_flash.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c`: `test_a_platform_write_erases_and_programs_one_sector`, `test_the_rom_interface_is_pinned` |
+| tfw-boot flash writer through the boot ROM driver | done | `boot/hal/cortex-m/mcxn94x/boot_flash.c`, `mcxn_flash.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c`: `test_a_platform_write_erases_and_programs_one_sector`, `test_the_rom_interface_is_pinned`; `test_mcxn_boot_flash.c`, over a fake ROM tree: `test_write_passes_tree_driver_span_and_caller_bytes`, `test_update_runs_masked_and_mask_given_back_after` |
 | tfw-boot fit in the 32 KB region | done for both rows (measured, "tfw-boot" below) | `mk/boot.mk` `boot-size-check` | `make bootloader` size line, no unit test |
 | DICE evidence, soft root | done (generic) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft enclave` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal` |
 | DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk:35` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:60` `tfw_crypto_init`, `:125` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:37` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
@@ -47,16 +47,19 @@ The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN
 
 ### Remaining slices
 
-1. **First run on the board**: `make board-record`, `make boot-flash` and
-   `make flash` on a FRDM-MCXN947 over the MCU-Link; the enclave rows' ELS
+1. **First run on the board**: `make board-record` and `make bench-flash`
+   on a FRDM-MCXN947 over the MCU-Link; the enclave rows' ELS
    slot properties confirmed there. An answering link on LPUART4 needs a
    tfw-boot with a pinned key, a signed application and a platform block:
    `make cortex-m-dk-image BOARD=frdm-mcxn947` builds them for the soft tier
    only, signed by the host tool `cm_image`, and packs them into `bench.hex`
    (with a UDS) and `bench-unprovisioned.hex` (UDS slot erased) in
-   `build/integration/frdm-mcxn947/bench/`. No board has run this set, and
-   `make boot-flash` refuses the packed HEX, as it holds the image to the
-   32 KiB boot region. Needs
+   `build/integration/frdm-mcxn947/bench/`. `make bench-flash
+   BOARD=frdm-mcxn947 CM_PROBE_SERIAL=<serial>` writes `bench.hex`, or the
+   HEX `BENCH_FLASH_HEX` names, as its three parts, each written and read
+   back on its own, so the user EEPROM sector below the platform block is
+   left as it was; `make boot-flash` refuses either, as it holds
+   the image to the 32 KiB boot region. No board has run this set. Needs
    hardware: the [inventory](../development/bench/inventory.md) lists the
    board as not connected, with no MCU-Link.
 2. **Enrollment end to end**: the board's evidence enrolled through go-xkms
@@ -133,12 +136,12 @@ pin, carries the tone.
   `pyocd pack install mcxn947vdf`) over the on-board MCU-Link; the recipes have
   never run. First
   `make board-record BOARD=frdm-mcxn947 CM_PROBE_SERIAL=<serial>` reads the
-  whole flash at `0x10000000`; `make flash` and `make boot-flash` refuse until
-  that record exists, and
+  whole flash at `0x10000000`; `make flash`, `make boot-flash`
+  and `make bench-flash` refuse until that record exists, and
   `make board-restore ... BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin`
   writes it back and compares. No CMPA/CFPA read, and never a write there:
   their place in the map is not cited. Steps:
-  [`../cortex-m/README.md`](../cortex-m/README.md).
+  [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
 ## I2C bus
 

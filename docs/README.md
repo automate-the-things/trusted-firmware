@@ -37,17 +37,18 @@ Where trusted-firmware sits in the stack and how the projects above reach a devi
 | [`cortex-m/`](cortex-m/architecture.md) | the Cortex-M port: the generic core HAL, tfw-boot's hardware layer, and its boards, QEMU `mps2-an505` and `mps2-an500` (#161) |
 | [`hsm-self-defence/`](hsm-self-defence/architecture.md) | the i.MX 95 M7's tamper response under a tenant-signed policy: requirements, policy format, test plan, and the reader and decision engine that run on the host and, with the engine's loop, on QEMU mps2-an505 (#50) |
 | [`esp32/`](esp32/engineering.md) | the ESP-IDF port for the ESP32 parts, the ESP32-P4 first: its requirements and their status |
-| [`esp32-p4/`](esp32-p4/engineering.md) | the `esp32-p4` row, requirement by requirement, against the code (#48); its design is in `multi-arch/` |
-| [`multi-arch/`](multi-arch/architecture.md) | the architecture ports beyond AVR, the onboarding ADRs of each part, and the ESP32-P4 and i.MX 95 designs |
+| [`esp32-p4/`](esp32-p4/engineering.md) | the `esp32-p4` row, requirement by requirement, against the code (#48), and its design, [`esp32-p4/architecture.md`](esp32-p4/architecture.md) |
+| [`imx95/`](imx95/architecture.md) | the `imx95` row's design, [`imx95/architecture.md`](imx95/architecture.md), and its HAL table, slices, board as built and requirements, [`imx95/engineering.md`](imx95/engineering.md) (#49) |
+| [`multi-arch/`](multi-arch/architecture.md) | the architecture ports beyond AVR and the onboarding ADRs of each part |
 | [`manifest-device-layers/`](manifest-device-layers/engineering.md) | the evidence that names each measured layer of the device and its root type (#1555) |
-| [`optee-trustzone/`](optee-trustzone/README.md) | the OP-TEE trusted applications on TrustZone-A: `SEAL`/`UNSEAL` and the vault TA (#1389) |
+| [`optee-trustzone/`](optee-trustzone/architecture.md) | the OP-TEE trusted applications on TrustZone-A: `SEAL`/`UNSEAL` and the vault TA (#1389) |
+| [`public-surface-stability/`](public-surface-stability/engineering.md) | every public surface (wire protocol, SDK and `tfwctl`, image trailer and manifest, provisioning record, persistent layouts, attestation evidence), its version source and its compatibility guard (#1547) |
 
 Cross-cutting material that belongs to no single feature:
 
 | | |
 |---|---|
 | [`device-onboarding/architecture.md`](device-onboarding/architecture.md) | first power-on to enrolled: each step, its owning repository, what this repo provides at the seam, and the requirements on the others (#53); with [`api.md`](device-onboarding/api.md), [`user.md`](device-onboarding/user.md) and [`engineering.md`](device-onboarding/engineering.md) |
-| [`public-surfaces.md`](public-surfaces.md) | every public surface (wire protocol, SDK and `tfwctl`, image trailer and manifest, provisioning record, persistent layouts, attestation evidence), its version source and its compatibility guard (#1547) |
 | [`security/threat-model.md`](security/threat-model.md) | attacker classes, what each profile defends against, the named residual gaps |
 | [`security/fuses-and-lockbits.md`](security/fuses-and-lockbits.md) | the fuse and lock-bit reference the provisioning procedure applies |
 | [`attestation/cryptoauthlib-evaluation.md`](attestation/cryptoauthlib-evaluation.md) | why not Microchip's own library, with the licence clause and the measured size |
@@ -86,7 +87,7 @@ it will read them.
   [`cortex-m/adr-trust-model-vs-tf-m.md`](cortex-m/adr-trust-model-vs-tf-m.md).
   **ACCEPTED**: TF-M
   Profile Medium with our attestation partition on the M33, MPU-only isolation
-  on the M7. Open questions 2 to 13 of that ADR are still open with the owner.
+  on the M7. Questions 3 and 5 to 13 of that ADR are open with the owner.
 - **How an OTA image is signed, verified and rolled back** —
   [`ota/adr-ota-image-format-and-trust.md`](ota/adr-ota-image-format-and-trust.md).
   **ACCEPTED** for the decisions it marks so, **PROPOSED** for the rest

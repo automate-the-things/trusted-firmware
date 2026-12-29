@@ -10,7 +10,7 @@ ESP_APP_SRCS   = $(addprefix $(APP_ABS)/,$(APP_SRCS))
 ESP_APP_CFLAGS = $(foreach f,$(filter-out -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) -DTFW_BOARD_HEADER=%,$(APP_FW_CFLAGS)),$(if $(filter -I%,$(f)),-I$(abspath $(f:-I%=%)),$(f)))
 # Generated on first build, never committed, shared by every ESP32 image this build directory holds.
 ESP_SIGN_KEY  := $(ESP_ROOT)/keys/secure_boot_signing_key.pem
-# Layer 0's ES256 image key (docs/multi-arch/esp32-p4-design.md section 2.2). With none given, the
+# Layer 0's ES256 image key (docs/esp32-p4/architecture.md section 2.2). With none given, the
 # development-only key in test/testdata/keys (plan 48 slice 0): public by being in this repository,
 # for tests and the bench only. A named key that does not exist stops the build: none is generated.
 ESP_DEV_KEY_DIR   := test/testdata/keys

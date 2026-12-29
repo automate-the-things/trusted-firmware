@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The vault trusted application's interface (#1389, SPEC row optee-vault-ta;
- * docs/optee-trustzone/README.md, "The vault trusted application"): its UUID,
+ * docs/optee-trustzone/api.md, "The vault trusted application"): its UUID,
  * logins, command ids, parameter layouts, status codes, limits and version, as
  * literals, so a client without the GP headers (go-enclave #549) reads them as
  * they are. Ids extend and never renumber; an id the TA does not know answers
@@ -119,7 +119,8 @@
 /*
  * The status codes the TA answers, GP TEE_Result values:
  *   SUCCESS         the command did what it says.
- *   GENERIC         STORE whose random source failed; nothing is kept.
+ *   GENERIC         STORE when the 64-bit handle serial is spent; nothing is
+ *                   kept.
  *   ACCESS_DENIED   a session opened with a login not listed above, or a
  *                   MAINT_* command from other than the maintenance identity.
  *   BAD_PARAMETERS  wrong parameter types, a missing buffer, an item size

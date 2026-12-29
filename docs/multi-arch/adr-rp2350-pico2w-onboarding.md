@@ -34,8 +34,7 @@ Documents cited:
 
 ## The question
 
-The Pico 2 W has arrived on the bench. Before any port starts, the
-project records what the board is for, what its root of trust is and how that
+The Pico 2 W's port is built in CI and has not run on the board. This ADR records what the board is for, what its root of trust is and how that
 maps onto TCG DICE, where it sits against ADRs #14 and #15, and how it is brought
 up on the bench host without changing the device irreversibly.
 

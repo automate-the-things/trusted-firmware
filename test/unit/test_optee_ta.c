@@ -743,7 +743,8 @@ static void test_a_failed_ta_unique_key_leaves_no_blob_key(void)
 
 /* --- SEAL and UNSEAL through the command entry point (#288) ----------- */
 
-/* README, "The trusted application": MEMREF_INPUT, MEMREF_INPUT, MEMREF_OUTPUT, NONE. */
+/* docs/optee-trustzone/api.md, "The trusted application":
+ * MEMREF_INPUT, MEMREF_INPUT, MEMREF_OUTPUT, NONE. */
 #define SEAL_PT 0x00000655u
 
 /* The TA is the vector's: its appID is the vector's UUID, its PTA gives that vector's key. */

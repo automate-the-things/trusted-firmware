@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The policy sets the QEMU HSM cases load (qemu_test.sh, docs/hsm-self-defence/
- * m7-design.md slice 3), signed by the build's SUIT emitter (tools/suit-emit/)
+ * engineering.md slice 3), signed by the build's SUIT emitter (tools/suit-emit/)
  * as the engine's unit test signs its own.
  *
  *   hsm_sets <dir>

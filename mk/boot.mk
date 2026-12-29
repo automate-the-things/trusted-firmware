@@ -413,7 +413,7 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+# The golden signed images (docs/public-surface-stability/) the policy suite verifies.
 $(BOOT_TEST_DIR)/test_boot_policy: \
     BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
 
@@ -544,7 +544,7 @@ $(BOOT_TEST_DIR)/test_boot_rp2350_flash: boot/hal/cortex-m/rp2350/test/test_boot
         boot/hal/cortex-m/rp2350/rp_flash.c boot/hal/cortex-m/rp2350/boot_flash.c \
         src/core/secure_zero.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# The MCXN947's flash writes (row mcxn947), boot/hal/cortex-m/mcxn94x/mcxn_flash.c, over a model of the boot ROM's flash driver in place of the ROM's: the test is the driver, so boot_flash.c, which finds the ROM's, is not here.
+# The MCXN947's flash writes (row mcxn947), boot/hal/cortex-m/mcxn94x/mcxn_flash.c, over a model of the boot ROM's flash driver in place of the ROM's: the test is the driver, so boot_flash.c, which finds the ROM's, is not here: mk/host.mk's test_mcxn_boot_flash has it.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_flash $(BOOT_TEST_DIR)/test_mcxn_uart
 $(BOOT_TEST_DIR)/test_mcxn_flash: boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c \
         boot/hal/cortex-m/mcxn94x/mcxn_flash.c src/core/secure_zero.c \
@@ -895,13 +895,16 @@ $(BOOT_TEST_DIR)/test_boot_store_mutate: test/unit/boot/test_boot_store_mutate.c
 BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/boot_cose.c \
                         test/model/spi_nor_model.c test/mock/boot_verify_mock.c $(BOOT_LOGIC_SRCS)
 
-# The golden boot-record dumps (docs/public-surfaces.md) the store and request
+# The golden boot-record dumps (docs/public-surface-stability/) the store and request
 # suites read.
 $(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
 $(BOOT_TEST_DIR)/test_boot_swap: \
     BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
 $(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
     L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+# The recorded platform blocks of past releases (docs/public-surface-stability/engineering.md).
+$(BOOT_TEST_DIR)/test_boot_platform: \
+    BOOT_TEST_CFLAGS += -DEEPROM_GOLDEN_DIR='"$(CURDIR)/test/data/eeprom"'
 
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1348,6 +1351,8 @@ integration-test-boot-1:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 ETH_CHIP=w5500 BOOT_HARNESS_MODE=net CRYPTO=soft
+	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-gate CRYPTO=auto
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
@@ -1492,7 +1497,7 @@ boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 # The store row's running image as each release recorded it (make boot-release-image), in
 # test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
 # image from the host and activates it, and this image comes up on trial from the store and the
-# EEPROM the earlier one left, is confirmed and settles (docs/public-surfaces.md).
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surface-stability/).
 BOOT_RELEASE_IMAGES_DIR := test/data/release-images
 BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
 integration-test-boot-upgrade:
@@ -1503,14 +1508,29 @@ integration-test-boot-upgrade:
 	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
 	 done
 
-## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+## boot-release-image: record a release's store-row running image for integration-test-boot-upgrade (RELEASE=<tag>)
+# RELEASE names the file. A recorded image is never replaced: both targets refuse, before
+# anything is built, a file that exists, and a name integration-test-boot-upgrade would not
+# read (v*, no "/").
+RELEASE ?= v$(VERSION)
+ifneq ($(filter boot-release-image boot-release-image-run,$(MAKECMDGOALS)),)
+ifneq ($(words $(RELEASE)),1)
+$(error boot-release-image: RELEASE="$(RELEASE)" is not one release tag. Pass RELEASE=<tag>)
+endif
+ifneq ($(filter-out v%,$(RELEASE))$(findstring /,$(RELEASE)),)
+$(error boot-release-image: RELEASE=$(RELEASE) must start with v and hold no /: integration-test-boot-upgrade reads v*-<board>-store.bin. Pass RELEASE=<tag>)
+endif
+BOOT_RELEASE_IMAGE := $(BOOT_RELEASE_IMAGES_DIR)/$(RELEASE)-$(if $(filter boot-release-image,$(MAKECMDGOALS)),$(BOOT_INT_BOARD),$(BOARD))-store.bin
+ifneq ($(wildcard $(BOOT_RELEASE_IMAGE)),)
+$(error boot-release-image: $(BOOT_RELEASE_IMAGE) exists, and a recorded release image is never replaced. Pass RELEASE=<tag> to record another release)
+endif
+endif
 boot-release-image:
 	@$(MAKE) --no-print-directory boot-release-image-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
 boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
-	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
-	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image $(BOOT_RELEASE_IMAGE)
 
 .PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 
