@@ -17,7 +17,8 @@ pyocd's register reads follow two switches. FAKE_AP1_LOCKED is a part whose
 debug port is closed: a session that opens the core's port fails, and access
 port 0 says that port is locked. FAKE_NOREAD=<how>:<address> spoils the read of
 one address: `fail`, the tool exits 1; `silent`, it answers without the line;
-`zero`, it reads 0, as a Non-secure read of a secured register may.
+`zero`, it reads 0, as a Non-secure read of a secured register may; `long`, the
+value has a ninth digit.
 """
 
 import json
@@ -65,17 +66,19 @@ def after(argv, flag, n=1):
 DBGMCU_SR = 0xE00E40FC
 
 
-def word_at(addr):
-    """The word at addr, None where the tool prints no line for it."""
+def digits_at(addr):
+    """The word at addr as pyocd's hex digits, None where it prints no line for it."""
     how, _, where = os.environ.get("FAKE_NOREAD", "").partition(":")
-    if where and int(where, 0) == addr:
-        if how == "fail":
-            sys.exit("pyocd (fake): memory transfer fault")
-        return 0 if how == "zero" else None
+    how = how if where and int(where, 0) == addr else ""
+    if how == "fail":
+        sys.exit("pyocd (fake): memory transfer fault")
+    if how in ("silent", "zero"):
+        return None if how == "silent" else "00000000"
     if addr == DBGMCU_SR:
-        return 0x00010003 if os.environ.get("FAKE_AP1_LOCKED") else 0x00030003
-    # Little-endian in the memory model, as pyOCD prints them.
-    return int.from_bytes(bytes.fromhex(load_mem().get(str(addr), "ffffffff")), "little")
+        word = 0x00010003 if os.environ.get("FAKE_AP1_LOCKED") else 0x00030003
+    else:  # Little-endian in the memory model.
+        word = int.from_bytes(bytes.fromhex(load_mem().get(str(addr), "ffffffff")), "little")
+    return ("f" if how == "long" else "") + f"{word:08x}"
 
 
 def pyocd_cmd(argv):
@@ -93,14 +96,14 @@ def pyocd_cmd(argv):
             if name == "writeap" and args[:2] == ["0", "0x04"]:
                 tar = int(args[2], 0)
             elif name == "readap" and args == ["0", "0x0C"] and tar is not None:
-                word = word_at(tar)
+                word = digits_at(tar)
                 if word is not None:
-                    print(f"AP register 0xc = 0x{word:08x}")
+                    print(f"AP register 0xc = 0x{word}")
         elif name == "read32":
             addr = int(args[0], 0)
-            word = word_at(addr)
+            word = digits_at(addr)
             if word is not None:
-                print(f"{addr:08x}:  {word:08x}  |....|")
+                print(f"{addr:08x}:  {word}  |....|")
         elif name == "savemem":
             read(*args)
 

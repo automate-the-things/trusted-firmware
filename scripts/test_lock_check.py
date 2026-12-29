@@ -273,7 +273,7 @@ class LockCheckStm32h5(test_cortex_m_flash.Bench):
     PORT_READ = ["initdp", "writeap 0 0x04 0xE00E40FC", "readap 0 0x0C"]
     WRP_SHORT = "WRP1R_CUR reads 0xffffffff, asked for 0x00000000 in bits 0x00000001"
     HDP_SHORT = "HDP1R_CUR reads 0x00000001, asked for 0x00030000 in bits 0x007F007F"
-    PORT_SHORT = "0x00030003, asked for 0x00000000 in bits 0x00020000"
+    PORT_SHORT = "DBGMCU_SR reads 0x00030003, asked for 0x00000000 in bits 0x00020000"
     NOT_VERIFIED = "port closed, protections not verified"
 
     def setUp(self):
@@ -343,7 +343,7 @@ class LockCheckStm32h5(test_cortex_m_flash.Bench):
         self.recorded(key="")
         self.assert_refused(self.check(), self.NOT_VERIFIED, "no signed record")
         self.recorded()
-        self.assert_refused(self.check(pub=""), self.NOT_VERIFIED, "LOCK_RECORD_PUBKEY")
+        self.assert_refused(self.check(pub=""), self.NOT_VERIFIED, "LOCK_RECORD_PUBKEY=<pem>")
 
     def test_a_record_of_another_part_does_not_count(self):
         self.recorded(serial="SN2")
@@ -444,17 +444,18 @@ class LockCheckStm32h5(test_cortex_m_flash.Bench):
                 self.no_record()
 
     def test_an_unreadable_state_is_refused(self):
-        for how in ("fail", "silent"):
+        for how in ("fail", "silent", "long"):
             for addr in (self.WRP, self.HDP, self.UID, self.UID + 8):
                 with self.subTest(how=how, addr=hex(addr)):
                     self.recorded()
                     self.part(noread=f"{how}:{addr:#x}")
-                    self.assert_refused(self.check(), "unreadable", absent=("asked for",))
+                    # A register with no answer is named by the read itself, and nothing is compared.
+                    self.assert_refused(self.check(), "unreadable", absent=("asked for", "reads nothing"))
                     self.no_record()
 
     def test_a_port_state_that_cannot_be_read_is_refused(self):
         # Zero is no answer either: access port 0, which gave it, would read as locked.
-        for how in ("fail", "silent", "zero"):
+        for how in ("fail", "silent", "zero", "long"):
             for closed in (False, True):
                 with self.subTest(how=how, closed=closed):
                     self.part(closed=closed, noread=f"{how}:{self.SR:#x}")
