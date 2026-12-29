@@ -31,7 +31,7 @@ endef
 # example's reproducible-check, its image built twice from clean copies, is
 # for the ATmega2560.
 build: build-tools firmware-matrix bootloader-check sdk-build tfwsim tfwsim-atecc608a \
-       tfwsim-app-example reproducible-check bootloader-reproducible-check provenance \
+       tfwsim-app-example reproducible-check bootloader-reproducible-check provenance sbom \
        platform-bake-no-link-check platform-bake-build-check header-deps-check
 	@$(MAKE) --no-print-directory app-firmware-check BOARD=atmega2560
 	@$(MAKE) --no-print-directory app-firmware-check BOARD=mps2-an505
