@@ -294,7 +294,7 @@ static void test_init_clears_a_leftover_clock_mode_and_differential_selection(vo
     settle();
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
-    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_PRESC_CODE << TFW_H5_ADC_CCR_PRESC_POS, m.ccr);
+    TEST_ASSERT_EQUAL_HEX32(1u << 18, m.ccr);
     TEST_ASSERT_EQUAL_HEX32(0u, m.difsel);
 }
 
@@ -797,7 +797,7 @@ static void test_the_arithmetic(void)
     TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFDu, tfw_h5_adc_smpr(0xFFFFFFFFu, 0u, 5u));
     TEST_ASSERT_EQUAL_HEX32(0x00000E00u, tfw_h5_adc_smpr(0u, 13u, 7u));
     TEST_ASSERT_EQUAL_UINT32(1280u, tfw_h5_spins_us(64000000uL, 20u));
-    TEST_ASSERT_EQUAL_UINT32(8u, tfw_h5_adc_cal_en_spins());
+    TEST_ASSERT_EQUAL_UINT32(8u, tfw_h5_adc_cal_en_spins(64000000uL));
     TEST_ASSERT_EQUAL_UINT32(20u, TFW_ADC_COUNT);
 }
 

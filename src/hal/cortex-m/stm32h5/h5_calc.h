@@ -3,8 +3,9 @@
 /*
  * The arithmetic the STM32H5 files do before they touch a register: the
  * USART's divisor, the flash wait states a clock needs, the watchdog's
- * prescaler and reload, the two- and four-bit fields of a GPIO bank, and
- * the ADC's sample-time fields, clock divider and waits.
+ * prescaler and reload, the two- and four-bit fields of a GPIO bank, the
+ * MDIO's clock divider, and the ADC's sample-time fields, clock divider and
+ * waits.
  *
  * Pure functions of their arguments, with no register and no global, so the
  * host build tests them (test/unit/test_stm32h5_calc.c) and both images
@@ -151,11 +152,54 @@ static inline uint32_t tfw_h5_adc_smpr(uint32_t reg, uint8_t ch, uint32_t smp)
     return (reg & ~(0x7u << shift)) | ((smp & 0x7u) << shift);
 }
 
-/* The ADC clock divider: the kernel clock (HCLK) over 2, PRESC code 1
- * (stm32h5xx_ll_adc.h LL_ADC_CLOCK_ASYNC_DIV2). The ADC's highest clock is
- * the datasheet's, not retrieved, so the slower clock is the one taken. */
-#define TFW_H5_ADC_PRESC_CODE 1u
-#define TFW_H5_ADC_CLK_DIV    2u
+/* MACMDIOAR's CR for `hclk_hz`, the code of the divider that makes MDC: the
+ * ranges of ST's stm32h5xx_hal_eth.c, HAL_ETH_SetMDIOClockRange, each of which
+ * keeps MDC at or under IEEE 802.3's 2.5 MHz. The codes are the CMSIS
+ * header's ETH_MACMDIOAR_CR_DIVx, which are not in the dividers' order. */
+static inline uint32_t tfw_h5_mdio_cr(uint32_t hclk_hz)
+{
+    if (hclk_hz < 35000000uL) {
+        return 2u;                  /* by 16 */
+    }
+    if (hclk_hz < 60000000uL) {
+        return 3u;                  /* by 26 */
+    }
+    if (hclk_hz < 100000000uL) {
+        return 0u;                  /* by 42 */
+    }
+    if (hclk_hz < 150000000uL) {
+        return 1u;                  /* by 62 */
+    }
+    if (hclk_hz < 250000000uL) {
+        return 4u;                  /* by 102 */
+    }
+    return 5u;                      /* by 124 */
+}
+
+/* What ADC_CCR's PRESC `code` divides the ADC's kernel clock by
+ * (stm32h5xx_ll_adc.h LL_ADC_CLOCK_ASYNC_DIVx), codes 0 to 7. */
+static inline uint32_t tfw_h5_adc_clk_div(uint32_t code)
+{
+    static const uint8_t div[] = { 1u, 2u, 4u, 6u, 8u, 10u, 12u, 16u };
+
+    return div[code & 7u];
+}
+
+/* PRESC for a kernel clock of `hclk_hz`: the least divider that keeps the
+ * ADC's clock at or under 32 MHz, the clock the board has run. The ADC's
+ * highest clock is the datasheet's, not retrieved, so no faster one is
+ * taken. */
+#define TFW_H5_ADC_CLK_MAX_HZ 32000000uL
+
+static inline uint32_t tfw_h5_adc_presc(uint32_t hclk_hz)
+{
+    uint32_t code = 0u;
+
+    while (code < 7u && hclk_hz > TFW_H5_ADC_CLK_MAX_HZ * tfw_h5_adc_clk_div(code)) {
+        code++;
+    }
+    return code;
+}
 
 /* Busy-wait spins for `us` microseconds at `cpu_hz`: one core cycle a spin
  * at the least, so the wait is never shorter than asked. */
@@ -176,9 +220,9 @@ static inline uint32_t tfw_h5_spins_us(uint32_t cpu_hz, uint32_t us)
 #define TFW_H5_ADC_CAL_EN_CYCLES 4u
 #define TFW_H5_ADC_POLL_US       10000u
 
-static inline uint32_t tfw_h5_adc_cal_en_spins(void)
+static inline uint32_t tfw_h5_adc_cal_en_spins(uint32_t hclk_hz)
 {
-    return TFW_H5_ADC_CAL_EN_CYCLES * TFW_H5_ADC_CLK_DIV;
+    return TFW_H5_ADC_CAL_EN_CYCLES * tfw_h5_adc_clk_div(tfw_h5_adc_presc(hclk_hz));
 }
 
 /* PWM on a general-purpose timer (hal_pwm.c): the counter runs 0 to ARR 254,
