@@ -206,8 +206,9 @@ bench, not in the repository.
   BOARD=stm32h573i-dk` (`mk/arch/cortex-m-targets.mk`, with
   `cortex-m-dk-sign`) builds the signed set: tfw-boot with the bench key
   pinned, the signed application and the platform block, packed for `make
-  bench-flash`; it ran on the board (the attestation row below). The plain `make boot-flash` then `make flash` path writes no
-  pinned key and no platform block, so it halts.
+  bench-flash`; it ran on the board (the attestation row below). The plain path
+  still writes no pinned key and no platform block; `make boot-flash` says so
+  after its write and names `make cortex-m-dk-image`.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
@@ -303,7 +304,12 @@ builds this board's to program no option byte
    carries `BL2_SETS_OB`, 1 when the file of BL2 that programs option bytes
    was compiled with `TFM_ENABLE_SET_OB` (read from the build's compile
    commands), that is when BL2 programs option bytes on its first boot, and 0
-   otherwise: 0 for this board's build. CI's tfm-secure job runs the same
+   otherwise: 0 for this board's build. `BL2_PROTECTED` is 1 only when BL2
+   was compiled to start with WRP and HDP on its own pages, and 0 when it was
+   not or the build left no record. This board's build gives 0: a development
+   BL2, never for a shipped board, and `make tfm-secure-dev`,
+   `make tfm-image-set` and `make tfm-flash` each print a `DEVELOPMENT BL2`
+   line. CI's tfm-secure job runs the same
    layout (`make tfm-layout`) on the v2.3.1 checkout and shows it in its
    summary; it fails when the build's `BL2_SETS_OB` is not the
    `TFM_BL2_SETS_OB` this board's `profile.mk` expects at the pin.
@@ -467,8 +473,8 @@ only the owner makes: option bytes or provisioning).
   verified, the bench image (above).
 - A boot of the plain image without a provisioning step: fails, tfw-boot
   halts silently. `make cortex-m-dk-image` builds the signed set with the
-  bench key (run on the board); open, host side: the plain `make boot-flash` and `make flash` path writes no key
-  and no platform block.
+  bench key (run on the board); the plain `make boot-flash` and `make flash` path writes no key
+  and no platform block, and `make boot-flash` names that target after its write.
 - `make hw-test` on the board: runs; `boardImages` and
   `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
   `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in
