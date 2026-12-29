@@ -66,10 +66,31 @@ uint32_t tfw_ele_provider_addr(const void *p)
     return (uint32_t)(uintptr_t)p;
 }
 
-static void forget(void)
+/* Forget the handles, and clear the buffers once the enclave is done with
+ * them. 0 when a reply is still owed: the buffers are left as they are. */
+static int forget(void)
 {
     memset(&g_ele, 0, sizeof(g_ele));
+    if (tfw_ele_settle() != 0) {
+        return 0;
+    }
     memset(&g_dma, 0, sizeof(g_dma));
+    return 1;
+}
+
+/* Whether a request can be made up in g_dma. Not while an earlier one is
+ * unanswered: the enclave may still read its buffers and write its result.
+ * Such a late result is cleared here, so no later call hands it out. Every
+ * operation asks this before it touches g_dma. */
+static int ready(void)
+{
+    if (!g_ele.up || tfw_ele_settle() != 0) {
+        return 0;
+    }
+    memset(g_dma.rnd, 0, sizeof(g_dma.rnd));
+    memset(g_dma.sig, 0, sizeof(g_dma.sig));
+    memset(g_dma.mac, 0, sizeof(g_dma.mac));
+    return 1;
 }
 
 /* Close whatever is open, ignoring errors, then forget. */
@@ -95,7 +116,7 @@ static void teardown(void)
     if (g_ele.opened & OPEN_SESSION) {
         (void)tfw_ele_session_close(c, g_ele.session, NULL);
     }
-    forget();
+    (void)forget();
 }
 
 static int bring_up(void)
@@ -180,9 +201,13 @@ static int bring_up(void)
 
 tfw_status_t tfw_ele_provider_init_on(uintptr_t mu)
 {
-    forget();
+    int clean = forget();
+
     if (mu == 0u) {
         return TFW_ERR_UNSUPPORTED;
+    }
+    if (!clean) {
+        return TFW_ERR_CRYPTO;
     }
     g_ele.chan.mu = mu;
     if (bring_up() != 0) {
@@ -215,23 +240,25 @@ uint16_t tfw_crypto_algorithms(void)
 
 tfw_status_t tfw_crypto_random(uint8_t *out, uint8_t len)
 {
+    int32_t rc;
+
     if (out == NULL) {
         return TFW_ERR_CRYPTO;
     }
     if (len == 0u) {
         return TFW_OK;
     }
-    if (!g_ele.up ||
-        tfw_ele_get_random(&g_ele.chan, g_ele.session,
-                           tfw_ele_provider_addr(g_dma.rnd), len,
-                           NULL) != 0) {
-        memset(out, 0, len);
-        memset(g_dma.rnd, 0, sizeof(g_dma.rnd));
+    memset(out, 0, len);
+    if (!ready()) {
         return TFW_ERR_CRYPTO;
     }
-    memcpy(out, g_dma.rnd, len);
+    rc = tfw_ele_get_random(&g_ele.chan, g_ele.session,
+                            tfw_ele_provider_addr(g_dma.rnd), len, NULL);
+    if (rc == 0) {
+        memcpy(out, g_dma.rnd, len);
+    }
     memset(g_dma.rnd, 0, sizeof(g_dma.rnd));
-    return TFW_OK;
+    return rc == 0 ? TFW_OK : TFW_ERR_CRYPTO;
 }
 
 tfw_status_t tfw_crypto_sha256(const uint8_t *data, uint16_t len,
@@ -241,20 +268,15 @@ tfw_status_t tfw_crypto_sha256(const uint8_t *data, uint16_t len,
     return TFW_OK;
 }
 
-tfw_status_t tfw_crypto_hmac(uint8_t slot, const uint8_t *data, uint16_t len,
-                             uint8_t out[TFW_SHA256_LEN])
+/* The MAC over `data` into g_dma.mac. */
+static tfw_status_t mac_over(uint8_t slot, const uint8_t *data, uint16_t len)
 {
     struct tfw_ele_mac g;
-    int32_t rc;
 
-    if (out == NULL) {
-        return TFW_ERR_CRYPTO;
-    }
-    memset(out, 0, TFW_SHA256_LEN);
     if (slot != 0u) {
         return TFW_ERR_RANGE; /* one key on this tier */
     }
-    if (!g_ele.up || (data == NULL && len != 0u)) {
+    if ((data == NULL && len != 0u) || !ready()) {
         return TFW_ERR_CRYPTO;
     }
     memset(&g, 0, sizeof(g));
@@ -264,12 +286,31 @@ tfw_status_t tfw_crypto_hmac(uint8_t slot, const uint8_t *data, uint16_t len,
     g.data_size = len;
     g.mac_addr = tfw_ele_provider_addr(g_dma.mac);
     g.mac_size = (uint16_t)sizeof(g_dma.mac);
-    rc = tfw_ele_mac_generate(&g_ele.chan, g_ele.mac, &g, NULL);
-    if (rc == 0) {
-        memcpy(out, g_dma.mac, TFW_SHA256_LEN);
+    if (tfw_ele_mac_generate(&g_ele.chan, g_ele.mac, &g, NULL) != 0) {
+        memset(g_dma.mac, 0, sizeof(g_dma.mac));
+        return TFW_ERR_CRYPTO;
     }
+    return TFW_OK;
+}
+
+/* `out` may overlap `data`, which the enclave reads where it is, so `out` is
+ * written only once the enclave has answered or the call is refused. */
+tfw_status_t tfw_crypto_hmac(uint8_t slot, const uint8_t *data, uint16_t len,
+                             uint8_t out[TFW_SHA256_LEN])
+{
+    tfw_status_t st;
+
+    if (out == NULL) {
+        return TFW_ERR_CRYPTO;
+    }
+    st = mac_over(slot, data, len);
+    if (st != TFW_OK) {
+        memset(out, 0, TFW_SHA256_LEN);
+        return st;
+    }
+    memcpy(out, g_dma.mac, TFW_SHA256_LEN);
     memset(g_dma.mac, 0, sizeof(g_dma.mac));
-    return rc == 0 ? TFW_OK : TFW_ERR_CRYPTO;
+    return TFW_OK;
 }
 
 tfw_status_t tfw_crypto_sign(const uint8_t digest[TFW_SHA256_LEN],
@@ -281,11 +322,10 @@ tfw_status_t tfw_crypto_sign(const uint8_t digest[TFW_SHA256_LEN],
         return TFW_ERR_CRYPTO;
     }
     memset(sig, 0, TFW_SIG_LEN);
-    if (!g_ele.up) {
+    if (!ready()) {
         return TFW_ERR_CRYPTO;
     }
     memcpy(g_dma.digest, digest, sizeof(g_dma.digest));
-    memset(g_dma.sig, 0, sizeof(g_dma.sig));
 
     memset(&s, 0, sizeof(s));
     s.key_id = g_ele.key_id;
@@ -352,7 +392,7 @@ tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[TFW_SHA256_LEN],
                                         const uint8_t sig[TFW_SIG_LEN],
                                         const uint8_t pubkey[TFW_SIG_LEN])
 {
-    if (digest == NULL || sig == NULL || pubkey == NULL || !g_ele.up) {
+    if (digest == NULL || sig == NULL || pubkey == NULL || !ready()) {
         return TFW_ERR_CRYPTO;
     }
     memcpy(g_dma.peer, pubkey, sizeof(g_dma.peer));
@@ -384,7 +424,7 @@ static tfw_status_t load_image_key(void)
 tfw_status_t tfw_crypto_verify_image(const uint8_t digest[TFW_SHA256_LEN],
                                      const uint8_t sig[TFW_SIG_LEN])
 {
-    if (digest == NULL || sig == NULL || !g_ele.up) {
+    if (digest == NULL || sig == NULL || !ready()) {
         return TFW_ERR_CRYPTO;
     }
     if (load_image_key() != TFW_OK) {
