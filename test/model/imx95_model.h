@@ -116,6 +116,13 @@ struct tfw_imx95_model {
         uint32_t  rsp[TFW_IMX95_MODEL_ELE_WORDS];   /* words for RR, +0x280 */
         uint32_t  rsp_len, rsp_pos;
         uint32_t  tx_busy;               /* set by a test: TSR reads zero */
+        uint32_t  tx_stall;              /* set by a test, 0 = off: TSR reads zero once this many words are in */
+        uint32_t  late_reads;            /* set by a test: RSR reads until response word
+                                            `late_word` is there, 0: at once */
+        uint32_t  late_word;             /* 0: the enclave takes the request, its
+                                            buffers too, only after those reads */
+        uint32_t  due;                   /* a request the enclave has still to take */
+        uint32_t  early;                 /* TR written while a late word is owed: lost */
         uint32_t  out_of_turn;           /* TR or RR touched out of the word order */
         uint32_t  requests;              /* complete requests handed to `enclave` */
         tfw_imx95_model_platform_fn enclave;   /* answers ele.req into ele.rsp */

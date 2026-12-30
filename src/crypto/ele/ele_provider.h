@@ -45,7 +45,9 @@ struct tfw_ele_provider_dma {
 
 /* Forget any state (sending nothing), then bring the provider up on the
  * MU at `mu`. A zero base is refused with TFW_ERR_UNSUPPORTED and nothing
- * is sent. Any enclave error gives TFW_ERR_CRYPTO. */
+ * is sent. Any enclave error gives TFW_ERR_CRYPTO, and so does the reply to
+ * an earlier request that is still owed (tfw_ele_call): then nothing is sent
+ * and the buffers below are left as they are. */
 tfw_status_t tfw_ele_provider_init_on(uintptr_t mu);
 
 /* The provider's DMA buffers. */

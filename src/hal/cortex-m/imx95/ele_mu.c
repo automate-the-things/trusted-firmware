@@ -15,6 +15,17 @@
 
 #define MU(c, off) TFW_CM_REG((c)->mu + (off))
 
+/* The request that is out: one for the image, so every channel sees it. */
+enum out_state { OUT_NONE, OUT_PART, OUT_REPLY };
+
+static struct {
+    enum out_state      state;   /* PART: some of its words are written */
+    struct tfw_ele_chan chan;    /* REPLY: the unit it went through */
+    uint32_t            nrr;     /* its receive registers */
+    uint32_t            got;     /* reply words read */
+    uint32_t            size;    /* the reply's, once got is not 0 */
+} g_out;
+
 static int wait_bit(const struct tfw_ele_chan *c, uint32_t reg, uint32_t bit)
 {
     uint32_t i;
@@ -48,28 +59,43 @@ static int32_t header_refused(uint32_t h, uint32_t command, uint32_t rsp_words)
     return TFW_ELE_HDR_SIZE(h) == rsp_words ? 0 : TFW_ELE_E_SIZE;
 }
 
-/* Read and drop the words after a refused header, up to the size it gives and
- * TFW_ELE_MSG_WORDS at most, so that the next call does not take them for its
- * own answer. If the response stops part way there is nothing more to drain:
- * the first word missing at the poll bound ends this, so a wrong size costs
- * one bound. A word that comes after that is drop_late's, in the next call. */
-static void drain(const struct tfw_ele_chan *c, uint32_t nrr, uint32_t h)
+/* The owed reply's next word into `w`, or 0 when it does not come within the
+ * bound. Its last word, by the size its header gives, ends the request. */
+static int next_word(uint32_t *w)
 {
-    uint32_t k, size = TFW_ELE_HDR_SIZE(h);
+    uint32_t r = g_out.got % g_out.nrr;
 
-    if (size > TFW_ELE_MSG_WORDS) {
-        size = TFW_ELE_MSG_WORDS;
+    if (!wait_bit(&g_out.chan, TFW_IMX95_MU_RSR, 1u << r)) {
+        return 0;
     }
-    for (k = 1u; k < size && wait_bit(c, TFW_IMX95_MU_RSR, 1u << (k % nrr)); k++) {
-        (void)MU(c, TFW_IMX95_MU_RR + 4u * (k % nrr));
+    *w = MU(&g_out.chan, TFW_IMX95_MU_RR + 4u * r);
+    if (g_out.got == 0u) {
+        g_out.size = TFW_ELE_HDR_SIZE(*w);
     }
+    if (++g_out.got >= g_out.size) {
+        g_out.state = OUT_NONE;
+    }
+    return 1;
 }
 
-/* Read and drop what an earlier call left in the receive registers when it
- * gave up, TFW_ELE_MSG_WORDS words at most. It takes what is there and waits
- * for nothing: an MU with nothing left over costs no poll bound. The words
- * may start at any register, where the earlier call stopped. */
-static void drop_late(const struct tfw_ele_chan *c, uint32_t nrr)
+int32_t tfw_ele_settle(void)
+{
+    uint32_t dropped;
+
+    while (g_out.state == OUT_REPLY && next_word(&dropped)) {
+    }
+    return g_out.state == OUT_NONE ? 0 : TFW_ELE_E_TIMEOUT;
+}
+
+void tfw_ele_init(void)
+{
+    g_out.state = OUT_NONE;
+}
+
+/* Read and drop what the receive registers hold that no call here asked for,
+ * such as the reply to a request sent before this image started,
+ * TFW_ELE_MSG_WORDS words at most. It waits for nothing. */
+static void drop_stray(const struct tfw_ele_chan *c, uint32_t nrr)
 {
     uint32_t k;
 
@@ -83,12 +109,15 @@ static void drop_late(const struct tfw_ele_chan *c, uint32_t nrr)
 int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd,
                      uint32_t rsp_words, struct tfw_ele_msg *rsp, uint32_t *status)
 {
-    uint32_t par, ntr, nrr, size, h, k;
+    uint32_t par, ntr, nrr, size, k;
     int32_t  rc;
 
     size = TFW_ELE_HDR_SIZE(cmd->w[0]);
     if (size == 0u || size > TFW_ELE_MSG_WORDS || rsp_words < 2u || rsp_words > TFW_ELE_MSG_WORDS) {
         return TFW_ELE_E_LENGTH;
+    }
+    if (tfw_ele_settle() != 0) {
+        return TFW_ELE_E_TIMEOUT;
     }
     par = MU(c, TFW_IMX95_MU_PAR);
     ntr = par & 0xFFu;
@@ -97,30 +126,32 @@ int32_t tfw_ele_call(const struct tfw_ele_chan *c, const struct tfw_ele_msg *cmd
         return TFW_ELE_E_MU;
     }
 
-    drop_late(c, nrr);
+    drop_stray(c, nrr);
     for (k = 0u; k < size; k++) {
         if (!wait_bit(c, TFW_IMX95_MU_TSR, 1u << (k % ntr))) {
             return TFW_ELE_E_TIMEOUT;
         }
         MU(c, TFW_IMX95_MU_TR + 4u * (k % ntr)) = cmd->w[k];
+        g_out.state = OUT_PART;
     }
+    g_out.state = OUT_REPLY;
+    g_out.chan  = *c;
+    g_out.nrr   = nrr;
+    g_out.got   = 0u;
 
-    if (!wait_bit(c, TFW_IMX95_MU_RSR, 1u)) {
+    if (!next_word(&rsp->w[0])) {
         return TFW_ELE_E_TIMEOUT;
     }
-    h = MU(c, TFW_IMX95_MU_RR);
-    rsp->w[0] = h;
-    rc = header_refused(h, TFW_ELE_HDR_COMMAND(cmd->w[0]), rsp_words);
+    rc = header_refused(rsp->w[0], TFW_ELE_HDR_COMMAND(cmd->w[0]), rsp_words);
     if (rc != 0) {
-        drain(c, nrr, h);
+        (void)tfw_ele_settle();   /* what does not come stays owed */
         return rc;
     }
 
     for (k = 1u; k < rsp_words; k++) {
-        if (!wait_bit(c, TFW_IMX95_MU_RSR, 1u << (k % nrr))) {
+        if (!next_word(&rsp->w[k])) {
             return TFW_ELE_E_TIMEOUT;
         }
-        rsp->w[k] = MU(c, TFW_IMX95_MU_RR + 4u * (k % nrr));
     }
     if (status != NULL) {
         *status = rsp->w[1];
