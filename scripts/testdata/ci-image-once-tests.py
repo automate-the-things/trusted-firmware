@@ -1,6 +1,6 @@
-"""Tests for ci-image-once.sh v3 (ci-template v1.91.2): a pool host builds an
-image once per run, and each run uses a tag of its own. A stub docker keeps its state in a directory; no daemon,
-no network.
+"""Tests for ci-image-once.sh v5 and ci-image-cache.sh v17: a pool host builds an
+image once per run, and each run uses a tag of its own. A stub docker keeps its
+state in a directory; no daemon, no network.
 
   O1  eight jobs of one run ask for one image at the same time: one build,
       and every job ends with the image.
@@ -51,9 +51,24 @@ no network.
       Make prerequisite. Every `make` on the host asks for a name, builds one
       image behind the helper under the run's tag, or runs a test target on
       IT_IMAGE in a job that built it that way before.
+  O22 a build sets the run tag before its check ends: `built` is false while
+      the check runs, a job that waits builds for itself when the check fails,
+      and neither a failed nor a stopped build leaves its tag to the next job.
+  O23 `pull` with IMAGE_REF over another image this run already uses: a pull
+      request run exits 1 and leaves that image its tag; a merge_group run
+      takes main's image in its place. A pull request run does not take the
+      shared tag; the next job of the run takes the pulled image without the
+      registry, and only for that digest.
+  O24 a merge_group or main run whose record, and mark of a pull, were written
+      first for another image: `pull` refuses that image and takes main's,
+      with IMAGE_REF and with the digest the registry gives; when the pull
+      fails, the job is told to build. Main's image, once on the host, is
+      taken without a second pull or build. With no published image the run's
+      own build is taken, as before.
 
   CI_IMAGE_TEST_TOP names another copy of the templates: O15 to O18 and O21
-  fail on those of v1.91.1.
+  fail on those of v1.91.1, O22 and O23 on those of v1.93.0, O24 on those with
+  ci-image-cache.sh v16.1.
 
   python3 -I software/templates/github-actions/testdata/ci-image-once-tests.py
 """
@@ -101,15 +116,17 @@ def check(cond, msg):
 
 # State: img/<tag> holds an image id; ctr/<name> is a directory (mkdir is
 # atomic, as a container name is) holding id, image, created and label.
-# STUB_AFTER_LOOK: a command that runs once, after the second look for a run's
+# STUB_AFTER_LOOK: a command that runs once, after the first look for a run's
 # record and before that look returns.
+# STUB_CONTAINERD: a pulled image's id is its digest, as with Docker's
+# containerd image store; without it the two differ, as with the classic one.
 DOCKER = r"""#!/bin/bash
 S=$STUB_DIR; enc() { printf '%s' "$1" | tr '/:' '__'; }
 find_ctr() { local c; for c in "$S"/ctr/*; do
   if [ "$c" = "$S/ctr/$1" ] || [ "$(cat "$c/id" 2>/dev/null)" = "$1" ]; then echo "$c"; return 0; fi; done; return 1; }
 echo "$*" >> "$S/log"
 if [ -n "${STUB_AFTER_LOOK:-}" ] && [[ "$*" == "inspect -f {{.Image}} "*built-* ]] \
-  && ! mkdir "$S/looked-1" 2>/dev/null && mkdir "$S/looked-2" 2>/dev/null; then
+  && mkdir "$S/looked" 2>/dev/null; then
   hook=$STUB_AFTER_LOOK; unset STUB_AFTER_LOOK
   rc=0; out=$("$0" "$@") || rc=$?
   bash -c "$hook" >> "$S/hook.log" 2>&1
@@ -128,11 +145,12 @@ case "$1 $2" in
 esac
 case $1 in
   login) cat >/dev/null ;;
-  pull) if [ -n "${STUB_PULL_LATE:-}" ]; then   # fails after another job of the run has the image
-      env -u STUB_PULL_LATE scripts/ci-image-once.sh record repo-toolchain:abc sha256:main; exit 1
+  pull) got=sha256:main; [ -z "${STUB_CONTAINERD:-}" ] || got=${!#}; got=${got##*@}
+    if [ -n "${STUB_PULL_LATE:-}" ]; then   # fails after another job of the run has the image
+      env -u STUB_PULL_LATE scripts/ci-image-once.sh record repo-toolchain:abc "$got"; exit 1
     fi
     [ -z "${STUB_PULL_FAILS:-}" ] || exit 1
-    echo sha256:main > "$S/tmp.$BASHPID"; mv "$S/tmp.$BASHPID" "$S/img/$(enc "$3")" ;;
+    echo "$got" > "$S/tmp.$BASHPID"; mv "$S/tmp.$BASHPID" "$S/img/$(enc "${!#}")" ;;
   import) cat >/dev/null; echo sha256:empty > "$S/img/$(enc "$3")" ;;
   tag)
     [ -z "${STUB_TAG_FAILS:-}" ] || exit 1
@@ -153,9 +171,12 @@ case $1 in
     echo "c-$n-$BASHPID" | tee "$S/ctr/$n/id" ;;
   rm) [ -z "${STUB_RM_FAILS:-}" ] || { echo "removal is already in progress" >&2; exit 1; }
     c=$(find_ctr "$2") || exit 1; rm -f "$c/id" "$c/image" "$c/created" "$c/label"; rmdir "$c" ;;
-  ps)   # ps -aq --filter label=<label>
+  ps)   # ps -aq --filter label=<label>, or name=^<start of the name>
     for c in "$S"/ctr/*; do
-      [ "label=$(cat "$c/label" 2>/dev/null)" != "$4" ] || cat "$c/id"
+      case $4 in
+        name=^*) [[ ${c##*/} != "${4#name=^}"* ]] || cat "$c/id" ;;
+        *) [ "label=$(cat "$c/label" 2>/dev/null)" != "$4" ] || cat "$c/id" ;;
+      esac
     done ;;
   inspect)
     c=$(find_ctr "$4") || exit 1
@@ -168,6 +189,13 @@ echo "start $1" >> "$STUB_DIR/builds"; sleep "${3:-0}"; echo "end $1" >> "$STUB_
 [ "${4:-0}" = 0 ] || exit "$4"
 [ "$2" = none ] || echo "$2" > "$STUB_DIR/img/$(printf '%s' "$1" | tr '/:' '__')"
 """
+# checked <tag> <id> <seconds> <exit status>: sets the tag, then checks it, as
+# `make docker-build-toolchain` does.
+CHECKED = r"""#!/bin/bash
+echo "start $1" >> "$STUB_DIR/builds"
+echo "$2" > "$STUB_DIR/img/$(printf '%s' "$1" | tr '/:' '__')"
+sleep "$3"; echo "end $1" >> "$STUB_DIR/builds"; exit "$4"
+"""
 
 
 class Host:
@@ -177,6 +205,7 @@ class Host:
             os.makedirs(os.path.join(d, s))
         self.write("bin/docker", DOCKER)
         self.write("bin/build", BUILD)
+        self.write("bin/checked", CHECKED)
 
     def write(self, name, text, mode=0o755):
         p = os.path.join(self.d, name)
@@ -184,11 +213,14 @@ class Host:
             f.write(text)
         os.chmod(p, mode)
 
+    # The stale limit is far above the beat: on a loaded host a heartbeat comes
+    # seconds late, and a live holder must not lose its lock to that. O5 sets a
+    # short one, because it tests the limit itself.
     def env(self, run="1", **kw):
         e = {"PATH": os.path.join(self.d, "bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
              "STUB_DIR": self.d, "TMPDIR": self.d, "CI_STACK_PREFIX": "repo-ci-", "GITHUB_RUN_ID": run,
              "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "self-hosted", "GITHUB_EVENT_NAME": "merge_group",
-             "IMAGE_ONCE_POLL": "0.1", "IMAGE_ONCE_BEAT": "1", "IMAGE_ONCE_STALE": "3"}
+             "IMAGE_ONCE_POLL": "0.1", "IMAGE_ONCE_BEAT": "1", "IMAGE_ONCE_STALE": "60"}
         e.update(kw)
         return e
 
@@ -220,7 +252,9 @@ class Host:
                 shutil.rmtree(os.path.join(self.d, "ctr", c))
 
     def untag(self, tag):
-        os.remove(os.path.join(self.d, "img", re.sub("[/:]", "_", tag)))
+        p = os.path.join(self.d, "img", re.sub("[/:]", "_", tag))
+        if os.path.exists(p):
+            os.remove(p)
 
     def locks(self):
         # Not the heartbeat: a `docker create` under way when the holder ends
@@ -302,9 +336,10 @@ def o5(h):
     subprocess.run(["pkill", "-P", str(p.pid)], check=False)
     p.stdout.close()
     p.wait()
-    rc, out = h.run("build", "r:1", "build", "r:1", "sha256:b")
+    rc, out = h.run("build", "r:1", "build", "r:1", "sha256:b", IMAGE_ONCE_STALE="3")
     check(rc == 0 and "removing the build lock" in out, f"O5 a dead holder's lock stays: {rc} {out}")
-    res = finish([h.start("build", "r:2", "build", "r:2", "sha256:c", "9") for _ in range(2)])
+    res = finish([h.start("build", "r:2", "build", "r:2", "sha256:c", "16", IMAGE_ONCE_STALE="10")
+                  for _ in range(2)])
     check(all(rc == 0 and "removing" not in out for out, rc in res), f"O5 a live holder lost its lock: {res}")
     check(h.builds().count("start r:2") == 1, f"O5 the slow build ran twice: {h.builds()}")
 
@@ -355,7 +390,8 @@ def o9(h):
 
 
 TAG = "repo-toolchain:abc"
-MAIN = "ghcr.io/o/repo/toolchain@sha256:" + "a" * 64
+DIGEST = "sha256:" + "a" * 64
+MAIN = "ghcr.io/o/repo/toolchain@" + DIGEST
 
 
 def pool_repo(h):
@@ -369,8 +405,8 @@ def pull_main(h, run="1", **kw):
     return subprocess.Popen(["bash", CACHE, "pull"], cwd=os.path.join(h.d, "repo"), text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=h.env(run, GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="o/repo",
-                                      IMAGE_REF=MAIN, CI_PULL_WAIT="0.3", **kw,
-                                      GHCR_TOKEN="x"))
+                                      CI_PULL_WAIT="0.3", CI_PULL_RETRY_WAIT="0", GHCR_TOKEN="x",
+                                      **{"IMAGE_REF": MAIN, **kw}))
 
 
 def o11(h):
@@ -392,8 +428,8 @@ def o12(h):
     out, rc = finish([pull_main(h, run="3", STUB_TAG_FAILS="1")])[0]
     check(rc == 1 and "5 tries" in out or rc == 1 and "refuses it" in out, f"O12 a tag that never sets: {rc} {out}")
     h.write("img/repo-toolchain_abc", "sha256:other\n", 0o644)
-    out, rc = finish([pull_main(h, run="4", STUB_PULL_LATE="1")])[0]
-    check(rc == 0 and h.image(TAG) == "sha256:main", f"O12 dropped the image another job of the run has: {rc} {out}")
+    out, rc = finish([pull_main(h, run="4", STUB_PULL_LATE="1", STUB_CONTAINERD="1")])[0]
+    check(rc == 0 and h.image(TAG) == DIGEST, f"O12 dropped the image another job of the run has: {rc} {out}")
     h.write("img/repo-toolchain_abc", "sha256:other\n", 0o644)
     out, rc = finish([pull_main(h, run="5", STUB_PULL_FAILS="1")])[0]
     check(rc == 1 and h.image(TAG) is None, f"O12 a failed pull keeps a foreign image: {rc} {out}")
@@ -533,6 +569,114 @@ def o20(h):
     check(rc == 1 and "TOOLCHAIN_IMAGE=" in out and not h.locks(), f"O20 a build of another tag: {rc} {out}")
 
 
+def o22(h):
+    run = "r:1-r1-1"
+    first = h.start("build", "r:1", "--", "checked", run, "sha256:bad", "3", "7", **RUN_TAG)
+    end = time.time() + 20
+    while h.image(run) is None and time.time() < end:
+        time.sleep(0.05)
+    check(h.image(run) == "sha256:bad", "O22 the first build did not start")
+    rc, out = h.run("built", "r:1", **RUN_TAG)
+    check(rc == 1 and first.poll() is None, f"O22 built is true while the check runs: {rc} {out}")
+    second = h.start("build", "r:1", "--", "build", run, "sha256:good", **RUN_TAG)
+    (out1, rc1), (out2, rc2) = finish([first, second])
+    check(rc1 == 7 and rc2 == 0 and h.image(run) == "sha256:good", f"O22 {rc1} {rc2} {h.image(run)}: {out1} {out2}")
+    check(len(h.builds()) == 4 and not h.locks(), f"O22 builds {h.builds()}, locks {h.locks()}")
+    rc, out = h.run("build", "r:1", "--", "checked", "r:1-r2-1", "sha256:bad", "0", "7", run="2", **RUN_TAG)
+    check(rc == 7 and h.image("r:1-r2-1") is None, f"O22 a failed build left {h.image('r:1-r2-1')}: {rc} {out}")
+    h.write("img/r_1-r3-1", "sha256:stopped\n", 0o644)
+    rc, out = h.run("built", "r:1", run="3", **RUN_TAG)
+    check(rc == 1, f"O22 built takes a stopped build's tag: {rc} {out}")
+    # The command sees no tag of the stopped build; `make` would skip on it.
+    look = 'docker image inspect "$1" >/dev/null 2>&1 || build "$1" sha256:new'
+    rc, out = h.run("build", "r:1", "--", "bash", "-c", look, "_", "r:1-r3-1", run="3", **RUN_TAG)
+    check(rc == 0 and h.image("r:1-r3-1") == "sha256:new", f"O22 run 3 has {h.image('r:1-r3-1')}: {rc} {out}")
+
+
+def o23(h):
+    pool_repo(h)
+    other = "ghcr.io/o/repo/toolchain@sha256:" + "b" * 64
+
+    def pulls():
+        return sum(ln.startswith("pull ") for ln in open(os.path.join(h.d, "log")))
+    for run, event in (("1", "merge_group"), ("2", "pull_request")):
+        tag = h.name(TAG, run)
+        h.run("build", TAG, "--", "build", tag, "sha256:own" + run, run=run, **RUN_TAG)
+        out, rc = finish([pull_main(h, run=run, GITHUB_EVENT_NAME=event, **RUN_TAG)])[0]
+        if event == "pull_request":
+            check(rc == 1 and "is not the image of" in out, f"O23 {event}: a pull over another image: {rc} {out}")
+            check(h.image(tag) == "sha256:own" + run, f"O23 {event}: the run lost its image: {h.image(tag)}")
+        else:
+            check(rc == 0 and h.image(tag) == "sha256:main", f"O23 {event}: the run has {h.image(tag)}: {rc} {out}")
+    h.write("img/repo-toolchain_abc", "sha256:other\n", 0o644)
+    pr = {"GITHUB_EVENT_NAME": "pull_request", **RUN_TAG}
+    three = h.name(TAG, "3")
+    out, rc = finish([pull_main(h, run="3", **pr)])[0]
+    check(rc == 0 and h.image(three) == "sha256:main", f"O23 a pull request run has {h.image(three)}: {rc} {out}")
+    n = pulls()
+    h.untag(three)
+    out, rc = finish([pull_main(h, run="3", STUB_PULL_FAILS="1", **pr)])[0]
+    check(rc == 0 and h.image(three) == "sha256:main" and pulls() == n, f"O23 the next job: {rc}, {pulls() - n} pulls, {out}")
+    out, rc = finish([pull_main(h, run="3", **dict(pr, IMAGE_REF=other, STUB_PULL_FAILS="1"))])[0]
+    check(rc == 1 and pulls() > n, f"O23 another digest is taken for the pulled one: {rc} {out}")
+    # The container of the pull holds another image than the run's record.
+    (held,) = [c for c in os.listdir(os.path.join(h.d, "ctr")) if "pulled-3-1-" in c]
+    digest = "sha256:" + held.rsplit("-", 1)[1]
+    check(h.run("built", TAG, digest, run="3", **RUN_TAG)[0] == 0, "O23 the run does not know the image it pulled")
+    h.write(f"ctr/{held}/image", "sha256:other\n", 0o644)
+    rc, out = h.run("built", TAG, digest, run="3", **RUN_TAG)
+    check(rc == 1, f"O23 another image than the record's is taken for the pulled one: {rc} {out}")
+
+
+CURL = r"""#!/bin/bash
+cat >/dev/null
+case "$*" in
+*ghcr.io/token*) echo '{"token":"T"}' ;;
+*/manifests/*) printf 'HTTP/2 200\r\ndocker-content-digest: %s\r\n\r\n' "$STUB_DIGEST" ;;
+esac
+"""
+
+
+def o24(h):
+    pool_repo(h)
+    h.write("bin/curl", CURL)
+    log = os.path.join(h.d, "log")
+
+    def pulls():
+        return sum(ln.startswith("pull ") for ln in open(log))
+    run = 0
+    for event in ("merge_group", "push"):
+        for ref in (MAIN, ""):   # with IMAGE_REF, and with the job's own lookup
+            for store in ("1", ""):   # containerd image store, classic store
+                run += 1
+                r, what = str(run), f"O24 {event} ref={bool(ref)} containerd={bool(store)}"
+                env = dict(RUN_TAG, GITHUB_EVENT_NAME=event, GITHUB_REF="refs/heads/main", IMAGE_REF=ref,
+                           STUB_DIGEST=DIGEST, STUB_CONTAINERD=store)
+                tag, good = h.name(TAG, r), DIGEST if store else "sha256:main"
+                # Another job writes the run's record and the mark of a pull by
+                # main's digest, both for its own image.
+                h.write("img/" + re.sub("[/:]", "_", tag), "sha256:false\n", 0o644)
+                rc, out = h.run("record", TAG, "sha256:false", DIGEST, run=r, **RUN_TAG)
+                check(rc == 0 and h.run("built", TAG, DIGEST, run=r, **RUN_TAG)[0] == 0, f"{what}: no false record: {out}")
+                out, rc = finish([pull_main(h, run=r, **dict(env, STUB_PULL_FAILS="1"))])[0]
+                check(rc == 1, f"{what}: the false image is taken when the pull fails: {rc} {out}")
+                h.write("img/" + re.sub("[/:]", "_", tag), "sha256:false\n", 0o644)
+                out, rc = finish([pull_main(h, run=r, **env)])[0]
+                check(rc == 0 and h.image(tag) == good, f"{what}: the run has {h.image(tag)}: {rc} {out}")
+                if store:
+                    n = pulls()
+                    out, rc = finish([pull_main(h, run=r, **dict(env, STUB_PULL_FAILS="1"))])[0]
+                    check(rc == 0 and h.image(tag) == good and pulls() == n,
+                          f"{what}: main's image is not reused: {rc}, {pulls() - n} pulls, {out}")
+                rc, out = h.run("build", "--own", TAG, "--", "build", tag, "sha256:b", run=r, **RUN_TAG)
+                check(rc == 0 and h.builds() == [] and h.image(tag) == good, f"{what}: built again: {rc} {out}")
+    # Nothing published: the run's own build is taken without a pull.
+    tag, n = h.name(TAG, "20"), pulls()
+    h.run("build", "--own", TAG, "--", "build", tag, "sha256:own", run="20", **RUN_TAG)
+    rc, out = pull_own(h, "20")
+    check(rc == 0 and h.image(tag) == "sha256:own" and pulls() == n, f"O24 the run's own build: {rc} {h.image(tag)} {out}")
+
+
 def prerequisite_problems(name, text):
     """What O21 finds in one workflow, and the number of image builds."""
     probs, builds, job, before = [], 0, "", ""
@@ -603,11 +747,11 @@ def o10():
     check(n == _D["helper_builds"], f"O10 {n} builds through the helper, want {_D['helper_builds']}")
 
 
-for t in (o1, o2, o3, o4, o4b, o5, o6, o7, o8, o9, o11, o12, o13, o14, o15, o16, o17, o18, o19, o20):
+for t in (o1, o2, o3, o4, o4b, o5, o6, o7, o8, o9, o11, o12, o13, o14, o15, o16, o17, o18, o19, o20, o22, o23, o24):
     host(t)
 o10()
 o21()
 if failures:
     print("\n".join("FAIL " + f for f in failures))
     raise SystemExit(1)
-print("ok: ci-image-once.sh O1 to O21")
+print("ok: ci-image-once.sh O1 to O24")

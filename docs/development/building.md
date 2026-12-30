@@ -42,11 +42,12 @@ docker/, build/  the toolchain images
 | Stage | Contents | Runs |
 |---|---|---|
 | `tools`, `modules` | build-only: the Go-built analysis tools at their pins; the module cache for `sdk/go`, `test/integration/esp32` and `xkms/`, fetched with the forge credentials as a BuildKit secret | nothing; copied into the stages below |
+| `go-install`, `esp32-modules` | build-only: Go by checksum, for `base` and `esp32`; the module cache for `sdk/go` and `test/integration/esp32` alone, fetched without credentials | nothing; copied into the stages below |
 | `base` | Debian trixie-slim by digest, the AVR, Arm Cortex-M and host toolchains and `qemu-system-arm` (`docker/packages.txt`), Go by checksum, a non-root user, the module cache with `GOPROXY=off` | nothing on its own |
 | `toolchain` | `base` + the `[toolchain]` packages (cppcheck, gcovr, lcov, clang-format/-tidy, PyYAML), golangci-lint, actionlint, gosec, govulncheck, trivy, gh, shellcheck, cmake, git, jq | build, test, security, deps-check; `integration-test-cortex-m` |
 | `integration` | `base` + the source baked in, no setuid bits, non-root | integration-test; `compose.yaml` beside it runs it read-only, without network or capabilities |
 | `esp32-build` | build-only: Espressif's `espressif/idf:v5.5.5` by digest, with the pinned chips' tools and QEMU | nothing; its ESP-IDF tree is copied into `esp32` |
-| `esp32` | Ubuntu by digest, the ESP-IDF tree from `esp32-build`, its QEMU, Go and the module cache | `esp32-build`, `esp32-qemu-test` |
+| `esp32` | Ubuntu by digest, the ESP-IDF tree from `esp32-build`, its QEMU, Go and the module cache of `esp32-modules`: no private module, as CI hands this image on as an artifact | `esp32-build`, `esp32-qemu-test` |
 | `optee` | `base` + the host packages the pinned OP-TEE build needs | the OP-TEE targets (`mk/optee.mk`) |
 
 Every version is in `scripts/tool-pins.sh`. The Dockerfile sources it, and
@@ -63,7 +64,7 @@ make integration-test               # stage 3 in the integration image, under co
 `MODULE_ENV_FILE` holds the forge credentials (`GOPRIVATE` and the git
 `GIT_CONFIG_*` lines) that reach the private go-xkms. They go in as a BuildKit
 secret, never a build argument or a layer; without them `xkms/`'s modules do
-not resolve and the build fails.
+not resolve and the build fails. The `esp32` image needs none.
 
 On github.com a CI run builds the `esp32` image at most once. Its tag is the
 hash of its inputs (`make -s esp32-hash`). `toolchain-image.yml` publishes it
@@ -79,8 +80,26 @@ jobs run with `IMAGE_BUILD=never`:
 | `never` | fails, naming the image and the job that builds it |
 
 Jobs that share a machine take turns over one image, so it is loaded or pulled
-once, and the turn comes before the download. It is awaited for at most
-`IMAGE_LOCK_WAIT` seconds (900).
+once, and the turn comes before the download. The turn is a lock on the Docker
+daemon, a created container named `<repository>-ci-turn-<hash of the image
+name>`, so jobs with no directory in common take turns too. It is awaited for
+at most `IMAGE_LOCK_WAIT` seconds (900), and a lock whose holder gave no sign
+of life for `IMAGE_LOCK_STALE` seconds (300) is removed. The first job that
+pulls the published build by its digest records that for the run. The later
+jobs of a pull request's run on that daemon take the image without asking the
+registry. Any job there can write such a record, so a main or merge queue job
+takes an image already on the machine only when its id is the published digest,
+and otherwise pulls by digest
+([`scripts/ensure-image.sh`](../../scripts/ensure-image.sh),
+[`scripts/ci-image-cache.sh`](../../scripts/ci-image-cache.sh)).
+
+Two cases rest on the record alone, and are accepted risks: a pull request's
+job, and a main or merge queue job when nothing is published for the inputs or
+the registry does not answer. A job that guesses a later run's id can write
+that run's record first, and those jobs on that machine then use the image it
+names. Such a job already controls the Docker daemon they share. A machine
+that must exclude this gives its main and merge queue jobs a daemon of their
+own.
 
 On a self-hosted runner each run names the toolchain, integration and OP-TEE
 images by a tag of its own, `<image>-r<run id>-<attempt>`, and builds each once
