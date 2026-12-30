@@ -17,6 +17,10 @@
 # removed by age like every other container named <prefix>... (below).
 # CUSTOMIZE (trusted-firmware): of the esp32 and the optee image as well
 # (<repository>-esp32, <repository>-optee), which its jobs name the same way.
+#
+# v9 (ci-template v1.93.1): the run tags under a registry name too,
+# <registry>/<owner>/<image>-r<run id>-<attempt>, for a job that builds under
+# IMAGE_REGISTRY. Under a registry name only run tags go.
 set -u
 
 prefix=${1:-}
@@ -175,19 +179,24 @@ fi
 is_run_tag() { [[ $1 =~ -r[0-9]+-[0-9]+$ ]]; }
 refs=
 if [ "${REAP_DRY_RUN:-0}" = 1 ] || image_lock; then
-  refs=$(dk images --filter "reference=${prefix}it" --format '{{.Repository}}:{{.Tag}}')
+  refs=$(dk images --filter "reference=${prefix}it" --filter "reference=*/*/${prefix}it" --format '{{.Repository}}:{{.Tag}}')
   for family in ${repo:+toolchain esp32 optee}; do
     in_budget || break
-    refs+=" $(dk images --filter "reference=$repo-$family" --format '{{.Repository}}:{{.Tag}}')"
+    refs+=" $(dk images --filter "reference=$repo-$family" --filter "reference=*/*/$repo-$family" --format '{{.Repository}}:{{.Tag}}')"
   done
 else
   echo "keep  every ${prefix}it image (the image lock was not free within ${lock_wait}s)"
 fi
 for ref in $refs; do
-  case $ref in
-    "${prefix}it:"*) ;;
-    # The shared tag of these images is not this script's.
-    "$repo-toolchain:"* | "$repo-esp32:"* | "$repo-optee:"*) is_run_tag "$ref" || continue ;;
+  name=${ref%:*}
+  case $name in
+    "${prefix}it") ;;
+    # Under a registry name only the run tags are this script's.
+    */"${prefix}it") is_run_tag "$ref" || continue ;;
+    # The shared tag of these images is not this script's. Without a repository
+    # name no family was listed, and the pattern matches nothing.
+    "${repo:-/}-toolchain" | "${repo:-/}-esp32" | "${repo:-/}-optee" | \
+      */"${repo:-/}-toolchain" | */"${repo:-/}-esp32" | */"${repo:-/}-optee") is_run_tag "$ref" || continue ;;
     *) continue ;;
   esac
   in_budget || break
