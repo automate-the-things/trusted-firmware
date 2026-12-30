@@ -15,11 +15,15 @@ The concurrency group is read from signatures.yml and evaluated for each event.
 
 Run: python3 -I software/templates/github-actions/testdata/signatures-v24-tests.py
 """
+import os
 import pathlib
 import re
 import sys
 
-WF = pathlib.Path(__file__).resolve().parent.parent / "signatures.yml"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci_data  # noqa: E402
+
+WF = pathlib.Path(ci_data.paths(__file__).ci).with_name("signatures.yml")
 EDIT = "(github.event.action == 'edited' && !github.event.changes.base)"
 failed = 0
 

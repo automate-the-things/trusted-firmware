@@ -62,13 +62,36 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci_data  # noqa: E402
+_P = ci_data.paths(__file__)
+_D = ci_data.load(__file__, {
+    # O10, O21: the image builds in each workflow, without the toolchain
+    # job's, which runs on GitHub-hosted runners alone.
+    "image_builds": {"ci.yml": 7, "nightly.yml": 1, "scans.yml": 4},
+    # O10: the builds in ci.yml whose `make` line follows the helper's.
+    "helper_builds": 7,
+    # O21: regular expressions of the repository's own make calls that build
+    # neither the toolchain nor the integration image. They are asked last,
+    # so none hides a build of the two, and one that matches nothing fails.
+    "other_make_calls": [],
+})
+other_calls_seen = set()
+JOB = r"  ([a-z][a-z0-9-]*):$"
 TOP = os.environ.get("CI_IMAGE_TEST_TOP") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ONCE = os.path.join(TOP, "ci-image-once.sh")
 CACHE = os.path.join(TOP, "ci-image-cache.sh")
 failures = []
+
+
+def template_file(name):
+    """A workflow lies beside ci.yml, which a repository keeps apart from its scripts."""
+    beside = os.path.join(TOP, name)
+    return beside if os.path.exists(beside) or not name.endswith(".yml") else os.path.join(os.path.dirname(_P.ci), name)
 
 
 def check(cond, msg):
@@ -388,7 +411,7 @@ def o13(h):
 
 def o14(h):
     def functions(name):
-        text = open(os.path.join(TOP, name)).read()
+        text = open(template_file(name)).read()
         return [re.sub("(?m)^" + m.group(1), "", m.group(0))
                 for m in re.finditer(r"(?ms)^( *)image_lock\(\) \{\n.*?^\1\}\n", text)]
     ci, reap = functions("ci.yml"), functions("reap-stale-ci-stacks.sh")
@@ -518,13 +541,13 @@ def prerequisite_problems(name, text):
     # Comments, step names and what an echo prints are no commands.
     lines = [re.sub(r'echo "::[^"]*"', "echo", ln) for ln in text.split("\n") if not re.match(r"\s*(#|(- )?name: )", ln)]
     for line in re.sub(r"\\\n\s*", " ", "\n".join(lines)).split("\n"):
-        m = re.match(r"  ([a-z][a-z-]*):$", line)
+        m = re.match(JOB, line)
         if m:
             job, before = m.group(1), ""
         for m in re.finditer(r"(?:^|[;|&({]|\s--|\bthen|\bdo|\belse|\brun:|\benv(?: \S+=\S+)*)\s*make\s+(?=(.*))", line):
             head, args = line[:m.start(1)], m.group(1)
             where = f"{name} {job}: make {args[:60]}"
-            built = re.match(r"docker-build-(toolchain|it)\b", args)
+            built = re.match(r"docker-(?:build|image)-(toolchain|it)\b", args)
             if re.match(r"-s (toolchain|it)-image\)", args):
                 if 'ci-image-once.sh tag "$(' not in head:
                     probs.append(where + " names an image without the run's tag")
@@ -537,11 +560,14 @@ def prerequisite_problems(name, text):
                 var = {"toolchain": 'TOOLCHAIN_IMAGE="$', "it": 'IT_IMAGE="$'}[built.group(1)]
                 if "ci-image-once.sh build " not in head or var not in args:
                     probs.append(where + " builds outside the helper or without the run's tag")
-            elif re.match(r'(integration-test|"\$SOAK_TARGET")\s', args):
+            elif re.match(r'(integration-test(-shard-\$\{\{ matrix\.shard \}\})?|"\$SOAK_TARGET")\s', args):
                 if 'IT_IMAGE="$IT_IMAGE"' not in args or not re.search(r"ci-image-once\.sh build .*make docker-build-it", before):
                     probs.append(where + " can build the integration image itself")
             else:
-                probs.append(where + " is no call this check knows")
+                known = [p for p in _D["other_make_calls"] if re.match(p, args)]
+                other_calls_seen.update(known)
+                if not known:
+                    probs.append(where + " is no call this check knows")
         if re.search(r"\bdocker (buildx )?build\s", line):
             probs.append(f"{name} {job}: {line.strip()[:60]}")
         before += line + "\n"
@@ -549,8 +575,8 @@ def prerequisite_problems(name, text):
 
 
 def o21():
-    for name, want in (("ci.yml", 7), ("nightly.yml", 1), ("scans.yml", 4)):
-        text = open(os.path.join(TOP, name)).read()
+    for name, want in _D["image_builds"].items():
+        text = open(template_file(name)).read()
         probs, builds = prerequisite_problems(name, text)
         failures.extend("O21 " + p for p in probs)
         check(builds == want, f"O21 {name}: {builds} image builds seen, want {want}")
@@ -560,19 +586,21 @@ def o21():
         soak = text.index("\n  soak:\n")
         cold = text[:soak] + re.sub(r"scripts/ci-image-once\.sh build[^\n]*\n\s*make docker-build-it", "true", text[soak:], count=1)
         check(cold != text and prerequisite_problems(name, cold)[0], "O21 a soak job without its build passes")
+    for p in _D["other_make_calls"]:
+        check(p in other_calls_seen, f"O21 other_make_calls {p!r} matches no call: take it out")
 
 
 def o10():
-    lines = open(os.path.join(TOP, "ci.yml")).read().split("\n")
+    lines = open(template_file("ci.yml")).read().split("\n")
     n = 0
     for i, line in enumerate(lines):
         if re.match(r"\s+(\S.* )?make docker-build-(toolchain|it)\b", line) and not line.lstrip().startswith("#"):
             if "ci-image-once.sh build" in lines[i - 1]:
                 n += 1
                 continue
-            job = next(x for x in reversed(lines[:i]) if re.match(r"  [a-z][a-z-]*:$", x)).strip()
+            job = next(x for x in reversed(lines[:i]) if re.match(JOB, x)).strip()
             check(job == "toolchain:", f"O10 line {i + 1} ({job}) builds without the helper")
-    check(n == 7, f"O10 {n} builds through the helper, want 7")
+    check(n == _D["helper_builds"], f"O10 {n} builds through the helper, want {_D['helper_builds']}")
 
 
 for t in (o1, o2, o3, o4, o4b, o5, o6, o7, o8, o9, o11, o12, o13, o14, o15, o16, o17, o18, o19, o20):
