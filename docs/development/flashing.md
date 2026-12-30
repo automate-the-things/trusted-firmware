@@ -170,8 +170,8 @@ erase takes the platform block, and with it the device's identity.
 `make flash` and `make boot-flash` write the plain images, and on a board with
 `tfw-boot` those do not start: the plain build pins no key and writes no
 platform block. The set that starts is `make cortex-m-dk-image`'s, and
-`make bench-flash` writes it, on `stm32h573i-dk`, `frdm-mcxn947` and
-`rp2350-pico2w`. On the Pico 2 W, held in BOOTSEL:
+`make bench-flash` writes it, on `stm32h573i-dk`, `nucleo-h563zi`,
+`frdm-mcxn947` and `rp2350-pico2w`. On the Pico 2 W, held in BOOTSEL:
 
 ```sh
 make board-record      BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>

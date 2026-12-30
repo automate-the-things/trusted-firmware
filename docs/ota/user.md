@@ -320,8 +320,18 @@ The build takes both as decimal digits with no leading zero, and refuses an
 fuse floor also refuses a secure version above 16, at `OTA_ACTIVATE`.
 
 `OTA_ACTIVATE` and `OTA_INFO` read the staged image only as far as it was
-uploaded. If the upload was cut short, both answer an error; send the whole
-image again.
+uploaded. Upload the whole file the build sealed, its signature sector
+included. If a shorter upload passed `OTA_END`, `OTA_ACTIVATE` answers
+`TFW_ERR_RANGE` wherever it was cut; send the whole file again. What
+`OTA_INFO` answers for slot 1 depends on the cut:
+
+| The upload ends | `OTA_INFO` answers |
+|---|---|
+| inside the image | `TFW_ERR_INTERNAL` |
+| after the image, before the trailer's end | the image's `measurement`, and `image_version` 0 |
+| after the trailer, before the file's end | the image's `measurement` and its `image_version` |
+
+So a version from `OTA_INFO` does not say that the upload is whole.
 
 A board with the fuse floor whose partition table has no `tfw_floor` has a
 bootloader that wants the two numbers equal: give both the same value for it.

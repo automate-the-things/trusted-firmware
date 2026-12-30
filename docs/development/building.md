@@ -86,7 +86,7 @@ wired as the fleet template wires them:
 
 | Stage | Gates |
 |---|---|
-| `make build` | `firmware-matrix` (size budgets), `bootloader-check`, `sdk-build`, `tfwsim`, `tfwsim-atecc608a`, `tfwsim-app-example`, `reproducible-check` (and again for the example application on the ATmega2560), `bootloader-reproducible-check`, `provenance`, `app-firmware-check` (ATmega2560 and `mps2-an505`), `platform-bake-no-link-check`, `platform-bake-build-check`, `header-deps-check` |
+| `make build` | `firmware-matrix` (size budgets), `bootloader-check`, `sdk-build`, `tfwsim`, `tfwsim-atecc608a`, `tfwsim-app-example`, `reproducible-check` (and again for the example application on the ATmega2560), `bootloader-reproducible-check`, `provenance`, `sbom`, `app-firmware-check` (ATmega2560 and `mps2-an505`), `platform-bake-no-link-check`, `platform-bake-build-check`, `header-deps-check` |
 | `make test` | `TEST_GATES`: `host-test`, `boot-test`, `board-sweep`, `coverage`, `test-asan-host-1`, `test-asan-host-2`, `test-asan-boot`, `verify-vectors`, `xkms-coverage`, `sdk-coverage`, `scripts-test` |
 | `make integration-test` | `integration-test-host` in the integration image: `integration-test-simavr`, `integration-test-boot`, `sdk-test` (with the cross-implementation suite), `app-sdk-check`, `xkms-test`, `xkms-test-v1`, `xkms-e2e-soft` |
 | `make security` | `security-novuln`: `lint` (cppcheck, the `#if`, `__DATE__`, test-sleep and delay-call greps, arch-leak, actionlint), `lint-arch-leak-selftest`, `lint-grep-selftest`, `go-tags-selftest`, `esp32-overlay-selftest`, `verify-vendor`, `releasability`, `releasability-test`, `sdk-lint`, `sdk-verify`, `go-vet`, `go-mod-verify`, `go-gosec`, `go-golangci` (`.golangci.yml`), `xkms-security`, `secrets-scan`; then `vuln`: `go-govulncheck`, `xkms-vuln` |
@@ -127,8 +127,9 @@ without the `tfwsim` tag. `xkms-coverage` tests every `xkms/` package except
 floor. Its device-attest-01 checks run in `xkms/avr` against simulator frames
 recorded once as literals (`xkms/avr/device_attest_vectors_test.go`, with the
 command that recorded them). The simulator suites run in `make integration-test`:
-`sdk-test` runs the cross-implementation suite. `xkms-test` runs every `xkms/`
-package except `xkms/e2e`. `xkms-test-v1` and `xkms-e2e-soft` run named
+`sdk-test` runs the cross-implementation suite. `xkms-test` runs every
+`xkms/` package's tests except `xkms/e2e`'s, then `xkms-vet`, which vets the
+frame recorder that no test compiles. `xkms-test-v1` and `xkms-e2e-soft` run named
 `xkms/e2e` tests against the simulators. `TestHardwareEnrollment`, the board
 run, is `make hw-enroll`'s alone.
 
@@ -213,9 +214,27 @@ toolchain, flag or HAL path — pick up `mk/arch/$(ARCH).mk` (toolchain, flags,
 size, programmer, linker placement) and `src/hal/$(ARCH)/`. A second architecture
 is a directory, not an edit to those files. `BOARD=` is unchanged.
 
-`make provenance` records `arch`, `compiler` and `toolchain` for each image, and
-`make sbom` the same for the toolchain, using whatever the architecture file
-names — nothing in `mk/release.mk` says `avr`.
+`make provenance` records `arch`, `compiler` and `toolchain` for each image, using
+whatever the architecture file names — nothing in `mk/release.mk` says `avr`.
+
+`make sbom` writes one CycloneDX SBOM for each board and tier,
+`build/release/<board>-<tier>.cdx.json`, and `cyclonedx validate` checks it. It
+lists the vendored trees that the `.d` files of the image's objects name, each at
+the version and commit of its pin file, with the local patches it carries and the
+SHA-256 of the pin file, which holds the digests of the vendored files; then the
+compiler and the installed package of the C library that compiler links. A source
+under a `third_party` directory that `scripts/sbom-components.json` does not name
+fails the target; third-party code anywhere else is not detected.
+`make sbom-one BOARD=<board> CRYPTO=<tier>` writes one file.
+
+`make licence-check` holds the licence of every dependency to
+[`docs/licence-allowlist`](../licence-allowlist), offline, in the toolchain
+image. It reads the SBOMs that `make sbom-go` writes with the dependencies of the
+tests, and one of every entry of `scripts/sbom-components.json`. That file gives
+each licence that no tool detects, with the file it was read from; a dependency
+whose licence nobody has read is `unknown`, which no line of the list covers.
+There is one line for each failure, and `make` prints `Error 1` for a dependency
+off the list, `Error 2` for a malformed list or a missing input. No stage runs it.
 
 ## The simulator
 

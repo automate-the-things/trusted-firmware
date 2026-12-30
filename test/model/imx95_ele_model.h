@@ -9,10 +9,12 @@
  * PSA_COMPLIANT layouts, and none is taken from src/hal/cortex-m/imx95/.
  *
  * It answers the session, key store, key management, KEY_GENERATE (one
- * volatile NIST P-256 key at a time), signature generation, PUB_KEY_RECOVERY
- * (the public key export), signature verification and GET_RANDOM. The key
- * is real P-256 on micro-ecc and stays in the model: only its public half
- * leaves. The model's own RNG, a fixed stream, feeds micro-ecc. The enclave
+ * volatile NIST P-256 key and one volatile HMAC key at a time), signature
+ * generation, PUB_KEY_RECOVERY (the public key export), signature
+ * verification, the MAC service and its one-go HMAC-SHA256, and GET_RANDOM.
+ * The signing key is real P-256 on micro-ecc and stays in the model: only its
+ * public half leaves. The HMAC key stays there whole. The model's own RNG, a
+ * fixed stream, makes both keys. The enclave
  * reaches the caller's buffers by DMA; the model reaches them through the
  * regions a test maps, enclave address to host memory. A request it cannot
  * serve, an address no region covers among them, is answered with the
@@ -28,10 +30,13 @@
 #define TFW_IMX95_ELE_MODEL_REGIONS 8u
 
 struct tfw_imx95_ele_model {
-    uint32_t session, store, mgmt, sgen, sver;   /* open handles; 0 is closed */
-    uint32_t key_id;                             /* the key held; 0 is none */
+    uint32_t session, store, mgmt, sgen, sver, mac;   /* open handles; 0 is closed */
+    uint32_t key_id;                             /* the signing key held; 0 is none */
     uint8_t  priv[32];                           /* never leaves the model */
     uint8_t  pub[64];                            /* X||Y */
+    uint32_t mac_key_id;                         /* the HMAC key held; 0 is none */
+    uint32_t mac_usage;                          /* the usage it was generated with */
+    uint8_t  mac_key[32];                        /* never leaves the model */
     uint32_t last[TFW_IMX95_MODEL_ELE_WORDS];    /* the last request, as sent */
     uint32_t last_len;
     uint32_t answered;                           /* requests answered with success */
@@ -51,5 +56,10 @@ int tfw_imx95_ele_model_map(uint32_t addr, void *host, uint32_t len);
 void tfw_imx95_ele_model_answer(struct tfw_imx95_model *m);
 
 const struct tfw_imx95_ele_model *tfw_imx95_ele_model_get(void);
+
+/* The HMAC-SHA256 the model answers the one-go MAC with, for a test to hold
+ * to published vectors before it trusts the model's. */
+void tfw_imx95_ele_model_hmac(const uint8_t *key, uint8_t key_len, const uint8_t *data,
+                              uint16_t len, uint8_t out[32]);
 
 #endif /* TFW_TEST_IMX95_ELE_MODEL_H */

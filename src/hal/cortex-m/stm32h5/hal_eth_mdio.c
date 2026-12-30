@@ -5,8 +5,8 @@
  * at the commits docs/boards/stm32h573i-dk.md pins:
  *
  *  - CMSIS header stm32h573xx.h: ETH_BASE_NS (AHB1 + 0x8000), ETH_TypeDef
- *    (MACMDIOAR, MACMDIODR), ETH_MACMDIOAR_MB/GOC/CR/RDA/PA, CR_DIV42 (0, CSR
- *    clock 60-100 MHz, so 64 MHz / 42 = 1.52 MHz MDC, under IEEE's 2.5 MHz),
+ *    (MACMDIOAR, MACMDIODR), ETH_MACMDIOAR_MB/GOC/CR/RDA/PA (CR is
+ *    h5_calc.h's for the core clock, 1.52 MHz MDC at 64 MHz),
  *    RCC_AHB1ENR_ETHEN/ETHTXEN/ETHRXEN (19/20/21), SBS_BASE_NS (APB3 +
  *    0x400), SBS PMCR at 0x100, SBS_PMCR_ETH_SEL_PHY (bits 23:21; RMII is
  *    SBS_PMCR_ETH_SEL_PHY_2).
@@ -19,7 +19,9 @@
  * port's are.
  */
 #include "hal_eth_mdio.h"
+#include "tfw/config.h"
 #include "soc_regs.h"
+#include "h5_calc.h"
 
 #define ETH_BASE            0x40028000u
 #define ETH_MACMDIOAR       TFW_CM_REG(ETH_BASE + 0x200u)
@@ -27,7 +29,7 @@
 #define MDIOAR_MB           (1u << 0)
 #define MDIOAR_GOC_WRITE    (0x1u << 2)
 #define MDIOAR_GOC_READ     (0x3u << 2)
-#define MDIOAR_CR_DIV42     (0x0u << 8)
+#define MDIOAR_CR           (tfw_h5_mdio_cr((uint32_t)TFW_CM_CPU_HZ) << 8)
 #define MDIOAR_RDA(r)       (((uint32_t)(r) & 0x1Fu) << 16)
 #define MDIOAR_PA(a)        (((uint32_t)(a) & 0x1Fu) << 21)
 #define MDIO_SPIN           100000u
@@ -94,7 +96,7 @@ int tfw_h5_eth_mdio_read(uint8_t addr, uint8_t reg, uint16_t *val)
     if (mdio_wait() != 0) {
         return -1;
     }
-    ETH_MACMDIOAR = MDIOAR_PA(addr) | MDIOAR_RDA(reg) | MDIOAR_CR_DIV42 |
+    ETH_MACMDIOAR = MDIOAR_PA(addr) | MDIOAR_RDA(reg) | MDIOAR_CR |
                     MDIOAR_GOC_READ | MDIOAR_MB;
     if (mdio_wait() != 0) {
         return -1;
@@ -109,7 +111,7 @@ int tfw_h5_eth_mdio_write(uint8_t addr, uint8_t reg, uint16_t val)
         return -1;
     }
     ETH_MACMDIODR = val;
-    ETH_MACMDIOAR = MDIOAR_PA(addr) | MDIOAR_RDA(reg) | MDIOAR_CR_DIV42 |
+    ETH_MACMDIOAR = MDIOAR_PA(addr) | MDIOAR_RDA(reg) | MDIOAR_CR |
                     MDIOAR_GOC_WRITE | MDIOAR_MB;
     return mdio_wait();
 }

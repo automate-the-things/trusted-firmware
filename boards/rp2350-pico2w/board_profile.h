@@ -67,6 +67,10 @@
  * is not read (docs/boards/rp2350-pico2w.md, R3). */
 #define TFW_FEATURE_ATTEST 1
 
+/* The OTP page that holds the device secret and nothing else, rows 0xf00 to
+ * 0xf3f (boot/hal/cortex-m/rp2350/boot_otp.c, which no image links). */
+#define TFW_RP_OTP_UDS_PAGE 60u
+
 /* clk_sys and clk_peri, both the 12 MHz crystal undivided
  * (src/hal/cortex-m/rp2350/hal_soc.c). SysTick, the UART divisors and the PWM divider count it. */
 #define TFW_CM_CPU_HZ 12000000uL

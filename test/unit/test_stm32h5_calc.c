@@ -9,7 +9,10 @@
  * docs/boards/stm32h573i-dk.md), never from the code under test: the USART's
  * BRR is the kernel clock over the rate with OVER8 0; VOS3 takes 20 MHz a
  * wait state to 100 MHz; the IWDG divides the LSI by 4 << PR into a 12-bit
- * reload; GPIOA is at 0x42020000 and the banks 0x400 apart.
+ * reload; GPIOA is at 0x42020000 and the banks 0x400 apart; MACMDIOAR's CR
+ * codes 0 to 5 divide by 42, 62, 16, 26, 102 and 124 (the CMSIS header's
+ * ETH_MACMDIOAR_CR_DIVx); ADC_CCR's PRESC codes 0 to 7 divide by 1, 2, 4, 6,
+ * 8, 10, 12 and 16 (LL_ADC_CLOCK_ASYNC_DIVx).
  */
 
 #include <stdint.h>
@@ -393,6 +396,66 @@ static void test_spins_past_32_bits_saturate_not_wrap(void)
     TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, tfw_h5_spins_us(0xFFFFFFFFu, 0xFFFFFFFFu));
 }
 
+/* ------------------------------------------------- the MDIO and ADC dividers */
+
+/* The part's highest core clock. */
+#define HCLK_MAX_HZ 250000000uL
+
+static void test_mdc_is_at_most_2_5_mhz_at_every_clock(void)
+{
+    static const uint8_t div[] = { 42u, 62u, 16u, 26u, 102u, 124u };
+    /* Each range's first clock and its code: HAL_ETH_SetMDIOClockRange's. */
+    static const struct {
+        uint32_t from_hz;
+        uint32_t code;
+    } range[] = {
+        { 20000000u, 2u }, { 35000000u, 3u }, { 60000000u, 0u },
+        { 100000000u, 1u }, { 150000000u, 4u }, { 250000000u, 5u },
+    };
+
+    for (uint32_t hz = 1000000u; hz <= HCLK_MAX_HZ; hz += 1000000u) {
+        /* The top of each MHz too, where a range ends. */
+        for (uint32_t clk = hz - 1u; clk <= hz; clk++) {
+            uint32_t code = tfw_h5_mdio_cr(clk);
+
+            TEST_ASSERT_LESS_THAN_UINT32(sizeof div, code);
+            TEST_ASSERT_LESS_OR_EQUAL_UINT32(2500000u * div[code], clk);
+        }
+    }
+    for (size_t i = 0u; i < sizeof range / sizeof range[0]; i++) {
+        TEST_ASSERT_EQUAL_UINT32(range[i].code, tfw_h5_mdio_cr(range[i].from_hz));
+        if (i != 0u) {
+            TEST_ASSERT_EQUAL_UINT32(range[i - 1u].code,
+                                     tfw_h5_mdio_cr(range[i].from_hz - 1u));
+        }
+    }
+    /* The clocks the board runs at: by 42 on the HSI, by 102 under TF-M. */
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_h5_mdio_cr(64000000u));
+    TEST_ASSERT_EQUAL_UINT32(4u, tfw_h5_mdio_cr(240000000u));
+}
+
+static void test_the_adc_clock_is_no_faster_than_32_mhz(void)
+{
+    static const uint8_t div[] = { 1u, 2u, 4u, 6u, 8u, 10u, 12u, 16u };
+
+    for (uint32_t hz = 1000000u; hz <= HCLK_MAX_HZ; hz += 1000000u) {
+        for (uint32_t clk = hz; clk <= hz + 1u; clk++) {
+            uint32_t code = tfw_h5_adc_presc(clk);
+
+            TEST_ASSERT_LESS_THAN_UINT32(sizeof div, code);
+            TEST_ASSERT_LESS_OR_EQUAL_UINT32(32000000u * div[code], clk);
+            if (code != 0u) {   /* and no slower than that asks */
+                TEST_ASSERT_GREATER_THAN_UINT32(32000000u * div[code - 1u], clk);
+            }
+            /* The four ADC clocks before ADEN, in core cycles. */
+            TEST_ASSERT_EQUAL_UINT32(4u * div[code], tfw_h5_adc_cal_en_spins(clk));
+        }
+    }
+    /* By 2 on the HSI, 32 MHz; by 8 under TF-M, 30 MHz. */
+    TEST_ASSERT_EQUAL_UINT32(1u, tfw_h5_adc_presc(64000000u));
+    TEST_ASSERT_EQUAL_UINT32(4u, tfw_h5_adc_presc(240000000u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -426,5 +489,7 @@ int main(void)
     RUN_TEST(test_spins_at_64_mhz_are_64_a_microsecond);
     RUN_TEST(test_spins_round_a_clock_that_is_not_whole_mhz_up);
     RUN_TEST(test_spins_past_32_bits_saturate_not_wrap);
+    RUN_TEST(test_mdc_is_at_most_2_5_mhz_at_every_clock);
+    RUN_TEST(test_the_adc_clock_is_no_faster_than_32_mhz);
     return UNITY_END();
 }

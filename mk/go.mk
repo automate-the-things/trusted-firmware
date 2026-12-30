@@ -96,6 +96,7 @@ cri-digest-check = case "$$TFW_HW_CRI_DIGEST" in *[!0-9A-Fa-f]*) \
 	if [ -n "$$TFW_HW_CRI_DIGEST" ] && [ $${\#TFW_HW_CRI_DIGEST} -ne 64 ]; then \
 	  echo "$(1): REFUSED. CRI_DIGEST is $${\#TFW_HW_CRI_DIGEST} hex digits, not 64 (32 bytes)" >&2; exit 1; fi
 HW_RESET_stm32h573i-dk ?= cmd:STM32_Programmer_CLI -c port=SWD sn=$(CM_PROBE_SERIAL) mode=HOTPLUG -rst
+HW_RESET_nucleo-h563zi ?= $(HW_RESET_stm32h573i-dk)
 hw-test: HW_RESET_DEFAULT := $(if $(HW_RESET)$(filter tcp:% tcp-listen:%,$(PORT)),,$(HW_RESET_$(BOARD)))
 hw-test: HW_RESET := $(or $(HW_RESET),$(HW_RESET_DEFAULT))
 hw-test:
@@ -113,11 +114,11 @@ hw-test:
 	@$(call cri-digest-check,hw-test)
 	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(hw-test-run),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(hw-test-run), -run '$(hw-test-run)') ./cmd/tfwctl
 	@if [ "$(HW_TFM)" = 1 ]; then \
-	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) \
+	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_TFM_BOARDS='$(HW_TFM_BOARDS)' \
 	     TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	     $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '$(HW_TFM_RUN)' -v ./e2e/; fi
 
-# HW_TFM=1 (#608 slice 9): the board runs make tfm-flash's set, so hw-test also asks the DICE partition for ATTEST, ATTEST_CERT and ATTEST_CSR over the wire and enrols it with go-xkms (xkms/e2e/tfm_wire_test.go). mps2-an505 is QEMU's row of it (qemu_tfm_wire_test.sh).
+# HW_TFM=1: the board runs make tfm-flash's set, so hw-test also asks the DICE partition for ATTEST, ATTEST_CERT and ATTEST_CSR over the wire and enrols it with go-xkms (xkms/e2e/tfm_wire_test.go). HW_TFM_BOARDS is the one list of the boards it runs on: the test reads it from its environment. mps2-an505 is QEMU's row of it (qemu_tfm_wire_test.sh).
 HW_TFM         ?= 0
 HW_TFM_BOARDS  := stm32h573i-dk mps2-an505
 HW_TFM_RUN     := ^TestTFMWire$$
@@ -179,7 +180,18 @@ XKMS_TAGS           ?= codec_json
 XKMS_COVERAGE_FLOOR ?= 90
 XKMS_SIM_DIR        ?= $(abspath build/host)
 
-## xkms-test: run the xkms adapter's tests, all but the e2e package
+# The recorder of the pinned device frames (xkms/avr/internal/record) builds
+# only with the record tag, so no go test compiles it. It drives xkms/avr, so a
+# selection of any xkms package vets it.
+## xkms-vet: go vet on the xkms adapter's frame recorder, which no test compiles
+xkms-vet:
+	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go vet) \
+	 cd $(XKMS_DIR) && $(GO) vet$(call go-tags,-tags,$(XKMS_TAGS) tfwsim record) ./avr/internal/record && \
+	  echo "$(XKMS_DIR)/avr/internal/record: vet clean"
+
+# The vet runs last, on the build cache the tests filled: the integration
+# container keeps that cache and go's work directory in one 3 GB /tmp.
+## xkms-test: run the xkms adapter's tests, all but the e2e package, then xkms-vet
 xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
 ifneq ($(call go-pkgs-everything,$(GO_TEST_PKGS)),)
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
@@ -191,6 +203,7 @@ else
 	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no go test"; exit 0; fi; \
 	  TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $$pkgs
 endif
+	@$(MAKE) --no-print-directory xkms-vet
 
 ## xkms-test-v1: the version-1 leg: field-link and enrolment tests on simulators built with TFWSIM_ALIAS_TMPL=v1
 # TestSimulatorEnrollment, never TestHardwareEnrollment: the bench test is
@@ -261,5 +274,5 @@ go-tags-bridge-prereqs:
 verify-vectors:
 	@./scripts/verify-vectors.sh
 
-.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-test xkms-test-v1 xkms-e2e-soft xkms-coverage hw-enroll \
+.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-vet xkms-test xkms-test-v1 xkms-e2e-soft xkms-coverage hw-enroll \
         go-tags-selftest go-tags-bridge-prereqs

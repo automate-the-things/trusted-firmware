@@ -33,8 +33,12 @@ static inline uint8_t tfw_link_eth_stalled_out(uint8_t *stalled, tfw_ms_t *since
     return (uint8_t)((tfw_ms_t)(now - *since) >= TFW_LINK_ETH_TX_STALL_MS);
 }
 
-/* The OTA commands stage a signed image into the external store and act on it;
- * an image without the stager answers them UNKNOWN_CMD. OTA_AUTH lets an update
+/* The OTA commands stage a signed image into the external store and act on it.
+ * An image without the stager answers UNKNOWN_CMD to the four staging commands
+ * and OTA_ACTIVATE. OTA_CONFIRM (src/core/ota_ctl.c) is in every image built
+ * with BOOT_AB=1, stager or not, and in one whose architecture brings its own
+ * stager. OTA_AUTH (src/core/ota_auth.c) is in an image with either
+ * OTA_ACTIVATE or OTA_CONFIRM. OTA_AUTH lets an update
  * run without a serial step, and its authorization belongs to its connection
  * (tfw_link_new_conn, transport.c). */
 static inline uint8_t tfw_link_eth_allows(uint8_t cmd)

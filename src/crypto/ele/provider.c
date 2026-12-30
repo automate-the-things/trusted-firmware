@@ -4,12 +4,12 @@
  * tfw_crypto_* over the i.MX 95 EdgeLock Enclave, through ele_mu.c.
  *
  * init opens a session, a key store and key management, generates one
- * volatile P-256 key and exports its public key once. sign takes a digest
- * (crypto.h's contract) and asks the enclave to sign it; verify_operator
- * hands the operator key to the enclave in the call, and verify_image the
- * image's own key slot, once its hash is the platform block's pin; random
- * comes from the enclave. SHA-256 is the soft one. counter and hmac are not
- * offered. Every enclave error fails closed.
+ * volatile P-256 key and one volatile HMAC key, and exports the P-256 key's
+ * public half once. sign takes a digest (crypto.h's contract) and asks the
+ * enclave to sign it; verify_operator hands the operator key to the enclave
+ * in the call, and verify_image the image's own key slot, once its hash is
+ * the platform block's pin; hmac and random come from the enclave. SHA-256 is
+ * the soft one. counter is not offered. Every enclave error fails closed.
  */
 #include <stdint.h>
 #include <string.h>
@@ -27,9 +27,7 @@
 #include "boot_platform.h"
 #include "ele_mu.h"
 #include "ele_provider.h"
-
-/* boot/verify/p256_key_slot.c, or the host test's own key. */
-extern const uint8_t tfw_boot_p256_key[TFW_ELE_P256_PUB_LEN] TFW_PROGMEM;
+#include "verify/p256_key.h"
 
 struct ele_state {
     struct tfw_ele_chan chan;
@@ -38,7 +36,9 @@ struct ele_state {
     uint32_t mgmt;
     uint32_t sgen;
     uint32_t sver;
+    uint32_t mac;
     uint32_t key_id;
+    uint32_t mac_key_id;
     uint8_t opened; /* bit per handle held */
     uint8_t up;
 };
@@ -51,6 +51,7 @@ struct ele_state {
 #define OPEN_MGMT    0x04u
 #define OPEN_SGEN    0x08u
 #define OPEN_SVER    0x10u
+#define OPEN_MAC     0x20u
 
 static struct ele_state g_ele;
 static struct tfw_ele_provider_dma g_dma;
@@ -76,6 +77,9 @@ static void teardown(void)
 {
     const struct tfw_ele_chan *c = &g_ele.chan;
 
+    if (g_ele.opened & OPEN_MAC) {
+        (void)tfw_ele_mac_close(c, g_ele.mac, NULL);
+    }
     if (g_ele.opened & OPEN_SVER) {
         (void)tfw_ele_sign_ver_close(c, g_ele.sver, NULL);
     }
@@ -132,6 +136,17 @@ static int bring_up(void)
         return -1;
     }
 
+    /* The HMAC key: it signs messages and does nothing else, and with no
+     * public half there is nothing of it to hand back. */
+    k.key_type = TFW_ELE_KEY_TYPE_HMAC;
+    k.usage = TFW_ELE_USAGE_SIGN_MSG;
+    k.algo = TFW_ELE_ALGO_HMAC_SHA256;
+    k.pub_size = 0u;
+    k.pub_addr = 0u;
+    if (tfw_ele_key_generate(c, g_ele.mgmt, &k, &g_ele.mac_key_id, NULL) != 0) {
+        return -1;
+    }
+
     if (tfw_ele_sign_gen_open(c, g_ele.store, &g_ele.sgen, NULL) != 0) {
         return -1;
     }
@@ -141,6 +156,11 @@ static int bring_up(void)
         return -1;
     }
     g_ele.opened |= OPEN_SVER;
+
+    if (tfw_ele_mac_open(c, g_ele.store, &g_ele.mac, NULL) != 0) {
+        return -1;
+    }
+    g_ele.opened |= OPEN_MAC;
 
     memset(&x, 0, sizeof(x));
     x.key_id = g_ele.key_id;
@@ -224,11 +244,32 @@ tfw_status_t tfw_crypto_sha256(const uint8_t *data, uint16_t len,
 tfw_status_t tfw_crypto_hmac(uint8_t slot, const uint8_t *data, uint16_t len,
                              uint8_t out[TFW_SHA256_LEN])
 {
-    (void)slot;
-    (void)data;
-    (void)len;
-    (void)out;
-    return TFW_ERR_UNSUPPORTED;
+    struct tfw_ele_mac g;
+    int32_t rc;
+
+    if (out == NULL) {
+        return TFW_ERR_CRYPTO;
+    }
+    memset(out, 0, TFW_SHA256_LEN);
+    if (slot != 0u) {
+        return TFW_ERR_RANGE; /* one key on this tier */
+    }
+    if (!g_ele.up || (data == NULL && len != 0u)) {
+        return TFW_ERR_CRYPTO;
+    }
+    memset(&g, 0, sizeof(g));
+    g.key_id = g_ele.mac_key_id;
+    g.algo = TFW_ELE_ALGO_HMAC_SHA256;
+    g.data_addr = tfw_ele_provider_addr(data);
+    g.data_size = len;
+    g.mac_addr = tfw_ele_provider_addr(g_dma.mac);
+    g.mac_size = (uint16_t)sizeof(g_dma.mac);
+    rc = tfw_ele_mac_generate(&g_ele.chan, g_ele.mac, &g, NULL);
+    if (rc == 0) {
+        memcpy(out, g_dma.mac, TFW_SHA256_LEN);
+    }
+    memset(g_dma.mac, 0, sizeof(g_dma.mac));
+    return rc == 0 ? TFW_OK : TFW_ERR_CRYPTO;
 }
 
 tfw_status_t tfw_crypto_sign(const uint8_t digest[TFW_SHA256_LEN],
@@ -326,15 +367,9 @@ static tfw_status_t load_image_key(void)
     uint8_t             raw[TFW_BOOT_EE_BLOCK_LEN];
     uint8_t             hash[TFW_SHA256_LEN];
     tfw_boot_platform_t plat;
-    uint8_t             erased = 0xFFu;
 
-    for (uint8_t i = 0u; i < sizeof(g_dma.peer); i++) {
-        g_dma.peer[i] = (uint8_t)tfw_pgm_far_u8(tfw_boot_p256_key,
-                                                &tfw_boot_p256_key[i]);
-        erased &= g_dma.peer[i];
-    }
     /* No key provisioned is a refusal, even under a pin that names it. */
-    if (erased == 0xFFu) {
+    if (tfw_boot_p256_key_load(g_dma.peer) != TFW_OK) {
         return TFW_ERR_CRYPTO;
     }
     if (tfw_hal_nvm_read(TFW_BOOT_EE_BASE, raw, TFW_BOOT_EE_BLOCK_LEN) != TFW_OK ||

@@ -6,10 +6,10 @@
 # Tfw-boot's own hardware layer, flash, EEPROM, UART, handoff placement, jump and reset, one file per architecture, named for it.
 BOOT_HAL_DIR := boot/hal/$(ARCH)
 
-# The SoC's half of the bootloader's HAL, on an architecture that splits its HAL by SoC as mk/firmware.mk's HAL_SOC_DIR does: every .c under boot/hal/<arch>/<soc>/, the SoC file both images share for what $(HAL_DIR)/hal_early.c asks of the part (the watchdog and the reset cause, on Cortex-M), the SoC's register-free tables where it has them (nrf54l's soc_tables.c: the baud table, the PSEL encoding, the revision and the RRAM's bounds), and its reset-cause decode where it has a register for one (nrf54l's soc_reset.c), and its LPUART divisor search where it has one (mcxn94x's lpuart_baud.c, the arithmetic both images' UARTs share).
+# The SoC's half of the bootloader's HAL, on an architecture that splits its HAL by SoC as mk/firmware.mk's HAL_SOC_DIR does: every .c under boot/hal/<arch>/<soc>/, the SoC file both images share for what $(HAL_DIR)/hal_early.c asks of the part (the watchdog and the reset cause, on Cortex-M), its core clock where that is a file of its own (stm32h5's hal_clock.c), the SoC's register-free tables where it has them (nrf54l's soc_tables.c: the baud table, the PSEL encoding, the revision and the RRAM's bounds), and its reset-cause decode where it has a register for one (nrf54l's soc_reset.c), and its LPUART divisor search where it has one (mcxn94x's lpuart_baud.c, the arithmetic both images' UARTs share).
 BOOT_SOC_SRCS := $(if $(SOC),$(wildcard $(BOOT_HAL_DIR)/$(SOC)/*.c $(HAL_DIR)/$(SOC)/hal_soc.c \
-                                        $(HAL_DIR)/$(SOC)/soc_tables.c $(HAL_DIR)/$(SOC)/soc_reset.c \
-                                        $(HAL_DIR)/$(SOC)/lpuart_baud.c))
+                                        $(HAL_DIR)/$(SOC)/hal_clock.c $(HAL_DIR)/$(SOC)/soc_tables.c \
+                                        $(HAL_DIR)/$(SOC)/soc_reset.c $(HAL_DIR)/$(SOC)/lpuart_baud.c))
 
 
 # The tier, chosen at LINK time exactly as CRYPTO is for the application.
@@ -30,6 +30,8 @@ $(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft, atecc608a or enclave)
 endif
 # boot_els.c is the enclave tier's, not the SoC's: off every other tier's link.
 BOOT_SOC_SRCS := $(filter-out %/boot_els.c,$(BOOT_SOC_SRCS))
+# rp2350/boot_otp.c and rp_otp.c take the device secret from OTP: no tier links them yet, and beside cdi_soft.c they would define the CDI functions twice.
+BOOT_SOC_SRCS := $(filter-out %/rp2350/boot_otp.c %/rp2350/rp_otp.c,$(BOOT_SOC_SRCS))
 
 # The signature backend.
 BOOT_MEASURING_GOAL := $(filter bootloader-budget boot-core-size,$(MAKECMDGOALS))
@@ -242,6 +244,8 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 #   stm32h573i-dk 32 KB region mps2-an505's base row (#14); its writes to the slot and the
 #                              platform block go through the flash interface
 #                              (boot/hal/cortex-m/stm32h5/h5_flash.c)
+#   nucleo-h563zi 32 KB region the same on the STM32H563 (#1891), its console
+#                              on USART3 (soc_console.h)
 #   rp2350-pico2w 32 KB region the same; platform writes through the boot ROM
 #                              (row rp2350, boot/hal/cortex-m/rp2350/)
 #   nrf54l15-dk  32 KB region  the same on the nRF54L15's Cortex-M33 (#17); its
@@ -303,6 +307,7 @@ BOOT_SUPPORTED := \
   mps2-an500:soft:soft:p256-soft:0:1 \
   mps2-an500:soft:soft:p256-soft:0:1:ab \
   stm32h573i-dk:soft:soft:p256-soft:0:0 \
+  nucleo-h563zi:soft:soft:p256-soft:0:0 \
   rp2350-pico2w:soft:soft:p256-soft:0:0 \
   nrf54l15-dk:soft:soft:p256-soft:0:0 \
   frdm-mcxn947:soft:soft:p256-soft:0:0 \
@@ -365,7 +370,7 @@ $(BOOT_TEST_DIR)/donna_shim.o: boot/verify/donna_shim.c | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -c -o $@ $<
 
 $(BOOT_TEST_DIR)/donna.o: src/third_party/ed25519-donna/ed25519.c | $(BOOT_TEST_DIR)
-	@$(CC) -std=gnu11 -g -O1 $(BOOT_DONNA_HOST) \
+	@$(HOST_CC) -std=gnu11 -g -O1 $(BOOT_DONNA_HOST) \
 	   -Isrc/third_party/ed25519-donna $(EXTRA_CFLAGS) -c -o $@ $<
 
 # The element-backed backends, against the software element.
@@ -443,7 +448,7 @@ $(BOOT_TEST_DIR)/test_sha256_small_mutate: test/unit/boot/test_sha256_small_muta
 UECC_WORD ?= 1
 UECC_HOST_DEFS := $(UECC_DEFS) $(if $(UECC_WORD),-DuECC_WORD_SIZE=$(UECC_WORD))
 $(BOOT_TEST_DIR)/uecc.o: src/third_party/micro-ecc/uECC.c | $(BOOT_TEST_DIR)
-	@$(CC) -std=gnu11 -g -O1 $(UECC_HOST_DEFS) $(EXTRA_CFLAGS) -c -o $@ $<
+	@$(HOST_CC) -std=gnu11 -g -O1 $(UECC_HOST_DEFS) $(EXTRA_CFLAGS) -c -o $@ $<
 
 # Every Wycheproof P-256 P1363 vector against micro-ecc, and the shipping backend's contract, and a trailer v1 signed as the element tier signs.
 $(BOOT_TEST_DIR)/test_boot_p256_soft: test/unit/boot/test_boot_p256_soft.c \
@@ -468,7 +473,7 @@ $(BOOT_TEST_DIR)/test_boot_p256_key_slot_mutate: test/unit/boot/test_boot_p256_k
 	   $(EXTRA_LDFLAGS)
 
 # The ESP32 layer 0's ES256 gate: trailer v1 and the SUIT manifest after an ESP-IDF image, against the mock HAL, with p256-soft and the shared policy primitives the bootloader links (boot/hal/esp32/bootloader_components/main/CMakeLists.txt).
-L0_SUIT_HOST   := src/core/suit.c boot/hal/esp32/l0_crypto.c tools/suit-emit/emit.c
+L0_SUIT_HOST   := src/core/suit.c src/core/suit_sig_classical.c boot/hal/esp32/l0_crypto.c tools/suit-emit/emit.c
 L0_TEST_CFLAGS := $(filter-out $(HOST_EXTRA_DEFS),\
                     $(subst -Iboards/$(HOST_BOARD) ,-Iboards/esp32-qemu ,$(BOOT_TEST_CFLAGS)))
 $(BOOT_TEST_DIR)/test_boot_l0_esp32: test/unit/boot/test_boot_l0_esp32.c \
@@ -530,14 +535,22 @@ $(BOOT_TEST_DIR)/test_boot_l0_floor_fuse: test/unit/boot/test_boot_l0_floor.c \
 $(BOOT_TEST_DIR)/test_boot_stm32h5_flash: test/unit/boot/test_boot_stm32h5_flash.c \
         boot/hal/cortex-m/stm32h5/h5_flash.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# The STM32H5 SoC bring-up both images link, src/hal/cortex-m/stm32h5/hal_soc.c, over a register model under the stm32h573i-dk profile: the clock raise's wait states before the divider, the watchdog's keys.
+# The STM32H5 SoC bring-up both images link, src/hal/cortex-m/stm32h5/hal_soc.c and hal_clock.c, over a register model under the stm32h573i-dk profile: the clock raise's wait states before the divider, the watchdog's keys.
 BOOT_TEST_STM32H5_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/stm32h573i-dk,\
                              $(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS)))
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_h5_hal_soc
 $(BOOT_TEST_DIR)/test_h5_hal_soc: src/hal/cortex-m/stm32h5/test/test_h5_hal_soc.c \
-        src/hal/cortex-m/stm32h5/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+        src/hal/cortex-m/stm32h5/hal_soc.c src/hal/cortex-m/stm32h5/hal_clock.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m/stm32h5 \
 	   -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The same early hook in the image TF-M boots (TFM_NS=1), with hal_clock_tfm.c in hal_clock.c's place: the clock, the voltage range and the wait states BL2 set are left alone.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_h5_hal_clock_tfm
+$(BOOT_TEST_DIR)/test_h5_hal_clock_tfm: src/hal/cortex-m/stm32h5/test/test_h5_hal_clock_tfm.c \
+        src/hal/cortex-m/stm32h5/hal_soc.c src/hal/cortex-m/stm32h5/hal_clock_tfm.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_STM32H5_CFLAGS) $(STM32H5_TFM_DEFS) -I$(CM_BOOT_TEST_DIR) \
+	   -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The RP2350's sector read-modify-write (row rp2350): the arithmetic every tfw-boot flash write goes through, over a RAM flash the test supplies in place of rp_flash_rom.c's boot ROM calls.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_flash
 $(BOOT_TEST_DIR)/test_boot_rp2350_flash: boot/hal/cortex-m/rp2350/test/test_boot_rp2350_flash.c \
@@ -596,6 +609,26 @@ $(BOOT_TEST_DIR)/test_rp2350_hal_soc: $(RP2350_BOOT_TEST_DIR)/test_rp2350_hal_so
         src/hal/cortex-m/rp2350/hal_soc.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Isrc/hal/cortex-m \
 	  -Isrc/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The OTP's constants, rp_otp_calc.h, over the model of the block every OTP suite of this part links, test/model/cortex-m/rp2350/otp_model.c. That directory has a cm_regs.h of its own, so it comes after $(CM_BOOT_TEST_DIR).
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc
+$(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_otp_calc.c \
+        test/model/cortex-m/rp2350/otp_model.c test/model/cortex-m/rp2350/otp_model.h \
+        boot/hal/cortex-m/rp2350/rp_otp_calc.h src/hal/cortex-m/rp2350/soc_regs.h \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
+	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
+	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+# Layer 0 over the same model: the read and the lock of the UDS page, rp_otp.c and boot_otp.c. The ROM's lookup is wrapped so the test can take otp_access away.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_rp2350_otp
+$(BOOT_TEST_DIR)/test_boot_rp2350_otp: $(RP2350_BOOT_TEST_DIR)/test_boot_rp2350_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp.c boot/hal/cortex-m/rp2350/boot_otp.c \
+        boot/hal/cortex-m/rp2350/rp_otp.h boot/hal/cortex-m/rp2350/rp_otp_calc.h \
+        test/model/cortex-m/rp2350/otp_model.c test/model/cortex-m/rp2350/otp_model.h \
+        src/hal/cortex-m/rp2350/soc_regs.h src/crypto/sha256_small.c test/mock/cdi_residue.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -I$(CM_BOOT_TEST_DIR) -Iboot/hal/cortex-m/rp2350 \
+	  -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
+	  $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) -Wl,--wrap=tfw_rp_rom_func $(EXTRA_LDFLAGS)
 
 # Tfw-boot's mps2 UART the RP2350's way, under mps2-an505's profile: the stand-in cm_regs.h in boot/hal/cortex-m/test/ comes ahead of src/hal/cortex-m, so every TFW_CM_REG goes to the test's model of UART0, which sees each store.
 MPS2_BOOT_TEST_DIR := boot/hal/cortex-m/mps2/test
@@ -615,7 +648,14 @@ BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_uart
 $(BOOT_TEST_DIR)/test_boot_h5_uart: $(H5_BOOT_TEST_DIR)/test_boot_h5_uart.c \
         boot/hal/cortex-m/stm32h5/boot_uart.c test/model/cortex-m/regfile_model.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(BOOT_TEST_H5_CFLAGS) $(EXTRA_CFLAGS) -Wl,--wrap=tfw_cm_model_reg -o $@ $^ $(EXTRA_LDFLAGS)
+# The same UART on the NUCLEO-H563ZI's profile, whose console is USART3 (src/hal/cortex-m/stm32h5/soc_console.h).
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_uart_usart3
+$(BOOT_TEST_DIR)/test_boot_h5_uart_usart3: $(H5_BOOT_TEST_DIR)/test_boot_h5_uart.c \
+        boot/hal/cortex-m/stm32h5/boot_uart.c test/model/cortex-m/regfile_model.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(subst -Iboards/stm32h573i-dk,-Iboards/nucleo-h563zi,$(BOOT_TEST_H5_CFLAGS)) $(EXTRA_CFLAGS) \
+	  -Wl,--wrap=tfw_cm_model_reg -o $@ $^ $(EXTRA_LDFLAGS)
 # Its flash entry points, boot_flash.c, which the test includes itself after pointing NSSR's offset at its poll-counting model; the driver, h5_flash.c, is the test's stand-in, so the address handed to it is what is checked.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
 $(BOOT_TEST_DIR)/test_boot_h5_flash_entry: $(H5_BOOT_TEST_DIR)/test_boot_h5_flash_entry.c \
@@ -653,11 +693,13 @@ $(BOOT_TEST_DIR)/test_mcxn_hal_soc: src/hal/cortex-m/mcxn94x/test/test_mcxn_hal_
 
 # host-test runs the register-model suites of tfw-boot's RP2350, nRF54L, mps2 and STM32H5 halves and the MCXN947's boot UART as well as boot-test does.
 BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DIR)/test_boot_rp2350_rom \
-                           $(BOOT_TEST_DIR)/test_rp2350_hal_soc \
+                           $(BOOT_TEST_DIR)/test_rp2350_hal_soc $(BOOT_TEST_DIR)/test_boot_rp2350_otp_calc \
+                           $(BOOT_TEST_DIR)/test_boot_rp2350_otp \
                            $(BOOT_TEST_DIR)/test_boot_nrf54l_uart $(BOOT_TEST_DIR)/test_boot_nrf54l_rram \
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
-                           $(BOOT_TEST_DIR)/test_boot_h5_uart $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
+                           $(BOOT_TEST_DIR)/test_boot_h5_uart $(BOOT_TEST_DIR)/test_boot_h5_uart_usart3 \
+                           $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
 .PHONY: boot-soc-host-test
 boot-soc-host-test: $(BOOT_SOC_HOST_TEST_BINS) $(addsuffix .run,$(BOOT_SOC_HOST_TEST_BINS))
 	@$(call test-verdict,$(BOOT_SOC_HOST_TEST_BINS))
@@ -1211,14 +1253,14 @@ BOOT_ROW  := $(BOARD):$(BOOT_TIER):$(BOOT_MEASURE):$(BOOT_SIG):$(BOOT_OTA):$(BOO
 BOOT_FITS := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # A literal comma, which $(if) would otherwise read as its argument separator.
 BOOT_COMMA := ,
-# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs lock bits make lock-check can read, or its UDS could never be shown to be locked: LB1 and LB2 at bits 0 and 1, where the part has them, so that no BOOT_LOCK_PROGRAMMED from a command line turns ARCH_LOCK_OPEN's guard to other bits.
+# $(call BOOT_ARCH_GATE,<goal>,<variable>): stop <goal> with the reason mk/arch/$(ARCH).mk holds in <variable>, which is empty where the goal may run on this board. Only a value from a makefile counts, so a file that defines none, a command line and an environment open nothing.
+BOOT_ARCH_GATE = $(if $(filter file,$(origin $(2))),$(if $(strip $($(2))),$(error $(1): REFUSED. $($(2)))),$(error $(1): REFUSED. mk/arch/$(ARCH).mk does not define $(2) (it is: $(origin $(2))), so nothing says whether $(1) may run on $(BOARD). Only that file sets it: leave it off the command line and out of the environment))
+# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs a protection make lock-check can read, or its UDS could never be shown to be locked: the architecture file says which board has one.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
 ifeq ($(filter $(BOARD):soft:%,$(BOOT_SUPPORTED)),)
 $(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPORTED (mk/boot.mk), so no tfw-boot of its own holds a UDS in flash$(if $(BOOT_FITS),. Its rows are: $(BOOT_FITS)). See docs/device-provisioning/user.md)
 endif
-ifeq ($(and $(filter 0:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter 1:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),)
-$(error boot-provision-uds: REFUSED. boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board (0:LB1 and 1:LB2, their bits in every AVR lock byte), so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
-endif
+$(call BOOT_ARCH_GATE,boot-provision-uds,ARCH_LOCK_OPEN_REFUSED)
 endif
 BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
 ifneq ($(BOOT_GATED_GOAL),)
@@ -1306,18 +1348,6 @@ endif
 
 # $(call BOOT_SHQ,<text>): <text> as one single-quoted shell word.
 BOOT_SHQ = '$(subst ','\'',$(1))'
-# What is left once the UDS is on the part, with the programmer that wrote it, so lock-check reads the same part. This makefile writes no lock bit.
-BOOT_LOCK_NAMES = $(foreach pair,$(BOOT_LOCK_PROGRAMMED),$(lastword $(subst :, ,$(pair))))
-BOOT_UDS_LAST_STEP = \
-  printf '  Last, once the signed application is on it: program the lock bits %s by hand (docs/device-provisioning/user.md, step 9), then make lock-check BOARD=%s ISP_PROG=%q ISP_PORT=%q\n' \
-    '$(BOOT_LOCK_NAMES)' '$(BOARD)' $(call BOOT_SHQ,$(ISP_PROG)) $(call BOOT_SHQ,$(ISP_PORT))
-
-# The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
-BOOT_ISP_LOCAL = \
-  if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
-    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
-  fi
-
 # BOOT_PUBKEY's 64 bytes against the bench key's, in $$tmp/bench.pub. The bench key's private half is on a bench, so a part that trusts it is not a released part.
 BOOT_NOT_BENCH = \
   cmp -s "$$tmp/pub" "$$tmp/bench.pub"; \
@@ -1326,22 +1356,10 @@ BOOT_NOT_BENCH = \
     0) echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is the bench key's public half, development only; nothing was flashed" >&2; exit 1;; \
     *) echo "$@: could not compare BOOT_PUBKEY=$$BOOT_PUBKEY with the bench key; nothing was flashed" >&2; exit 1;; esac
 
-# The EESAVE fuse, read back once the UDS is on the part: BOOT_EEPROM_RESTORE=1 flashes a part without it, and the next chip erase would take that part's EEPROM.
-BOOT_EESAVE_HELD = \
-  fuse=$$($(ARCH_ISP) -q -q -U $(BOOT_EESAVE_FUSE):r:-:h) || fuse=""; \
-  case "$$fuse" in 0x[0-9a-fA-F]|0x[0-9a-fA-F][0-9a-fA-F]) ;; \
-    *) echo "$@: NOT PROVISIONED: could not read $(BOOT_EESAVE_FUSE) back: avrdude printed '$$fuse'" >&2; exit 1;; esac; \
-  if [ $$(( (fuse >> $(BOOT_EESAVE_BIT)) & 1 )) -ne 0 ]; then \
-    echo "$@: REFUSED, and NOT PROVISIONED. tfw-boot is on the part and EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse)." >&2; \
-    echo "  A released part keeps its EEPROM through a chip erase. Program EESAVE, then run make $@ again:" >&2; \
-    echo "    $(ARCH_ISP) -U $(BOOT_EESAVE_FUSE):w:$$(printf '0x%02x' $$(( fuse & ~(1 << $(BOOT_EESAVE_BIT)) & 0xff ))):m" >&2; \
-    exit 1; \
-  fi
-
-# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is.
+# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is. The steps on the part itself are mk/arch/$(ARCH).mk's: ARCH_UDS_PRECHECK before anything is read, ARCH_LOCK_OPEN before the UDS is drawn, ARCH_LOCK_LAST_STEP once it is written.
 ## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
 boot-provision-uds: $(BOOT_TARGET).elf
-	@set -o pipefail; $(BOOT_ISP_LOCAL); \
+	@set -o pipefail; $(ARCH_UDS_PRECHECK); \
 	 if [ ! -f "$$BENCH_PUBKEY" ]; then \
 	   echo "$@: REFUSED. BENCH_PUBKEY names no file (\"$$BENCH_PUBKEY\"): it is the bench key's public half in PEM, which BOOT_PUBKEY must not be." >&2; \
 	   echo "  On the bench: openssl pkey -in <the bench key> -pubout -out <file>. Nothing was drawn or written" >&2; exit 1; \
@@ -1357,17 +1375,13 @@ boot-provision-uds: $(BOOT_TARGET).elf
 	 $(ARCH_LOCK_OPEN); \
 	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
 	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
-	 $(BOOT_EESAVE_HELD); \
-	 echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
-	 $(BOOT_UDS_LAST_STEP)
+	 $(ARCH_LOCK_LAST_STEP)
 
 .PHONY: boot-provision-uds
 
 ## lock-check: read the lock bits back over ISP; refuse unless they lock the UDS
 ifneq ($(filter lock-check,$(MAKECMDGOALS)),)
-ifeq ($(BOOT_LOCK_PROGRAMMED),)
-$(error lock-check: REFUSED. boards/$(BOARD)/profile.mk names no BOOT_LOCK_PROGRAMMED, so nothing says which lock bits protect the UDS on this part; the profile names the data sheet they come from)
-endif
+$(call BOOT_ARCH_GATE,lock-check,ARCH_LOCK_CHECK_REFUSED)
 endif
 
 lock-check:
@@ -1419,6 +1433,8 @@ $(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c test/integr
 $(BOOT_INT_DIR)/uECC.o: src/third_party/micro-ecc/uECC.c
 	@mkdir -p $(BOOT_INT_DIR)
 	@$(HOST_CC) -std=gnu11 -O1 $(UECC_DEFS) -Isrc/third_party/micro-ecc -c -o $@ $<
+# The headers the two read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(BOOT_INT_DIR)/boot_harness.d $(BOOT_INT_DIR)/uECC.o.d
 
 ## integration-test-boot: run tfw-boot under simavr
 BOOT_INT_SOFT_ROW := BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 \
@@ -1537,6 +1553,7 @@ endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -DP256_STAGES_UECC_OPT=$(FW_UECC_OPT)u -o $@ $< -lsimavr -lelf
+-include $(P256_STAGES_DIR)/p256_stages_harness.d
 # The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
 p256-stages-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-hang-exec p256-stages-exec
@@ -1563,12 +1580,14 @@ UECC_VECTOR_LEVELS := 1 2
 ifeq ($(BOARD),atmega2560)
 $(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
+	@sh mk/ccdeps.sh $(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
 	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
+-include $(wildcard $(UECC_VECTORS_DIR)/*.elf.d)
 endif
 $(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+-include $(UECC_VECTORS_DIR)/uecc_vectors_harness.d
 uecc-avr-vectors-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 uecc-avr-vectors-exec
 uecc-avr-vectors-exec: $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf) \

@@ -1,0 +1,390 @@
+[
+  {
+    "name": "micro-ecc",
+    "tree": "src/third_party/micro-ecc",
+    "pin_file": "test/third_party/MANIFEST.md",
+    "pin_section": "micro-ecc",
+    "version_key": "tag",
+    "commit_key": "commit",
+    "licence": "BSD-2-Clause",
+    "licence_file": "src/third_party/micro-ecc/LICENSE.micro-ecc.txt"
+  },
+  {
+    "name": "ed25519-donna",
+    "tree": "src/third_party/ed25519-donna",
+    "pin_file": "test/third_party/MANIFEST.md",
+    "pin_section": "ed25519-donna",
+    "version_key": "commit",
+    "commit_key": "commit",
+    "licence": "public domain",
+    "licence_file": "src/third_party/ed25519-donna/ed25519.c"
+  },
+  {
+    "name": "lwIP",
+    "tree": "third_party/lwip",
+    "pin_file": "third_party/lwip/VERSION",
+    "version_key": "lwIP",
+    "commit_key": "commit",
+    "licence": "BSD-3-Clause",
+    "licence_file": "third_party/lwip/COPYING"
+  },
+  {
+    "name": "Unity",
+    "tree": "test/third_party/unity",
+    "pin_file": "test/third_party/MANIFEST.md",
+    "pin_section": "unity",
+    "version_key": "unity",
+    "licence": "MIT",
+    "licence_file": "test/third_party/unity/LICENSE.txt",
+    "scope": "excluded"
+  },
+  {
+    "name": "avr-libc",
+    "package": "avr-libc",
+    "licence": "BSD-3-Clause",
+    "licence_file": "/usr/share/doc/avr-libc/copyright"
+  },
+  {
+    "name": "newlib-nano",
+    "package": "libnewlib-arm-none-eabi",
+    "licence": "LicenseRef-newlib",
+    "licence_file": "/usr/share/doc/libnewlib-arm-none-eabi/copyright"
+  },
+  {
+    "name": "libgcc-avr",
+    "package": "gcc-avr",
+    "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    "licence_file": "/usr/share/doc/gcc-14-base/copyright"
+  },
+  {
+    "name": "libgcc-arm-none-eabi",
+    "package": "gcc-arm-none-eabi",
+    "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    "licence_file": "gcc-arm-none-eabi source: libgcc/libgcc2.c"
+  },
+  {
+    "name": "ESP-IDF",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION"
+  },
+  {
+    "name": "TF-M",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "TFM_TAG",
+    "commit_key": "TFM_COMMIT"
+  },
+  {
+    "name": "tf-m-extras",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "EXTRAS_COMMIT",
+    "commit_key": "EXTRAS_COMMIT"
+  },
+  {
+    "name": "OP-TEE",
+    "pin_file": "mk/optee.mk",
+    "version_key": "OPTEE_RELEASE",
+    "commit_key": "OPTEE_MANIFEST_COMMIT"
+  },
+  {
+    "name": "repo",
+    "pin_file": "mk/optee.mk",
+    "version_key": "OPTEE_REPO_TAG",
+    "commit_key": "OPTEE_REPO_COMMIT",
+    "scope": "excluded"
+  },
+  {
+    "name": "esp-qemu",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_QEMU_VERSION",
+    "scope": "excluded"
+  },
+  {
+    "name": "CMake",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "CMAKE_PIN",
+    "scope": "excluded"
+  },
+  {
+    "name": "Ninja",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "NINJA_PIN",
+    "scope": "excluded"
+  },
+  {
+    "name": "base-image",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "BASE_DIGEST",
+    "scope": "excluded"
+  },
+  {
+    "name": "go-image",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "GO_IMAGE",
+    "scope": "excluded"
+  },
+  {
+    "name": "go",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "GO_VERSION",
+    "scope": "excluded",
+    "licence": "BSD-3-Clause",
+    "licence_file": "go/LICENSE"
+  },
+  {
+    "name": "golangci-lint",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "GOLANGCI_VERSION",
+    "scope": "excluded",
+    "licence": "GPL-3.0-only",
+    "licence_file": "github.com/golangci/golangci-lint/v2/LICENSE"
+  },
+  {
+    "name": "actionlint",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "ACTIONLINT_VERSION",
+    "scope": "excluded",
+    "licence": "MIT",
+    "licence_file": "github.com/rhysd/actionlint/LICENSE.txt"
+  },
+  {
+    "name": "gosec",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "GOSEC_VERSION",
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "github.com/securego/gosec/v2/LICENSE.txt"
+  },
+  {
+    "name": "golang.org/x/tools",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "XTOOLS_VERSION",
+    "scope": "excluded",
+    "licence": "BSD-3-Clause",
+    "licence_file": "golang.org/x/tools/LICENSE"
+  },
+  {
+    "name": "golang.org/x/net",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "XNET_VERSION",
+    "scope": "excluded",
+    "licence": "BSD-3-Clause",
+    "licence_file": "golang.org/x/net/LICENSE"
+  },
+  {
+    "name": "govulncheck",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "GOVULNCHECK_VERSION",
+    "scope": "excluded",
+    "licence": "BSD-3-Clause",
+    "licence_file": "golang.org/x/vuln/LICENSE"
+  },
+  {
+    "name": "trivy",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "TRIVY_VERSION",
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "github.com/aquasecurity/trivy/LICENSE"
+  },
+  {
+    "name": "gh",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "GH_VERSION",
+    "scope": "excluded",
+    "licence": "MIT",
+    "licence_file": "github.com/cli/cli/v2/LICENSE"
+  },
+  {
+    "name": "cyclonedx-gomod",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "CYCLONEDX_GOMOD_VERSION",
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "github.com/CycloneDX/cyclonedx-gomod/LICENSE"
+  },
+  {
+    "name": "cyclonedx-cli",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "CYCLONEDX_CLI_VERSION",
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "github.com/CycloneDX/cyclonedx-cli/LICENSE"
+  },
+  {
+    "name": "gcc-avr",
+    "package": "gcc-avr",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/gcc-avr/copyright"
+  },
+  {
+    "name": "binutils-avr",
+    "package": "binutils-avr",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/binutils-avr/copyright"
+  },
+  {
+    "name": "avrdude",
+    "package": "avrdude",
+    "scope": "excluded",
+    "licence": "GPL-2.0-or-later",
+    "licence_file": "/usr/share/doc/avrdude/copyright"
+  },
+  {
+    "name": "simavr",
+    "package": "simavr",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/simavr/copyright"
+  },
+  {
+    "name": "libsimavr-dev",
+    "package": "libsimavr-dev",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/libsimavr-dev/copyright"
+  },
+  {
+    "name": "libelf-dev",
+    "package": "libelf-dev",
+    "scope": "excluded",
+    "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+    "licence_file": "/usr/share/doc/libelf-dev/copyright"
+  },
+  {
+    "name": "gcc-arm-none-eabi",
+    "package": "gcc-arm-none-eabi",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "gcc-arm-none-eabi source: libgcc/libgcc2.c"
+  },
+  {
+    "name": "binutils-arm-none-eabi",
+    "package": "binutils-arm-none-eabi",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/binutils-arm-none-eabi/copyright"
+  },
+  {
+    "name": "qemu-system-arm",
+    "package": "qemu-system-arm",
+    "scope": "excluded",
+    "licence": "GPL-2.0-only",
+    "licence_file": "/usr/share/doc/qemu-system-common/copyright"
+  },
+  {
+    "name": "build-essential",
+    "package": "build-essential",
+    "scope": "excluded",
+    "licence": "GPL-2.0-or-later",
+    "licence_file": "/usr/share/doc/build-essential/copyright"
+  },
+  {
+    "name": "make",
+    "package": "make",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/make/copyright"
+  },
+  {
+    "name": "clang-format",
+    "package": "clang-format",
+    "scope": "excluded",
+    "licence": "Apache-2.0 WITH LLVM-exception",
+    "licence_file": "/usr/share/doc/clang-format-19/copyright"
+  },
+  {
+    "name": "clang-tidy",
+    "package": "clang-tidy",
+    "scope": "excluded",
+    "licence": "Apache-2.0 WITH LLVM-exception",
+    "licence_file": "/usr/share/doc/clang-tidy-19/copyright"
+  },
+  {
+    "name": "cppcheck",
+    "package": "cppcheck",
+    "scope": "excluded",
+    "licence": "GPL-3.0-or-later",
+    "licence_file": "/usr/share/doc/cppcheck/copyright"
+  },
+  {
+    "name": "gcovr",
+    "package": "gcovr",
+    "scope": "excluded",
+    "licence": "BSD-3-Clause",
+    "licence_file": "/usr/share/doc/gcovr/copyright"
+  },
+  {
+    "name": "lcov",
+    "package": "lcov",
+    "scope": "excluded",
+    "licence": "GPL-2.0-only",
+    "licence_file": "/usr/share/doc/lcov/copyright"
+  },
+  {
+    "name": "python3",
+    "package": "python3",
+    "scope": "excluded",
+    "licence": "Python-2.0",
+    "licence_file": "/usr/share/doc/python3/copyright"
+  },
+  {
+    "name": "python3-yaml",
+    "package": "python3-yaml",
+    "scope": "excluded",
+    "licence": "MIT",
+    "licence_file": "/usr/share/doc/python3-yaml/copyright"
+  },
+  {
+    "name": "python3-venv",
+    "package": "python3-venv",
+    "scope": "excluded",
+    "licence": "Python-2.0",
+    "licence_file": "/usr/share/doc/python3-venv/copyright"
+  },
+  {
+    "name": "openssl",
+    "package": "openssl",
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "/usr/share/doc/openssl/copyright"
+  },
+  {
+    "name": "libssl-dev",
+    "package": "libssl-dev",
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "/usr/share/doc/libssl-dev/copyright"
+  },
+  {
+    "name": "std",
+    "sbom": "sbom-go",
+    "licence": "BSD-3-Clause",
+    "licence_file": "go/LICENSE"
+  },
+  {
+    "name": "github.com/tinylib/msgp",
+    "sbom": "sbom-go",
+    "licence": "MIT",
+    "licence_file": "github.com/tinylib/msgp/LICENSE"
+  },
+  {
+    "name": "github.com/jeremyhahn/trusted-firmware/sdk/go",
+    "sbom": "sbom-go",
+    "licence": "AGPL-3.0-or-later OR LicenseRef-commercial",
+    "licence_file": "LICENSE"
+  },
+  {
+    "name": "github.com/jeremyhahn/trusted-firmware/xkms",
+    "sbom": "sbom-go",
+    "licence": "AGPL-3.0-or-later OR LicenseRef-commercial",
+    "licence_file": "LICENSE"
+  },
+  {
+    "name": "github.com/jeremyhahn/trusted-firmware/test/integration/esp32",
+    "sbom": "sbom-go",
+    "licence": "AGPL-3.0-or-later OR LicenseRef-commercial",
+    "licence_file": "LICENSE"
+  }
+]

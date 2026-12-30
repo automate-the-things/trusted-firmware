@@ -116,4 +116,18 @@ tfw_status_t      tfw_crypto_verify_operator(const uint8_t digest[TFW_SHA256_LEN
 tfw_status_t      tfw_crypto_verify_image(const uint8_t digest[TFW_SHA256_LEN],
                                         const uint8_t sig[TFW_SIG_LEN]);
 
+/* Verify a signature of the board's second algorithm (TFW_SUIT_PQ_ALG) over the
+ * message `tbs`, against the board id's stored post-quantum image key, which is
+ * not passed, as tfw_crypto_verify_image's is not. The message and not its
+ * digest: the algorithm hashes it itself. `tbs` and `sig` are at most a COSE
+ * Sig_structure over a SUIT_Digest and TFW_SUIT_PQ_SIG_MAX bytes.
+ *
+ * Only a hybrid board's manifest reader calls it (src/core/suit_sig_hybrid.c),
+ * so only a hybrid board's provider has it.
+ *
+ * TFW_ERR_UNSUPPORTED when no key is stored, or one this image cannot use.
+ * TFW_ERR_CRYPTO on a signature that does not verify. */
+tfw_status_t      tfw_crypto_verify_image_pq(const uint8_t *tbs, uint16_t tbs_len,
+                                             const uint8_t *sig, uint16_t sig_len);
+
 #endif /* TFW_CRYPTO_H */

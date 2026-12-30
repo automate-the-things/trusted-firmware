@@ -13,11 +13,15 @@ script does not know: a need is never granted by a guess.
 
 The needs are those of the Ethernet transport on the STM32H573I-DK
 (docs/ethernet-transport/engineering.md): eth, the pins (pa1 ... pg13), the
-ports' clock enables (gpioa-clk ...), eth-clk, sbs-pmcr, ns-data and rng.
+ports' clock enables (gpioa-clk ...), eth-clk, sbs-pmcr, ns-data and rng, and
+the clock the image is built for: hclk=<Hz>, printed as it was asked, is
+granted when that is the clock BL2's source sets and nothing in the platform
+writes the clock again.
 
 Two images decide them, in this order: BL2, then TF-M's secure image. What
 BL2 compiles under MCUBOOT_EXT_LOADER is left out: that path starts ST's
-loader and never the secure image.
+loader and never the secure image. So is what the secure image compiles only
+without BL2.
 """
 
 import argparse
@@ -36,6 +40,7 @@ PLATFORMS = {
 BL2 = "bl2/low_level_security.c"
 TARGET = "secure/target_cfg.c"
 ISOLATION = "secure/tfm_hal_isolation.c"
+SYSTEM = "Device/Source/Templates/system_stm32h5xx.c"
 BL2_ENTRY = "LL_SECU_ApplyRunTimeProtections"
 SPE_ENTRY = "tfm_hal_set_up_static_boundaries"
 
@@ -43,14 +48,74 @@ SPE_ENTRY = "tfm_hal_set_up_static_boundaries"
 # of the two passes over the same function. The second only checks.
 CONFIG_PASS = "if(uFlowStage==FLOW_STAGE_CFG)"
 
-LOADER = re.compile(r"(?:if\s+defined\s*\(\s*MCUBOOT_EXT_LOADER\s*\)"
-                    r"|ifdef\s+MCUBOOT_EXT_LOADER)\s*")
+# The names in a deciding statement that the platform's C files define
+# themselves, each with the one value read here.
+DEFINED = {
+    "PERIPHERALS_BASE_NS_START": "(PERIPH_BASE_NS)",
+    "PERIPHERALS_BASE_NS_END": "(0x4FFFFFFF)",
+    "FLAG_NPRIV": "(1)",
+    "FLAG_NSEC": "(1<<1)",
+}
+
+# The conditions that are false in the images read here.
+LEFT_OUT = re.compile(r"(?:if\s+defined\s*\(\s*MCUBOOT_EXT_LOADER\s*\)"
+                      r"|ifdef\s+MCUBOOT_EXT_LOADER"
+                      r"|if\s+!\s*defined\s*\(\s*BL2\s*\)|ifndef\s+BL2)\s*")
 DIRECTIVE = re.compile(r"\s*#\s*((if|ifdef|ifndef|elif|else|endif)?\b.*)")
+# A macro's name and its body, without the parameters.
+DEFINE = re.compile(r"define\s+(\w+)(?:\([^)]*\))?(.*)")
 COMMENT_OR_TEXT = re.compile(
     r'"(?:\\.|[^"\\\n])*"' r"|'(?:\\.|[^'\\\n])*'" r"|//[^\n]*|/\*.*?\*/",
     re.DOTALL)
 NUMBER = re.compile(r"(0[xX][0-9a-fA-F]+|0|[1-9][0-9]*)[uUlL]*")
 ASSIGN = r"\s*([-+|&^]?=)(?!=)\s*([^;]*);"
+# What leaves a function before its end; FIH_RET is TF-M's hardened return.
+EXIT = re.compile(r"\b(?:return|goto|FIH_RET)\b")
+
+# A statement that names a register of the system clock and does more than mask
+# what it reads there.
+CLOCK_WRITE = (r"(?<![^;{}])[^;{}]*\bRCC(?:_S|_NS)?\s*->\s*"
+               r"(?:CR|CFGR1|CFGR2|HSICFGR|PLL1CFGR|PLL1DIVR|PLL1FRACR)\b"
+               r"(?!\s*&(?!=))[^;{}]*;")
+# The ways to the clock past that: the registers' address, and ST's HAL.
+CLOCK_CALL = (r"\bRCC(?:_S|_NS)?\b(?!\s*->)"
+              r"|\b(?:HAL_RCC_|LL_RCC_|LL_PLL_|__HAL_RCC_(?:PLL|SYSCLK|HSI_))"
+              r"\w*")
+HSI_HZ = 64000000
+# What the clock follows from, without its spaces and in the order it is
+# written: PLL1 on the HSI / m x n / p, and every bus at that clock over hpre.
+CLOCK_STEPS = [re.compile(step) for step in (
+    r"MODIFY_REG\(RCC->CR,RCC_CR_HSIDIV,RCC_HSI_DIV(?P<hsidiv>[1248])\);",
+    r"SET_BIT\(RCC->CR,RCC_CR_HSION\);",
+    r"MODIFY_REG\(RCC->PLL1CFGR,RCC_PLL1CFGR_PLL1SRC,RCC_PLL1CFGR_PLL1SRC_0\);",
+    r"SET_BIT\(RCC->PLL1CFGR,RCC_PLL1CFGR_PLL1PEN\);",
+    r"CLEAR_BIT\(RCC->PLL1CFGR,RCC_PLL1CFGR_PLL1FRACEN\);",
+    r"MODIFY_REG\(RCC->PLL1CFGR,RCC_PLL1CFGR_PLL1M,"
+    r"(?P<m>RCC_PLL1CFGR_PLL1M_Pos|[1-9][0-9]*U)<<RCC_PLL1CFGR_PLL1M_Pos\);",
+    r"MODIFY_REG\(RCC->PLL1DIVR,RCC_PLL1DIVR_PLL1N,"
+    r"\((?P<n>[1-9][0-9]*)U-1UL\)<<RCC_PLL1DIVR_PLL1N_Pos\);",
+    r"MODIFY_REG\(RCC->PLL1DIVR,RCC_PLL1DIVR_PLL1P,"
+    r"\((?P<p>[1-9][0-9]*)U-1UL\)<<RCC_PLL1DIVR_PLL1P_Pos\);",
+    r"SET_BIT\(RCC->CR,RCC_CR_PLL1ON\);",
+    r"MODIFY_REG\(RCC->CFGR2,RCC_CFGR2_HPRE,RCC_SYSCLK_DIV(?P<hpre>[0-9]+)\);",
+    r"MODIFY_REG\(RCC->CFGR2,RCC_CFGR2_PPRE1,RCC_HCLK_DIV1\);",
+    r"MODIFY_REG\(RCC->CFGR2,RCC_CFGR2_PPRE2,RCC_HCLK_DIV1\);",
+    r"MODIFY_REG\(RCC->CFGR2,RCC_CFGR2_PPRE3,RCC_HCLK_DIV1\);",
+    r"MODIFY_REG\(RCC->CFGR1,RCC_CFGR1_SW,\(RCC_CFGR1_SW_1\|RCC_CFGR1_SW_0\)\);",
+)]
+# ST's source takes M from the name of the field's position.
+PLL1M_POS = "8U"
+# The writes that leave the clock as it is: the HSI's reset trim, PLL1's other
+# outputs and its input and VCO ranges, and the HSI48.
+CLOCK_NEUTRAL = re.compile(
+    r"MODIFY_REG\(RCC->HSICFGR,RCC_HSICFGR_HSITRIM,"
+    r"0x40<<RCC_HSICFGR_HSITRIM_Pos\);"
+    r"|SET_BIT\(RCC->PLL1CFGR,RCC_PLL1CFGR_PLL1[QR]EN\);"
+    r"|MODIFY_REG\(RCC->PLL1CFGR,RCC_PLL1CFGR_PLL1(RGE|VCOSEL),"
+    r"\w+<<RCC_PLL1CFGR_PLL1\1_Pos\);"
+    r"|MODIFY_REG\(RCC->PLL1DIVR,RCC_PLL1DIVR_PLL1([QR]),"
+    r"\([0-9]+U-1UL\)<<RCC_PLL1DIVR_PLL1\2_Pos\);"
+    r"|RCC->CR\|=RCC_CR_HSI48ON;")
 
 
 class Refused(Exception):
@@ -66,36 +131,60 @@ def unknown(what):
 
 
 class Source:
-    """One C file without its comments, its directives and the loader's code."""
+    """One C file without its comments, its directives and what is left out.
 
-    def __init__(self, path):
-        with open(path, encoding="utf-8", errors="replace") as f:
+    The body of each macro stands after the file's own text, as a statement
+    under a condition: what a macro writes is seen, and grants nothing.
+    """
+
+    def __init__(self, target, name):
+        with open(os.path.join(target, name), encoding="utf-8",
+                  errors="replace") as f:
             text = f.read().replace("\\\n", " ")
-        self.name = os.path.basename(path)
-        lines, self.conditional, blocks = [], [], []
+        self.name = name
+        lines, self.conditional, blocks, macros = [], [], [], []
         text = COMMENT_OR_TEXT.sub(
             lambda m: " " if m.group().startswith("/") else '""', text)
         for line in text.splitlines(keepends=True):
             directive = DIRECTIVE.match(line)
             if directive:
                 self._enter(blocks, *directive.groups())
-            elif "loader" not in blocks:
+                define = DEFINE.match(directive.group(1))
+                if define and "out" not in blocks:
+                    macros.append(define.groups())
+            elif "out" not in blocks:
                 lines.append(line)
                 self.conditional += ["other" in blocks] * len(line)
-        self.text = "".join(lines)
+        if blocks:
+            raise unknown("an #if without its #endif in " + self.name)
+        bodies = "".join("\n%s;" % body for _, body in macros)
+        self.text = "".join(lines) + bodies
+        self.conditional += [True] * len(bodies)
+        # The names whose value here is not the one this script reads.
+        self.redefined = {name for name, body in macros
+                          if "".join(body.split()) != DEFINED.get(name)}
 
-    @staticmethod
-    def _enter(blocks, directive, kind):
+    def _enter(self, blocks, directive, kind):
         """Follow a directive: what each open #if block now holds."""
         if kind in ("if", "ifdef", "ifndef"):
-            loader = LOADER.fullmatch(directive)
-            blocks.append("loader" if loader else "other")
-        elif kind == "else" and blocks[-1] == "loader":
+            left_out = LEFT_OUT.fullmatch(directive)
+            blocks.append("out" if left_out else "other")
+        elif kind and not blocks:
+            raise unknown("an #%s without its #if in %s" % (kind, self.name))
+        elif kind == "else" and blocks[-1] == "out":
             blocks[-1] = "live"
         elif kind == "elif":
             blocks[-1] = "other"
         elif kind == "endif":
             blocks.pop()
+
+    def find(self, pattern):
+        """Every match of `pattern`, in names that mean what they say."""
+        for match in re.finditer(pattern, self.text):
+            for name in re.findall(r"\w+", match.group()):
+                if name in self.redefined:
+                    raise unknown("`#define %s` in %s" % (name, self.name))
+            yield match
 
     def body(self, function):
         """The (start, end) of the one definition of `function`."""
@@ -115,6 +204,8 @@ class Source:
         start, end = self.body(function)
         if not start <= match.start() < end or self.conditional[match.start()]:
             return False
+        if EXIT.search(self.text, start, match.start()):
+            return False
         above, since = [], start
         for mark in re.finditer(r"[;{}]", self.text[start:match.start()]):
             at = start + mark.start()
@@ -133,22 +224,22 @@ class Platform:
     """The platform's own C sources, without ST's HAL."""
 
     def __init__(self, target, directories):
-        common = os.path.join(target, directories[0])
         self.sources = []
         for top in directories:
             for at, below, files in os.walk(os.path.join(target, top)):
                 below[:] = sorted(d for d in below if d != "hal")
-                self.sources += [Source(os.path.join(at, name))
+                at = os.path.relpath(at, target)
+                self.sources += [Source(target, os.path.join(at, name))
                                  for name in sorted(files)
                                  if name.endswith(".c")]
-        self.bl2, self.target, self.isolation = (
-            Source(os.path.join(common, name))
-            for name in (BL2, TARGET, ISOLATION))
+        self.bl2, self.target, self.isolation, self.system = (
+            Source(target, os.path.join(directories[0], name))
+            for name in (BL2, TARGET, ISOLATION, SYSTEM))
 
     def statements(self, pattern):
         """Every (source, match) of `pattern` in the platform."""
         return [(source, match) for source in self.sources
-                for match in re.finditer(pattern, source.text)]
+                for match in source.find(pattern)]
 
     def the_statement(self, what, pattern, where, function):
         """The platform's one statement of `pattern`, always run there."""
@@ -161,8 +252,8 @@ class Platform:
 
     @staticmethod
     def called(source, caller, function):
-        if not any(source.runs_in(caller, call) for call in re.finditer(
-                r"\b%s\s*\(\s*\)\s*;" % function, source.text)):
+        if not any(source.runs_in(caller, call) for call in source.find(
+                r"\b%s\s*\(\s*\)\s*;" % function)):
             raise unknown("%s without an unconditional call of %s in %s"
                           % (caller, function, source.name))
 
@@ -171,11 +262,14 @@ class Platform:
             raise unknown("`%s` in %s" % (match.group(), source.name))
 
     def sau_opens(self, base, limit):
-        """The SAU table holds base..limit as Non-secure, not callable."""
+        """The SAU table holds base..limit as Non-secure, not callable.
+
+        Which of the SAU's regions holds it does not matter.
+        """
         self.called(self.isolation, SPE_ENTRY, "sau_and_idau_cfg")
-        entry = re.search(
-            r"\{\s*\w+\s*,\s*%s\s*,\s*%s\s*,\s*TFM_FALSE\s*,"
-            % (base, limit), self.target.text)
+        entry = next(self.target.find(
+            r"(?<=,)\s*%s\s*,\s*%s\s*,\s*TFM_FALSE\s*,"
+            % (base, limit)), None)
         if not entry or self.target.conditional[entry.start()]:
             raise unknown("the SAU region of %s in %s"
                           % (base, self.target.name))
@@ -248,10 +342,12 @@ class Platform:
         if write.group(1) != "=" or not value:
             raise unknown("`%s` in %s" % (write.group(), self.target.name))
         # A port without its clock ignores the write and keeps its reset
-        # value, every pin Secure.
-        clock = re.compile(r"\b__HAL_RCC_GPIO%s_CLK_ENABLE\s*\(\s*\)\s*;" % port)
-        if not any(self.target.runs_in("pinmux_init_cfg", on) for on in
-                   clock.finditer(self.target.text, 0, write.start())):
+        # value, every pin Secure: the last switch before the write decides.
+        switches = [switch for switch in self.target.find(
+            r"\b__HAL_RCC_GPIO%s_CLK_(ENABLE|DISABLE)\s*\(\s*\)\s*;" % port)
+                    if switch.start() < write.start()]
+        if (not switches or switches[-1].group(1) != "ENABLE"
+                or not self.target.runs_in("pinmux_init_cfg", switches[-1])):
             raise unknown("GPIO%s's SECCFGR written without its clock" % port)
         bits = int(value.group(1), 0)
         if bits if pin is None else bits >> pin & 1:
@@ -274,6 +370,36 @@ class Platform:
         if "FLAG_NSEC" not in [f.strip() for f in call.group(1).split("|")]:
             raise kept(call.group())
 
+    def hclk(self, asked):
+        """The clock of the core and every bus is `asked`: BL2 sets it once,
+        and nothing in the platform writes it again."""
+        self.called(self.system, "SystemInit", "SetSysClock")
+        self.absent(CLOCK_CALL)
+        steps, read = iter(CLOCK_STEPS), {}
+        for source, write in self.statements(CLOCK_WRITE):
+            statement = "".join(write.group().split())
+            if (source.name != self.system.name
+                    or not source.runs_in("SetSysClock", write)):
+                raise unknown("`%s` in %s" % (statement, source.name))
+            if CLOCK_NEUTRAL.fullmatch(statement):
+                continue
+            step = next(steps, None)
+            taken = step and step.fullmatch(statement)
+            if not taken:
+                raise unknown("`%s` in %s" % (statement, source.name))
+            read.update(taken.groupdict())
+        if next(steps, None):
+            raise unknown("a clock that is not set to its end in "
+                          + self.system.name)
+        if not read["m"].endswith("U"):
+            read["m"] = PLL1M_POS
+        multiplied = HSI_HZ * int(read["n"])
+        divided = (int(read["hsidiv"]) * int(read["m"].rstrip("U"))
+                   * int(read["p"]) * int(read["hpre"]))
+        if multiplied != asked * divided:
+            raise Refused("BL2 leaves the clock at %d Hz, in %s"
+                          % (multiplied // divided, self.system.name))
+
 
 def needs():
     """Each need's name and the reading that grants or refuses it."""
@@ -295,6 +421,12 @@ def needs():
     return table
 
 
+def reading(table, need):
+    """The reading of `need`, or None: the clock's name carries its value."""
+    hclk = re.fullmatch(r"hclk=([1-9][0-9]*)", need)
+    return (lambda p: p.hclk(int(hclk.group(1)))) if hclk else table.get(need)
+
+
 def die(message):
     sys.exit("tfm-ns-needs.py: " + message)
 
@@ -305,13 +437,15 @@ def main():
     parser.add_argument("platform", metavar="PLATFORM")
     parser.add_argument("work", metavar="WORK")
     parser.add_argument("needs", metavar="NEED", nargs="+",
-                        help="one of: " + " ".join(sorted(table)))
+                        help="one of: %s hclk=<Hz>" % " ".join(sorted(table)))
     args = parser.parse_args()
     if args.platform not in PLATFORMS:
         die("%s: not a platform whose source this script reads"
             % args.platform)
+    readings = []
     for need in args.needs:
-        if need not in table:
+        readings.append(reading(table, need))
+        if not readings[-1]:
             die("%s: not a need this script knows" % need)
 
     target = os.path.join(args.work, "tf-m", "platform", "ext", "target")
@@ -319,13 +453,15 @@ def main():
         platform = Platform(target, PLATFORMS[args.platform])
     except OSError as e:
         die("%s: %s" % (e.filename, e.strerror))
-    for need in args.needs:
+    except Refused as why:
+        die(str(why))
+    for need, read in zip(args.needs, readings):
         try:
-            table[need](platform)
+            read(platform)
         except Refused as why:
             die("%s: %s" % (need, why))
     for need in args.needs:
-        print("%s=ns" % need)
+        print(need if "=" in need else need + "=ns")
 
 
 if __name__ == "__main__":

@@ -59,6 +59,12 @@
 #define TFW_CM_PLATFORM_BASE  0x080FE000uL
 #define TFW_CM_PLATFORM_SIZE  0x00002000uL
 
+/* Bank 2's last sector, kept for a user EEPROM at the STM32H573I-DK's
+ * address. No driver writes it here (TFW_EEPROM_SIZE is 0); make bench-flash
+ * reads it as the range a bench set must keep out of. */
+#define TFW_CM_USER_EE_BASE   (TFW_FLASH_TOTAL - TFW_CM_USER_EE_SIZE)
+#define TFW_CM_USER_EE_SIZE   0x00002000uL
+
 /* Board sizing deviations from config.h: none. */
 
 #endif /* TFW_BOARD_NUCLEO_H563ZI_H */

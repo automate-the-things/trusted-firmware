@@ -76,9 +76,11 @@ const (
 // StartBound is too short. The STM32H573I-DK's tfw-boot checks the
 // application's P-256 signature in software at 64 MHz: about 16 s from the
 // start of the probe's reset to the BOOT event, measured on the board
-// 2026-11-17, so it gets 30 s.
+// 2026-11-17, so it gets 30 s. The NUCLEO-H563ZI runs the same check at the
+// same clock and gets the same bound; it is not measured there.
 var boardStartBound = map[string]time.Duration{
 	"stm32h573i-dk": 30 * time.Second,
+	"nucleo-h563zi": 30 * time.Second,
 }
 
 // Bound is how long t's board has, from its reset, to transmit its first

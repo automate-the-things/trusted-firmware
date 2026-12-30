@@ -326,6 +326,7 @@ mps2-an500:soft:soft:p256-soft:0:0
 mps2-an500:soft:soft:p256-soft:0:1
 mps2-an500:soft:soft:p256-soft:0:1:ab
 stm32h573i-dk:soft:soft:p256-soft:0:0
+nucleo-h563zi:soft:soft:p256-soft:0:0
 rp2350-pico2w:soft:soft:p256-soft:0:0
 nrf54l15-dk:soft:soft:p256-soft:0:0
 frdm-mcxn947:soft:soft:p256-soft:0:0
@@ -361,6 +362,13 @@ that use it:
   valid and tampered.
 - `test_boot_ota.c` covers the state machine's failure cases: a truncated
   transfer, a failing page write, an out-of-order offset.
+- `test/unit/test_rp2350_soc.c` (`make host-test`) pins the two IMAGE_DEF
+  blocks of `src/hal/cortex-m/rp2350/soc_calc.h` to literal words. The RP2350's
+  boot ROM reads one of them before it starts `tfw-boot`. The build links the
+  unsigned block; `test_signed_image_def_equals_its_vector` pins the signed
+  one, which no image links. Its key and signature are published P-256 values
+  (RFC 6979 A.2.5) that fill the fields: the ROM takes secp256k1, so the vector
+  proves the layout and not a signature.
 - `test_boot_policy.c` includes `test_a_relabelled_version_is_refused` — a
   genuine old image relabelled with a high version, refused because the
   version sits inside the signed span.

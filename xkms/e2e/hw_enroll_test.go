@@ -136,7 +136,7 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	operatorPin := func(t *testing.T) *ecdsa.PublicKey { return operatorDeviceID(t, nil) }
 	operatorSoft := false
 	if soft {
-		permitted = softRootPermitted
+		permitted = notSecurePermitted
 		if os.Getenv(envDeviceID) == "" {
 			operatorID = deviceIDFromAttestation
 			operatorPin = nil
@@ -153,7 +153,7 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	spec := os.Getenv(envDevice)
 	if spec == "" && soft {
 		softReference := func(t *testing.T) []byte {
-			return factoryApplicationReference(t, startSoftSerial, softRootPermitted, nil)
+			return factoryApplicationReference(t, startSoftSerial, notSecurePermitted, nil)
 		}
 		return []enrollTarget{{
 			name:           "tfwsim-auto-serial",
