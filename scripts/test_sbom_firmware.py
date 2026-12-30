@@ -15,6 +15,9 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+
+import sbom_firmware
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -173,7 +176,8 @@ class SbomOne(unittest.TestCase):
                 if name != "micro-ecc":
                     self.assertNotIn("patches", found[name]["pedigree"])
                 reference, = found[name]["externalReferences"]
-                digest = hashlib.sha256(read(pin_file).encode()).hexdigest()
+                with open(os.path.join(_ROOT, pin_file), "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
                 self.assertEqual((reference["url"], reference["hashes"]),
                                  (pin_file, [{"alg": "SHA-256", "content": digest}]))
 
@@ -219,6 +223,46 @@ esac
             with self.subTest(source):
                 out = self.refused(self._object("x", "src/main.c", source))
                 self.assertIn(os.path.dirname(source), out)
+
+
+class Entry(unittest.TestCase):
+    """One entry, over a repository that holds its pin file and nothing else."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        patch = mock.patch.object(sbom_firmware, "ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def entry(self, pins, **keys):
+        with open(os.path.join(self.root, "PINS"), "wb") as f:
+            f.write(pins)
+        return {"name": "part", "pin_file": "PINS", "version_key": "KEY", **keys}
+
+    def test_a_patched_tree_needs_no_commit(self):
+        os.makedirs(os.path.join(self.root, "part/patches"))
+        with open(os.path.join(self.root, "part/patches/1.patch"), "wb"):
+            pass
+        found = sbom_firmware.component(self.entry(b"KEY=1.2\n", tree="part"), "1.2")
+        self.assertEqual(found["pedigree"],
+                         {"patches": [{"type": "unofficial", "diff": {"url": "part/patches/1.patch"}}]})
+
+    def test_a_version_is_the_whole_value_and_nothing_else(self):
+        for line in ("KEY=1.2", 'KEY="1.2"', "KEY='1.2' # why", "KEY := 1.2", "KEY = 1.2",
+                     "KEY ?= 1.2", "KEY ::= 1.2", "    KEY   1.2", "part 1, KEY 1.2, more"):
+            with self.subTest(line):
+                self.assertEqual(sbom_firmware.pin(self.entry(line.encode() + b"\n"), "KEY"), "1.2")
+        for line in ("KEY += 1.2", "KEY != echo 1.2", 'KEY="1.2', 'KEY="1.2 rc"', "KEY=", "OTHER_KEY=1.2"):
+            with self.subTest(line), self.assertRaisesRegex(sbom_firmware.Refused, "PINS gives 0 values"):
+                sbom_firmware.pin(self.entry(line.encode() + b"\n"), "KEY")
+
+    def test_the_digest_is_of_the_bytes_of_the_pin_file(self):
+        pins = b"KEY=1.2\r\n"
+        reference, = sbom_firmware.component(self.entry(pins, tree="part"), "1.2")["externalReferences"]
+        self.assertEqual(reference["hashes"],
+                         [{"alg": "SHA-256", "content": hashlib.sha256(pins).hexdigest()}])
 
 
 class Table(unittest.TestCase):

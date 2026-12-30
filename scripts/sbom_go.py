@@ -82,13 +82,16 @@ def write_sboms(go, module, prefix):
     for name in names:
         if os.path.lexists(name):
             os.remove(name)
+    command = shutil.which(go)
+    if command is None:
+        raise ValueError(f"there is no command {go}")
     shipped, tested = linked(go, module), linked(go, module, "-test")
     outdir = os.path.dirname(os.path.abspath(prefix))
     os.makedirs(outdir, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=outdir, prefix=".sbom-go.") as tmp:
         found = os.path.join(tmp, "found.json")
         # The tool runs the first `go` of PATH.
-        os.symlink(os.path.abspath(shutil.which(go)), os.path.join(tmp, "go"))
+        os.symlink(os.path.abspath(command), os.path.join(tmp, "go"))
         subprocess.run(["cyclonedx-gomod", "mod", "-json", "-licenses", "-std", "-test",
                         "-output-version", SPEC_VERSION, "-output", found, module], check=True,
                        env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
