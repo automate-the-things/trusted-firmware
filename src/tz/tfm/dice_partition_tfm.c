@@ -9,6 +9,7 @@
  * The core's inputs come from tfw_dice_partition_inputs: dice_inputs_dev.c in
  * a development build (TFW_DICE_DEV_INPUTS, scripts/tfm-build.sh --dev-inputs,
  * make tfm-secure-dev), which initialises the core from fixed test values and
+ * the non-secure image's hash in BL2's boot record (dice_boot_record.h), and
  * carries tfw_dice_dev_inputs_marker for the build's symbol check;
  * dice_inputs_none.c in any other, which leaves the core uninitialised, so
  * every message answers TFW_ERR_NOT_PROVISIONED. The boot count and uptime are
@@ -32,7 +33,8 @@ tfw_status_t tfw_dice_partition_init_status(void) { return s_init_status; }
 void tfw_dice_partition_main(void)
 {
     /* Kept: on a failure the dispatch answers TFW_ERR_CRYPTO, not
-     * TFW_ERR_NOT_PROVISIONED (tfw_dice_partition_init_status). */
+     * TFW_ERR_NOT_PROVISIONED (tfw_dice_partition_init_status). Called once,
+     * so the attestation service is asked for one token in a boot. */
     s_init_status = tfw_dice_partition_inputs();
 
     for (;;) {

@@ -4,8 +4,9 @@
 #
 # The DICE partition's build inside TF-M, added by TF-M through
 # TFM_EXTRA_PARTITION_PATHS (scripts/tfm-build.sh). The partition is the
-# dispatch, its TF-M glue, the DICE core over the PSA Crypto provider and the
-# certificate and CSR builders the core reaches; no src/crypto/ source. The
+# dispatch, its TF-M glue, the reader of BL2's image hashes, the DICE core over
+# the PSA Crypto provider and the certificate and CSR builders the core
+# reaches; no src/crypto/ source. The
 # template walker (src/caps/tmpl.c) names no hash: its SHA-256 signing pass is
 # src/caps/tmpl_digest.c, left out here; the core hashes through the provider.
 # From the core's tfw_alias_cert and tfw_csr_cri no call reaches
@@ -27,6 +28,7 @@ target_sources(tfm_app_rot_partition_tfw_dice
     PRIVATE
         dice_partition.c
         dice_partition_tfm.c
+        dice_boot_record.c
         dice_crypto_psa.c
         ${TFW_ROOT}/src/tz/dice_core.c
         ${TFW_ROOT}/src/caps/alias.c

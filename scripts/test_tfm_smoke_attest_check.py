@@ -76,6 +76,21 @@ class AttestCheck(unittest.TestCase):
         with self.assertRaisesRegex(chk.CheckError, "head"):
             chk.check(self.log(self.frame), header)
 
+    def test_another_firmware_hash_fails(self):
+        # A partition that got no measurement signs 32 zero bytes: a good
+        # signature, and not the image's evidence.
+        header = c_bytes("TFW_DICE_SMOKE_DEVICEID_PUB", self.pub) + \
+            c_bytes("TFW_DICE_SMOKE_ATTEST_HEAD", self.head[:33] + bytes(32))
+        with self.assertRaisesRegex(chk.CheckError, "firmware hash is not the signed image's"):
+            chk.check(self.log(self.frame), header)
+
+    def test_a_header_without_the_firmware_hash_is_refused(self):
+        # make tfm-smoke-expected's header, which names no image.
+        header = c_bytes("TFW_DICE_SMOKE_DEVICEID_PUB", self.pub) + \
+            c_bytes("TFW_DICE_SMOKE_ATTEST_HEAD", self.head[:33])
+        with self.assertRaisesRegex(chk.CheckError, "33 bytes, want 65"):
+            chk.check(self.log(self.frame), header)
+
     def test_missing_or_short_line_fails(self):
         with self.assertRaisesRegex(chk.CheckError, "0 ATTEST lines"):
             chk.check("tfw-dice-smoke: PASS\n", self.header)

@@ -17,7 +17,10 @@
 # (test/tfm/ns_dice_smoke) against its api_ns export, logging the configure
 # and build to WORK/an521/logs/ns-{configure,build}.log, and boots BL2, the
 # secure image and the smoke image with scripts/tfm-qemu-run.sh, which
-# passes only on the smoke's PASS line.
+# passes only on the smoke's PASS line. The smoke asks for TF-M's attestation
+# token itself and passes only when that is refused. An image cannot hold its
+# own hash, so the evidence is compared with the signed smoke image's here on
+# the host (make tfm-image-expected, scripts/tfm-smoke-attest-check.py).
 set -euo pipefail
 
 work=${1:-/var/tmp/tfm-work}
@@ -41,7 +44,11 @@ export PATH="$work/venv/bin:$PATH"
 	-DPython3_EXECUTABLE="$work/venv/bin/python" \
 	>"$an521/logs/ns-configure.log" 2>&1
 "$work/venv/bin/cmake" --build "$an521/ns" >"$an521/logs/ns-build.log" 2>&1
+signed=$an521/ns/bin/tfw_dice_smoke_signed.bin
+expected=$(make --no-print-directory tfm-image-expected TFM_SIGNED="$signed")
+expected=${expected##*tfm-image-expected: }
+[ -f "$expected" ] || { echo "tfm-qemu-smoke: no expected header $expected" >&2; exit 1; }
 TFM_QEMU_LOG="$an521/logs/qemu.log" scripts/tfm-qemu-run.sh "$an521/build/bin/bl2.axf" \
 	"$an521/build/bin/tfm_s_signed.bin@0x10080000" \
-	"$an521/ns/bin/tfw_dice_smoke_signed.bin@0x10100000"
+	"$signed@0x10100000"
 "$work/venv/bin/python" scripts/tfm-smoke-attest-check.py "$an521/logs/qemu.log" "$expected"

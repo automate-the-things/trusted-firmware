@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
-"""Check the DICE smoke's ATTEST frame signature (row #608 slice 9a).
+"""Check the DICE smoke's ATTEST frame on the host (row #608 slice 9a).
 
 scripts/tfm-smoke-attest-check.py LOG HEADER
 
 LOG is the smoke's UART log (scripts/tfm-qemu-run.sh, TFM_QEMU_LOG); its
 "tfw-dice-smoke: ATTEST <hex>" line is the 164-byte frame. HEADER is the
-header make tfm-smoke-expected generates; its TFW_DICE_SMOKE_DEVICEID_PUB is
-the DeviceID key X||Y, its TFW_DICE_SMOKE_ATTEST_HEAD the frame's expected
-head. The frame passes when its head is that head and its ECDSA P-256
-signature (r||s at offset 74) over SHA-256 of the bytes before the AlgID
+header make tfm-image-expected generates for the signed smoke image; its
+TFW_DICE_SMOKE_DEVICEID_PUB is the DeviceID key X||Y, its
+TFW_DICE_SMOKE_ATTEST_HEAD the frame's expected head, whose last 32 bytes are
+the image's hash. The image cannot hold that hash, so the comparison is made
+here. The frame passes when its head is that head and its ECDSA P-256 signature
+(r||s at offset 74) over SHA-256 of the bytes before the AlgID
 (offset 73) verifies with that key (include/tfw/protocol.h's layout). Exits 0
 on pass, 1 with the reason on stderr otherwise.
 """
@@ -24,6 +26,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 FRAME_LEN = 164
+OFF_FW_HASH = 33
+HEAD_LEN = 65
 OFF_ALG = 73
 OFF_SIG = 74
 SIG_LEN = 64
@@ -56,9 +60,13 @@ def check(log_text, header_text):
     head = header_bytes(header_text, "TFW_DICE_SMOKE_ATTEST_HEAD")
     if len(pub) != 64:
         raise CheckError(f"TFW_DICE_SMOKE_DEVICEID_PUB is {len(pub)} bytes, want 64")
+    if len(head) != HEAD_LEN:
+        raise CheckError(f"TFW_DICE_SMOKE_ATTEST_HEAD is {len(head)} bytes, want {HEAD_LEN}")
     frame = frame_from_log(log_text)
-    if frame[: len(head)] != head:
+    if frame[:OFF_FW_HASH] != head[:OFF_FW_HASH]:
         raise CheckError("the ATTEST frame's head is not the expected head")
+    if frame[OFF_FW_HASH:HEAD_LEN] != head[OFF_FW_HASH:]:
+        raise CheckError("the ATTEST frame's firmware hash is not the signed image's")
     key = ec.EllipticCurvePublicNumbers(
         int.from_bytes(pub[:32], "big"), int.from_bytes(pub[32:], "big"), ec.SECP256R1()
     ).public_key()
@@ -83,7 +91,7 @@ def main(argv):
     except (OSError, ValueError, CheckError) as e:
         print(f"tfm-smoke-attest-check: {e}", file=sys.stderr)
         return 1
-    print("tfm-smoke-attest-check: the ATTEST signature verifies with the DeviceID key")
+    print("tfm-smoke-attest-check: the ATTEST frame carries the signed image's hash, and its signature verifies with the DeviceID key")
     return 0
 
 

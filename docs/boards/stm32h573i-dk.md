@@ -185,16 +185,17 @@ Footprint, `scripts/tfm-measure.sh`:
 | Partition | flash | RAM |
 |---|---|---|
 | the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
-| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
+| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3624 B (3.5 KiB) | 4152 B (4.0 KiB) |
 
-Measured by CI's tfm-secure job: TF-M TF-Mv2.3.1
-(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
-arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
-secure image's growth with the partition, which also counts the manifest, the
-SPM tables and alignment, is 3672 B (3.5 KiB) of flash and 4192 B (4.0 KiB) of
-RAM. BL2 (MCUboot) is 49220 B (48.0 KiB) of flash and 26168 B (25.5 KiB) of
-RAM; BL2 and the secure image with the partition together are 135232 B
-(132.0 KiB) and 74992 B (73.2 KiB). See `docs/cortex-m/engineering.md`.
+Measured on `make tfm-secure`'s tree: TF-M TF-Mv2.3.1
+(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation with the partition
+only, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119. The link map counts our
+archive only; the secure image's growth with the partition, which also counts
+TF-M's attestation service and the crypto library's larger configuration, is
+26668 B (26.0 KiB) of flash and 7456 B (7.2 KiB) of RAM. BL2 (MCUboot) is
+49092 B (47.9 KiB) of flash and 26168 B (25.5 KiB) of RAM; BL2 and the secure
+image with the partition together are 157836 B (154.1 KiB) and 78560 B
+(76.7 KiB). See `docs/cortex-m/engineering.md`.
 
 ## Bench run
 
@@ -337,7 +338,12 @@ builds this board's to program no option byte
    TFM_WORK=<dir>` builds BL2 (MCUboot) and TF-M v2.3.1 with our DICE
    partition on fixed test inputs: a development image, never for a shipped
    board, and the one whose DeviceID key the host can derive for step 6. `make
-   tfm-secure` builds the same without the test inputs.
+   tfm-secure` builds the same without the test inputs and without TF-M's dummy
+   provisioning data, and it and `make tfm-image-set` refuse an image that still
+   holds any
+   ([why](../manifest-device-layers/engineering.md#mcuboots-measurements-under-tf-m)).
+   The hashes of the signing keys BL2 trusts are part of that data, so they are
+   written when the board is provisioned.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
    reads the non-secure code and data region from the TF-M build
    (`scripts/tfm-ns-layout.sh`), links our application there with
@@ -387,11 +393,12 @@ builds this board's to program no option byte
    - `APP_REFERENCE` is the approved image's reference, read over serial as
      for `make hw-enroll`
      ([the application reference](../development/hardware-enrollment.md#the-application-reference)).
-     For the development image it is also the last 32 bytes of the header's
-     `TFW_DICE_SMOKE_ATTEST_HEAD`.
+     It is the hash of step 4's signed image, which `make tfm-image-expected
+     TFM_SIGNED=<signed image>` reads: the last 32 bytes of
+     `TFW_DICE_SMOKE_ATTEST_HEAD` in the header it names.
    - `CRI_DIGEST` is optional and adds the two rows that check the request's
-     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` for the
-     development image.
+     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` in the same
+     header, for the development image.
 
 What the run shows and what it does not:
 

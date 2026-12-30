@@ -97,11 +97,15 @@ ADR #15 option (b1) and follow-up F1 (#608). The secure
 world is TF-M v2.3.1 Profile Medium with BL2 (MCUboot) and our DICE layer
 as an Application RoT partition (`src/tz/tfm`, built by `make tfm-secure
 BOARD=stm32h573i-dk`). `scripts/tfm-measure.sh` measures it on the
-STM32H573I-DK: two secure trees, both without TF-M's Initial Attestation
-(the DICE build turns it off), one with the partition; the partition is
-the secure image's growth and, separately, its own input sections in
-`tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`). `make scripts-test`
-runs `scripts/test_tfm_measure.py` over a fixture map.
+STM32H573I-DK: two secure trees, one plain and one with the partition and
+TF-M's Initial Attestation service. The partition reads the hash of the
+image BL2 booted from that service's token, and the build closes the service
+to the non-secure side
+([MCUboot's measurements under TF-M](../manifest-device-layers/engineering.md#mcuboots-measurements-under-tf-m)).
+The secure image's growth is therefore the partition's, the service's and that
+of the crypto configuration they need together; the partition's own share is
+its input sections in `tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`).
+`make scripts-test` runs `scripts/test_tfm_measure.py` over a fixture map.
 
 On the STM32H573I-DK BL2 is MCUboot: `mk/boot.mk` carries a soft tfw-boot row
 for the board (`stm32h573i-dk:soft:soft:p256-soft:0:0`) and none for its
@@ -114,23 +118,23 @@ against it on QEMU `mps2-an521` (the wire run, below).
 | Partition | flash | RAM | Source |
 |---|---|---|---|
 | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | `scripts/tfm-measure.sh` on the stub partition, ADR #15's F1 table (#483) |
-| our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in the `tfm-secure` CI job: TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
+| our DICE partition | 3624 B (3.5 KiB) | 4152 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh --dice-build` on `make tfm-secure`'s tree: TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation in the tree with the partition only, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
 
 The two figures for the partition differ in what they count. The link map
-counts our archive only: 3536 B of flash and 4151 B of RAM. The difference
-between the secure image with the partition (86012 B flash, 48824 B RAM)
-and without it (82340 B flash, 44632 B RAM) also counts the partition's
-manifest, the SPM's tables for it and alignment: 3672 B (3.5 KiB) of flash
-and 4192 B (4.0 KiB) of RAM. In the same run BL2 (MCUboot) is 49220 B
-(48.0 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the secure
-image with the partition 135232 B (132.0 KiB) and 74992 B (73.2 KiB).
+counts our archive only: 3624 B of flash and 4152 B of RAM. The secure image
+is 108744 B of flash and 52392 B of RAM with the partition and 82076 B and
+44936 B without it: 26668 B (26.0 KiB) of flash and 7456 B (7.2 KiB) of RAM
+more. By the two link maps 16740 B of that flash is TF-M's crypto library,
+which the tree with the partition builds with the extra crypto configuration
+described below; TF-M's attestation service and the two libraries that encode
+its token (`libtfm_t_cose_s.a`, `libqcbor.a`) are 5240 B. In the same run BL2
+(MCUboot) is 49092 B (47.9 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the
+secure image with the partition 157836 B (154.1 KiB) and 78560 B (76.7 KiB).
 
 The stub has no crypto and no builders; ours links the DICE core, the
-template walker, the UCCS encoder and the PSA Crypto provider, and at
-3.5 KiB of flash by either figure it comes in under the plan's estimate
-(4 to 6 KB).
-The figures above come from a secure image built without the extra crypto
-configuration described below.
+template walker, the UCCS encoder, the reader of the attestation token and the
+PSA Crypto provider, and at 3.5 KiB of flash it comes in under the plan's
+estimate (4 to 6 KB).
 The `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
 world: it is the SAU and NSC fixture QEMU mps2-an505 runs
 (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
@@ -156,9 +160,14 @@ reusing the job's fetch), builds the non-secure smoke image
 `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
 wrapper and boots BL2, the secure image and the smoke image with
 `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
-through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+through `psa_call` and asks TF-M's attestation service for a token, which
+must be refused. It passes only on `tfw-dice-smoke: PASS`, the key
 matching the one `make tfm-smoke-expected` derives on the host from the
-same development inputs. CI's tfm-secure job runs the smoke.
+same development inputs. An image cannot hold its own hash, so the smoke
+prints the evidence frame, and `scripts/tfm-smoke-attest-check.py` compares
+the firmware hash in it with the one in the signed smoke image
+(`make tfm-image-expected TFM_SIGNED=<signed image>`) and checks its
+signature. CI's tfm-secure job runs the smoke.
 profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
 randomized one), which the partition signs with, so without it `ATTEST`
 answers `TFW_ERR_CRYPTO`. For every platform, `scripts/tfm-build.sh`
@@ -204,12 +213,13 @@ boots BL2, the secure image and ours on one QEMU `mps2-an521`
 QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
 identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
 `ATTEST_CSR`. The frame and the certificate are verified against the
-development DeviceID key `make tfm-smoke-expected` derives on the host
+development DeviceID key `make tfm-image-expected` derives on the host
 (`DEVICEID`), and the certification request against the certificate's
 subject, the per-boot alias key, over the digest the same target derives
-(`CRI_DIGEST`). Then `TestTFMWire/enrol` (`xkms/e2e/tfm_wire_test.go`)
-enrols the image through go-xkms, with the development inputs' firmware
-hash as the application reference (`APP_REFERENCE`). The rows
+from the signed image (`CRI_DIGEST`). Then `TestTFMWire/enrol`
+(`xkms/e2e/tfm_wire_test.go`) enrols the image through go-xkms, with the
+signed image's own hash as the application reference (`APP_REFERENCE`). The
+rows
 it leaves out are named in the script's header with their reasons: the
 soft and element tiers' refusals, the firmware-measurement row (BL2
 measures the image here, not tfw-boot), `TestTFMWire/wire`, which the
