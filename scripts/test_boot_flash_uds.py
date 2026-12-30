@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import stat
@@ -581,6 +582,27 @@ class BootFlashUds(unittest.TestCase):
                 made = self.assert_one_programmer(self.provision(*args), checked)
                 self.assertTrue([c for c in made if "lock:r:-:h" in c])
 
+    def test_one_run_names_one_port_whatever_app_mk_reads_it_from(self):
+        # A port chosen by $<, the goal's ELF, or by $(1), which is nobody's
+        # argument here: the same one in the checks, the write and the last
+        # read of a run.
+        for line in ("ISP_PORT = $(PORT_$(suffix $<))",
+                     "ISP_PORT = $(if $(1),$(PORT_.hex),$(PORT_.elf))"):
+            app = self.app(line, "PORT_.elf = usb:first", "PORT_.hex = usb:second")
+            for goal in (self.provision, self.flash):
+                with self.subTest(line=line, goal=goal.__name__):
+                    made = self.assert_one_programmer(goal(app), ["-cusbasp", "-Pusb:first"])
+                    self.assertGreater(len(made), 1)
+
+    def test_boot_flash_writes_with_the_port_its_own_image_names(self):
+        # $< of boot-flash is the HEX, and so it is in every avrdude of it.
+        app = self.app("ISP_PORT = $(PORT_$(suffix $<))",
+                       "PORT_.elf = usb:first", "PORT_.hex = usb:second")
+        r = make([*self.vars, app, "boot-flash"], self.env)
+        self.assert_one_programmer(r, ["-cusbasp", "-Pusb:second"])
+        self.assertEqual(self.flashed_images()[0].read_bytes(),
+                         self.target.with_suffix(".hex").read_bytes())
+
     def test_no_other_variable_names_the_programmer(self):
         # BOOT_FLASH_ISP and BOOT_FLASH_ISP_FROM name nothing, whoever sets
         # them: a parent make that claims to be boot-provision-uds included.
@@ -597,6 +619,62 @@ class BootFlashUds(unittest.TestCase):
                     r = make([*self.vars, f"BOOT_PUBKEY={public_pem(self.image_key)}",
                               "ISP_PORT=usb:named", *args, goal], dict(self.env, **more))
                     self.assert_one_programmer(r, ["-cusbasp", "-Pusb:named"])
+
+    def by_app_target(self, goal, *extra):
+        """`goal` run as a prerequisite of a target an app.mk defines: that
+        target's name is the only goal make is given."""
+        app = self.app(".PHONY: app-release", f"app-release: {goal}")
+        return make([*self.vars, f"BOOT_PUBKEY={public_pem(self.image_key)}", app, *extra,
+                     "app-release"], self.env)
+
+    def assert_stopped_before_the_uds(self, r, *why):
+        for words in why:
+            self.assert_refused(r, words)
+        self.assertNotIn("a fresh UDS", r.stdout)
+        self.assert_part_untouched()
+
+    def test_a_target_of_the_application_runs_each_goal(self):
+        for goal in ("boot-flash-uds", "boot-provision-uds"):
+            with self.subTest(goal=goal):
+                self.assert_one_programmer(self.by_app_target(goal, "ISP_PORT=usb:named"),
+                                           ["-cusbasp", "-Pusb:named"])
+
+    def test_a_target_of_the_application_opens_no_refused_row(self):
+        # No refused soft row fits this part's boot section, so none links here.
+        # One that did would reach the recipe: the supported row's ELF stands
+        # for it, and -o has make take it as built.
+        for goal in ("boot-flash-uds", "boot-provision-uds"):
+            for row, why in ((["BOOT_OTA=1"],
+                              f"{goal}: {BOARD}:soft:soft:p256-soft:1:0"),
+                             (["BOOT_OTA=1", "BOOT_STORE=1"],
+                              f"{goal}: BOOT_OTA=1 BOOT_STORE=1 is two update paths")):
+                with self.subTest(goal=goal, row=row):
+                    elf = pathlib.Path(make_var("$(BOOT_TARGET)", [*self.vars, *row]) + ".elf")
+                    self.assertNotEqual(elf.parent, self.target.parent)
+                    elf.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(self.target.with_suffix(".elf"), elf)
+                    r = self.by_app_target(goal, *row, "-o", str(elf))
+                    self.assertNotIn("flashed; image SHA-256", r.stdout)
+                    self.assertNotIn("flashed, and NOT PROVISIONED", r.stdout)
+                    self.assert_stopped_before_the_uds(r, why)
+
+    def test_a_target_of_the_application_needs_the_profiles_eesave(self):
+        # The board's own directory, with a profile that does not say where
+        # EESAVE is.
+        board = self.run_dir / "board"
+        board.mkdir()
+        for f in (ROOT / "boards" / BOARD).iterdir():
+            (board / f.name).symlink_to(f)
+        profile = board / "profile.mk"
+        profile.unlink()
+        profile.write_text(f"include boards/{BOARD}/profile.mk\n"
+                           "undefine BOOT_EESAVE_FUSE\nundefine BOOT_EESAVE_BIT\n")
+        own = [f"BOARD_DIR={board}", f"BUILD_DIR={self.run_dir / 'build'}"]
+        for goal in ("boot-flash-uds", "boot-provision-uds"):
+            with self.subTest(goal=goal):
+                self.assert_stopped_before_the_uds(
+                    self.by_app_target(goal, *own),
+                    f"{goal}: boards/{BOARD}/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT")
 
     def test_a_tmpdir_from_the_command_line_alone_is_used(self):
         env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
@@ -813,6 +891,67 @@ class BootFlashUdsCortexM(test_cortex_m_flash.Bench):
             for extra in ("ARCH_LOCK_OPEN_REFUSED=", "-e"):
                 with self.subTest(board=board, extra=extra):
                     self.assert_provision_refused(("mk/arch/cortex-m.mk",), f"BOARD={board}", extra)
+
+
+class BootFlashUdsCortexMWrite(test_cortex_m_flash.Bench):
+    """`make boot-flash-uds` on a Cortex-M board, as far as the write."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # The patch needs the toolchain's objcopy; the stand-in only copies.
+        os.unlink(os.path.join(self.bin, "arm-none-eabi-objcopy"))
+        for tool in ("arm-none-eabi-gcc", "arm-none-eabi-objcopy"):
+            if shutil.which(tool) is None:
+                raise AssertionError(f"{tool} is not on PATH: this test builds tfw-boot, so it "
+                                     "runs in the toolchain image (scripts/in-toolchain-image.sh)")
+        self.tmpdir = pathlib.Path(self.tmp) / "tmpdir"
+        self.tmpdir.mkdir()
+        self.env["TMPDIR"] = str(self.tmpdir)
+        self.build = pathlib.Path(self.tmp) / "build"
+        key = throwaway_key(pathlib.Path(self.tmp) / "keys" / "k.pem")
+        self.vars = ["BOARD=stm32h573i-dk", f"BUILD_DIR={self.build}", f"BENCH_KEY={key}",
+                     "CM_PROBE_SERIAL=SN1", f"CM_RECORD_DIR={self.records}"]
+        for goal in ("board-record", "boot-bench"):
+            r = self.make(goal, *self.vars)
+            self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
+
+    def test_the_probe_is_given_the_patched_image_and_reads_it_back(self):
+        base = test_cortex_m_flash.BOARDS["stm32h573i-dk"]["base"]
+        before = len(self.calls())
+        r = self.make("boot-flash-uds", *self.vars)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("read back equal", r.stdout)
+
+        # One write at the boot region's base, and one read of it back.
+        with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+            written = bytes.fromhex(json.load(f)[str(int(base, 0))])
+        write, read = self.calls()[before:]
+        given = re.fullmatch(rf".* -d (\S+) {base} -v", write)
+        self.assertIsNotNone(given, write)
+        self.assertEqual(pathlib.Path(given[1]).parents[1], self.tmpdir)
+        self.assertTrue(read.endswith(f" -u {base} {len(written)} {given[1]}.readback"), read)
+
+        # The bench image with a UDS in its slot, a gap as erased flash.
+        bench = pathlib.Path(make_var("$(BOOT_BENCH)", self.vars) + ".hex")
+        at, size = symbol(make_var("$(ARCH_NM)", self.vars), bench.with_suffix(".elf"), "uds_slot")
+        image, at = ihex(bench), at - int(base, 0)
+        plain = bytes(image.get(a, 0xFF) for a in range(int(base, 0), max(image) + 1))
+        self.assertEqual(size, 32)
+        self.assertEqual(plain[at:at + size], b"\xff" * size)
+        self.assertNotIn(written[at:at + size], (b"\xff" * size, b"\0" * size))
+        self.assertEqual(written[:at] + plain[at:at + size] + written[at + size:], plain)
+
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
+        self.assertEqual(list(self.build.rglob("*.flash.*")), [])
+
+    def test_a_read_back_that_differs_fails_and_leaves_nothing(self):
+        self.env["FAKE_CORRUPT"] = test_cortex_m_flash.BOARDS["stm32h573i-dk"]["base"]
+        r = self.make("boot-flash-uds", *self.vars)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("boot-flash-uds: READ-BACK MISMATCH", r.stderr)
+        self.assertIn("boot-flash-uds: FAILED.", r.stderr)
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
 
 
 if __name__ == "__main__":

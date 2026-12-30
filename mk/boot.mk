@@ -1229,15 +1229,17 @@ $(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPO
 endif
 $(call BOOT_ARCH_GATE,boot-provision-uds,ARCH_LOCK_OPEN_REFUSED)
 endif
-BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
-ifneq ($(BOOT_GATED_GOAL),)
+# Why no image of this row is built or flashed, and empty for a supported one. override, or a command line that names it would open every row. A goal make is given is refused here, while make reads its files; the two that flash a UDS ask again in BOOT_UDS_GATE.
+override BOOT_ROW_REFUSED :=
 # One update path per image: tfw-boot opens a session over the UART or installs what the application staged in the external store, never both.
 ifeq ($(BOOT_OTA)$(BOOT_STORE),11)
-$(error $(BOOT_GATED_GOAL): BOOT_OTA=1 BOOT_STORE=1 is two update paths, and an image takes one. Choose BOOT_OTA=1 BOOT_STORE=0, OTA in tfw-boot, for an application built OTA_STAGE=0; or BOOT_OTA=0 BOOT_STORE=1, the external store, for an application built OTA_STAGE=1. See docs/ota/architecture.md$(BOOT_COMMA) "The 2560 with OTA and the store")
+override BOOT_ROW_REFUSED := BOOT_OTA=1 BOOT_STORE=1 is two update paths, and an image takes one. Choose BOOT_OTA=1 BOOT_STORE=0, OTA in tfw-boot, for an application built OTA_STAGE=0; or BOOT_OTA=0 BOOT_STORE=1, the external store, for an application built OTA_STAGE=1. See docs/ota/architecture.md, "The 2560 with OTA and the store"
+else ifeq ($(filter $(BOOT_ROW),$(BOOT_SUPPORTED)),)
+override BOOT_ROW_REFUSED := $(BOOT_ROW) (BOARD:BOOT_TIER:BOOT_MEASURE:BOOT_SIG:BOOT_OTA:BOOT_STORE) is not a supported configuration$(if $(BOOT_AB_OPTIONAL), (a trailing :ab is BOOT_AB=1)). $(if $(BOOT_FITS),For $(BOARD) the supported rows$(BOOT_COMMA) which fit$(BOOT_COMMA) are: $(BOOT_FITS),No tfw-boot configuration fits $(BOARD)). See BOOT_SUPPORTED in mk/boot.mk and docs/secure-boot/cli.md
 endif
-ifeq ($(filter $(BOOT_ROW),$(BOOT_SUPPORTED)),)
-$(error $(BOOT_GATED_GOAL): $(BOOT_ROW) (BOARD:BOOT_TIER:BOOT_MEASURE:BOOT_SIG:BOOT_OTA:BOOT_STORE) is not a supported configuration$(if $(BOOT_AB_OPTIONAL), (a trailing :ab is BOOT_AB=1)). $(if $(BOOT_FITS),For $(BOARD) the supported rows$(BOOT_COMMA) which fit$(BOOT_COMMA) are: $(BOOT_FITS),No tfw-boot configuration fits $(BOARD)). See BOOT_SUPPORTED in mk/boot.mk and docs/secure-boot/cli.md)
-endif
+BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
+ifneq ($(and $(BOOT_GATED_GOAL),$(BOOT_ROW_REFUSED)),)
+$(error $(BOOT_GATED_GOAL): $(BOOT_ROW_REFUSED))
 endif
 
 ## bootloader-candidate: measure a row that is not in BOOT_SUPPORTED yet
@@ -1269,14 +1271,19 @@ bootloader-candidate:
 
 .PHONY: bootloader-candidate
 
-BOOT_FLASH_GOAL := $(firstword $(filter boot-flash boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
-ifneq ($(BOOT_FLASH_GOAL),)
+# The same of the board's profile: on AVR the flash step reads EESAVE where the profile says it is.
+override BOOT_EESAVE_REFUSED :=
 ifeq ($(ARCH),avr)
 ifeq ($(and $(BOOT_EESAVE_FUSE),$(BOOT_EESAVE_BIT)),)
-$(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT, so boot-flash cannot check that the chip erase keeps the EEPROM)
+override BOOT_EESAVE_REFUSED := boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT, so boot-flash cannot check that the chip erase keeps the EEPROM
 endif
 endif
+BOOT_FLASH_GOAL := $(firstword $(filter boot-flash boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
+ifneq ($(and $(BOOT_FLASH_GOAL),$(BOOT_EESAVE_REFUSED)),)
+$(error $(BOOT_FLASH_GOAL): $(BOOT_EESAVE_REFUSED))
 endif
+# First in the recipes of boot-flash-uds and boot-provision-uds, which an application's own target can have as a prerequisite: make is then given that target's name, and the checks above see neither. make expands a whole recipe before it runs a line of it, so nothing is drawn, read or written.
+override BOOT_UDS_GATE = $(if $(BOOT_ROW_REFUSED),$(error $@: $(BOOT_ROW_REFUSED)))$(if $(BOOT_EESAVE_REFUSED),$(error $@: $(BOOT_EESAVE_REFUSED)))
 # The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. Refused whatever the goal is, since an application's own target can have boot-flash as a prerequisite. The rule pins them against an app.mk that sets either for one target.
 ifneq ($(filter-out file undefined,$(origin BOOT_EESAVE_FUSE) $(origin BOOT_EESAVE_BIT)),)
 $(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
@@ -1292,6 +1299,9 @@ $(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 # boot-provision-uds and mk/boot-bench.mk's boot-flash-uds run the same recipe, in BOOT_UDS_FLASH.
 boot-flash boot-flash-uds boot-provision-uds: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
+# ARCH_FLASH_IMAGE is the HEX a flash recipe of mk/arch/$(ARCH).mk writes: the goal's first prerequisite, and for the two goals that flash a UDS the patched copy in the directory BOOT_UDS_TMP made. override, so that no caller names another image; private, so that it stays out of what builds the ELF.
+override ARCH_FLASH_IMAGE = $<
+boot-flash-uds boot-provision-uds: private override ARCH_FLASH_IMAGE = $$hexdir/tfw-boot.hex
 # BOOT_FLASH_HEX is the image boot-flash writes: the build's, unless the caller names another.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
 boot-flash: $(BOOT_FLASH_HEX)
@@ -1320,7 +1330,7 @@ BOOT_NOT_BENCH = \
 # The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is. The steps on the part itself are mk/arch/$(ARCH).mk's: ARCH_UDS_PRECHECK before anything is read, ARCH_LOCK_OPEN before the UDS is drawn, ARCH_LOCK_LAST_STEP once it is written.
 ## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
 boot-provision-uds: $(BOOT_TARGET).elf
-	@set -o pipefail; $(ARCH_UDS_PRECHECK); \
+	@$(BOOT_UDS_GATE)set -o pipefail; $(ARCH_UDS_PRECHECK); \
 	 if [ ! -f "$$BENCH_PUBKEY" ]; then \
 	   echo "$@: REFUSED. BENCH_PUBKEY names no file (\"$$BENCH_PUBKEY\"): it is the bench key's public half in PEM, which BOOT_PUBKEY must not be." >&2; \
 	   echo "  On the bench: openssl pkey -in <the bench key> -pubout -out <file>. Nothing was drawn or written" >&2; exit 1; \
@@ -1335,7 +1345,7 @@ boot-provision-uds: $(BOOT_TARGET).elf
 	 if [ -e "$$BENCH_KEY" ]; then $(call BENCH_KEY_PUB,"$$tmp/bench.pub"); $(BOOT_NOT_BENCH); fi; \
 	 $(ARCH_LOCK_OPEN); \
 	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
-	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
+	 uds_elf=$$tmp/keyed.elf; uds_what="the release tfw-boot"; $(BOOT_UDS_FLASH); \
 	 $(ARCH_LOCK_LAST_STEP)
 
 .PHONY: boot-provision-uds

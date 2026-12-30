@@ -149,7 +149,8 @@ the file holds the platform block at `0x000` and the network block at `0x140`.
   of their own.
 - `mk/arch/avr.mk` sets `ISP_PROG ?= usbasp` and `ISP_PORT ?= usb`.
   `ARCH_BOOT_FLASH` there writes with
-  `$(ARCH_ISP) -v -Uflash:w:$<:i`, where `ARCH_ISP` is
+  `$(ARCH_ISP) -v -Uflash:w:$(ARCH_FLASH_IMAGE):i`, where `ARCH_FLASH_IMAGE` is
+  that first prerequisite or copy, and `ARCH_ISP` is
   `avrdude -p$(AVRDUDE_PART) -c$(ISP_PROG) -P$(ISP_PORT)`.
   It reads `EESAVE` first and refuses an erase that would take the EEPROM
   (step 3).

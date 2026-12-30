@@ -140,17 +140,18 @@ BOOT_UDS_TMP = \
 # avrdude names the bytes that differ when its verification fails, and in uds_slot those are the UDS: a filter for its lines that takes the byte values out and leaves the address.
 BOOT_UDS_HIDE = sed -u -E '/!=/s/\b0x[0-9a-fA-F]{1,2}\b/0x??/g'
 
-# $(call BOOT_UDS_FLASH,<elf>,<what it is>): <elf> flashed with 32 fresh random bytes in its uds_slot. Runs after BOOT_UDS_TMP and under pipefail, which carries the flash step's status past the filters; the bytes are only ever in files under $$tmp. Leaves the image's SHA-256 in $$sum.
-# The flash step is boot-flash's own recipe, with every check it makes, given the patched image as its $$<. It is expanded in the goal that calls it, so ARCH_ISP is the avrdude, part, programmer and port ARCH_LOCK_OPEN read the lock byte with: nothing said of boot-flash changes it, and the chip erase takes no board nobody checked.
+# The ELF $$uds_elf, which is $$uds_what, flashed with 32 fresh random bytes in its uds_slot. Runs after BOOT_UDS_TMP and under pipefail, which carries the flash step's status past the filters; the bytes are only ever in files under $$tmp. Leaves the image's SHA-256 in $$sum.
+# The flash step is boot-flash's own recipe, with every check it makes; the image it writes is ARCH_FLASH_IMAGE, which mk/boot.mk sets to the patched HEX for the two goals that flash a UDS.
+# This text takes no $$(call) argument and rebinds none of make's own variables, $$< or $$@, so ARCH_ISP expands in it to what it is in the rest of the recipe: the lock check, the chip erase and the last read of a run name one avrdude, part, programmer and port, whatever an app.mk reads ISP_PORT from.
 BOOT_UDS_FLASH = \
   (umask 077; head -c 32 /dev/urandom > "$$tmp/uds") && [ "$$(stat -c %s "$$tmp/uds")" = 32 ] || \
     { echo "$@: could not read 32 bytes from /dev/urandom; nothing was flashed" >&2; exit 1; }; \
-  $(call BOOT_SLOT_PATCH,$(1),uds_slot,$$tmp/uds,$$tmp/tfw-boot.elf); \
+  $(call BOOT_SLOT_PATCH,$$uds_elf,uds_slot,$$tmp/uds,$$tmp/tfw-boot.elf); \
   rm -f "$${tmp:?}/uds"; \
   $(ARCH_OBJCOPY) -O ihex -R .eeprom "$$tmp/tfw-boot.elf" "$$tmp/tfw-boot.hex" || exit 1; \
   sum=$$(sha256sum "$$tmp/tfw-boot.hex" | cut -d' ' -f1); \
-  echo "$@: $(2) with a fresh UDS, image SHA-256 $$sum; the UDS is not kept"; \
-  if ! { { ( $(foreach <,$$hexdir/tfw-boot.hex,$(ARCH_BOOT_FLASH)) ) 2>&1 >&9 9>&- | \
+  echo "$@: $$uds_what with a fresh UDS, image SHA-256 $$sum; the UDS is not kept"; \
+  if ! { { ( $(ARCH_BOOT_FLASH) ) 2>&1 >&9 9>&- | \
            $(BOOT_UDS_HIDE) >&2; } 9>&1 | $(BOOT_UDS_HIDE); }; then \
     echo "$@: FAILED. The image and its UDS are deleted, nothing kept. A make $@" >&2; \
     echo "  command above needs the other variables of this run too" >&2; \
@@ -159,8 +160,8 @@ BOOT_UDS_FLASH = \
 
 ## boot-flash-uds: flash the bench tfw-boot over ISP with a fresh UDS that is never kept (soft tier, development only)
 boot-flash-uds: $(BOOT_BENCH).elf
-	@set -o pipefail; $(BOOT_UDS_TMP); \
-	 $(call BOOT_UDS_FLASH,$<,the bench tfw-boot); \
+	@$(BOOT_UDS_GATE)set -o pipefail; $(BOOT_UDS_TMP); \
+	 uds_elf=$<; uds_what="the bench tfw-boot"; $(BOOT_UDS_FLASH); \
 	 echo "$$(date -u +%Y-%m-%dT%H:%M:%SZ) $$sum $(BOARD) tfw-boot-bench, UDS not kept" >> $(BOOT_UDS_RECORD); \
 	 echo "$@: flashed; image SHA-256 $$sum, added to $(BOOT_UDS_RECORD)"
 

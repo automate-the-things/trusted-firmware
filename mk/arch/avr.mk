@@ -112,7 +112,7 @@ ARCH_BOOT_FIRST_FLASH = \
       exit 1; \
     fi; \
     echo "$@: EESAVE is programmed ($(BOOT_EESAVE_FUSE)=$$now): the chip erase keeps the EEPROM"; \
-    $(ARCH_ISP) -v -Uflash:w:$<:i
+    $(ARCH_ISP) -v -Uflash:w:$(ARCH_FLASH_IMAGE):i
 
 ARCH_BOOT_FLASH = \
   if [ "$(BOOT_FIRST_FLASH)" = 1 ] && [ "$(BOOT_EEPROM_RESTORE)" = 1 ]; then \
@@ -124,7 +124,7 @@ ARCH_BOOT_FLASH = \
     *) echo "$@: could not read $(BOOT_EESAVE_FUSE): avrdude printed '$$fuse'" >&2; exit 1;; esac; \
   if [ $$(( (fuse >> $(BOOT_EESAVE_BIT)) & 1 )) -eq 0 ]; then \
     echo "$@: EESAVE is programmed ($(BOOT_EESAVE_FUSE)=$$fuse): the chip erase keeps the EEPROM"; \
-    $(ARCH_ISP) -v -Uflash:w:$<:i; \
+    $(ARCH_ISP) -v -Uflash:w:$(ARCH_FLASH_IMAGE):i; \
   elif [ "$(BOOT_FIRST_FLASH)" = 1 ]; then \
     $(ARCH_BOOT_FIRST_FLASH); \
   elif [ "$(BOOT_EEPROM_RESTORE)" = 1 ]; then \
@@ -132,7 +132,7 @@ ARCH_BOOT_FLASH = \
     echo "$@: EESAVE is not programmed ($(BOOT_EESAVE_FUSE)=$$fuse); saving the EEPROM to $$save"; \
     mkdir -p $(ARCH_RECORD_DIR) && \
     $(ARCH_ISP) -U eeprom:r:$$save:i && \
-    $(ARCH_ISP) -v -Uflash:w:$<:i && \
+    $(ARCH_ISP) -v -Uflash:w:$(ARCH_FLASH_IMAGE):i && \
     $(ARCH_ISP) -D -U eeprom:w:$$save:i && \
     $(ARCH_ISP) -U eeprom:r:$$save.readback:i || \
       { echo "$@: FAILED part-way. The EEPROM as it was is in $$save; write it back with:" >&2; \
