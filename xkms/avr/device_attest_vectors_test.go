@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Automate The Things, LLC
 //
 // This file is part of trusted-firmware.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -11,11 +14,11 @@ package avr
 // The simulator is the real firmware compiled for the host
 // (tfwsim-atecc608a, the element tier, the only one that mints DICE
 // evidence). These frames were captured from its wire by
-// testdata/record/record_test.go, run as
+// internal/record/record_test.go, run as
 //
 //	make BUILD_DIR=build/tmpl-v1 TFWSIM_ALIAS_TMPL=v1 tfwsim-atecc608a
 //	dir=$(make -s --no-print-directory BUILD_DIR=build/tmpl-v1 TFWSIM_ALIAS_TMPL=v1 host-dir | tail -n 1)
-//	cd xkms && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$PWD/../$dir go test -count=1 -v ./avr/testdata/record
+//	cd xkms && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$PWD/../$dir go test -tags record,tfwsim -count=1 -v ./avr/internal/record
 //
 // and pasted verbatim. They are LITERALS, not values computed by the code
 // they pin: a vector the adapter produced would move whenever the adapter
@@ -25,9 +28,9 @@ package avr
 // failure here is the firmware's evidence and go-xkms's verifier disagreeing.
 //
 // TFWSIM_ALIAS_TMPL=v1 on both the build and the run: the default build is
-// version 2 now, whose certificates the version-1 replay refuses (it
-// configures no anchor), and the build directory of its own keeps the two
-// templates' objects apart, as make xkms-test-v1 does.
+// version 2, whose certificates the version-1 replay refuses (it configures
+// no anchor), and the build directory of its own keeps the two templates'
+// objects apart, as make xkms-test-v1 does.
 //
 // The enrolment the frames answer:
 //

@@ -94,6 +94,7 @@ sdk-coverage	cd sdk/go && { go test -count=1 -coverprofile=../../coverage/sdk.ou
 xkms-coverage	{ go test -count=1 -tags codec_json -coverprofile=../coverage/xkms.out $pkgs \
 sdk-test	cd sdk/go && TFWSIM_ALIAS_TMPL=v2 go test -count=1 -tags tfwsim ./...
 xkms-test	cd xkms && TFWSIM_DIR=build/host go test -count=1 -tags codec_json,tfwsim \
+xkms-test	cd xkms && go vet -tags codec_json,record,tfwsim ./avr/internal/record && \
 boot-bridge-run	go test -count=1 -tags simavr -run '^TestOTAStageThroughTfwBoot$' ./cmd/tfwctl/
 boot-layers-run	go test -count=1 -timeout=30m -parallel=3 -tags simavr -run '^TestSimavrVersion3' ./cmd/tfwctl/
 sdk-lint	cd sdk/go && out=$(go test -count=1 -run '^TestAPISurface' . 2>&1) || \

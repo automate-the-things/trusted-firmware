@@ -120,7 +120,7 @@ func TestAliasCertificateRootTypeThroughDiceVerify(t *testing.T) {
 			// vendorInfo).
 			name:      "soft",
 			open:      startSoftSerial,
-			permitted: softRootPermitted,
+			permitted: notSecurePermitted,
 			deviceID:  softFactoryDeviceID,
 			want:      dice.RootTypeSoftware,
 		},

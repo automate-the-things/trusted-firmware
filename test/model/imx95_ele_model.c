@@ -20,6 +20,10 @@
  *   public key type 0x4112, ECDSA
  *   with SHA-256 0x06000609, verification status 0x5A3CC3A5 passed and
  *   0x2B4DD4B2 failed (hsm_key.h, hsm_common_def.h, hsm_verify_sign.h).
+ * - the MAC service 0x50/0x51 and the one-go MAC 0x52 (sab_mac.h), its
+ *   generation flag bit 0 (include/common/mac.h); HMAC key type 0x1100, the
+ *   sign message usage bit 10, HMAC-SHA256 0x03800009 (hsm_key.h,
+ *   hsm_common_def.h).
  *
  * Handles are the model's own numbers. Which rating a malformed request gets
  * is not in the pin; the model answers rating 0.
@@ -28,6 +32,7 @@
 
 #include <string.h>
 
+#include "sha256.h"
 #include "uECC.h"
 
 #define VER     0x06u
@@ -45,6 +50,9 @@
 #define C_MGMT_OPEN      0x40u
 #define C_MGMT_CLOSE     0x41u
 #define C_GENERATE       0x42u
+#define C_MAC_OPEN       0x50u
+#define C_MAC_CLOSE      0x51u
+#define C_MAC            0x52u
 #define C_SGEN_OPEN      0x70u
 #define C_SGEN_CLOSE     0x71u
 #define C_SIGN           0x72u
@@ -57,6 +65,10 @@
 #define PUB_TYPE_NIST    0x4112u
 #define KEY_BITS         256u
 #define ES256            0x06000609u
+#define KEY_TYPE_HMAC    0x1100u
+#define USE_SIGN_MSG     (1u << 10)
+#define HS256            0x03800009u
+#define MAC_GENERATE     1u
 #define PASSED           0x5A3CC3A5u
 #define FAILED           0x2B4DD4B2u
 
@@ -66,7 +78,9 @@
 #define H_MGMT    0x4D670001u
 #define H_SGEN    0x56E40001u
 #define H_SVER    0x5FE70001u
+#define H_MAC     0x3AC00001u
 #define KEY_FIRST 0x00010001u
+#define KEY_MAC   0x00010002u
 
 struct region {
     uint32_t addr, len;
@@ -166,9 +180,9 @@ static uint32_t rsp_words(uint32_t cmd)
 {
     switch (cmd) {
     case C_SESSION_OPEN: case C_STORE_OPEN: case C_MGMT_OPEN: case C_SGEN_OPEN:
-    case C_SVER_OPEN: case C_SIGN: case C_EXPORT: case C_VERIFY:
+    case C_SVER_OPEN: case C_SIGN: case C_EXPORT: case C_VERIFY: case C_MAC_OPEN:
         return 3u;
-    case C_GENERATE:
+    case C_GENERATE: case C_MAC:
         return 4u;
     default:
         return 2u;
@@ -205,10 +219,27 @@ static void close_svc(struct tfw_imx95_model *m, uint32_t cmd, uint32_t *h)
     ok(m, cmd, 2u, 0u, 0u);
 }
 
+/* KEY_GENERATE for an HMAC key: 256 bits, volatile, for signing messages with
+ * HMAC-SHA256, and no public key to write. */
+static void generate_hmac(struct tfw_imx95_model *m)
+{
+    const uint32_t *q = m->ele.req;
+
+    if ((q[4] >> 16) != KEY_BITS || q[5] != 0u || (q[3] & 0xFFFFu) != 0u || q[10] != 0u ||
+        q[7] != HS256) {
+        fail(m, C_GENERATE, 0u);
+        return;
+    }
+    (void)model_rng(st.mac_key, sizeof st.mac_key);
+    st.mac_usage  = q[6];
+    st.mac_key_id = (q[2] != 0u) ? q[2] : KEY_MAC;
+    ok(m, C_GENERATE, 4u, st.mac_key_id, 0u);
+}
+
 /* KEY_GENERATE: w[1] the service, w[2] the id asked, w[3] the public key
  * buffer's size (15:0), w[4] key type (15:0) and bits (31:16), w[5] the
- * lifetime, w[10] the public key buffer. Response: the id, then the public
- * key size (15:0). */
+ * lifetime, w[6] the usage, w[7] the permitted algorithm, w[10] the public
+ * key buffer. Response: the id, then the public key size (15:0). */
 static void generate(struct tfw_imx95_model *m)
 {
     const uint32_t *q = m->ele.req;
@@ -216,6 +247,10 @@ static void generate(struct tfw_imx95_model *m)
 
     if (st.mgmt == 0u || q[1] != st.mgmt) {
         fail(m, C_GENERATE, R_HANDLE);
+        return;
+    }
+    if ((q[4] & 0xFFFFu) == KEY_TYPE_HMAC) {
+        generate_hmac(m);
         return;
     }
     out = dma(q[10], 64u);
@@ -254,8 +289,44 @@ static void sign(struct tfw_imx95_model *m)
     ok(m, C_SIGN, 3u, 64u, 0u);
 }
 
+void tfw_imx95_ele_model_hmac(const uint8_t *key, uint8_t key_len, const uint8_t *data,
+                              uint16_t len, uint8_t out[32])
+{
+    tfw_hmac_sha256(key, key_len, data, len, out);
+}
+
+/* The one-go MAC: w[1] the service, w[2] the key, w[3] the message, w[4] the
+ * MAC buffer, w[5] the message's size, w[6] the buffer's size (15:0) and the
+ * flags (31:16), w[7] the algorithm, w[8] a plaintext key's size and type,
+ * w[9] and w[10] a context, w[11] reserved. Response: the verification
+ * status, 0 for a generation, and the MAC's size (15:0). */
+static void mac(struct tfw_imx95_model *m)
+{
+    static const uint8_t none[1];
+    const uint32_t *q = m->ele.req;
+    const uint8_t *data;
+    uint8_t *out;
+
+    if (st.mac == 0u || q[1] != st.mac) {
+        fail(m, C_MAC, R_HANDLE);
+        return;
+    }
+    data = (q[5] == 0u) ? none : dma(q[3], q[5]);
+    out  = dma(q[4], 32u);
+    if (m->ele.req_len != 13u || st.mac_key_id == 0u || q[2] != st.mac_key_id ||
+        (st.mac_usage & USE_SIGN_MSG) == 0u || q[5] > 0xFFFFu || (q[6] & 0xFFFFu) < 32u ||
+        (q[6] >> 16) != MAC_GENERATE || q[7] != HS256 ||
+        (q[8] | q[9] | q[10] | q[11]) != 0u || data == NULL || out == NULL) {
+        fail(m, C_MAC, 0u);
+        return;
+    }
+    tfw_imx95_ele_model_hmac(st.mac_key, (uint8_t)sizeof st.mac_key, data, (uint16_t)q[5], out);
+    ok(m, C_MAC, 4u, 0u, 32u);
+}
+
 /* PUB_KEY_RECOVERY: w[1] the key store, w[2] the key, w[4] the buffer, w[5]
- * its size. Response: the key's size (15:0). */
+ * its size. Response: the key's size (15:0). The HMAC key has no public half,
+ * and its id is refused. */
 static void export_key(struct tfw_imx95_model *m)
 {
     const uint32_t *q = m->ele.req;
@@ -366,8 +437,11 @@ void tfw_imx95_ele_model_answer(struct tfw_imx95_model *m)
         case C_SGEN_CLOSE:    close_svc(m, cmd, &st.sgen); break;
         case C_SVER_OPEN:     open_svc(m, cmd, st.session, &st.sver, H_SVER); break;
         case C_SVER_CLOSE:    close_svc(m, cmd, &st.sver); break;
+        case C_MAC_OPEN:      open_svc(m, cmd, st.store, &st.mac, H_MAC); break;
+        case C_MAC_CLOSE:     close_svc(m, cmd, &st.mac); break;
         case C_GENERATE:      generate(m); break;
         case C_SIGN:          sign(m); break;
+        case C_MAC:           mac(m); break;
         case C_EXPORT:        export_key(m); break;
         case C_VERIFY:        verify(m); break;
         case C_RANDOM:        random_bytes(m); break;

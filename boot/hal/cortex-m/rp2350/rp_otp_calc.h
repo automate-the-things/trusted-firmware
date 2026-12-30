@@ -26,12 +26,48 @@ static inline uint32_t tfw_rp_otp_page_row(uint32_t page)
     return page * TFW_RP_OTP_PAGE_ROWS;
 }
 
+/* The pages the part and its boot ROM leave to the user (§13.10): 0 to 2 hold
+ * the factory's data and the boot configuration, 61 the access keys, 62 and 63
+ * the lock words. The other functions here take any page, so a caller whose
+ * page is a constant asserts this of it. */
+#define TFW_RP_OTP_PAGE_IS_FREE(page) ((page) >= 3u && (page) <= 60u)
+
+/* ---- The error correction of an ECC row (§13.6.2): the 16 data bits, then
+ * six parity bits, the last over all below it. Bits 23:22 are both set when
+ * the row was written inverted (§13.6.1) and both clear when it was not. */
+static inline uint32_t tfw_rp_otp_ecc(uint16_t data)
+{
+    static const uint32_t covers[6] = {
+        0x00AD5Bu, 0x00366Du, 0x00C78Eu, 0x0007F0u, 0x00F800u, 0x1FFFFFu,
+    };
+    uint32_t i, row = data;
+
+    for (i = 0u; i < 6u; i++) {
+        uint32_t bits = row & covers[i];
+
+        for (; bits != 0u; bits &= bits - 1u) {
+            row ^= 1u << (16u + i);
+        }
+    }
+    return row;
+}
+
+/* Whether a raw row is one ECC write's, with no bit wrong. The part corrects
+ * one wrong bit as it reads; this does not take such a row. */
+static inline int tfw_rp_otp_is_ecc(uint32_t raw)
+{
+    uint32_t row = (raw >> 22) == 3u ? raw ^ TFW_RP_OTP_ROW_MASK : raw;
+
+    return row == tfw_rp_otp_ecc((uint16_t)row);
+}
+
 /* ---- The UDS on its page: 32 bytes in 16 ECC rows from the page's first,
  * and from its row 32 the complement of each whole raw row, ECC bits included
  * (§13.8.2). The two are 32 rows apart, so no even-aligned pair of rows holds
  * one of each: a guarded ECC read checks both rows of its pair
  * (RP2350-E17). */
 #define TFW_RP_OTP_UDS_ROWS          16u
+#define TFW_RP_OTP_UDS_LEN           (2u * TFW_RP_OTP_UDS_ROWS)
 #define TFW_RP_OTP_COMPLEMENT_OFFSET 32u
 
 static inline uint32_t tfw_rp_otp_uds_row(uint32_t page, uint32_t i)

@@ -742,8 +742,15 @@ func appCheck(ctx context.Context, d *tfw.Device, name string) {
 // layersCheck asks ATTEST_CERT for a certificate over a fresh nonce and holds
 // the claims set in it to the image's reference CoSWID in file.
 func layersCheck(ctx context.Context, d *tfw.Device, file string, app bool) {
-	ref, err := os.ReadFile(file)
+	dir, err := os.OpenRoot(filepath.Dir(file))
 	if err != nil {
+		fail("layers", err)
+	}
+	ref, err := dir.ReadFile(filepath.Base(file))
+	if err != nil {
+		fail("layers", err)
+	}
+	if err := dir.Close(); err != nil {
 		fail("layers", err)
 	}
 	nonce := make([]byte, tfw.AliasNonceLen)
@@ -813,8 +820,13 @@ func layersMatch(uccs, ref []byte, want []string) ([]tfw.Layer, error) {
 		return nil, fmt.Errorf("the claims set does not carry the reference's tag-id %x: it is another build's", tag[3:])
 	}
 	for _, l := range set.Layers {
-		// The file-entry's end: the digest, then fs-name (24).
-		entry := append(bytes.Clone(l.Measurement[:]), 0x18, 0x18, 0x60|byte(len(l.Name)))
+		// The file-entry's end: the digest, then fs-name (24), whose length
+		// fits the head's own five bits up to 23.
+		n := len(l.Name)
+		if n > 23 {
+			return nil, fmt.Errorf("layer name %q is longer than the 23 bytes a one-byte head holds", l.Name)
+		}
+		entry := append(bytes.Clone(l.Measurement[:]), 0x18, 0x18, 0x60|byte(n))
 		if !bytes.Contains(ref, append(entry, l.Name...)) {
 			return nil, fmt.Errorf("layer %q is %x, which is not the reference's", l.Name, l.Measurement)
 		}
