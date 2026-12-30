@@ -103,6 +103,33 @@ RUN --mount=type=secret,id=gomodauth --mount=type=secret,id=goproxy \
     for d in sdk/go test/integration/esp32 xkms; do (cd "$d" && retry go mod download && retry go list -m all >/dev/null); done
 RUN for d in sdk/go test/integration/esp32 xkms; do (cd "$d" && go mod verify) || exit 1; done
 
+# The esp32 image's module cache: the two modules its jobs build from, fetched without credentials. That image leaves the machine as a CI artifact, so no private module may be in it; without git and gomodauth here one cannot be fetched, and the build fails.
+FROM ${GO_IMAGE} AS esp32-modules
+ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMODCACHE=/gomodcache
+WORKDIR /src
+COPY sdk/go/go.mod sdk/go/go.sum ./sdk/go/
+COPY test/integration/esp32/go.mod test/integration/esp32/go.sum ./test/integration/esp32/
+RUN --mount=type=secret,id=goproxy \
+    set -eu; \
+    GO_BUILD_PROXY="$(cat /run/secrets/goproxy 2>/dev/null || :)"; \
+    GOPROXY="${GO_BUILD_PROXY:-https://proxy.golang.org}"; export GOPROXY; \
+    retry() { n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; n=$((n+1)); sleep $((n*5)); done; }; \
+    for d in sdk/go test/integration/esp32; do (cd "$d" && retry go mod download && retry go list -m all >/dev/null); done
+RUN for d in sdk/go test/integration/esp32; do (cd "$d" && go mod verify) || exit 1; done \
+    && chmod -R a+rX /gomodcache
+
+# Go, by version and checksum: the compiler is an input to the artefact the reproducible-build check pins. A stage of its own, so that esp32 takes it without base's module cache.
+FROM ${GO_IMAGE} AS go-install
+RUN apk add --no-cache curl tar
+COPY scripts/tool-pins.sh /tmp/tool-pins.sh
+RUN . /tmp/tool-pins.sh \
+    && curl -fsSLo /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
+    && echo "${GO_SHA256}  /tmp/go.tgz" > /tmp/go.sha256 \
+    && sha256sum -c /tmp/go.sha256 \
+    && mkdir /out \
+    && tar -C /out -xzf /tmp/go.tgz \
+    && rm /tmp/go.tgz
+
 # ---------------------------------------------------------------------------
 FROM ${BASE_IMAGE}@${BASE_DIGEST} AS base
 
@@ -122,12 +149,7 @@ RUN echo "==> Debian security refresh ${DEBIAN_REFRESH}" \
       ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Go, by version and checksum: the compiler is an input to the artefact the reproducible-build check pins.
-RUN . /etc/tfw/tool-pins.sh \
-    && curl -fsSLo /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
-    && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
-    && tar -C /usr/local -xzf /tmp/go.tgz \
-    && rm /tmp/go.tgz
+COPY --from=go-install /out/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}" \
     GOTOOLCHAIN=local \
     GOMODCACHE=/opt/go/mod
@@ -241,10 +263,10 @@ ENV IDF_PATH=/opt/esp/idf \
 ENTRYPOINT ["/opt/esp/entrypoint.sh"]
 CMD ["/bin/bash"]
 
-# Go, for the `wirecheck` host of the QEMU test and the Go tools esp32-build builds: base's install, from the same pin file, and base's module cache.
+# Go, for the `wirecheck` host of the QEMU test and the Go tools esp32-build builds: the install base has, and the modules of these two alone.
 COPY scripts/tool-pins.sh /etc/tfw/tool-pins.sh
-COPY --from=base /usr/local/go /usr/local/go
-COPY --from=base /opt/go /opt/go
+COPY --from=go-install /out/go /usr/local/go
+COPY --from=esp32-modules /gomodcache /opt/go/mod
 ENV PATH="/usr/local/go/bin:${PATH}" \
     GOTOOLCHAIN=local \
     GOMODCACHE=/opt/go/mod \

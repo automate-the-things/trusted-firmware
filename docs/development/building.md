@@ -42,11 +42,12 @@ docker/, build/  the toolchain images
 | Stage | Contents | Runs |
 |---|---|---|
 | `tools`, `modules` | build-only: the Go-built analysis tools at their pins; the module cache for `sdk/go`, `test/integration/esp32` and `xkms/`, fetched with the forge credentials as a BuildKit secret | nothing; copied into the stages below |
+| `go-install`, `esp32-modules` | build-only: Go by checksum, for `base` and `esp32`; the module cache for `sdk/go` and `test/integration/esp32` alone, fetched without credentials | nothing; copied into the stages below |
 | `base` | Debian trixie-slim by digest, the AVR, Arm Cortex-M and host toolchains and `qemu-system-arm` (`docker/packages.txt`), Go by checksum, a non-root user, the module cache with `GOPROXY=off` | nothing on its own |
 | `toolchain` | `base` + the `[toolchain]` packages (cppcheck, gcovr, lcov, clang-format/-tidy, PyYAML), golangci-lint, actionlint, gosec, govulncheck, trivy, gh, shellcheck, cmake, git, jq | build, test, security, deps-check; `integration-test-cortex-m` |
 | `integration` | `base` + the source baked in, no setuid bits, non-root | integration-test; `compose.yaml` beside it runs it read-only, without network or capabilities |
 | `esp32-build` | build-only: Espressif's `espressif/idf:v5.5.5` by digest, with the pinned chips' tools and QEMU | nothing; its ESP-IDF tree is copied into `esp32` |
-| `esp32` | Ubuntu by digest, the ESP-IDF tree from `esp32-build`, its QEMU, Go and the module cache | `esp32-build`, `esp32-qemu-test` |
+| `esp32` | Ubuntu by digest, the ESP-IDF tree from `esp32-build`, its QEMU, Go and the module cache of `esp32-modules`: no private module, as CI hands this image on as an artifact | `esp32-build`, `esp32-qemu-test` |
 | `optee` | `base` + the host packages the pinned OP-TEE build needs | the OP-TEE targets (`mk/optee.mk`) |
 
 Every version is in `scripts/tool-pins.sh`. The Dockerfile sources it, and
@@ -63,7 +64,7 @@ make integration-test               # stage 3 in the integration image, under co
 `MODULE_ENV_FILE` holds the forge credentials (`GOPRIVATE` and the git
 `GIT_CONFIG_*` lines) that reach the private go-xkms. They go in as a BuildKit
 secret, never a build argument or a layer; without them `xkms/`'s modules do
-not resolve and the build fails.
+not resolve and the build fails. The `esp32` image needs none.
 
 On github.com a CI run builds the `esp32` image at most once. Its tag is the
 hash of its inputs (`make -s esp32-hash`). `toolchain-image.yml` publishes it
