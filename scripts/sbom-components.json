@@ -200,6 +200,14 @@
     "licence_file": "gcc source: libgcc/libgcc2.c"
   },
   {
+    "name": "op-tee/mbedtls",
+    "pin_file": "mk/optee.mk",
+    "version_key": "OPTEE_RELEASE",
+    "link_optee": "libmbedtls.a",
+    "licence": "Apache-2.0 OR GPL-2.0-or-later",
+    "licence_file": "optee_os/lib/libmbedtls/mbedtls/LICENSE"
+  },
+  {
     "name": "repo",
     "pin_file": "mk/optee.mk",
     "version_key": "OPTEE_REPO_TAG",

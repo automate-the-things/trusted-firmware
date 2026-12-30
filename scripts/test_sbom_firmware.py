@@ -358,10 +358,12 @@ if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "ins
 
     def test_a_trusted_application_lists_its_kit(self):
         self.link("/out/ta/tfw_ta.o", "/out/ta/user_ta_header.o", "/kit/lib/libutee.a(tee_api.o)",
-                  "/kit/lib/libutils.a(memcpy.o)", "/tools/lib/gcc/libgcc.a(lse-init.o)")
+                  "/kit/lib/libutils.a(memcpy.o)", "/tools/lib/gcc/libgcc.a(lse-init.o)",
+                  # libutee's entry starts its big numbers, which are Mbed TLS's: every TA links it.
+                  "/kit/lib/libmbedtls.a(bignum.o)")
         release = re.search(r"^OPTEE_RELEASE *:= (\S+)", read("mk/optee.mk"), re.M)[1]
         self.assertEqual(self.versions("optee", "--own", "tfw_*.o"),
-                         dict.fromkeys(("OP-TEE", "op-tee/libgcc"), release))
+                         dict.fromkeys(("OP-TEE", "op-tee/libgcc", "op-tee/mbedtls"), release))
 
     def test_a_linked_component_with_no_table_entry_fails_the_target(self):
         for build, linked in (("esp_idf", "esp-idf/bt/libbt.a(host.c.obj)"),
