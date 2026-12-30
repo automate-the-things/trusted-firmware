@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The reader of an MCUboot image's length and security counter
+ * The reader of an MCUboot image's length, security counter and version
  * (src/tz/mcuboot_image.c, #1692), over images composed here from the layout
  * its header cites.
  *
@@ -19,6 +19,8 @@
 #define HDR_SIZE  48u
 #define PAYLOAD   20u
 #define COUNTER   0x01020304ul
+/* The header's version 0.0.7. */
+#define VERSION   7u
 /* Entries the reader has no use for: a dependency, and MCUboot's own hash. */
 #define TLV_OTHER 0x40u
 #define TLV_HASH  0x10u
@@ -40,6 +42,14 @@ static void put_tlv(uint32_t at, uint16_t type, uint32_t len)
     tfw_boot_wr_u16(&image[at + 2u], (uint16_t)len);
 }
 
+static void put_version(uint8_t major, uint8_t minor, uint16_t revision, uint32_t build)
+{
+    image[TFW_MCUBOOT_HDR_VERSION]      = major;
+    image[TFW_MCUBOOT_HDR_VERSION + 1u] = minor;
+    tfw_boot_wr_u16(&image[TFW_MCUBOOT_HDR_VERSION + 2u], revision);
+    tfw_boot_wr_u32(&image[TFW_MCUBOOT_HDR_BUILD], build);
+}
+
 static void compose(void)
 {
     memset(image, 0xA5, sizeof image);
@@ -47,6 +57,7 @@ static void compose(void)
     tfw_boot_wr_u16(&image[TFW_MCUBOOT_HDR_SIZE], HDR_SIZE);
     tfw_boot_wr_u16(&image[TFW_MCUBOOT_HDR_PROT_SIZE], PROT_LEN);
     tfw_boot_wr_u32(&image[TFW_MCUBOOT_HDR_IMG_SIZE], PAYLOAD);
+    put_version(0u, 0u, VERSION, 0u);
     put_tlv(PROT_AT, TFW_MCUBOOT_TLV_PROT_MAGIC, PROT_LEN);
     put_tlv(OTHER_AT, TLV_OTHER, 2u);
     put_tlv(CNT_AT, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
@@ -58,23 +69,30 @@ static void compose(void)
 /* The image read with the bytes from..to as its tail. */
 static void assert_reads(uint32_t from, uint32_t to)
 {
-    tfw_mcuboot_image_t got = { 0u, 0u };
+    tfw_mcuboot_image_t got = { 0u, 0u, 0u };
 
     TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_mcuboot_read(image, &image[from], from, to - from, &got));
     TEST_ASSERT_EQUAL_UINT32(IMAGE_LEN, got.len);
     TEST_ASSERT_EQUAL_HEX32(COUNTER, got.counter);
+    TEST_ASSERT_EQUAL_HEX32(VERSION, got.version);
 }
 
-/* Refused, and the image is whole again after. */
-static void assert_refused(uint32_t from, uint32_t to)
+/* Refused with st, and the image is whole again after. */
+static void assert_refused_with(tfw_status_t st, uint32_t from, uint32_t to)
 {
-    tfw_mcuboot_image_t got = { 1u, 2u };
+    tfw_mcuboot_image_t got = { 1u, 2u, 3u };
 
-    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_CRYPTO,
+    TEST_ASSERT_EQUAL_HEX8(st,
                            tfw_mcuboot_read(image, &image[from], from, to - from, &got));
     TEST_ASSERT_EQUAL_UINT32(1u, got.len);
     TEST_ASSERT_EQUAL_UINT32(2u, got.counter);
+    TEST_ASSERT_EQUAL_UINT32(3u, got.version);
     compose();
+}
+
+static void assert_refused(uint32_t from, uint32_t to)
+{
+    assert_refused_with(TFW_ERR_CRYPTO, from, to);
 }
 
 void setUp(void) { compose(); }
@@ -99,6 +117,34 @@ static void test_reads_the_length_and_the_security_counter(void)
     put_tlv(REST_AT, TFW_MCUBOOT_TLV_SEC_CNT, 4u);
     tfw_boot_wr_u32(&image[REST_AT + TFW_MCUBOOT_TLV_LEN], COUNTER + 1u);
     put_tlv(REST_AT + 8u, TFW_MCUBOOT_TLV_MAGIC, TFW_MCUBOOT_TLV_LEN);
+    assert_reads(0u, IMAGE_LEN);
+}
+
+static void test_reads_the_version_as_one_number(void)
+{
+    tfw_mcuboot_image_t got = { 0u, 0u, 0u };
+
+    /* 8, 8 and 16 bits, the major number the highest. */
+    put_version(0x12u, 0x34u, 0x5678u, 0u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_mcuboot_read(image, image, 0u, IMAGE_LEN, &got));
+    TEST_ASSERT_EQUAL_HEX32(0x12345678ul, got.version);
+    put_version(0xFFu, 0xFFu, 0xFFFFu, 0u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, tfw_mcuboot_read(image, image, 0u, IMAGE_LEN, &got));
+    TEST_ASSERT_EQUAL_HEX32(UINT32_MAX, got.version);
+
+    /* A build number has no place in it, in any of its bytes. */
+    for (unsigned bit = 0u; bit < 32u; bit += 8u) {
+        put_version(0u, 0u, VERSION, 1ul << bit);
+        assert_refused_with(TFW_ERR_PROTECTED_REGION, 0u, IMAGE_LEN);
+    }
+    /* Of an image that is malformed too, that is the answer. */
+    put_version(0u, 0u, VERSION, 1u);
+    image[REST_AT] ^= 1u;
+    assert_refused(0u, IMAGE_LEN);
+
+    /* The bytes beside the two fields are not read. */
+    image[TFW_MCUBOOT_HDR_VERSION - 1u] ^= 0xFFu;
+    image[TFW_MCUBOOT_HDR_BUILD + 4u] ^= 0xFFu;
     assert_reads(0u, IMAGE_LEN);
 }
 
@@ -201,6 +247,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_reads_the_length_and_the_security_counter);
+    RUN_TEST(test_reads_the_version_as_one_number);
     RUN_TEST(test_refuses_each_structural_fault);
     RUN_TEST(test_refuses_a_malformed_entry_in_either_area);
     return UNITY_END();

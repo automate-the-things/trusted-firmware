@@ -1,6 +1,6 @@
 # Cortex-M — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 ## Files
@@ -241,6 +241,63 @@ TF-M accepts the partition only with `PLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT`,
 (`config/check_config.cmake`); the first and the last are among the arguments
 `arm/mps2/an521` is given. A platform `scripts/tfm-build.sh` does not name
 builds with its own settings and without the check.
+
+### The security counter
+
+Read in TF-M v2.3.1 (`0b40d7806136baadf489febf8e2f91bf87aca63d`) and MCUboot
+v2.4.0. MCUboot's counter for the non-secure image, `PLAT_NV_COUNTER_BL2_1`, is
+the authority against a rollback. The update adapter, `src/tz/ota_fwu_psa.c`,
+cannot read it, and holds an update against the number of the last confirmed
+image instead.
+
+| Fact | Read in |
+|---|---|
+| BL2 raises the counter to the running image's only when that image is confirmed (`image_ok`) or carries no swap trailer. A trial boot leaves it, so the earlier image can come back | MCUboot `boot/bootutil/src/loader.c`, `boot_update_hw_rollback_protection` |
+| A boot whose counter update fails is an error of that boot | The same function |
+| No partition may use BL2's counters: Protected Storage has its own, and a non-secure caller the non-secure ones | TF-M `platform/ext/common/template/nv_counters_template.c` and `platform/ext/target/rpi/rp2350/nv_counters.c`, `tfm_plat_nv_counter_permissions_check` |
+| An equal counter is accepted | [MCUboot's design page](../reference/mcuboot/design.md), "Hardware-based downgrade prevention" |
+| With a revert, the counter rises only after the new image's health check | [TF-M's rollback page](../reference/tf-m/secure_boot_rollback_protection.rst), "Boot flow with anti-rollback protection" |
+
+Where the counter is kept decides how high it counts:
+
+| Platform | Store | Highest number | Can it go back |
+|---|---|---|---|
+| `arm/mps2/an521` under QEMU | The default store, one bit a step in 64 bytes (`nv_counters_template.c`, `flash_otp_nv_counters_backend.h`), in emulated flash | 512; `TFW_FWU_COUNTER_MAX` is 511 | Yes: a new run starts from nothing |
+| `stm/stm32h573i_dk` | The default store, in internal flash: one 8 KB sector and its backup (`flash_layout.h`) | 512; `TFW_FWU_COUNTER_MAX` is 511 | Not by software. A bench erase of the flash clears it |
+| `rpi/rp2350` | OTP, one 16-bit half a step in 64 bytes (`nv_counters.c`, `rp2350_otp.c`) | 32 | **No** |
+
+`TFW_FWU_COUNTER_MAX` has no default: a build that does not name it does not
+compile. `OTA_END` refuses a number above it: once such an image is confirmed,
+a counter the store cannot hold stops its boot. 511 leaves the last step free.
+
+### A trial over a reset
+
+After a reset the Firmware Update partition answers `psa_fwu_query` from the
+image alone (`tfm_mcuboot_fwu.c`, `fwu_bootloader_get_image_info`):
+
+| MCUboot's boot | State after it | Version it answers |
+|---|---|---|
+| Test swap: the new image runs, not confirmed | `TRIAL` | The new image's |
+| The new image runs, confirmed | `READY` | The new image's |
+| Revert: the trial was not confirmed, and the earlier image is back | `READY` | The earlier image's |
+| The new image was not valid, and the earlier image still runs | `READY` | The earlier image's |
+
+The last three are one state. The partition records no result of an update, as
+[TF-M's page](../reference/tf-m/tfm_fwu_service.rst), "Limitations of current
+implementation", says, and a component with volatile staging returns to `READY`
+(PSA Firmware Update API 1.0.0, "Component with volatile staging"). So the
+adapter keeps one record in Internal Trusted Storage
+(`src/tz/ota_fwu_record.c`), written before the install, and settles it at the
+start against the state and the version. `OTA_INFO` reports from it.
+
+- An image that was flashed without `image_ok` also answers `TRIAL`. With no
+  record that names it, it is not a trial of the update path, and
+  `OTA_CONFIRM` does not take it.
+- `psa_fwu_accept` sets `image_ok` (`fwu_bootloader_mark_image_accepted`). The
+  counter rises at the next boot, but the floor moves at the confirm, so no
+  older image comes in between.
+- The version is the MCUboot header's: major, minor and revision, read as one
+  number of 8, 8 and 16 bits.
 
 ## Remaining work
 

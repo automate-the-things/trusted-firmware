@@ -206,7 +206,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c test/unit/test_dice_core.c \
                             test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c test/unit/test_dice_client_psa.c \
                             test/unit/test_ota_fwu_psa.c test/unit/test_mcuboot_image.c test/unit/test_attest_root.c \
-                            test/unit/test_ota_gate_trailer.c test/unit/test_hsslms.c, \
+                            test/unit/test_ota_gate_trailer.c test/unit/test_ota_fwu_record.c test/unit/test_hsslms.c, \
                             $(wildcard test/unit/test_*.c))
 TEST_BINS   := $(patsubst test/unit/%.c,$(HOST_DIR)/%,$(TEST_SRCS))
 # The crypto tiers' mutation suites (#163) have their own links below.
@@ -1824,15 +1824,23 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
                                   $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The stager over the PSA Firmware Update API, against a fake of TF-M's service
-# (#1692), with the real install gate and the soft tier's verify.
+# and one of its storage (#1692), with the real install gate and the soft tier's
+# verify, for a security counter as large as TF-M's default store holds.
 $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
+                              src/tz/ota_fwu_record.c \
                               boot/boot_image.c src/core/ota_auth.c \
                               src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c boot/boot_cose.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
-                              test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
+                              test/mock/psa_fwu_fake.c test/mock/psa_its_fake.c \
+                              boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FWU_COUNTER_MAX=511u -Itools/suit-emit \
+	    $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The update record over a fake of PSA Internal Trusted Storage (#1692).
+$(HOST_DIR)/test_ota_fwu_record: test/unit/test_ota_fwu_record.c src/tz/ota_fwu_record.c test/mock/psa_its_fake.c \
+                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The install gate of a board with no tfw-boot, its signatures made by micro-ecc
 # and checked by the soft tier's verify (#1692).
 $(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c \
@@ -2212,6 +2220,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
                     $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition $(HOST_DIR)/test_dice_client_psa \
                     $(HOST_DIR)/test_ota_fwu_psa $(HOST_DIR)/test_mcuboot_image $(HOST_DIR)/test_ota_gate_trailer \
+                    $(HOST_DIR)/test_ota_fwu_record \
                     $(HOST_DIR)/test_dice_core_els \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \

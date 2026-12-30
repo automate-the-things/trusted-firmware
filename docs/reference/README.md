@@ -1,6 +1,6 @@
 # Reference: the standards this repository implements
 
-> **Status: REFERENCE** · Scope: `docs/reference/` · Last verified: 2026-12-27
+> **Status: REFERENCE** · Scope: `docs/reference/` · Last verified: 2026-12-29
 > One entry per document the code implements or is checked against, with its edition and its pin.
 
 A standard is implemented precisely, and nothing is designed in its place
@@ -28,6 +28,7 @@ code is copied.
 | [`NIST.FIPS.180-4.pdf`](NIST.FIPS.180-4.pdf) | Secure Hash Standard (SHA-256) | FIPS 180-4, August 2015 | `src/crypto/sha256.c` |
 | [`NIST.FIPS.186-4.pdf`](NIST.FIPS.186-4.pdf) | Digital Signature Standard (DSS) | FIPS 186-4, July 2013, superseded by FIPS 186-5 | The P-256 curve parameters only (D.1.2.3), as the STM32H5's PKA takes them: `src/crypto/stm32h5/h5_pka.c` |
 | [`NIST.FIPS.186-5.pdf`](NIST.FIPS.186-5.pdf) | Digital Signature Standard (DSS) | FIPS 186-5, February 2023 | ECDSA verification over a digest only (§6.4.2): `src/crypto/soft/verify_p256.c`, `boot/verify/verify_p256_soft.c` and `boot/hal/esp32/verify_digest_soft.c`, whose curve arithmetic is micro-ecc's; `boot/hal/esp32/verify_p256_rom.c`, whose is the ROM's |
+| [`NIST.SP.800-193.pdf`](NIST.SP.800-193.pdf) | Platform Firmware Resiliency Guidelines | SP 800-193, May 2018 | Rollback only (§4.2.1): no image below the floor is installed, `src/tz/ota_fwu_psa.c` |
 | [`rfc2104.txt`](rfc2104.txt) | HMAC: Keyed-Hashing for Message Authentication | RFC 2104 | `src/crypto/sha256.c` (HMAC-SHA256); `boot/tier/cdi_soft.c` |
 | [`rfc8032.txt`](rfc8032.txt) | Edwards-Curve Digital Signature Algorithm (EdDSA) | RFC 8032 | Ed25519 verify only: `boot/verify/verify_ed25519_donna.c` over the vendored `src/third_party/ed25519-donna/` |
 | [`rfc5227.txt`](rfc5227.txt) | IPv4 Address Conflict Detection | RFC 5227 | The probe of the address DHCP offers, by lwIP, switched on in `src/hal/cortex-m/stm32h5/lwipopts.h` |
@@ -54,13 +55,20 @@ code is copied.
 | [`rfc2131.txt`](rfc2131.txt) | Dynamic Host Configuration Protocol | RFC 2131 | The client's INIT, SELECTING, REQUESTING, BOUND, RENEWING and REBINDING, the ARP probe and DHCPDECLINE (no DHCPRELEASE; T1 and T2 always the §4.4.5 defaults): `src/net/dhcp.c` |
 | [`rfc2132.txt`](rfc2132.txt) | DHCP Options and BOOTP Vendor Extensions | RFC 2132 | Options 1, 3, 50, 51, 53, 54, 55 and the pad and end options; 52 is recognised only to discard the message: `src/net/dhcp.c` |
 | [`rfc9562.txt`](rfc9562.txt) | Universally Unique IDentifiers (UUIDs) | RFC 9562 | The trusted application's version 4 UUID (`TFW_TA_UUID`, as a `TEE_UUID` or `TEEC_UUID` initialiser): `optee/ta/include/tfw_ta.h`; the client's check of its fields in RFC 9562's order (`tfw_check_uuid`): `optee/check/check.c`; [`../optee-trustzone/api.md`](../optee-trustzone/api.md) |
+| [`rfc9124.txt`](rfc9124.txt) | A Manifest Information Model for Firmware Updates in Internet of Things (IoT) Devices | RFC 9124 | `REQ.SEC.SEQUENCE` only (§4.3.1), a sequence number below the installed one is refused: `src/tz/ota_fwu_psa.c` |
 | [`draft-ietf-suit-manifest-38.txt`](draft-ietf-suit-manifest-38.txt) | A Concise Binary Object Representation (CBOR)-based Serialization Format for the Software Updates for Internet of Things (SUIT) Manifest | draft, **pinned -38**; this copy omits the one example private key in Appendix B, which the repository's secret scan rejects | The subset in `docs/ota/adr-ota-image-format-and-trust.md`: `src/core/suit.c`, `tools/suit-emit/`; integrated payloads (§5.5, §7.5), the subset in `docs/hsm-self-defence/adr-response-policy-format.md` D1: `src/core/suit_integrated.c` (`tfw_suit_read_integrated`) |
 | [`draft-ietf-suit-mti-23.txt`](draft-ietf-suit-mti-23.txt) | Mandatory-to-Implement Algorithms for Authors and Recipients of SUIT Manifests | draft, **pinned -23** | Authentication half of `suit-sha256-es256-ecdh-a128ctr`: `src/core/suit.c` |
 | [`imx-sm/proto.md`](imx-sm/proto.md), [`imx-sm/scmi_lmm.h`](imx-sm/scmi_lmm.h), [`imx-sm/LICENSE.txt`](imx-sm/LICENSE.txt) | NXP, *i.MX System Manager* (imx-sm, BSD-3-Clause): its SCMI vendor protocols (`sm/rpc/scmi/proto.md`) and the Logical Machine Management protocol's client API (`components/scmi/scmi_lmm.h`) | release tag `rel_imx_sm_2026q3` (commit `eec23287`), from <https://github.com/nxp-imx/imx-sm>, byte for byte | The LMM protocol's id (0x80, the protocol table) and LMM_SHUTDOWN: its message id and layout ("Lmm: LMM_SHUTDOWN"), its flags and statuses (`SCMI_LmmShutdown`): `src/hal/cortex-m/imx95/scmi.c`. Not LMM's other messages |
 | [`aapcs32-2025Q4.rst`](aapcs32-2025Q4.rst) | Procedure Call Standard for the Arm Architecture (AAPCS, Arm IHI 0042) | abi-aa release 2025Q4, from <https://github.com/ARM-software/abi-aa> (`aapcs32/aapcs32.rst`), CC-BY-SA-4.0 | The stack constraint at a public interface, SP mod 8 = 0 ("The Stack" › "Stack constraints at a public interface"): the stack top in `mk/arch/cortex-m.mk`, the jump in `boot/hal/cortex-m/boot_hal_cortex-m.c` |
+| [`IHI0093-PSA_Certified_Firmware_Update_API-1.0.0.pdf`](IHI0093-PSA_Certified_Firmware_Update_API-1.0.0.pdf) | PSA Certified Firmware Update API (Arm IHI 0093) | 1.0.0, August 2023, from <https://arm-software.github.io/psa-api/fwu/1.0/>, CC-BY-SA-4.0 | The update client's side, for one component with volatile staging: "Manifest verification", "Firmware image verification" and "Component with volatile staging": `src/tz/ota_fwu_psa.c`, `src/tz/ota_fwu_record.c` |
+| [`tf-m/tfm_fwu_service.rst`](tf-m/tfm_fwu_service.rst), [`tf-m/secure_boot_rollback_protection.rst`](tf-m/secure_boot_rollback_protection.rst), [`tf-m/license.rst`](tf-m/license.rst) | Trusted Firmware-M (BSD-3-Clause), the design pages *Firmware Update Service* (`docs/design_docs/services/`) and *Rollback protection in TF-M secure boot* (`docs/design_docs/booting/`) | v2.3.1 (commit `0b40d7806136baadf489febf8e2f91bf87aca63d`), from <https://github.com/TrustedFirmware-M/trusted-firmware-m>, byte for byte | What the service keeps over a reset ("Limitations of current implementation") and when the counter may rise ("Boot flow with anti-rollback protection"): `src/tz/ota_fwu_psa.c`, `src/tz/ota_fwu_record.c` |
+| [`mcuboot/design.md`](mcuboot/design.md), [`mcuboot/LICENSE`](mcuboot/LICENSE), [`mcuboot/NOTICE`](mcuboot/NOTICE) | MCUboot (Apache-2.0), *Bootloader design* (`docs/design.md`) | v2.4.0, from <https://github.com/mcu-tools/mcuboot>, byte for byte | The swap types and "Hardware-based downgrade prevention", as the update adapter relies on them: `src/tz/ota_fwu_psa.c`, `src/tz/ota_fwu_record.c` |
 
 The imx-sm licence allows a copy that keeps its notice: `LICENSE.txt` is the
 tree's, and `scmi_lmm.h` carries its own. None of the three files is built.
+The TF-M and MCUboot licences allow the same: each directory holds its tree's
+licence, and MCUboot's `NOTICE`. A relative link in `mcuboot/design.md` points
+into MCUboot's own tree.
 
 ## Not redistributable
 
@@ -103,7 +111,8 @@ Why each is listed, not copied:
 - **TCG, GlobalPlatform:** the specification licence forbids a copy.
 - **IEEE 802.3:** a copyright and no licence to redistribute.
 - **Arm DEN0056 and the Arm documents under "Cortex-M sources":** Arm
-  proprietary, no redistribution. The AAPCS is CC-BY-SA-4.0, so it is copied.
+  proprietary, no redistribution. The AAPCS and the PSA Firmware Update API
+  are CC-BY-SA-4.0, so they are copied.
 - **NXP's manuals, data sheets and application notes; Infineon's documents:**
   a copyright and no licence to redistribute.
 - **The Linux kernel and its documentation, U-Boot:** GPL-2.0, which does not
