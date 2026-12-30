@@ -12,6 +12,13 @@ FAKE_SHORT fewer than asked when that is set. A write erases what it covers:
 every stored write that shares a byte with it is dropped first. A read at the
 address FAKE_CORRUPT names gives its first byte inverted, a part that reads
 back other than written. It talks to no device.
+
+pyocd's register reads follow two switches. FAKE_AP1_LOCKED is a part whose
+debug port is closed: a session that opens the core's port fails, and access
+port 0 says that port is locked. FAKE_NOREAD=<how>:<address> spoils the read of
+one address: `fail`, the tool exits 1; `silent`, it answers without the line;
+`zero`, it reads 0, as a Non-secure read of a secured register may; `long`, the
+value has a ninth digit.
 """
 
 import json
@@ -56,6 +63,51 @@ def after(argv, flag, n=1):
     return argv[i + 1:i + 1 + n]
 
 
+DBGMCU_SR = 0xE00E40FC
+
+
+def digits_at(addr):
+    """The word at addr as pyocd's hex digits, None where it prints no line for it."""
+    how, _, where = os.environ.get("FAKE_NOREAD", "").partition(":")
+    how = how if where and int(where, 0) == addr else ""
+    if how == "fail":
+        sys.exit("pyocd (fake): memory transfer fault")
+    if how in ("silent", "zero"):
+        return None if how == "silent" else "00000000"
+    if addr == DBGMCU_SR:
+        word = 0x00010003 if os.environ.get("FAKE_AP1_LOCKED") else 0x00030003
+    else:  # Little-endian in the memory model.
+        word = int.from_bytes(bytes.fromhex(load_mem().get(str(addr), "ffffffff")), "little")
+    return ("f" if how == "long" else "") + f"{word:08x}"
+
+
+def pyocd_cmd(argv):
+    commands = [argv[i + 1].split() for i, a in enumerate(argv[:-1]) if a == "-c"]
+    no_init = "-N" in argv or "--no-init" in argv
+    if os.environ.get("FAKE_AP1_LOCKED") and not no_init:
+        sys.exit("pyocd (fake): the core's access port is locked")
+    powered, tar = not no_init, None
+    for name, *args in commands:
+        if name == "initdp":
+            powered = True
+        elif name in ("writeap", "readap"):
+            if not powered:
+                sys.exit("pyocd (fake): the debug port is not powered up")
+            if name == "writeap" and args[:2] == ["0", "0x04"]:
+                tar = int(args[2], 0)
+            elif name == "readap" and args == ["0", "0x0C"] and tar is not None:
+                word = digits_at(tar)
+                if word is not None:
+                    print(f"AP register 0xc = 0x{word}")
+        elif name == "read32":
+            addr = int(args[0], 0)
+            word = digits_at(addr)
+            if word is not None:
+                print(f"{addr:08x}:  {word}  |....|")
+        elif name == "savemem":
+            read(*args)
+
+
 def main():
     tool = os.path.basename(sys.argv[0])
     argv = sys.argv[1:]
@@ -92,19 +144,8 @@ def main():
                 elif cmd == "loadbin":
                     write(args[0], addr)
     elif tool == "pyocd":
-        reads32 = [argv[i + 1].split()[1] for i, a in enumerate(argv[:-1])
-                   if a == "-c" and argv[i + 1].startswith("read32 ")]
-        if argv[0] == "cmd" and reads32:
-            # Option-byte registers: one word each, little-endian in the memory model, as pyOCD prints them.
-            mem = load_mem()
-            for addr in reads32:
-                word = bytes.fromhex(mem.get(str(int(addr, 0)), "ffffffff"))
-                print(f"{int(addr, 0):08x}:  {int.from_bytes(word, 'little'):08x}  |....|")
-        elif argv[0] == "cmd":
-            # The recipe halts the core before it reads: the last -c reads.
-            last = len(argv) - 1 - argv[::-1].index("-c")
-            _, addr, size, path = argv[last + 1].split()
-            read(addr, size, path)
+        if argv[0] == "cmd":
+            pyocd_cmd(argv)
         elif argv[0] == "load":
             write(argv[-1], after(argv, "--base-address")[0])
     return 0

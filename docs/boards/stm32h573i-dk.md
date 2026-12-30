@@ -14,8 +14,9 @@ decisions it follows are ADR #14
 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md))
 and ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)).
 
-ST's PDFs have not been read. The port's values come from ST's own source
-code on GitHub, read at one commit each:
+The lock check's values come from ST's reference manual RM0481 ("The lock
+check" below). The port's values come from ST's own source code on GitHub, read
+at one commit each:
 
 | Short name | Repository and commit | File |
 |---|---|---|
@@ -26,9 +27,10 @@ code on GitHub, read at one commit each:
 | Connector | `zephyrproject-rtos/zephyr` @ `270ee49bd8fe412446d862a56aae16a0e245104d` | `boards/st/stm32h573i_dk/arduino_r3_connector.dtsi` |
 | Pin table | `zephyrproject-rtos/hal_stm32` @ `9dd7ccaefb5df6bf750d4d52cfd4b88eed2d0923` | `dts/st/h5/stm32h573iikxq-pinctrl.dtsi` |
 
-The repositories are on github.com. The reference manual RM0481 and the
-datasheet DS14121 have not been read, so a register's behaviour that only they
-state is **not confirmed** and is named below where the port leans on it.
+The repositories are on github.com. Outside the lock check, the port has not
+been checked against RM0481 and the datasheet DS14121, so a register's
+behaviour that only they state is **not confirmed** and is named below where
+the port leans on it.
 
 ## The board
 
@@ -241,6 +243,49 @@ bench, not in the repository.
   `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
   external, BORRSTF as power-on and the watchdog flags as the watchdog;
   `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
+
+## The lock check
+
+`make lock-check BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd
+CM_PROBE_SERIAL=<serial>` reads whether the UDS in `tfw-boot`'s region is
+protected. The steps, the lock record and the limits are in
+[`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md#the-stm32h573s-lock-check).
+**No part has been read with it.** It is tested against a stand-in for pyOCD,
+`scripts/fake_probe_tool.py`, by `scripts/test_lock_check.py`.
+
+| Read | Address | Value asked for | Source |
+|---|---|---|---|
+| `DBGMCU_SR`, through access port 0 | `0xE00E40FC` | bit 17 clear: access port 1, the core's, is disabled. Bits 16, 1 and 0 are set in every value access port 0 can give | RM0481 Rev 6, 66.4 and 66.12.4 |
+| `WRP1R_CUR` | `0x400220E8` | bit 0 clear: sectors 0 to 3 of bank 1 are write protected | RM0481 Rev 6, 7.11.35 |
+| `HDP1R_CUR` | `0x400220F8` | bits 6:0 are 0 and bits 22:16 are 3: the hide area is sectors 0 to 3. The factory value is first sector 1, last sector 0, an area of no size | RM0481 Rev 6, 7.6.2 and 7.11.39 |
+| the unique id, 96 bits | `0x08FFF800` | recorded, not compared | RM0481 Rev 6, 67.1 |
+
+`profile.mk` works the sectors out from `BOOT_BASE` and `BOOT_SECTION`. The
+product state that closes the debug port with a regression still possible is
+Closed, `0x72` (7.6.10). TZ-Closed, `0xC6`, leaves the Non-secure debug open,
+so it does not count as closed.
+
+The port's state is read by one pyOCD session that opens no core (`-N`):
+
+```sh
+pyocd cmd -t stm32h573iitx -u <serial> -N -c "initdp" \
+    -c "writeap 0 0x04 0xE00E40FC" -c "readap 0 0x0C"
+```
+
+`writeap` sets access port 0's address register and `readap` reads its data
+register. The commands and the line they print are from the source of pyOCD
+0.47.0.
+
+**To confirm on a part (#1902):**
+
+- That this session reads `DBGMCU_SR`, on an open part and on a closed one.
+  RM0481 names two buses for it: 66.4 has access port 0 reach the DBGMCU over
+  an APB bus, and 66.12.4 speaks of the AHB access port.
+- That access port 0 asks for 32-bit accesses without being told to.
+- That an open part never shows bit 17 clear for a time after a reset. The
+  register's reset value has it clear.
+- The two `FLASH` addresses against the CMSIS header above. They come from the
+  device pack's `STM32H573.svd`.
 
 ## TF-M bench run (slice 9)
 

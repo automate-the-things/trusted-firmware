@@ -52,7 +52,7 @@ text, R17–R24 this page's.
 | R12 | Both MPS2 boards build with two slots (`BOOT_AB=1`), swap-move, slots and platform block in memory QEMU's reset does not reload, a tfw-boot A/B row per board | done | `boot/hal/cortex-m/boot_slots.h`, `boot/hal/cortex-m/mps2/boot_flash.c`, `boards/mps2-an50*/profile.mk` | `test/unit/boot/test_boot_slots_mps2.c` `test_no_two_regions_overlap` |
 | R13 | `make integration-test-cortex-m-wire` runs five A/B Go tests on both boards: OTA_INFO on both slots, a confirmed update kept, an unconfirmed one rolled back, an image below the floor refused, a trial ended by the watchdog and rolled back | done | `test/integration/cortex-m/qemu_wire_test.sh`; `.github/workflows/ci.yml` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go` `TestQEMUABInfo`, `TestQEMUABConfirm`, `TestQEMUABRollback`, `TestQEMUABFloor`, `TestQEMUABWatchdog` |
 | R14 | Each silicon board is written through one probe tool; `make board-record` first, `make flash`, `make boot-flash` and `make bench-flash` refuse without the record, `make board-restore` writes it back | done (tooling), except `frdm-imx95-m7`, which names no probe tool, so its write goals refuse | `mk/arch/cortex-m.mk` (`CM_TOOL_*`, `cm_read_*`, `cm_write_*`), `mk/board-restore.mk` | `scripts/test_cortex_m_flash.py` `test_write_without_record_is_refused`, `test_a_set_without_a_record_is_refused`, `test_restore_needs_a_record` (`make scripts-test`) |
-| R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args` |
+| R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal; `make lock-check` only reads) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args`; `scripts/test_lock_check.py` `test_no_call_writes`, `test_probe_arguments_keep_their_refusal` |
 | R16 | Then hardware, in the order SE052F, i.MX 95 M7, STM32H5 | partial: the STM32H573I-DK has run (R9); the i.MX 95 M7 has not (R8) | — | none yet: needs the boards |
 | R17 | No `#if` outside the places [the reference-part ADR](adr-reference-part-and-emulation.md#context) lists | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
 | R18 | One reset path; the reset marker outlives one reset and decodes to `WATCHDOG`, `SOFTWARE` or `PANIC` | done | `src/hal/cortex-m/hal_early.c`, `hal_reset_decode.h` | `test/unit/test_cm_reset_cause.c` `test_the_markers_are_the_words_the_images_write`; `sdk/go/cmd/tfwctl/reset_qemu_test.go` `TestQEMUResetCause` |
@@ -961,7 +961,7 @@ Each silicon board names one debug-probe tool in its `profile.mk`
 
 | Board | Tool | Reads besides the flash |
 |---|---|---|
-| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`); with `CM_FLASH_TOOL=pyocd` and target `stm32h573iitx`, the option-byte registers read-only into the record's `.extra.txt` as `NAME : 0xVALUE` lines, `TZEN` and `PRODUCT_STATE` among them, the form `make tfm-flash` reads |
+| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`); with `CM_FLASH_TOOL=pyocd` and target `stm32h573iitx`, the option-byte registers read-only into the record's `.extra.txt` as `NAME : 0xVALUE` lines, `TZEN` and `PRODUCT_STATE` among them, the form `make tfm-flash` reads. `make lock-check`, with pyOCD only: `DBGMCU_SR`, the unique id, `WRP1R_CUR` and `HDP1R_CUR`, into the signed lock record `<board>-<serial>-lock.txt` |
 | `nucleo-h563zi` | `STM32_Programmer_CLI`, as on the STM32H573I-DK; no pyOCD option-byte path in its profile | option bytes, displayed (`-ob displ`) |
 | `rp2350-pico2w` | `picotool` 2.0.0 or later, the board in BOOTSEL | OTP, dumped (`otp dump`) |
 | `nrf54l15-dk` | SEGGER J-Link Commander, `JLinkExe`, over the DK's on-board J-Link, device `NRF54L15_M33` | UICR, 4 KB at `0x00FFD000` (the address is still to confirm) |
@@ -991,6 +991,13 @@ given on the command line and never written into the repository:
 3. `make board-restore BOARD=<board> CM_PROBE_SERIAL=<serial>
    BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` checks the record's
    length and hash, writes it at the flash base and reads it back to compare.
+
+`make lock-check BOARD=stm32h573i-dk` writes nothing to the board and needs no
+factory record. Its lock record is a second file in the same directory, one for
+each board and probe, and each run that finds the debug port open replaces it:
+[`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md#the-stm32h573s-lock-check).
+It refuses every `CM_PROBE_ARGS` but `-f <rate>`. The other boards have no lock
+check.
 
 The recipes never erase or write option bytes, never change protection, a
 lock or RDP, and never write OTP or a fuse. `CM_PROBE_ARGS` or
