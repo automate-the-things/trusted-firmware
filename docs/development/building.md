@@ -85,8 +85,10 @@ daemon, a created container named `<repository>-ci-turn-<hash of the image
 name>`, so jobs with no directory in common take turns too. It is awaited for
 at most `IMAGE_LOCK_WAIT` seconds (900), and a lock whose holder gave no sign
 of life for `IMAGE_LOCK_STALE` seconds (300) is removed. The first job that
-pulls the published build by its digest records that for the run, and the run's
-later jobs on that daemon take the image without asking the registry
+pulls the published build by its digest records that for the run. The later
+jobs of a pull request's run on that daemon take the image without asking the
+registry; any job there can write such a record, so a main or merge queue job
+always pulls by digest
 ([`scripts/ensure-image.sh`](../../scripts/ensure-image.sh)).
 
 On a self-hosted runner each run names the toolchain, integration and OP-TEE

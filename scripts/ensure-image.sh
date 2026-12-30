@@ -12,8 +12,10 @@
 #                           file that holds it when this daemon lacks it. No
 #                           other image is taken in its place.
 #   IMAGE_REF               the digest reference of main's published build.
-#                           Where an earlier job of this run recorded that
-#                           digest on this daemon, no registry is asked.
+#                           A pull request job asks no registry where an
+#                           earlier job of its run recorded that digest on
+#                           this daemon; a job of any other trust class
+#                           always pulls.
 #   IMAGE_ID_FILE           a file to write the id of the image taken to. The
 #                           tag may name another run's image a moment later;
 #                           the id cannot, so the job runs the image by it.
@@ -171,6 +173,8 @@ keep_turn() {
     mark "$lock-beat$n"
     n=$((1 - n))
   done
+  # The beats go only after this turn's own lock did: once another job took
+  # the turn, the beats of that name are its own.
   dk rm "$turn" && dk rm "$lock-beat0" "$lock-beat1"
 }
 
@@ -262,10 +266,11 @@ if [ "${IMAGE_BUILD:-}" = never ] && [ "${GITHUB_SERVER_URL:-}" = https://github
     digest=${IMAGE_REF##*@}
     # Any job can leave any image under any tag, so a tag on the daemon does
     # not say whose image it names. ci-image-once.sh answers from this run's
-    # own record of this digest, made after a pull by it, so a job of any
-    # trust class may use that image. The digest reference itself does not
-    # stay on the daemon.
-    if [ -n "$runtag" ] && "$here/ci-image-once.sh" built "$image" "$digest" \
+    # record of this digest, but that record is on the daemon too, where any
+    # job can write one. So only a pull request job takes the image by it; a
+    # main or merge queue job, or one that names no class, pulls by digest.
+    if [ "${CI_CACHE_CLASS:-}" = pr ] && [ -n "$runtag" ] \
+      && "$here/ci-image-once.sh" built "$image" "$digest" \
       && taken=$(id_of "$shared-$run"); then
       echo "==> $image: reused main's build $IMAGE_REF from the daemon, not built"
       exit 0

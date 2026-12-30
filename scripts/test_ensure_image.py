@@ -450,14 +450,23 @@ class EnsureImageTest(unittest.TestCase):
     # Run tags: the id becomes this run's image, and no shared tag is set.
     RUN = {"CI_IMAGE_RUN_TAG": "1", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2"}
 
-    def test_a_job_uses_the_image_its_run_recorded_for_the_digest_without_a_pull(self):
-        for cls in ("pr", "main", "mq", ""):
+    def test_a_pull_request_job_uses_the_image_its_run_recorded_for_the_digest_without_a_pull(self):
+        proc, calls = self.handover(**self.RUN, have=(IMAGE,), IMAGE_REF=self.REF, CI_CACHE_CLASS="pr",
+                                    FAKE_BUILT_RC="0", FAKE_IDS=f"{IMAGE}=sha256:7 {IMAGE}-r7-2=sha256:9")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [f"ci-image-once.sh built {IMAGE} {self.DIGEST}",
+                                 f"docker image inspect -f {{{{.Id}}}} {IMAGE}-r7-2"])
+
+    def test_main_and_queue_jobs_do_not_trust_a_record_on_the_daemon(self):
+        for cls in ("main", "mq", ""):
             with self.subTest(cls=cls):
                 proc, calls = self.handover(**self.RUN, have=(IMAGE,), IMAGE_REF=self.REF, CI_CACHE_CLASS=cls,
-                                            FAKE_BUILT_RC="0", FAKE_IDS=f"{IMAGE}=sha256:7 {IMAGE}-r7-2=sha256:9")
+                                            FAKE_BUILT_RC="0", FAKE_GHCR="1",
+                                            FAKE_IDS=f"{self.PULLED} {IMAGE}-r7-2=sha256:7")
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertEqual(calls, [f"ci-image-once.sh built {IMAGE} {self.DIGEST}",
-                                         f"docker image inspect -f {{{{.Id}}}} {IMAGE}-r7-2"])
+                self.assertEqual(calls[0], self.PULL)
+                self.assertIn(f"ci-image-once.sh record {IMAGE} sha256:9 {self.DIGEST}", calls)
+                self.assertFalse([c for c in calls if c.startswith("ci-image-once.sh built")], calls)
 
     def test_a_run_that_uses_another_image_than_the_digests_is_refused(self):
         proc, calls = self.handover(**self.RUN, IMAGE_REF=self.REF, FAKE_GHCR="1", FAKE_IDS=self.PULLED,
@@ -783,18 +792,27 @@ class SharedDaemonTest(unittest.TestCase):
         with open(os.path.join(self.root, name, "id"), encoding="utf-8") as f:
             return f.read().strip()
 
-    def test_the_second_job_of_a_run_needs_no_registry(self):
-        for cls in ("pr", "main", "mq"):
+    def test_the_second_job_of_a_pull_request_run_needs_no_registry(self):
+        env = {"IMAGE_REF": self.REF, "CI_CACHE_CLASS": "pr"}
+        self.end(self.job("a", **env))
+        with open(os.path.join(self.daemon, "registry-down"), "w", encoding="utf-8"):
+            pass
+        self.end(self.job("b", **env))
+        self.assertEqual((self.taken("a"), self.taken("b"), self.loads()), (self.MAIN, self.MAIN, 1))
+        # Another run has no record: it asks the registry.
+        self.assertIn("could not be pulled", self.end(self.job("c", GITHUB_RUN_ID="8", **env), rc=1))
+
+    def test_every_job_of_a_main_or_queue_run_pulls_by_digest(self):
+        for cls in ("main", "mq"):
             with self.subTest(cls=cls):
                 self.fresh_daemon()
                 env = {"IMAGE_REF": self.REF, "CI_CACHE_CLASS": cls}
                 self.end(self.job("a", **env))
+                self.end(self.job("b", **env))
+                self.assertEqual((self.taken("a"), self.taken("b"), self.loads()), (self.MAIN, self.MAIN, 2))
                 with open(os.path.join(self.daemon, "registry-down"), "w", encoding="utf-8"):
                     pass
-                self.end(self.job("b", **env))
-                self.assertEqual((self.taken("a"), self.taken("b"), self.loads()), (self.MAIN, self.MAIN, 1))
-                # Another run has no record: it asks the registry.
-                self.assertIn("could not be pulled", self.end(self.job("c", GITHUB_RUN_ID="8", **env), rc=1))
+                self.assertIn("could not be pulled", self.end(self.job("c", **env), rc=1))
 
     def test_a_run_does_not_mix_two_images(self):
         self.end(self.job("a", IMAGE_REF=self.REF))
@@ -805,7 +823,7 @@ class SharedDaemonTest(unittest.TestCase):
 
     def test_jobs_with_no_directory_in_common_load_once(self):
         for what, env, want in (("file", {"IMAGE_ID": self.ID, "IMAGE_TAR": self.tar}, self.ID),
-                                ("registry", {"IMAGE_REF": self.REF}, self.MAIN)):
+                                ("registry", {"IMAGE_REF": self.REF, "CI_CACHE_CLASS": "pr"}, self.MAIN)):
             with self.subTest(source=what):
                 self.fresh_daemon()
                 gate = self.fifo("gate")
