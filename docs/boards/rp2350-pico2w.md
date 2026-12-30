@@ -52,17 +52,17 @@ The list keeps its slice numbers, which the rest of this page cites.
    check of #429 slice 3; it updates this page's "What is not
    verified", proven by `make board-record BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>` and the
    recorded session.
-4. **The enrolment transport** (owner decision, ADR open question 5, then
-   another project's registry): Wi-Fi on the CYW43439, USB, a UART bridge or a
-   W5x00 module, as a driver under `src/hal/cortex-m/rp2350/` with a host test
+4. **The enrolment transport** (`docs/plans/1893.md`, slices 2, 7 and 13): a
+   W5x00 module on SPI0, as a driver under `src/hal/cortex-m/rp2350/` with a host test
    in `test/unit/` over a model, then an enrolment test beside
    `xkms/e2e/soft_enroll_test.go`; the go-trusted-platform side is that
    project's.
-5. **DICE on OTP** (owner decision, ADR open questions 1-3; an OTP write needs
-   hardware and possibly a sacrificial board): the OTP read and page lock under
-   `boot/hal/cortex-m/rp2350/` are built and proven by a host test over an OTP
-   model; still to do are the write of the page, a new `BOOT_SUPPORTED` row in
-   `mk/boot.mk` that links the read and, on silicon, a bench run.
+5. **DICE on OTP** (`docs/plans/1893.md`, slices 1, 5, 6, 8 and 10; an OTP write
+   on a board waits for the version 1 release candidate): the OTP read and page lock under
+   `boot/hal/cortex-m/rp2350/`, which feed `boot/boot_cdi.h`, are built and
+   proven by a host test over an OTP model; still to do are the write of the
+   page, a new `BOOT_SUPPORTED` row in `mk/boot.mk` that links the read and, on
+   silicon, a bench run.
 6. **Boot-ROM secure boot** (owner decision, ADR open question 1; an OTP write,
    needs hardware): room for the signed IMAGE_DEF in
    `mk/arch/cortex-m/rp2350.ld` and the signing step in the board's
