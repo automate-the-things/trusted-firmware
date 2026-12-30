@@ -165,7 +165,7 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	$(ESP_V3_AFTER_SEAL)
 	@# The SBOM: the archives the link's map names, and for libmain.a, our own component, the
 	@# sources idf.py compiled into it. The esp32 image has no cyclonedx to validate it with.
-	@cc=$$(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' $(ESP_OUT)/idf/CMakeCache.txt); \
+	@cc=$$(sed -n 's/^ *"c_compiler": *"\(.*\)",*$$/\1/p' $(ESP_OUT)/idf/project_description.json); \
 	   $(call sbom-write,$(ESP_OUT)/trusted-firmware.cdx.json,--name "$(REL_NAME)-$(ESP_TARGET)" --cc "$$cc" \
 	   --build esp_idf --map "$(ESP_OUT)/idf/trusted-firmware.map" --own libmain.a \
 	   $(addprefix --source ,$(abspath $(FW_SRCS) $(ARCH_EXTRA_SRCS)) $(ESP_APP_SRCS)),:)

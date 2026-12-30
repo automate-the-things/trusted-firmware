@@ -148,7 +148,19 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
         self.assertEqual(len(steps), 1, lines)
         step = lines[steps[0]]
         self.assertIn(f'--build esp_idf --map "{out}/idf/trusted-firmware.map" --own libmain.a ', step)
-        self.assertIn(f"{out}/idf/CMakeCache.txt", step)
+        # The compiler is the one ESP-IDF names in its project description: a toolchain
+        # file sets it, so CMakeCache.txt has no line for it.
+        path = f"{out}/idf/project_description.json"
+        find = re.search(r"cc=\$\((sed .*?" + re.escape(path) + r")\);", step)[1]
+        with tempfile.TemporaryDirectory() as d:
+            described = os.path.join(d, "project_description.json")
+            with open(described, "w") as f:
+                f.write('{\n    "target":             "esp32c3",\n'
+                        '    "c_compiler":         "/opt/esp/bin/riscv32-esp-elf-gcc",\n'
+                        '    "min_rev":            "3"\n}\n')
+            cc = subprocess.run(["sh", "-c", find.replace(path, described)],
+                                capture_output=True, text=True, check=True).stdout
+        self.assertEqual(cc, "/opt/esp/bin/riscv32-esp-elf-gcc\n")
         self.assertRegex(step, rf'mv -fT \S+ "{out}/trusted-firmware\.cdx\.json"')
         # The sources idf.py compiles into libmain.a, a vendored tree's among them.
         built = next(i for i, c in enumerate(lines) if c.startswith("idf.py ") and " build " in c)
