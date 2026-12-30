@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -383,10 +384,11 @@ func runPeripheral(ctx context.Context, dev *tfw.Device, cmd string, args []stri
 		if err != nil {
 			return err
 		}
-		// The text form stays the bare certificate. The JSON form adds
-		// app_evidence, the measurements claim's 32 bytes: a running
-		// application's evidence, or the firmware measurement where none
-		// supplied any.
+		// The text form is the bare certificate. The JSON form adds
+		// app_evidence: the "app" layer's digest in a version-3 claims set,
+		// the measurements claim's 32 bytes in versions 1 and 2. A version-3
+		// set from an image that links no application has none, and the key
+		// is left out.
 		text := func() string { return hex.EncodeToString(der) + "\n" }
 		if !asJSON {
 			return emit(out, false, nil, text)
@@ -395,13 +397,15 @@ func runPeripheral(ctx context.Context, dev *tfw.Device, cmd string, args []stri
 		if err != nil {
 			return err
 		}
+		fields := map[string]any{"certificate": hex.EncodeToString(der), "len": len(der)}
 		ev, err := tfw.ApplicationEvidence(uccs)
-		if err != nil {
+		switch {
+		case err == nil:
+			fields["app_evidence"] = hex.EncodeToString(ev[:])
+		case !linksNoApplication(uccs):
 			return err
 		}
-		return emit(out, true, map[string]any{
-			"certificate": hex.EncodeToString(der), "len": len(der), "app_evidence": hex.EncodeToString(ev[:]),
-		}, text)
+		return emit(out, true, fields, text)
 
 	case "attest-csr":
 		return attestCSR(ctx, dev, args, asJSON, out)
@@ -445,6 +449,13 @@ func runPeripheral(ctx context.Context, dev *tfw.Device, cmd string, args []stri
 		return run(ctx, dev, then[0], then[1:], asJSON, out)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// linksNoApplication reports whether uccs is a well-formed version-3 claims
+// set with no "app" layer.
+func linksNoApplication(uccs []byte) bool {
+	set, err := tfw.DeviceLayers(uccs)
+	return err == nil && !slices.ContainsFunc(set.Layers, func(l tfw.Layer) bool { return l.Name == "app" })
 }
 
 // openAuthSession opens the element tier's operator auth session: a fresh
