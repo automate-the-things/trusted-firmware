@@ -10,7 +10,8 @@ the real script. A compose project goes only when every container is stale, a
 prefixed `it` image only under the image lock, when neither created nor tagged
 within REAP_IMAGE_MIN_AGE and with no container on its id. The tag a run gave
 the toolchain, esp32 or optee image goes by the same age, once no container
-carries its label; the shared tag of those images stays. The reaper is
+carries its label; the shared tag of those images stays. Under a registry name
+only the runs' tags go, those of the `it` image too. The reaper is
 bounded: a docker call that does not answer within REAP_CMD_TIMEOUT keeps its
 item, nothing starts once REAP_BUDGET is spent, and an image whose tag time
 cannot be read is kept. No Docker daemon.
@@ -123,9 +124,12 @@ elif cmd == ["image", "inspect"]:
         sys.exit(1)
     inspect(image(args[-1]))
 elif args[0] == "images":
-    repo = values("--filter")[0][len("reference="):]
+    # A reference is a path, matched part by part: `*` stands for one part.
+    wanted = [v[len("reference="):].split("/") for v in values("--filter")]
     for i in imgs:
-        if i["ref"].split(":")[0] == repo:
+        name = i["ref"].rsplit(":", 1)[0].split("/")
+        if any(len(w) == len(name) and all(p in ("*", n) for p, n in zip(w, name))
+               for w in wanted):
             print(i["ref"])
 elif cmd in (["network", "ls"], ["volume", "ls"]):
     want = values("--filter")[0].split("=", 2)[2]
@@ -292,6 +296,42 @@ class TestReaper(unittest.TestCase):
                 self.assertEqual(self.removals(), [["image", "rm", old]])
                 self.assertIn(f"keep  image {used} (in use: 1 container(s) of its run)", got.stdout)
                 self.assertIn(f"keep  image {fresh} (created or tagged within 7200s)", got.stdout)
+
+    def test_under_a_registry_name_only_a_stale_unused_run_tag_goes(self):
+        for name in ("tf-xit", "tf-toolchain", "tf-esp32", "tf-optee"):
+            shared = "reg.invalid/o/%s:h" % name
+            old, used, fresh = ("%s-r%d-1" % (shared, n) for n in (1, 2, 3))
+            other = "reg.invalid/o/other-%s:h-r1-1" % name
+            images = [{"ref": ref, "id": "sha256:a", "created": ago(9 * HOUR), "tagged": tag_ago(age)}
+                      for ref, age in ((old, 3 * HOUR), (used, 3 * HOUR), (fresh, 60),
+                                       (shared, 3 * HOUR), (other, 3 * HOUR))]
+            mark = dict(exited("u1", "tf-xused-2", hours=0.01), run_image=used)
+            with self.subTest(name=name):
+                if os.path.exists(self.record):
+                    os.remove(self.record)
+                got = self.reap({"images": images, "containers": [mark]}, GITHUB_REPOSITORY="o/tf")
+                self.assert_reaped(got, 0, 1)
+                self.assertEqual(self.removals(), [["image", "rm", old]])
+                self.assertIn(f"keep  image {used} (in use: 1 container(s) of its run)", got.stdout)
+                self.assertIn(f"keep  image {fresh} (created or tagged within 7200s)", got.stdout)
+                # The shared tag is no candidate at all, however old it is.
+                self.assertNotIn(f"image {shared} ", got.stdout)
+
+    def test_without_a_repository_name_no_family_is_touched(self):
+        run_tags = ["%stf-%s:h-r1-1" % (registry, family)
+                    for registry in ("", "reg.invalid/o/")
+                    for family in ("toolchain", "esp32", "optee")]
+        own = "reg.invalid/o/tf-xit:h-r1-1"
+        images = [{"ref": ref, "id": "sha256:a", "created": ago(9 * HOUR)}
+                  for ref in [*run_tags, own]]
+        got = self.reap({"images": images})
+        self.assert_reaped(got, 0, 1)
+        self.assertEqual(self.removals(), [["image", "rm", own]])
+        # With the name, the same fixture loses every one of them.
+        os.remove(self.record)
+        got = self.reap({"images": images}, GITHUB_REPOSITORY="o/tf")
+        self.assert_reaped(got, 0, 7)
+        self.assertEqual(sorted(c[2] for c in self.removals()), sorted([*run_tags, own]))
 
     def test_the_shared_tag_and_another_repositorys_run_tag_stay(self):
         refs = ["%s:h-pr" % r for r in ("tf-toolchain", "tf-esp32", "tf-optee")]
