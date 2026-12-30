@@ -24,6 +24,13 @@
 # process that waits on the fifo IMAGE_TURN_FILE, so that the job's download,
 # a step of its own, falls inside it. The call that then takes the image
 # (same IMAGE_TURN_FILE) ends the turn; so does IMAGE_TURN_MAX seconds.
+#
+# With run tags (CI_IMAGE_RUN_TAG=1 off a GitHub-hosted runner) such a job
+# sets no shared tag: scripts/ci-image-once.sh records the id as this run's
+# image, which also keeps it on the daemon while the run needs it. Where
+# <image> itself is a run tag, because ci-image-once.sh runs this script as
+# its build, a registry still gives and takes the image by the shared name: a
+# run tag means nothing on another host.
 set -euo pipefail
 here=$(dirname "$0")
 
@@ -37,9 +44,29 @@ if [ -z "$target" ] || [ -z "$image" ] || { [ -n "$look" ] && [ -z "${IMAGE_ID:-
   exit 2
 fi
 
+runtag=
+shared=$image
+if [ "${CI_IMAGE_RUN_TAG:-}" = 1 ] && [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+  shared=${image%"-r${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}"}
+  # The job goes on by the id, so without the script it lacks nothing.
+  [ ! -x "$here/ci-image-once.sh" ] || runtag=1
+fi
+
 have() { docker image inspect "$1" >/dev/null 2>&1; }
 adopt() {
   [ "$1" = "$image" ] || "$here/docker-tag.sh" "$1" "$image"
+  echo "==> $image: reused $2, not built"
+}
+# claim <id>: the image a job took by id or digest becomes the run's.
+claim() {
+  if [ -n "$runtag" ]; then
+    "$here/ci-image-once.sh" record "$image" "$1"
+  else
+    "$here/docker-tag.sh" "$1" "$image"
+  fi
+}
+use() {
+  claim "$1" || refuse "$2 could not be kept on the daemon"
   echo "==> $image: reused $2, not built"
 }
 family=${target#docker-build-}
@@ -117,7 +144,7 @@ if [ "${IMAGE_BUILD:-}" = never ] && [ "${GITHUB_SERVER_URL:-}" = https://github
     # An id names the content, so whoever left it on the daemon, it is the
     # builder's image; the tag may have moved to another run's build.
     if have "$IMAGE_ID"; then
-      adopt "$IMAGE_ID" "this run's build $IMAGE_ID from the daemon"
+      use "$IMAGE_ID" "this run's build $IMAGE_ID from the daemon"
       exit 0
     fi
     [ -s "${IMAGE_TAR:-}" ] || refuse "this run's build $IMAGE_ID is not on the daemon and its download did not arrive"
@@ -125,7 +152,7 @@ if [ "${IMAGE_BUILD:-}" = never ] && [ "${GITHUB_SERVER_URL:-}" = https://github
     # `make <family>-image` prints, which is the id here.
     env -u IMAGE_REF "${family^^}_IMAGE=$IMAGE_ID" "$here/ci-image-cache.sh" pull "$family" \
       || refuse "this run's build $IMAGE_ID did not load"
-    adopt "$IMAGE_ID" "this run's build $IMAGE_ID from its file"
+    use "$IMAGE_ID" "this run's build $IMAGE_ID from its file"
     exit 0
   fi
   if [ -n "${IMAGE_REF:-}" ]; then
@@ -135,20 +162,22 @@ if [ "${IMAGE_BUILD:-}" = never ] && [ "${GITHUB_SERVER_URL:-}" = https://github
     # reference only when it was pulled by that digest: a pull request job
     # may use that one.
     if [ "${CI_CACHE_CLASS:-}" = pr ] && taken=$(id_of "$IMAGE_REF"); then
-      adopt "$taken" "main's build $IMAGE_REF from the daemon"
+      use "$taken" "main's build $IMAGE_REF from the daemon"
       exit 0
     fi
     # Pulled under a name of this job's own: under the shared tag the script
     # takes a held image without a pull in a pull request job, and another
-    # job can move that tag before its id is read.
+    # job can move that tag before its id is read. That name gets no run tag,
+    # which nothing would remove.
     own="$image-pull-${IMAGE_BUILD_ID:-build}-$$"
-    if ! env -u IMAGE_TAR -u IMAGE_ID "${family^^}_IMAGE=$own" "$here/ci-image-cache.sh" pull "$family" \
+    if ! env -u IMAGE_TAR -u IMAGE_ID -u CI_IMAGE_RUN_TAG "${family^^}_IMAGE=$own" \
+      "$here/ci-image-cache.sh" pull "$family" \
       || ! taken=$(id_of "$own"); then
       refuse "main's build $IMAGE_REF could not be pulled"
     fi
-    if ! docker tag "$own" "$image"; then
+    if ! claim "$taken"; then
       docker image rm "$own" >/dev/null 2>&1 || true
-      refuse "main's build $IMAGE_REF could not be tagged"
+      refuse "main's build $IMAGE_REF could not be kept on the daemon"
     fi
     docker image rm "$own" >/dev/null 2>&1 || true   # untags only: $image keeps the image
     echo "==> $image: main's build from ghcr.io, not built"
@@ -181,7 +210,7 @@ if [ "${GITHUB_SERVER_URL:-}" = https://github.com ] && [ -n "${GHCR_TOKEN:-}" ]
   esac
 fi
 if [ "${IMAGE_PULL:-0}" = 1 ]; then
-  for ref in "$image" ${trusted:+"$trusted"}; do
+  for ref in "$shared" ${trusted:+"$trusted"}; do
     if docker pull -q "$ref" >/dev/null 2>&1; then
       adopt "$ref" "$ref from the registry"
       exit 0
@@ -197,7 +226,7 @@ fi
 make --no-print-directory "$target"
 
 if [ "${IMAGE_PUSH:-0}" = 1 ]; then
-  for ref in "$image" ${IMAGE_CACHE_REF:+"$IMAGE_CACHE_REF"}; do
+  for ref in "$shared" ${IMAGE_CACHE_REF:+"$IMAGE_CACHE_REF"}; do
     [ "$ref" = "$image" ] || "$here/docker-tag.sh" "$image" "$ref"
     if docker push -q "$ref" >/dev/null 2>&1; then
       echo "==> pushed $ref"

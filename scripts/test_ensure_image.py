@@ -73,8 +73,14 @@ echo "docker-tag.sh $*" >> "$FAKE_LOG"
 FAKE_CACHE = r"""#!/usr/bin/env bash
 echo "ci-image-cache.sh $* ref=${IMAGE_REF:-} tar=${IMAGE_TAR:-} id=${IMAGE_ID:-}" >> "$FAKE_LOG"
 echo "${ESP32_IMAGE:-}" >> "$FAKE_LOG.names"
+echo "${CI_IMAGE_RUN_TAG:-}" >> "$FAKE_LOG.runtag"
 [ "${FAKE_GHCR:-0}" = 1 ] || exit 1
 [ -z "${FAKE_GHCR_IMAGE:-}" ] || echo "$FAKE_GHCR_IMAGE" >> "$FAKE_HAVE_FILE"
+"""
+
+FAKE_ONCE = r"""#!/usr/bin/env bash
+echo "ci-image-once.sh $*" >> "$FAKE_LOG"
+exit "${FAKE_ONCE_RC:-0}"
 """
 
 
@@ -99,6 +105,7 @@ class EnsureImageTest(unittest.TestCase):
         shutil.copyfile(SCRIPT, self.script)
         _write_exec(os.path.join(self.scripts, "docker-tag.sh"), FAKE_TAG)
         _write_exec(os.path.join(self.scripts, "ci-image-cache.sh"), FAKE_CACHE)
+        _write_exec(os.path.join(self.scripts, "ci-image-once.sh"), FAKE_ONCE)
         self.have_file = os.path.join(root, "have")
         _write_exec(os.path.join(self.bin, "docker"), FAKE_DOCKER)
         _write_exec(os.path.join(self.bin, "make"), FAKE_MAKE)
@@ -110,7 +117,8 @@ class EnsureImageTest(unittest.TestCase):
             if k not in ("IMAGE_PULL", "IMAGE_PUSH", "IMAGE_CACHE_REF", "GITHUB_SERVER_URL", "GHCR_TOKEN",
                          "IMAGE_REF", "IMAGE_TAR", "IMAGE_ID", "IMAGE_BUILD", "IMAGE_LOCK_WAIT",
                          "CI_CACHE_CLASS", "CI_HOST_CACHE", "GITHUB_ACTIONS", "IMAGE_ID_FILE",
-                         "IMAGE_TURN_FILE", "IMAGE_TURN_MAX", "IMAGE_BUILD_ID", "ESP32_IMAGE")
+                         "IMAGE_TURN_FILE", "IMAGE_TURN_MAX", "IMAGE_BUILD_ID", "ESP32_IMAGE",
+                         "CI_IMAGE_RUN_TAG", "RUNNER_ENVIRONMENT", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
             and not k.startswith("FAKE_")
         }
         clean.update(
@@ -420,7 +428,7 @@ class EnsureImageTest(unittest.TestCase):
                 with open(self.log + ".names", encoding="utf-8") as f:
                     own = f.read().splitlines()[-1]
                 self.assertTrue(own.startswith(IMAGE + "-pull-"), own)
-                self.assertEqual(calls[-2:], [f"docker tag {own} {IMAGE}", f"docker image rm {own}"])
+                self.assertEqual(calls[-2:], [f"docker-tag.sh sha256:9 {IMAGE}", f"docker image rm {own}"])
                 proc, _ = self.handover(have=have, IMAGE_REF=self.REF, CI_CACHE_CLASS="pr")
                 self.refused(proc, self.REF)
 
@@ -429,6 +437,50 @@ class EnsureImageTest(unittest.TestCase):
                                     FAKE_IDS=f"{IMAGE}=sha256:7 {self.REF}=sha256:9")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(calls, [f"docker image inspect -f {{{{.Id}}}} {self.REF}", f"docker-tag.sh sha256:9 {IMAGE}"])
+
+    # Run tags: the id becomes this run's image, and no shared tag is set.
+    RUN = {"CI_IMAGE_RUN_TAG": "1", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2"}
+
+    def test_with_run_tags_the_image_is_recorded_and_no_shared_tag_is_set(self):
+        tar = os.path.join(self._tmp.name, "image.tar.gz")
+        _write_exec(tar, "image")
+        ref = {"IMAGE_REF": self.REF, "CI_CACHE_CLASS": "pr"}
+        for name, kw, want in (
+                ("id on the daemon", {"have": ("sha256:1",), "IMAGE_ID": "sha256:1"}, "sha256:1"),
+                ("id from the file", {"IMAGE_ID": "sha256:1", "IMAGE_TAR": tar, "FAKE_GHCR": "1"}, "sha256:1"),
+                ("digest on the daemon", {**ref, "FAKE_IDS": f"{self.REF}=sha256:8"}, "sha256:8"),
+                ("digest pulled", {**ref, "FAKE_GHCR": "1", "FAKE_IDS": self.PULLED}, "sha256:9")):
+            with self.subTest(source=name):
+                proc, calls = self.handover(**self.RUN, **kw)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(f"ci-image-once.sh record {IMAGE} {want}", calls)
+                self.assertFalse([c for c in calls if c.startswith(("docker-tag.sh", "docker tag"))], calls)
+                proc, _ = self.handover(**self.RUN, **kw, FAKE_ONCE_RC="1")
+                self.refused(proc, "could not be kept on the daemon")
+
+    def test_the_pull_under_a_name_of_the_jobs_own_leaves_no_run_tag(self):
+        proc, _ = self.handover(**self.RUN, IMAGE_REF=self.REF, FAKE_GHCR="1", FAKE_IDS=self.PULLED)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(self.log + ".runtag", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "\n")
+
+    def test_a_hosted_runner_has_no_run_tag(self):
+        proc, calls = self.handover(**self.RUN, RUNNER_ENVIRONMENT="github-hosted", have=("sha256:1",),
+                                    IMAGE_ID="sha256:1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, ["docker image inspect sha256:1", f"docker-tag.sh sha256:1 {IMAGE}"])
+
+    def test_a_registry_knows_the_shared_name_and_no_run_tag(self):
+        mine = IMAGE + "-r7-2"
+        proc, calls = self.run_script(TARGET, mine, **self.RUN, pull=(IMAGE,), IMAGE_PULL="1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [f"docker image inspect {mine}", f"docker pull -q {IMAGE}",
+                                 f"docker-tag.sh {IMAGE} {mine}"])
+        os.remove(self.log)
+        proc, calls = self.run_script(TARGET, mine, **self.RUN, push=(IMAGE,), IMAGE_PUSH="1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [f"docker image inspect {mine}", f"make --no-print-directory {TARGET}",
+                                 f"docker-tag.sh {mine} {IMAGE}", f"docker push -q {IMAGE}"])
 
     def test_main_and_queue_jobs_do_not_trust_a_tag_on_the_daemon(self):
         for cls in ("main", "mq", ""):

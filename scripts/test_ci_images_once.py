@@ -5,10 +5,15 @@
 The image is 10 GB and takes 8 to 22 minutes to build. preflight looks for
 main's published build of the same inputs; the esp32-image job builds it when
 there is none; every other job takes one of the two, or fails and says which
-job was to build it. These tests read the workflow files and hold:
+job was to build it. The runs of a runner host share its daemon, so a tag may
+name another run's image from one step to the next: what a job hands over and
+what it runs is named by its image id. These tests read the workflow files and
+hold:
 
   Build    which jobs can build the image, in every workflow
   Handover what a job that uses the image is given, and what it does without
+  Steps    the builder's and the consumers' own steps, run on a stub docker
+  Optee    each job that needs the optee image builds it once per run and host
   Gate     CI Gate's verdict on the builder
   Publish  who writes main's tag, and when
   Cache    scripts/ci-image-cache.sh for the esp32 family, on a stub docker
@@ -17,6 +22,7 @@ Standard library only. Run: python3 scripts/test_ci_images_once.py
 """
 
 import glob
+import gzip
 import os
 import re
 import stat
@@ -63,7 +69,9 @@ def takes(script):
 
 def may_build(step, script):
     """Whether the step can build the esp32 image on github.com. The two
-    whole-set targets of mk/docker.mk build or take it with the others."""
+    whole-set targets of mk/docker.mk build or take it with the others.
+    ensure-image.sh --look names the target, and only looks."""
+    script = re.sub(r"ensure-image\.sh --look docker-build-esp32\b", "", script)
     if re.search(r"\bdocker-build-esp32\b|\bdocker-(build|images)(?![-\w])", script):
         return True
     if re.search(r"ci-image-cache\.sh publish \"\$FAMILY\"", script):
@@ -142,7 +150,9 @@ class Handover(unittest.TestCase):
                 scripts = [script for _, script in scripts_of(job)]
                 if any(takes(script) or 'in-toolchain-image.sh "$ESP32_IMAGE"' in script for script in scripts):
                     found.add((name, jid))
-        self.assertEqual(found, USERS)
+        # The nightly scan is a run of one job: it takes the image and, with
+        # none to take, builds it (test_one_job_of_each_workflow_...).
+        self.assertEqual(found, USERS | {("scans.yml", "scans")})
         for jid, job, take in self.users():
             for i, step in enumerate(job["steps"][:take]):
                 self.assertNotIn("$ESP32_IMAGE", str(step.get("run", "")), "%s step %d" % (jid, i))
@@ -193,11 +203,16 @@ class Handover(unittest.TestCase):
                     written_exec(os.path.join(d, "docker"),
                                  '#!/usr/bin/env bash\n[ "$1 $2 $3" = "image inspect %s" ]\n' % held_id)
                     out = os.path.join(d, "out")
-                    r = v190.bash(steps["esp32_held"]["run"], d, dict(
-                        os.environ, PATH=d + os.pathsep + os.environ["PATH"], IMAGE_ID=IMAGE_ID, GITHUB_OUTPUT=out))
+                    turn = os.path.join(d, "turn")
+                    # The turn of a job that never downloads ends by its bound.
+                    r = v190.bash(steps["esp32_held"]["run"], REPO, dict(
+                        os.environ, PATH=d + os.pathsep + os.environ["PATH"], IMAGE_ID=IMAGE_ID, GITHUB_OUTPUT=out,
+                        CI_HOST_CACHE=d, IMAGE_TURN_FILE=turn, IMAGE_TURN_MAX="1"))
                     self.assertEqual(r.returncode, 0, r.stderr)
                     with open(out, encoding="utf-8") as f:
                         self.assertEqual(f.read(), "held=%s\n" % want)
+                    self.assertEqual(steps["esp32_held"]["env"]["IMAGE_TURN_FILE"],
+                                     job["steps"][take]["env"]["IMAGE_TURN_FILE"])
                     ctx = self.context("a", IMAGE_ID, held=want)
                     self.assertEqual(v190.TRUTHY(v190.evaluate(steps["dl_esp32"]["if"], ctx)), want == "false")
 
@@ -225,6 +240,184 @@ class Handover(unittest.TestCase):
             self.assertEqual(job["permissions"], {"contents": "read"})
         for jid, job, _ in self.users():
             self.assertEqual(job["permissions"].get("packages"), "read", jid)
+
+
+# A docker daemon other runs use too. $STUB/images has lines `<name> <id>`,
+# the last line of a name counts; an id is there once a line has it. After the
+# build another run moves the shared tag to its own image, $STUB_OTHER.
+STUB_SHARED_DOCKER = r"""#!/usr/bin/env bash
+id_of() { awk -v n="$1" '$1 == n || $2 == n { id = $2 } END { if (id == "") exit 1; print id }' "$STUB/images"; }
+echo "docker $*" >> "$STUB/calls"
+case "$1 $2" in
+  "image inspect")
+    id=$(id_of "${*: -1}") || exit 1
+    case "$*" in *'{{.Id}}'*) echo "$id" ;; *) echo '{}' ;; esac ;;
+  "image rm") for n in "${@:3}"; do echo "$n" >> "$STUB/removed"; done ;;
+  "history "*) echo "history of $(id_of "${*: -1}")" >> "$STUB/checked"; echo 'RUN true' ;;
+  "save -o") echo "$(id_of "$4")" > "$3" ;;
+  "load -q") echo "loaded $(gzip -dc "$4" 2>/dev/null || cat "$4")" >> "$STUB/images" ;;
+  "tag "*) echo "$3 $(id_of "$2")" >> "$STUB/images" ;;
+  "build "* | "buildx build")
+    name=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -t) name=$2 ;;
+        --secret) case $2 in id=gomodauth,src=*) cp "${2#*src=}" "$STUB/secret"; stat -c %a "${2#*src=}" > "$STUB/mode" ;; esac ;;
+      esac
+      shift
+    done
+    [ -z "${STUB_BUILD_FAILS:-}" ] || exit 7
+    echo "$name $STUB_BUILT" >> "$STUB/images" ;;
+  *) echo "stub docker: $*" >&2; exit 99 ;;
+esac
+"""
+
+
+class Steps(unittest.TestCase):
+    """The steps as they stand in the workflow, with only docker replaced."""
+
+    BUILDERS = ("ci.yml", "esp32-qemu-dispatch.yml")
+    CREDENTIAL = "https://user:not-a-real-token@forge.example/"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        written_exec(os.path.join(self.dir, "docker"), STUB_SHARED_DOCKER)
+        clean = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("IMAGE_", "GIT_CONFIG_", "MAKE", "GITHUB_", "CI_"))
+                 and k not in ("ESP32_IMAGE", "DEVCACHE_GOPROXY", "GOPRIVATE", "GHCR_TOKEN", "MODULE_ENV_FILE")}
+        self.env = dict(clean, PATH=self.dir + os.pathsep + os.environ["PATH"], STUB=self.dir, STUB_BUILT=IMAGE_ID,
+                        RUNNER_TEMP=self.dir, CI_HOST_CACHE=self.dir, GITHUB_SERVER_URL=v190.GITHUB,
+                        GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1",
+                        RUNNER_ENVIRONMENT="github-hosted", CI_IMAGE_RUN_TAG="1", IMAGE_CLASS="pr",
+                        IMAGE_BUILD_ID="7-1-esp32-image", CI_CACHE_CLASS="pr",
+                        GITHUB_OUTPUT=self.path("output"), GITHUB_ENV=self.path("env"))
+        self.tag = subprocess.run(["make", "-s", "esp32-image"], cwd=REPO, env=self.env, capture_output=True,
+                                  text=True, timeout=60, check=True).stdout.strip()
+        self.clear()
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def clear(self):
+        for name in ("calls", "removed", "checked", "secret", "mode", "output", "env", "images"):
+            with open(self.path(name), "w", encoding="utf-8"):
+                pass
+
+    def read(self, name):
+        with open(self.path(name), encoding="utf-8") as f:
+            return f.read()
+
+    def another_run_moves_the_tag(self):
+        with open(self.path("images"), "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (self.tag, OTHER_ID))
+
+    def run_step(self, step, **env):
+        return v190.bash(str(step["run"]), REPO, dict(self.env, **env))
+
+    def builder(self, name):
+        """(the build, the handover, the teardown) of the job that builds."""
+        steps = jobs_of(name)[BUILDER]["steps"]
+        build = [s for s in steps if "docker-build-esp32" in str(s.get("run", ""))]
+        self.assertEqual(len(build), 1)
+        last = steps[-1]
+        self.assertEqual(last.get("if"), "always()", "%s: a failed job leaves its name and file" % name)
+        return build[0], next(s for s in steps if s.get("id") == "save"), last
+
+    def test_the_builder_exports_its_own_build_when_another_run_moves_the_tag(self):
+        for name in self.BUILDERS:
+            with self.subTest(workflow=name):
+                self.clear()
+                build, save, last = self.builder(name)
+                r = self.run_step(build)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.another_run_moves_the_tag()
+                r = self.run_step(save)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("id=%s\n" % IMAGE_ID, self.read("output"))
+                # The history checked and the file written are that image's.
+                self.assertEqual(set(self.read("checked").splitlines()), {"history of " + IMAGE_ID})
+                with gzip.open(self.path("handoff-esp32/esp32.tar.gz"), "rt") as f:
+                    self.assertEqual(f.read(), IMAGE_ID + "\n")
+                self.assertEqual(self.run_step(last).returncode, 0)
+                self.assertIn(self.tag + "-7-1-esp32-image", self.read("removed").splitlines())
+                self.assertNotIn(self.tag, self.read("removed").splitlines())
+                self.assertFalse(os.path.exists(self.path("handoff-esp32")))
+
+    def test_the_builder_passes_the_module_credentials_as_a_secret_and_removes_them(self):
+        module = {"GOPRIVATE": "forge.example/*", "GIT_CONFIG_COUNT": "1",
+                  "GIT_CONFIG_KEY_0": "url.%s.insteadOf" % self.CREDENTIAL,
+                  "GIT_CONFIG_VALUE_0": "https://forge.example/"}
+        for name in self.BUILDERS:
+            for fails in ("", "1"):
+                with self.subTest(workflow=name, build_fails=fails):
+                    self.clear()
+                    build, _, last = self.builder(name)
+                    r = self.run_step(build, STUB_BUILD_FAILS=fails, **module)
+                    self.assertEqual(r.returncode == 0, not fails, r.stdout + r.stderr)
+                    self.assertEqual(self.read("secret"), "".join("%s=%s\n" % kv for kv in module.items()))
+                    self.assertEqual(self.read("mode"), "600\n")
+                    self.assertNotIn("not-a-real-token", self.read("calls") + r.stdout + r.stderr)
+                    self.assertEqual(self.run_step(last).returncode, 0)
+                    self.assertFalse(os.path.exists(self.path("gomodauth.env")))
+
+    def test_a_consumer_goes_on_by_the_id_when_another_run_has_the_tag(self):
+        for name, jid in sorted(USERS):
+            with self.subTest(job=jid):
+                self.clear()
+                with open(self.path("images"), "a", encoding="utf-8") as f:
+                    f.write("build %s\n" % IMAGE_ID)
+                self.another_run_moves_the_tag()
+                steps = jobs_of(name)[jid]["steps"]
+                at = next(i for i, s in enumerate(steps) if takes(str(s.get("run", ""))))
+                id_file = str((steps[at].get("env") or {}).get("IMAGE_ID_FILE", ""))
+                self.assertEqual(id_file, v190.OPEN + " runner.temp }}/esp32-image-id")
+                r = self.run_step(steps[at], IMAGE_BUILD="never", IMAGE_ID=IMAGE_ID,
+                                  IMAGE_ID_FILE=self.path("esp32-image-id"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.read("env"), "ESP32_IMAGE=%s\n" % IMAGE_ID)
+                # From here on the job names the image by that variable alone.
+                for step in steps[at + 1:]:
+                    self.assertNotIn("esp32-image)", str(step.get("run", "")))
+                    self.assertNotIn("ESP32_IMAGE", step.get("env") or {})
+
+
+class Optee(unittest.TestCase):
+    JOBS = {("ci.yml", "optee-stack"), ("ci.yml", "optee")}
+
+    def test_a_job_builds_the_image_only_through_the_helper_and_under_its_name(self):
+        found = set()
+        for name, wf in workflows().items():
+            for jid, job in (wf.get("jobs") or {}).items():
+                for step, script in scripts_of(job):
+                    lines = [l for l in script.splitlines() if re.search(r"\bdocker-(image|build)-optee\b", l)]
+                    if not lines:
+                        continue
+                    found.add((name, jid))
+                    self.assertEqual(len(lines), 1, jid)
+                    m = re.fullmatch(r'\s*scripts/ci-image-once\.sh build --own "\$(\w+)" -- make docker-image-optee '
+                                     r'\$\{bp:\+"\$bp"\} OPTEE_IMAGE="\$(\w+)"', lines[0])
+                    self.assertIsNotNone(m, "%s: %s" % (jid, lines[0]))
+                    self.assertEqual(m[1], m[2])
+                    self.assertIn('%s=$(scripts/ci-image-once.sh tag "$(make -s optee-image)")' % m[1], script)
+                    self.assertTrue("export OPTEE_IMAGE\n" in script or
+                                    'echo "OPTEE_IMAGE=$%s" >> "$GITHUB_ENV"' % m[1] in script,
+                                    "%s: the later commands do not get the name" % jid)
+        self.assertEqual(found, self.JOBS)
+
+    def test_no_step_names_the_image_by_the_shared_tag(self):
+        for name, jid in sorted(self.JOBS):
+            for _, script in scripts_of(jobs_of(name)[jid]):
+                for line in script.splitlines():
+                    if "make -s optee-image" in line:
+                        self.assertIn("ci-image-once.sh tag", line, jid)
+
+    def test_the_runs_of_a_host_do_not_share_a_name(self):
+        for name in ("ci.yml", "esp32-qemu-dispatch.yml", "nightly.yml", "scans.yml"):
+            with self.subTest(workflow=name):
+                env = workflows()[name].get("env") or {}
+                self.assertEqual(str(env.get("CI_IMAGE_RUN_TAG")), "1")
 
 
 class Gate(unittest.TestCase):
