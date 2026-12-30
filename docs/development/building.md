@@ -87,9 +87,19 @@ at most `IMAGE_LOCK_WAIT` seconds (900), and a lock whose holder gave no sign
 of life for `IMAGE_LOCK_STALE` seconds (300) is removed. The first job that
 pulls the published build by its digest records that for the run. The later
 jobs of a pull request's run on that daemon take the image without asking the
-registry; any job there can write such a record, so a main or merge queue job
-always pulls by digest
-([`scripts/ensure-image.sh`](../../scripts/ensure-image.sh)).
+registry. Any job there can write such a record, so a main or merge queue job
+takes an image already on the machine only when its id is the published digest,
+and otherwise pulls by digest
+([`scripts/ensure-image.sh`](../../scripts/ensure-image.sh),
+[`scripts/ci-image-cache.sh`](../../scripts/ci-image-cache.sh)).
+
+Two cases rest on the record alone, and are accepted risks: a pull request's
+job, and a main or merge queue job when nothing is published for the inputs or
+the registry does not answer. A job that guesses a later run's id can write
+that run's record first, and those jobs on that machine then use the image it
+names. Such a job already controls the Docker daemon they share. A machine
+that must exclude this gives its main and merge queue jobs a daemon of their
+own.
 
 On a self-hosted runner each run names the toolchain, integration and OP-TEE
 images by a tag of its own, `<image>-r<run id>-<attempt>`, and builds each once

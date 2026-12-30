@@ -121,8 +121,8 @@ class TestValues(unittest.TestCase):
         go = self.pins.get("GO_VERSION", "")
         self.assertTrue(go, "GO_VERSION is empty")
         self.assertRegex(self.pins.get("GO_IMAGE", ""),
-                         r"^golang:" + re.escape(go) + r"-[a-z0-9.]+@sha256:[0-9a-f]{64}$",
-                         "GO_IMAGE must name GO_VERSION's Go, pinned by digest")
+                         r"^golang:" + re.escape(go) + r"-alpine[0-9.]+@sha256:[0-9a-f]{64}$",
+                         "GO_IMAGE must name GO_VERSION's Go on Alpine (the Dockerfile runs apk), pinned by digest")
 
     def test_sha256_pins_are_hex(self):
         names = [n for n in self.pins if n == "GO_SHA256" or "_SHA256_" in n]

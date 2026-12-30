@@ -23,7 +23,7 @@ class CiImageOnceTests(unittest.TestCase):
         suite = ROOT / "scripts" / "testdata" / "ci-image-once-tests.py"
         r = subprocess.run([sys.executable, "-I", str(suite)], capture_output=True, text=True, timeout=600, cwd=ROOT)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("ok: ci-image-once.sh O1 to O23", r.stdout)
+        self.assertIn("ok: ci-image-once.sh O1 to O24", r.stdout)
 
 
 if __name__ == "__main__":
