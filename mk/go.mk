@@ -226,7 +226,7 @@ xkms-test-v1:
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), the TF-M partition's evidence, and the operator-configuration tests of the enrolment harness
 xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a dice-psa-evidence
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey|TestDeviceIDOfTheSoftRootIsTheSelfSignedSubjectKey|TestDeviceIDOfATwoKeyChainIsTheIssuerKeyNotTheAliasKey|TestDeviceIDOfRefusesAChainWithoutTheIssuer|TestTFMWirePortFailsOnABoardThatListens)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey|TestAnOperatorsDeviceIDCertificateAnchorsATFMBoard|TestACertificateForAnotherDeviceIDIsRefused|TestDeviceIDOfTheSoftRootIsTheSelfSignedSubjectKey|TestDeviceIDOfATwoKeyChainIsTheIssuerKeyNotTheAliasKey|TestDeviceIDOfRefusesAChainWithoutTheIssuer|TestTFMWirePortFailsOnABoardThatListens)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:
@@ -246,18 +246,26 @@ xkms-coverage:
 
 ## hw-enroll: enroll one board through device-attest-01 and write its run record (#7)
 HW_ENROLL_RECORDS ?= docs/development/enrollment-runs
+# DEVICEID_CERT, read with HW_TFM=1, is a path: handed on as it is written, a
+# quote, a space or a $ in it included, and read only quoted.
+hw-enroll: override export TFW_HW_DEVICEID_CERT = $(value DEVICEID_CERT)
 hw-enroll:
 	@if [ -z "$(DEVICE)" ]; then \
 	  echo "hw-enroll: set DEVICE=<serial port> or DEVICE=<listen host:port>, e.g. make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>"; \
 	  echo "           or DEVICE=<port> ACME_DIRECTORY=<url> [ACME_ROOTS=<pem>] (docs/development/hardware-enrollment.md)"; \
+	  echo "           a TF-M board: HW_TFM=1 DEVICEID=<hex X||Y>, and with ACME_DIRECTORY also DEVICEID_CERT=<pem>"; \
 	  exit 1; \
 	fi
 	@$(call app-reference-check,hw-enroll)
 	@$(call deviceid-check,hw-enroll)
+	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_DEVICEID" ]; then echo "hw-enroll: REFUSED. HW_TFM=1 needs the board's DeviceID key, DEVICEID=<hex X||Y>, which a TF-M board never sends (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
+	@if [ "$(HW_TFM)" = 1 ] && [ -n '$(ACME_DIRECTORY)' ] && [ -z "$$TFW_HW_DEVICEID_CERT" ]; then echo "hw-enroll: REFUSED. HW_TFM=1 with ACME_DIRECTORY needs the DeviceID certificate and root the control plane's record of the board holds, DEVICEID_CERT=<pem> (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@mkdir -p $(HW_ENROLL_RECORDS)
-	@cd $(XKMS_DIR) && TFW_HW_DEVICE='$(DEVICE)' TFW_HW_BOOT_WAIT='$(BOOT_WAIT)' TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
+	@case "$$TFW_HW_DEVICEID_CERT" in ''|/*) ;; *) TFW_HW_DEVICEID_CERT="$$PWD/$$TFW_HW_DEVICEID_CERT";; esac; \
+	 cd $(XKMS_DIR) && TFW_HW_DEVICE='$(DEVICE)' TFW_HW_BOOT_WAIT='$(BOOT_WAIT)' TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	  TFW_HW_ACME_DIRECTORY='$(ACME_DIRECTORY)' TFW_HW_ACME_ROOTS='$(if $(ACME_ROOTS),$(abspath $(ACME_ROOTS)))' \
 	  TFW_HW_SOFT_ROOT='$(SOFT_ROOT)' TFW_HW_RECORD_DIR=$(abspath $(HW_ENROLL_RECORDS)) \
+	  TFW_HW_TFM='$(filter 1,$(HW_TFM))' \
 	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestHardwareEnrollment$$' -v ./e2e/
 
 ## go-tags-selftest: every Go invocation the CI stages reach carries GO_BUILD_TAGS; empty changes none
