@@ -225,7 +225,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]
 
 # make drives the targets, git names the build's version, python3 runs the IDF Python environment, ccache is what idf.py turns on when it finds it, binutils is the host objcopy platform-bake calls, and gcc the cgo compiler the ESP-IDF image had.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# A new UBUNTU_REFRESH value makes a cached layer run again, so the upgrade reaches the base's own packages too.
+ARG UBUNTU_REFRESH=2026-12-30
+RUN echo "==> Ubuntu security refresh ${UBUNTU_REFRESH}" \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
       make git ca-certificates python3 python3-venv ccache binutils gcc libc6-dev \
       libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0 libusb-1.0-0 libbsd0 \
     && rm -rf /var/lib/apt/lists/* \
