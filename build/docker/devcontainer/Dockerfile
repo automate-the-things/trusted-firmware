@@ -11,7 +11,7 @@ ARG ESP_IDF_IMAGE=espressif/idf:v5.5.5
 ARG ESP_IDF_DIGEST=sha256:a9231d0697ab8f7517cc072e93b7c83e04907bfbfba80b6440d7dbbf90665cf2
 # The esp32 image's own base: the Ubuntu release the ESP-IDF image is built on, by the digest of its multi-architecture index, so the IDF Python environment copied out of it finds the python3 it was made with.
 ARG ESP_BASE_IMAGE=ubuntu:24.04
-ARG ESP_BASE_DIGEST=sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
+ARG ESP_BASE_DIGEST=sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 # Build-time module and tool downloads read the caller's module proxy chain
 # (GO_BUILD_PROXY) from the `goproxy` BuildKit secret, never a build argument:
 # BuildKit records a build argument in the history entry of every RUN in its
