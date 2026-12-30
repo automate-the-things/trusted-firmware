@@ -79,8 +79,14 @@ jobs run with `IMAGE_BUILD=never`:
 | `never` | fails, naming the image and the job that builds it |
 
 Jobs that share a machine take turns over one image, so it is loaded or pulled
-once, and the turn comes before the download. It is awaited for at most
-`IMAGE_LOCK_WAIT` seconds (900).
+once, and the turn comes before the download. The turn is a lock on the Docker
+daemon, a created container named `<repository>-ci-turn-<hash of the image
+name>`, so jobs with no directory in common take turns too. It is awaited for
+at most `IMAGE_LOCK_WAIT` seconds (900), and a lock whose holder gave no sign
+of life for `IMAGE_LOCK_STALE` seconds (300) is removed. The first job that
+pulls the published build by its digest records that for the run, and the run's
+later jobs on that daemon take the image without asking the registry
+([`scripts/ensure-image.sh`](../../scripts/ensure-image.sh)).
 
 On a self-hosted runner each run names the toolchain, integration and OP-TEE
 images by a tag of its own, `<image>-r<run id>-<attempt>`, and builds each once

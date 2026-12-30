@@ -258,6 +258,17 @@ class TestReaper(unittest.TestCase):
         self.assertIn("reap  container tf-xlease-1", got.stdout)
         self.assertEqual(self.removals(), [["rm", "-v", "l1"]])
 
+    def test_a_dead_turn_lock_goes_and_one_at_its_longest_stays(self):
+        # The lock of ensure-image.sh and its beats: a turn ends by
+        # IMAGE_TURN_MAX, 1800 seconds.
+        def turn(cid, key, seconds):
+            return {"id": cid, "name": f"tf-x-ci-turn-{key}", "state": "created",
+                    "finished": "0001-01-01T00:00:00Z", "created": ago(seconds)}
+        got = self.reap({"containers": [turn("t1", "aa", 1800), turn("t2", "aa-beat0", 10),
+                                        turn("t3", "bb", 12000), turn("t4", "bb-beat1", 11800)]}, "tf-x-ci-")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(sorted(c[-1] for c in self.removals()), ["t3", "t4"])
+
     def test_an_old_unused_image_is_removed_under_the_lock(self):
         got = self.reap({"images": [IMAGE]})
         self.assert_reaped(got, 0, 1)
