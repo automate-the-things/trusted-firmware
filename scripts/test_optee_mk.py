@@ -244,6 +244,20 @@ class OpteeTa(unittest.TestCase):
         # A cache built before the vault TA has another marker, so it rebuilds.
         self.assertEqual(os.path.basename(var("OPTEE_BUILT")), ".tfw-built-vault")
 
+    def test_each_ta_gets_its_sbom_from_its_own_link(self):
+        root, out = self.build()
+        sboms = re.findall(r"scripts/sbom_firmware\.py .*?mv -fT \S+ \"(\S+)\"", out, re.S)
+        self.assertEqual(sboms, [os.path.join(root, "tfw", d, uuid + ".cdx.json") for d, uuid in
+                                 (("ta", var("OPTEE_TA_UUID")), ("vault", self.VAULT_UUID))])
+        for sbom in sboms:
+            stem = sbom[:-len(".cdx.json")]
+            made = out.index("O=" + os.path.dirname(sbom))
+            self.assertLess(made, out.index('--map "%s.map"' % stem))
+            self.assertLess(out.index('--map "%s.map"' % stem), out.index("install -D"))
+        self.assertEqual(out.count("""--cc "${cc}gcc" --build optee --own 'tfw_*.o'"""), 2)
+        # What fails in it stops the recipe: no shell drops its status.
+        self.assertNotRegex(out, r"\.cdx\.json\"\s*\)\s*(\|\||&&)")
+
     def test_the_vault_heap_size_reaches_the_ta_build(self):
         self.assertEqual(var("OPTEE_VAULT_DATA_SIZE"), "65536")
         _, out = self.build("OPTEE_VAULT_DATA_SIZE=12288")

@@ -47,6 +47,7 @@
   {
     "name": "newlib-nano",
     "package": "libnewlib-arm-none-eabi",
+    "link_tfm": "libc_nano.a libm.a libnosys.a crt0.o",
     "licence": "LicenseRef-newlib",
     "licence_file": "/usr/share/doc/libnewlib-arm-none-eabi/copyright"
   },
@@ -59,56 +60,185 @@
   {
     "name": "libgcc-arm-none-eabi",
     "package": "gcc-arm-none-eabi",
+    "link_tfm": "libgcc.a crti.o crtn.o crtbegin.o crtend.o",
     "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
     "licence_file": "gcc-arm-none-eabi source: libgcc/libgcc2.c"
   },
   {
     "name": "ESP-IDF",
     "pin_file": "mk/arch/esp32.mk",
-    "version_key": "ESP_IDF_VERSION"
+    "also_pinned": "scripts/tool-pins.sh",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "project_elf_src_*.obj libapp_update.a libbootloader_support.a libcxx.a libdriver.a libefuse.a libesp_adc.a libesp_app_format.a libesp_blockdev.a libesp_bootloader_format.a libesp_common.a libesp_driver_*.a libesp_eth.a libesp_event.a libesp_gdbstub.a libesp_hw_support.a libesp_mm.a libesp_netif.a libesp_partition.a libesp_phy.a libesp_pm.a libesp_psram.a libesp_ringbuf.a libesp_rom.a libesp_security.a libesp_system.a libesp_timer.a libesp_vfs_console.a libespcoredump.a libhal.a libheap.a liblog.a esp-idf/mbedtls/libmbedtls.a libnewlib.a libnvs_flash.a libnvs_sec_provider.a libpthread.a libriscv.a libsoc.a libspi_flash.a libvfs.a libxtensa.a",
+    "licence": "Apache-2.0",
+    "licence_file": "ESP-IDF/LICENSE"
+  },
+  {
+    "name": "esp-idf/freertos",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "libfreertos.a",
+    "licence": "MIT",
+    "licence_file": "ESP-IDF/components/freertos/FreeRTOS-Kernel/LICENSE.md"
+  },
+  {
+    "name": "esp-idf/lwip",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "liblwip.a",
+    "licence": "BSD-3-Clause",
+    "licence_file": "ESP-IDF/components/lwip/lwip/COPYING"
+  },
+  {
+    "name": "esp-idf/mbedtls",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "mbedtls/library/libmbed*.a libeverest.a libp256m.a",
+    "licence": "Apache-2.0",
+    "licence_file": "ESP-IDF/docs/en/COPYRIGHT.rst"
+  },
+  {
+    "name": "esp-idf/tlsf",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "libheap.a(tlsf.*)",
+    "licence": "BSD-3-Clause",
+    "licence_file": "ESP-IDF/components/heap/tlsf/tlsf.c"
+  },
+  {
+    "name": "esp-idf/xtensa-hal",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "libxt_hal.a"
+  },
+  {
+    "name": "esp-idf/newlib",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "libc.a libm.a libnosys.a",
+    "licence": "LicenseRef-newlib",
+    "licence_file": "newlib-esp32/COPYING.NEWLIB"
+  },
+  {
+    "name": "esp-idf/gcc-runtime",
+    "pin_file": "mk/arch/esp32.mk",
+    "version_key": "ESP_IDF_VERSION",
+    "link_esp_idf": "libgcc.a libstdc++.a",
+    "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    "licence_file": "ESP-IDF/tools/tools.json and espressif/gcc libgcc/libgcc2.c"
   },
   {
     "name": "TF-M",
     "pin_file": "scripts/tfm-pins.sh",
     "version_key": "TFM_TAG",
-    "commit_key": "TFM_COMMIT"
+    "commit_key": "TFM_COMMIT",
+    "link_tfm": "tfm_s.dir/* libplatform_s.a libplatform_crypto_keys.a libcrypto_service_crypto_hw.a libtfm_spm.a libtfm_sprt.a libtfm_psa_rot_partition_*.a libtfm_app_rot_partition_ps.a libtfm_backtrace.a *(low_level_rng*)",
+    "licence": "BSD-3-Clause AND Apache-2.0",
+    "licence_file": "TF-M/license.rst and platform/ext/target/arm/mps2/an521/target_cfg.c"
+  },
+  {
+    "name": "tf-m/stm32h5-hal",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "TFM_TAG",
+    "link_tfm": "*(stm32h5xx_hal*) tfm_s.dir/*stm32h5xx_hal*",
+    "licence": "BSD-3-Clause",
+    "licence_file": "TF-M/platform/ext/target/stm/common/stm32h5xx/hal/LICENSE.txt"
+  },
+  {
+    "name": "tf-m/tf-psa-crypto",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "TFM_TAG",
+    "link_tfm": "libtfpsacrypto.a",
+    "licence": "Apache-2.0 OR GPL-2.0-or-later",
+    "licence_file": "TF-PSA-Crypto/LICENSE"
+  },
+  {
+    "name": "tf-m/qcbor",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "TFM_TAG",
+    "link_tfm": "libqcbor.a",
+    "licence": "BSD-3-Clause",
+    "licence_file": "QCBOR/README.md"
+  },
+  {
+    "name": "tf-m/t_cose",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "TFM_TAG",
+    "link_tfm": "libtfm_t_cose_s.a",
+    "licence": "BSD-3-Clause",
+    "licence_file": "t_cose/LICENSE"
+  },
+  {
+    "name": "tf-m/mcuboot",
+    "pin_file": "scripts/tfm-pins.sh",
+    "version_key": "TFM_TAG",
+    "link_tfm": "libtfm_psa_rot_partition_fwu.a(bootutil_public.*) libtfm_psa_rot_partition_fwu.a(tlv.*)",
+    "licence": "Apache-2.0",
+    "licence_file": "mcuboot/LICENSE"
   },
   {
     "name": "tf-m-extras",
     "pin_file": "scripts/tfm-pins.sh",
     "version_key": "EXTRAS_COMMIT",
-    "commit_key": "EXTRAS_COMMIT"
+    "commit_key": "EXTRAS_COMMIT",
+    "licence": "BSD-3-Clause",
+    "licence_file": "tf-m-extras/license.rst"
   },
   {
     "name": "OP-TEE",
     "pin_file": "mk/optee.mk",
     "version_key": "OPTEE_RELEASE",
-    "commit_key": "OPTEE_MANIFEST_COMMIT"
+    "commit_key": "OPTEE_MANIFEST_COMMIT",
+    "link_optee": "user_ta_header.o libutils.a libutee.a libdl.a"
+  },
+  {
+    "name": "op-tee/libgcc",
+    "pin_file": "mk/optee.mk",
+    "version_key": "OPTEE_RELEASE",
+    "link_optee": "libgcc.a",
+    "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    "licence_file": "gcc source: libgcc/libgcc2.c"
+  },
+  {
+    "name": "op-tee/mbedtls",
+    "pin_file": "mk/optee.mk",
+    "version_key": "OPTEE_RELEASE",
+    "link_optee": "libmbedtls.a",
+    "licence": "Apache-2.0 OR GPL-2.0-or-later",
+    "licence_file": "optee_os/lib/libmbedtls/mbedtls/LICENSE"
   },
   {
     "name": "repo",
     "pin_file": "mk/optee.mk",
     "version_key": "OPTEE_REPO_TAG",
     "commit_key": "OPTEE_REPO_COMMIT",
-    "scope": "excluded"
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "git-repo/LICENSE"
   },
   {
     "name": "esp-qemu",
     "pin_file": "mk/arch/esp32.mk",
     "version_key": "ESP_QEMU_VERSION",
-    "scope": "excluded"
+    "scope": "excluded",
+    "licence": "GPL-2.0-only",
+    "licence_file": "qemu/LICENSE"
   },
   {
     "name": "CMake",
     "pin_file": "scripts/tfm-pins.sh",
     "version_key": "CMAKE_PIN",
-    "scope": "excluded"
+    "scope": "excluded",
+    "licence": "BSD-3-Clause",
+    "licence_file": "CMake/Copyright.txt"
   },
   {
     "name": "Ninja",
     "pin_file": "scripts/tfm-pins.sh",
     "version_key": "NINJA_PIN",
-    "scope": "excluded"
+    "scope": "excluded",
+    "licence": "Apache-2.0",
+    "licence_file": "ninja/COPYING"
   },
   {
     "name": "base-image",
