@@ -35,6 +35,10 @@ concurrency:
   group: esp32-qemu-dispatch-${{ github.ref }}
   cancel-in-progress: true
 
+# As in ci.yml: on a pool host each run names its images by a tag of its own.
+env:
+  CI_IMAGE_RUN_TAG: "1"
+
 jobs:
   preflight:
     name: Preflight [the esp32 image]
@@ -135,7 +139,9 @@ jobs:
       # The build is read once, under the name only this job has; from there
       # on its id is what `save` checks (no private address in its history)
       # and writes, so a run that moves the shared tag changes nothing. The
-      # file carries no tag. docker load reads gzip as it is.
+      # file carries no tag. docker load reads gzip as it is. On a pool host
+      # the record keeps the image for the run's jobs there; hosted there is
+      # none, and the command says no.
       - name: Hand the esp32 image to the run's jobs
         id: save
         run: |
@@ -143,6 +149,7 @@ jobs:
           mkdir -p "$d"
           id=$(docker image inspect -f '{{.Id}}' "$(make -s esp32-image)-${IMAGE_BUILD_ID:?}")
           id=$(ESP32_IMAGE="$id" scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
+          scripts/ci-image-once.sh record "$(make -s esp32-image)" "$id" || true
           gz=gzip
           if command -v pigz >/dev/null 2>&1; then gz=pigz; fi
           "$gz" -1 -f "$d/esp32.tar" </dev/null
@@ -163,7 +170,7 @@ jobs:
           rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
           rm -f "${RUNNER_TEMP:?}/gomodauth.env"
           if image=$(make -s esp32-image); then
-            docker image rm "$image-${IMAGE_BUILD_ID:?}" >/dev/null 2>&1 || true   # the shared tag keeps the image
+            docker image rm "$image-${IMAGE_BUILD_ID:?}" >/dev/null 2>&1 || true   # the run's record keeps the image
           fi
 
   esp32-qemu-dispatch:
