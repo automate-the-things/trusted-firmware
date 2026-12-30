@@ -140,6 +140,28 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
         self.assertNotIn("--operator-pubkey", bakes[0][0])
         self.assertIn(" --operator-pubkey ab --out ", bakes[1][0])
 
+    def test_the_image_gets_its_sbom_from_its_own_link(self):
+        out = "build/esp32/sbom-test"
+        lines = dry_run("esp32-build", "BOARD=esp32-qemu", "ESP_TARGET=esp32c3",
+                        "ESP_APP_EXAMPLE=0", "ESP_OUT=" + out)
+        steps = [i for i, c in enumerate(lines) if "scripts/sbom_firmware.py" in c]
+        self.assertEqual(len(steps), 1, lines)
+        step = lines[steps[0]]
+        self.assertIn(f'--build esp_idf --map "{out}/idf/trusted-firmware.map" --own libmain.a ', step)
+        self.assertIn(f"{out}/idf/CMakeCache.txt", step)
+        self.assertRegex(step, rf'mv -fT \S+ "{out}/trusted-firmware\.cdx\.json"')
+        # The sources idf.py compiles into libmain.a, a vendored tree's among them.
+        built = next(i for i, c in enumerate(lines) if c.startswith("idf.py ") and " build " in c)
+        given = re.search(r'-DTFW_SRCS="([^"]*)"', lines[built])[1].split(";")
+        self.assertEqual(re.findall(r"--source (\S+)", step), given)
+        self.assertTrue([s for s in given if "/third_party/" in s], given)
+        # The SBOM of an earlier build goes before the build, so one that fails leaves none.
+        stale = [i for i, c in enumerate(lines)
+                 if c.startswith("rm -f ") and f"{out}/trusted-firmware.cdx.json" in c]
+        self.assertEqual(len(stale), 1, lines)
+        self.assertLess(stale[0], built)
+        self.assertLess(built, steps[0])
+
     def test_esp32_run_gets_no_prov_or_app_directory(self):
         args = qemu_runs()["esp32"]
         self.assertEqual(len(args), 4, args)
