@@ -6,6 +6,8 @@ says each one links. It runs once, with the real tools and no network; a tool or
 a module cache that is missing fails the tests. Run: python3 scripts/test_sbom_go.py
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -45,6 +47,16 @@ def versions(components, linked):
     linked has none for: theirs is the commit's, if git can tell it."""
     unversioned = {path for path, version in linked if not version}
     return {(c["name"], "" if c["name"] in unversioned else c["version"]) for c in components}
+
+
+class Command(unittest.TestCase):
+    def test_a_go_that_is_not_there_is_refused_with_a_sentence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = sbom_go.main(["sbom-go", "no-such-go", "sdk/go", os.path.join(tmp, "sdk-go")])
+            self.assertEqual((code, err.getvalue()), (1, "sbom-go: sdk/go: there is no command no-such-go\n"))
+            self.assertEqual(os.listdir(tmp), [])
 
 
 class SbomGo(unittest.TestCase):

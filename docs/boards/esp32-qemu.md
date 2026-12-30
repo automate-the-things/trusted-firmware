@@ -81,13 +81,13 @@ honest, not to drive loads (`board_profile.h:14`–`15`).
 Not a `make firmware` image, and never in `make ci`, whose image has no
 ESP-IDF (`profile.mk:5`–`6`). The build is
 `make esp32-build BOARD=esp32-qemu [ESP_TARGET=esp32]`
-(`mk/arch/esp32-targets.mk:115`–`182`), and the test is
-`make esp32-qemu-test` (`mk/arch/esp32-targets.mk:193`–`249`), which needs the
+(`mk/arch/esp32-targets.mk:115`–`189`), and the test is
+`make esp32-qemu-test` (`mk/arch/esp32-targets.mk:202`–`258`), which needs the
 pinned QEMU, `esp_develop_9.2.2_20260417` (`mk/arch/esp32.mk:8`). It runs
 `esp32-qemu-test-esp32c3` and then `esp32-qemu-test-esp32`, one QEMU at a time.
 The first builds the C3 row, a `PROVISION=1` C3 row and a C3 row with the
-operator session (`mk/arch/esp32-targets.mk:231`–`233`), the second the
-original-ESP32 row (`mk/arch/esp32-targets.mk:246`), and each runs its machine in QEMU. CI runs
+operator session (`mk/arch/esp32-targets.mk:240`–`242`), the second the
+original-ESP32 row (`mk/arch/esp32-targets.mk:255`), and each runs its machine in QEMU. CI runs
 each machine's target as legs of one job, split further by `ESP_QEMU_PART`
 (`qemu_test.py --part`). The C3 run carries the identity — the CDI and the P-256 DeviceID
 checked against the literal point of a fixed UDS, its ATTEST verified as ES256
@@ -95,7 +95,7 @@ checked against the literal point of a fixed UDS, its ATTEST verified as ES256
 ES256 gate, the wire over Ethernet, and the ATTEST refusal. Both check layer 0's
 gate and refuse tampered and mis-sealed images and manifests; the C3 run also
 boots the `PROVISION=1` image on a part with no UDS
-(`mk/arch/esp32-targets.mk:193`–`197`), where `PROV_GENKEY` burns one and the
+(`mk/arch/esp32-targets.mk:202`–`206`), where `PROV_GENKEY` burns one and the
 image writes the operator key's tag into `tfw_plat`, and then opens an operator
 session on the image that links it. Only the C3 row keeps `ESP_APP_EXAMPLE`,
 so its `app-firmware-check` links the example application into
@@ -108,6 +108,26 @@ image's reference CoSWID (step 7b). `ATTEST` signs with
 the P-256 DeviceID the `hmac-p256` tier derives from the eFuse UDS; a tier with
 no UDS answers it NOT_PROVISIONED or UNSUPPORTED, as an AVR board without an
 element does (`board_profile.h:44`–`48`).
+
+## The SBOM
+
+`make esp32-build` writes a CycloneDX SBOM beside each image it builds,
+`trusted-firmware.cdx.json` in the build directory (`ESP_OUT`). It lists what
+the link's map, `idf/trusted-firmware.map`, names: ESP-IDF, the components in it
+that carry another project's code, the vendored trees compiled into
+`libmain.a`, and the compiler. ESP-IDF's version is its pin's, which
+`mk/arch/esp32.mk` and `scripts/tool-pins.sh` must give alike. The SBOM covers
+the application image, not the bootloader.
+
+The build fails, and leaves no SBOM, when there is no map or when an archive in
+it has no entry in `scripts/sbom-components.json`. The message names the
+archive. Add it to the `link_esp_idf` patterns of the component it belongs to,
+or give a new component its own entry, with its licence and the file the licence
+was read in.
+
+The `esp32` image holds no `cyclonedx`, so the build does not check the file
+against the CycloneDX schema. In the toolchain image,
+`cyclonedx validate --input-format json --input-version v1_6 --fail-on-errors --input-file <file>` does.
 
 ## Not met yet
 

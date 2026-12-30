@@ -294,21 +294,25 @@ sbom:
 CYCLONEDX  ?= cyclonedx
 DPKG_QUERY ?= dpkg-query
 
+# $(call sbom-write,FILE,OPTIONS,CHECK): FILE is the SBOM scripts/sbom_firmware.py prints for OPTIONS,
+# published only when the command CHECK accepts it as $$t/bom.json; a refusal leaves no FILE. The target
+# exports TFW_REL_VERSION. The shell's status is the result: put no || or && behind it, which would undo set -e.
+sbom-write = (set -e; rm -f "$(1)"; t=$$(mktemp -d "$(1).XXXXXX"); trap 'rm -rf "$${t:?}"' EXIT; \
+   python3 -B scripts/sbom_firmware.py --version "$$TFW_REL_VERSION" --source-commit "$(SOURCE_COMMIT)" \
+   --dpkg-query "$(DPKG_QUERY)" $(2) > "$$t/bom.json"; $(3); mv -fT "$$t/bom.json" "$(1)")
+
 # The .d files beside the image's objects name every source and header it read
 # (scripts/sbom_firmware.py). The file is published only when it validates. A TZ=1
 # image links TF-M's prebuilt libraries, which no .d file names, so it is refused.
+# The images ESP-IDF, TF-M and OP-TEE link get theirs from the map of the link:
+# esp32-build, scripts/tfm-build.sh and optee-qemu.
 sbom-one: export TFW_REL_VERSION = $(value VERSION)
 sbom-one: $(TARGET).elf
 	@$(if $(filter 1,$(TZ)),echo "sbom: TZ=1 links TF-M libraries that no .d file names: nothing written" >&2; exit 1,:)
 	@mkdir -p $(REL_DIR)
-	@set -e; out="$(REL_DIR)/$(REL_NAME).cdx.json"; \
-	 t=$$(mktemp -d "$$out.XXXXXX"); trap 'rm -rf "$${t:?}"' EXIT; \
-	 python3 -B scripts/sbom_firmware.py --name "$(REL_NAME)" --version "$$TFW_REL_VERSION" \
-	   --source-commit "$(SOURCE_COMMIT)" --cc "$(ARCH_CC)" --libc "$(ARCH_LIBC)" \
-	   --dpkg-query "$(DPKG_QUERY)" $(patsubst %.o,%.d,$(FW_OBJS) $(APP_FW_OBJS)) > "$$t/bom.json"; \
-	 $(CYCLONEDX) validate --input-format json --input-version v1_6 --fail-on-errors \
-	   --input-file "$$t/bom.json"; \
-	 mv -fT "$$t/bom.json" "$$out"
+	@$(call sbom-write,$(REL_DIR)/$(REL_NAME).cdx.json,--name "$(REL_NAME)" --cc "$(ARCH_CC)" \
+	   --libc "$(ARCH_LIBC)" $(patsubst %.o,%.d,$(FW_OBJS) $(APP_FW_OBJS)),$(CYCLONEDX) validate \
+	   --input-format json --input-version v1_6 --fail-on-errors --input-file "$$t/bom.json")
 	@echo "  $(REL_DIR)/$(REL_NAME).cdx.json"
 
 .PHONY: sbom sbom-one
