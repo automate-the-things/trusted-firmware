@@ -175,9 +175,9 @@ class Check(unittest.TestCase):
 
 class Target(unittest.TestCase):
     # No file read shows the licence of these: the two images are collections of
-    # packages, and the rest is read per component an image links.
-    UNREAD = {"base-image", "go-image", "ESP-IDF", "esp-qemu", "TF-M", "tf-m-extras",
-              "OP-TEE", "repo", "CMake", "Ninja"}
+    # packages, the libraries of OP-TEE's TA kit hold files with no licence tag, and
+    # the Xtensa HAL's sources are not in ESP-IDF.
+    UNREAD = {"base-image", "go-image", "OP-TEE", "esp-idf/xtensa-hal"}
     FAIL = re.compile(r"licence-check: FAIL ([^\s@]+)@(\S+) (\S.*) (shipped|build-test) (\S+)")
     TOTALS = re.compile(r"licence-check: (\d+) dependencies, (\d+) off the list")
 
