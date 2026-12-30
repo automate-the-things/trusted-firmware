@@ -8,7 +8,9 @@ case writes a fixture of containers, images, networks and volumes and a stub
 `docker` first on PATH that answers from it and records every argv, then runs
 the real script. A compose project goes only when every container is stale, a
 prefixed `it` image only under the image lock, when neither created nor tagged
-within REAP_IMAGE_MIN_AGE and with no container on its id. The reaper is
+within REAP_IMAGE_MIN_AGE and with no container on its id. The tag a run gave
+the toolchain, esp32 or optee image goes by the same age, once no container
+carries its label; the shared tag of those images stays. The reaper is
 bounded: a docker call that does not answer within REAP_CMD_TIMEOUT keeps its
 item, nothing starts once REAP_BUDGET is spent, and an image whose tag time
 cannot be read is kept. No Docker daemon.
@@ -81,6 +83,8 @@ def ps():
             rows = [c for c in rows if c["name"].startswith(flt[len("name=^"):])]
         elif flt.startswith("ancestor="):
             rows = [c for c in rows if c.get("image") == flt[len("ancestor="):]]
+        elif flt.startswith("label=ci.run-image="):
+            rows = [c for c in rows if c.get("run_image") == flt[len("label=ci.run-image="):]]
         else:
             sys.exit("stub: ps filter " + flt)
     for c in rows:
@@ -192,7 +196,8 @@ class TestReaper(unittest.TestCase):
             json.dump(fixture, f)
         run_env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ.get("PATH", ""),
                        STUB_FIXTURE=path, STUB_RECORD=self.record, **env)
-        for k in ("REAP_DRY_RUN", "REAP_IMAGE_MIN_AGE", "REAP_LOCK_WAIT", "REAP_CMD_TIMEOUT", "REAP_BUDGET"):
+        for k in ("REAP_DRY_RUN", "REAP_IMAGE_MIN_AGE", "REAP_LOCK_WAIT", "REAP_CMD_TIMEOUT", "REAP_BUDGET",
+                  "GITHUB_REPOSITORY"):
             if k not in env:
                 run_env.pop(k, None)
         got = subprocess.run(["bash", SCRIPT, *(args or ("tf-x",))], env=run_env,
@@ -271,6 +276,39 @@ class TestReaper(unittest.TestCase):
         self.assert_reaped(got, 0, 0)
         self.assertIn("keep  image tf-xit:aaaa (in use: 1 container(s) on sha256:aaaa)",
                       got.stdout)
+        self.assertEqual(self.removals(), [])
+
+    def test_a_runs_tag_goes_when_no_container_carries_its_label(self):
+        for family in ("toolchain", "esp32", "optee"):
+            old, used, fresh = ("tf-%s:h-pr-r%d-1" % (family, n) for n in (1, 2, 3))
+            images = [{"ref": ref, "id": "sha256:a", "created": ago(9 * HOUR), "tagged": tag_ago(age)}
+                      for ref, age in ((old, 3 * HOUR), (used, 3 * HOUR), (fresh, 60))]
+            mark = dict(exited("u1", "tf-xused-2", hours=0.01, image="sha256:a"), run_image=used)
+            with self.subTest(family=family):
+                if os.path.exists(self.record):
+                    os.remove(self.record)
+                got = self.reap({"images": images, "containers": [mark]}, GITHUB_REPOSITORY="o/tf")
+                self.assert_reaped(got, 0, 1)
+                self.assertEqual(self.removals(), [["image", "rm", old]])
+                self.assertIn(f"keep  image {used} (in use: 1 container(s) of its run)", got.stdout)
+                self.assertIn(f"keep  image {fresh} (created or tagged within 7200s)", got.stdout)
+
+    def test_the_shared_tag_and_another_repositorys_run_tag_stay(self):
+        refs = ["%s:h-pr" % r for r in ("tf-toolchain", "tf-esp32", "tf-optee")]
+        refs += ["other-esp32:h-pr-r1-1", "tf-other:h-pr-r1-1"]
+        images = [{"ref": ref, "id": "sha256:a", "created": ago(9 * HOUR)} for ref in refs]
+        got = self.reap({"images": images}, GITHUB_REPOSITORY="o/tf")
+        self.assert_reaped(got, 0, 0)
+        self.assertEqual(self.removals(), [])
+
+    def test_without_a_repository_the_prefix_names_the_images(self):
+        images = [{"ref": "tf-esp32:h-pr-r1-1", "id": "sha256:a", "created": ago(9 * HOUR)}]
+        got = self.reap({"images": images}, "tf-ci-")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(self.removals(), [["image", "rm", "tf-esp32:h-pr-r1-1"]])
+        os.remove(self.record)
+        # A prefix of another form names none.
+        self.assert_reaped(self.reap({"images": images}), 0, 0)
         self.assertEqual(self.removals(), [])
 
     def test_no_image_is_removed_without_the_lock(self):

@@ -15,6 +15,8 @@
 # it is REAP_IMAGE_MIN_AGE old and no container carries the label
 # ci.run-image=<tag>: the run's record and its jobs' marks carry it, and are
 # removed by age like every other container named <prefix>... (below).
+# CUSTOMIZE (trusted-firmware): of the esp32 and the optee image as well
+# (<repository>-esp32, <repository>-optee), which its jobs name the same way.
 set -u
 
 prefix=${1:-}
@@ -163,25 +165,29 @@ done < <(dk ps -a --filter "name=^$prefix" \
 # Content-addressed integration images (v2, above) and the runs' own tags (v8),
 # under the image lock (v5).
 images=0
-tc_repo=
+repo=
 if [ -n "${GITHUB_REPOSITORY:-}" ]; then
-  tc_repo="${GITHUB_REPOSITORY##*/}-toolchain"
+  repo="${GITHUB_REPOSITORY##*/}"
 else
-  case $prefix in ?*-ci-) tc_repo="${prefix%ci-}toolchain" ;; esac
+  case $prefix in ?*-ci-) repo="${prefix%-ci-}" ;; esac
 fi
 # is_run_tag <ref>: a name ci-image-once.sh gave one run, <image>-r<run>-<attempt>.
 is_run_tag() { [[ $1 =~ -r[0-9]+-[0-9]+$ ]]; }
 refs=
 if [ "${REAP_DRY_RUN:-0}" = 1 ] || image_lock; then
   refs=$(dk images --filter "reference=${prefix}it" --format '{{.Repository}}:{{.Tag}}')
-  [ -z "$tc_repo" ] || refs+=" $(dk images --filter "reference=$tc_repo" --format '{{.Repository}}:{{.Tag}}')"
+  for family in ${repo:+toolchain esp32 optee}; do
+    in_budget || break
+    refs+=" $(dk images --filter "reference=$repo-$family" --format '{{.Repository}}:{{.Tag}}')"
+  done
 else
   echo "keep  every ${prefix}it image (the image lock was not free within ${lock_wait}s)"
 fi
 for ref in $refs; do
   case $ref in
     "${prefix}it:"*) ;;
-    "$tc_repo:"*) is_run_tag "$ref" || continue ;;   # the shared toolchain tag is not this script's
+    # The shared tag of these images is not this script's.
+    "$repo-toolchain:"* | "$repo-esp32:"* | "$repo-optee:"*) is_run_tag "$ref" || continue ;;
     *) continue ;;
   esac
   in_budget || break
