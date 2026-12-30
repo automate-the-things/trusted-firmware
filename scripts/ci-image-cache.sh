@@ -1,5 +1,28 @@
 #!/usr/bin/env bash
-# ci-image-cache.sh v9 (trusted-firmware, Tenant CI speed order 12-11): the
+# ci-image-cache.sh v13 (ci-template v1.91.2): with CI_IMAGE_RUN_TAG=1 on a
+# pool runner `pull` leaves the image under the run's own tag
+# (ci-image-once.sh v3 `tag`). The shared tag, `make -s <family>-image`, is
+# read once and never taken off its image: before, a main or merge_group job
+# took it from another run's jobs, and from a job of its own run that had just
+# got the image, because the look for the run's record and the removal of the
+# tag were two steps. The image main published is recorded as the run's, and
+# the shared tag is set to it only while no job on the host builds it.
+# v11 (ci-template v1.91.1): `pull` survives another job that
+# sets the same tag at the same moment. Docker replaces a tag by deleting it
+# and creating it again; one of two calls can fail with "AlreadyExists", and
+# v10 then built an image main had already published. The tag is now read
+# again, and pulled and set again, up to 5 times. The pulled image is recorded
+# for the run (ci-image-once.sh v2 `record`), so the run's other jobs on that
+# host take it and none takes the tag off it.
+# v10 (ci-template v1.91.0): on a pool runner `pull` takes the
+# image this run already built on this host (scripts/ci-image-once.sh `built`),
+# in every trust class. Before, each main or merge_group job took the tag off
+# the image its own run's other job had just built, and built it again. A held
+# tag of another run is still refused, now also while a container uses it.
+# The tag goes, not the image, so running containers keep running; but another
+# run's job on that host that starts a container by this tag finds no image
+# until the new build ends (v9 did so only while no container used the image).
+# This repository's own part: the
 # github.com path takes two more families, esp32 and optee, with the
 # toolchain's rules: ghcr.io/<owner>/<repo>/esp32:<hash>-main and
 # .../optee:<hash>-main, <hash> from `make -s esp32-hash` and `make -s
@@ -118,6 +141,27 @@ set -euo pipefail
 
 die() { echo "ci-image-cache: $*" >&2; exit 1; }
 
+# v13: runtag is set where a run has a tag of its own.
+runtag=''
+if [ "${CI_IMAGE_RUN_TAG:-}" = 1 ] && [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] && [ -x scripts/ci-image-once.sh ]; then
+  runtag="-r${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}"
+fi
+
+# The trust class (v6): CI_CACHE_CLASS, else from the event: `main` for a push
+# or schedule, `mq` for merge_group, `pr` for the rest.
+trust_class() {
+  local class=${CI_CACHE_CLASS:-}
+  if [ -z "$class" ]; then
+    case ${GITHUB_EVENT_NAME:-} in
+      push | schedule) class=main ;;
+      merge_group) class=mq ;;
+      *) class='pr' ;;
+    esac
+  fi
+  case $class in pr | mq | main) ;; *) die "CI_CACHE_CLASS must be pr, mq or main: $class" ;; esac
+  printf '%s' "$class"
+}
+
 # v9: scan_image <image to run trivy in> <saved image tar> <family>. Exits
 # non-zero on a fixed CRITICAL or HIGH finding; for a toolchain image with
 # scripts/npm-tar-exception.json, on any finding outside npm's bundled tar
@@ -195,6 +239,8 @@ ghcr() {
     *:*) ;;
     *) die "make -s $fam-image printed '$local_tag', not <name>:<tag>" ;;
   esac
+  # v13: a job whose environment names the run tag gets it back from make.
+  [ -z "$runtag" ] || local_tag=${local_tag%"$runtag"}
   repo=${GITHUB_REPOSITORY:-}
   [ -n "$repo" ] || die "GITHUB_REPOSITORY is not set"
   path="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')/$([ "$fam" = it ] && echo ci-it || echo "$fam")"
@@ -221,26 +267,28 @@ ghcr() {
       exit 1
       ;;
     pull)
-      # v6: the trust class (CI_CACHE_CLASS, else from the event): `main` for
-      # a push or schedule, `mq` for merge_group, `pr` for the rest. On a
-      # shared daemon a pull request job can leave any image under any tag,
-      # so a `main` or `mq` job never uses a tag the daemon already holds
-      # unless it is the very image main published for this hash (its id
-      # equals the id of main's digest); a held tag that is not is untagged
-      # and the job takes or builds the right one. A `pr` job may use it.
-      class=${CI_CACHE_CLASS:-}
-      if [ -z "$class" ]; then
-        case ${GITHUB_EVENT_NAME:-} in
-          push | schedule) class=main ;;
-          merge_group) class=mq ;;
-          *) class='pr' ;;
-        esac
-      fi
-      case $class in pr | mq | main) ;; *) die "CI_CACHE_CLASS must be pr, mq or main: $class" ;; esac
+      # v6: on a shared daemon a pull request job can leave any image under
+      # any tag, so a `main` or `mq` job never uses a tag the daemon already
+      # holds unless it is the very image main published for this hash (its
+      # id equals the id of main's digest). Without run tags a held tag that
+      # is not is untagged, and the job takes or builds the right one; with
+      # them (v13) it stays. A `pr` job may use it.
+      class=$(trust_class) || exit 1
       held=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || held=''
       distrust() {
+        # v11: another job of this run may have the image by now; then this
+        # job takes it. Otherwise: what the tag names now, not what it named
+        # before the lookup.
+        if [ -x scripts/ci-image-once.sh ] && scripts/ci-image-once.sh built "$local_tag"; then exit 0; fi
+        held=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || held=''
         [ -n "$held" ] || return 0
+        if [ -n "$runtag" ]; then
+          # v13: another run's jobs may start a container by the shared tag.
+          echo "ci-image-cache: this run does not use the daemon's $local_tag ($held), and leaves it"
+          return 0
+        fi
         docker image rm "$local_tag" >/dev/null 2>&1 \
+          || { [ -x scripts/ci-image-once.sh ] && scripts/ci-image-once.sh drop "$local_tag" >/dev/null 2>&1; } \
           || die "the daemon's $local_tag ($held) is not main's build and is in use; a $class job refuses it"
         echo "ci-image-cache: the daemon's $local_tag ($held) is not main's published build; a $class job does not use it"
         held=''
@@ -258,8 +306,15 @@ ghcr() {
         echo "ci-image-cache: loaded $local_tag ($got), built once in this run"
         exit 0
       fi
-      if [ -n "$held" ] && [ "$class" = pr ]; then
+      if [ -n "$runtag" ]; then
+        if [ "$class" = pr ] && [ -z "${IMAGE_REF:-}" ] && scripts/ci-image-once.sh built "$local_tag"; then exit 0; fi
+        if [ "$class" = pr ] && scripts/ci-image-once.sh take "$local_tag"; then exit 0; fi
+      elif [ -n "$held" ] && [ "$class" = pr ]; then
         echo "ci-image-cache: the daemon holds $local_tag; no pull (a pr job)"
+        exit 0
+      fi
+      # v10: the image this very run built on this host, once for its jobs.
+      if [ -z "${IMAGE_REF:-}" ] && [ -x scripts/ci-image-once.sh ] && scripts/ci-image-once.sh built "$local_tag"; then
         exit 0
       fi
       if [ -z "${GHCR_TOKEN:-}" ]; then
@@ -282,18 +337,45 @@ ghcr() {
       fi
       printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG=$cfg docker login ghcr.io -u x-access-token --password-stdin >/dev/null 2>&1 \
         || { distrust; echo "ci-image-cache: the ghcr.io login failed; the job builds $local_tag"; exit 1; }
-      if ! DOCKER_CONFIG=$cfg docker pull -q "ghcr.io/$path@$digest" >/dev/null 2>&1; then
-        distrust
-        echo "ci-image-cache: the pull of ghcr.io/$path@$digest failed; the job builds $local_tag"
-        exit 1
-      fi
-      got=$(docker image inspect -f '{{.Id}}' "ghcr.io/$path@$digest" 2>/dev/null) || got=''
-      if [ -n "$held" ] && [ "$held" != "$got" ]; then
-        echo "ci-image-cache: the daemon's $local_tag ($held) is not main's build ($got); main's replaces it"
-      fi
-      docker tag "ghcr.io/$path@$digest" "$local_tag"
+      # v11: another job on this host may pull the same digest, remove its
+      # digest reference or set the same tag at any point here. A round that
+      # loses such a race starts again; the layers are already there.
+      try=1
+      while :; do
+        if ! DOCKER_CONFIG=$cfg docker pull -q "ghcr.io/$path@$digest" >/dev/null 2>&1; then
+          distrust
+          echo "ci-image-cache: the pull of ghcr.io/$path@$digest failed; the job builds $local_tag"
+          exit 1
+        fi
+        got=$(docker image inspect -f '{{.Id}}' "ghcr.io/$path@$digest" 2>/dev/null) || got=''
+        if [ -n "$runtag" ]; then
+          # v13: the run's record and the run tag, then the shared tag.
+          if [ -n "$got" ] && scripts/ci-image-once.sh record "$local_tag" "$got"; then
+            scripts/ci-image-once.sh share "$local_tag" "$got" || true
+            break
+          fi
+        elif [ -n "$got" ]; then
+          # The record first: from here on no job of this run takes the tag off.
+          if [ -x scripts/ci-image-once.sh ]; then
+            scripts/ci-image-once.sh record "$local_tag" "$got" >/dev/null 2>&1 || true
+          fi
+          held=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || held=''
+          [ "$held" != "$got" ] || break
+          if [ -n "$held" ]; then
+            echo "ci-image-cache: the daemon's $local_tag ($held) is not main's build ($got); main's replaces it"
+          fi
+          if docker tag "$got" "$local_tag" >/dev/null 2>&1; then break; fi
+        fi
+        if [ "$try" -ge 5 ]; then
+          distrust
+          echo "ci-image-cache: $local_tag could not be set to main's build in $try tries; the job builds it"
+          exit 1
+        fi
+        try=$((try + 1))
+        sleep "${CI_PULL_WAIT:-1}"
+      done
       docker image rm "ghcr.io/$path@$digest" >/dev/null 2>&1 || true   # untags only
-      echo "ci-image-cache: pulled ghcr.io/$path@$digest ($tag) as $local_tag"
+      echo "ci-image-cache: pulled ghcr.io/$path@$digest ($tag) as $local_tag$runtag"
       exit 0
       ;;
     save)
@@ -380,6 +462,7 @@ case $local_tag in
   *:*) ;;
   *) die "make -s toolchain-image printed '$local_tag', not <name>:<tag>" ;;
 esac
+[ -z "$runtag" ] || local_tag=${local_tag%"$runtag"}
 remote="$host/$ns/$local_tag-main"
 
 cfg=$(mktemp -d)
@@ -388,7 +471,11 @@ trap cleanup EXIT
 
 case ${1:-} in
   pull)
-    if docker image inspect "$local_tag" >/dev/null 2>&1; then
+    if [ -n "$runtag" ]; then
+      class=$(trust_class) || exit 1
+      if scripts/ci-image-once.sh built "$local_tag"; then exit 0; fi
+      if [ "$class" = pr ] && scripts/ci-image-once.sh take "$local_tag"; then exit 0; fi
+    elif docker image inspect "$local_tag" >/dev/null 2>&1; then
       echo "ci-image-cache: the daemon holds $local_tag; no pull"
       exit 0
     fi
@@ -397,7 +484,17 @@ case ${1:-} in
       exit 1
     fi
     digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$remote" 2>/dev/null || echo unknown)
-    docker tag "$remote" "$local_tag"
+    if [ -n "$runtag" ]; then
+      got=$(docker image inspect -f '{{.Id}}' "$remote" 2>/dev/null) || got=''
+      if [ -z "$got" ] || ! scripts/ci-image-once.sh record "$local_tag" "$got"; then
+        echo "ci-image-cache: $local_tag$runtag could not be set to $remote; the job builds it"
+        exit 1
+      fi
+      scripts/ci-image-once.sh share "$local_tag" "$got" || true
+      local_tag=$local_tag$runtag
+    else
+      docker tag "$remote" "$local_tag"
+    fi
     docker image rm "$remote" >/dev/null 2>&1 || true   # untags only; $local_tag keeps the image
     echo "ci-image-cache: pulled $digest as $local_tag"
     ;;

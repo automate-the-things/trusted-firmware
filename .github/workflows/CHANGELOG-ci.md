@@ -7,6 +7,47 @@ v1.86.1 is as it was in the header. A line that starts with `customized:` names
 where this repository's file differs from the template on purpose.
 
 ```text
+# v1.91.2: EACH RUN USES ITS OWN TAG ON A POOL HOST. With CI_IMAGE_RUN_TAG a
+# self-hosted job names an image <image>-r<run id>-<attempt>
+# (scripts/ci-image-once.sh tag); the shared tag stays a cache that any run may
+# move or remove. The run's record and its jobs' marks are stopped containers
+# with the label ci.run-image=<tag>, and scripts/reap-stale-ci-stacks.sh
+# removes a run's tag when it is old and no container carries that label. The
+# toolchain job builds through the helper too. A hosted runner uses the plain
+# name, as before. signatures-template v2.4 comes with it: an edit of a pull
+# request's title or body runs in a group of its own and cancels no run.
+# customized: the integration-image job takes no toolchain image here, so the
+# template's toolchain steps of that job have no place in it.
+# customized: THE ESP32 IMAGE IS HELD BY ITS ID. (1) The builder keeps the name
+# of its own build (IMAGE_KEEP_BUILD=1), checks and exports that id, and
+# removes the name at its end, also when it failed; before, it read the shared
+# tag again, which another run may have moved. (2) A job that takes the image
+# gives its id, not a tag, to its later steps as ESP32_IMAGE. (3) A pull request
+# job takes an image on the host only when the daemon knows it by the digest
+# Preflight resolved, and pulls that digest otherwise. (4) The build gets the
+# module credentials as a build secret, as the toolchain build does. (5) A job
+# takes the host's turn, bounded by IMAGE_LOCK_WAIT, before it downloads the
+# 10 GB file, and looks again once it has the turn. esp32-qemu-dispatch.yml
+# does the same.
+# customized: THE OP-TEE IMAGE IS BUILT ONCE PER RUN AND HOST. optee-stack and
+# the optee legs take it through scripts/ci-image-once.sh under the run's tag;
+# main's published image still comes first. The reaper removes the run's tags of
+# the esp32 and the optee image as it does those of the toolchain image.
+# v1.91.1: a pull survives another job that sets the same tag at the same
+# moment: it pulls again and checks what it got. A stale lock that cannot be
+# removed is tried once a second, and the reason is printed.
+# customized: scripts/ensure-image.sh pulls under a name of the job's own and
+# removes it, so no other job can set the tag it reads.
+# v1.91.0: ON A POOL HOST AN IMAGE IS BUILT ONCE PER RUN. The first job of a
+# run that needs the toolchain or the integration image builds it through
+# scripts/ci-image-once.sh build; the run's other jobs on that host wait for it
+# and use it by its id. A build that fails or whose job ends gives the turn to
+# the next one. nightly.yml and scans.yml build through the helper as well. A
+# hosted runner runs the build command and nothing else.
+# testdata/ci-image-once-tests.py O1 to O21.
+# customized: the make calls that touch no image, and the counts of the builds,
+# are this repository's data (.github/ci-template-data.json: image_builds,
+# helper_builds, other_make_calls).
 # v1.90.0: THE LIGHT JOBS CAN RUN ON SELF-HOSTED UNITS, AND THE POOL FOLLOWS
 # MEASURED QUEUES. (1) Preflight, Row, Template Harness, Gitleaks, CI Gate and
 # Queue sweep take a self-hosted unit when CI_RUNNER_POOL is `balanced` and

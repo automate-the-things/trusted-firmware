@@ -69,7 +69,9 @@ On github.com a CI run builds the `esp32` image at most once. Its tag is the
 hash of its inputs (`make -s esp32-hash`). `toolchain-image.yml` publishes it
 from `main`, and Preflight looks for that build. When there is none, the
 `esp32-image` job builds the image and hands it to the run's ESP32 jobs as an
-artifact. Those jobs run with `IMAGE_BUILD=never`:
+artifact. A job takes the image by its id and gives that id to its later steps
+as `ESP32_IMAGE`; a tag can be moved by another run on the same machine. Those
+jobs run with `IMAGE_BUILD=never`:
 
 | `IMAGE_BUILD` | `make docker-image-<family>` when no copy of the image is found |
 |---|---|
@@ -77,7 +79,17 @@ artifact. Those jobs run with `IMAGE_BUILD=never`:
 | `never` | fails, naming the image and the job that builds it |
 
 Jobs that share a machine take turns over one image, so it is loaded or pulled
-once. A turn is awaited for at most `IMAGE_LOCK_WAIT` seconds (900).
+once, and the turn comes before the download. It is awaited for at most
+`IMAGE_LOCK_WAIT` seconds (900).
+
+On a self-hosted runner each run names the toolchain, integration and OP-TEE
+images by a tag of its own, `<image>-r<run id>-<attempt>`, and builds each once
+per machine; the run's other jobs there wait for that build
+([`scripts/ci-image-once.sh`](../../scripts/ci-image-once.sh)). The tag without
+that ending is a cache that any run may move. `scripts/reap-stale-ci-stacks.sh`
+removes a run's tags once they are `REAP_IMAGE_MIN_AGE` seconds old and no
+container of the run is left. `CI_IMAGE_RUN_TAG=1` turns this on; the workflows
+set it, a hosted runner ignores it, and a build by hand uses the plain name.
 
 ## The gate
 
