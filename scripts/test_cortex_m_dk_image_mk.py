@@ -20,7 +20,7 @@ def run_goal(board):
 
 class DkImageGuardTest(unittest.TestCase):
     def test_accepts_bench_boards(self):
-        for board in ("stm32h573i-dk", "frdm-mcxn947", "rp2350-pico2w"):
+        for board in ("stm32h573i-dk", "nucleo-h563zi", "frdm-mcxn947", "rp2350-pico2w"):
             r = run_goal(board)
             self.assertEqual(r.returncode, 0, board + ": " + r.stdout + r.stderr)
             self.assertNotIn("is not one of", r.stdout + r.stderr, board)

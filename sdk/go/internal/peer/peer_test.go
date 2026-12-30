@@ -61,10 +61,13 @@ func TestFromEnvTakesAProbeResetCommand(t *testing.T) {
 	}
 }
 
-func TestBoundWaitsOutTheDKsSignatureCheck(t *testing.T) {
-	// The DK's first byte comes about 16 s after its reset starts.
-	if got := (Target{Port: "vcom", Board: "stm32h573i-dk"}).Bound(); got < 20*time.Second {
-		t.Fatalf("stm32h573i-dk bound = %s, want at least 20s", got)
+func TestBoundWaitsOutTheSTM32H5sSignatureCheck(t *testing.T) {
+	// The DK's first byte comes about 16 s after its reset starts, and the
+	// NUCLEO-H563ZI runs the same check at the same clock.
+	for _, board := range []string{"stm32h573i-dk", "nucleo-h563zi"} {
+		if got := (Target{Port: "vcom", Board: board}).Bound(); got < 20*time.Second {
+			t.Fatalf("%s bound = %s, want at least 20s", board, got)
+		}
 	}
 	for _, board := range []string{SimBoard, "atmega2560", "mps2-an505"} {
 		if got := (Target{Port: "vcom", Board: board}).Bound(); got != StartBound {

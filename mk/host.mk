@@ -192,7 +192,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                              test/unit/test_w5x00_mutate.c test/unit/test_link_eth_mutate.c test/unit/test_dhcp.c \
                             test/unit/test_dhcp_robust.c test/unit/test_w5x00_robust.c \
                            test/unit/test_link_dhcp.c \
-                            test/unit/test_suit.c test/unit/test_suit_emit.c test/unit/test_suit_mutate.c test/unit/test_suit_integrated.c \
+                            test/unit/test_suit.c test/unit/test_suit_hybrid.c test/unit/test_suit_emit.c test/unit/test_suit_mutate.c test/unit/test_suit_integrated.c \
                             test/unit/test_suit_integrated_mutate.c test/unit/test_suit_integrated_unbound.c test/unit/test_suit_golden.c \
                             test/unit/test_suit_emit_mutate.c test/unit/test_tier_soft_mutate.c \
                             test/unit/test_eth_socket_mutate.c \
@@ -413,7 +413,7 @@ $(HOST_DIR)/test_otactl_floor_mutate: test/unit/test_otactl_floor_mutate.c $(ELE
 SUIT_TEST_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/atmega2560 ,$(HOST_CFLAGS))
 # test_suit_mutate feeds the reader mutated envelopes, on the same link.
 $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                       src/core/suit.c boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
+                       src/core/suit.c src/core/suit_sig_classical.c boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
@@ -422,12 +422,26 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The same reader with the class file of a hybrid board, whose second signature
+# is HSS/LMS (COSE -46). No board states it yet, so the class is this rule's,
+# and the suite gives the tfw_crypto_verify_image_pq a provider will.
+$(HOST_DIR)/test_suit_hybrid: test/unit/test_suit_hybrid.c $(ELEMENT_MODEL) \
+                       src/core/suit.c src/core/suit_sig_hybrid.c src/crypto/hsslms.c \
+                       boot/boot_image.c boot/boot_platform.c \
+                       src/crypto/atecc608a/atecc.c \
+                       src/crypto/atecc608a/provider.c \
+                       src/crypto/sha256.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The i.MX 95 M7's install-time OTA gate (#1440 slice 11), the same link plus
 # the gate and the emitter that signs its cases, with the frdm-imx95-m7
 # profile: board id 0x41 and that board's SUIT class id.
 IMX95_GATE_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/frdm-imx95-m7 ,$(HOST_CFLAGS)) -Itools/suit-emit
 $(HOST_DIR)/test_imx95_ota_gate: test/unit/test_imx95_ota_gate.c $(ELEMENT_MODEL) \
-                       src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c src/core/suit.c tools/suit-emit/emit.c \
+                       src/core/ota_gate_imx95.c src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c tools/suit-emit/emit.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -454,7 +468,7 @@ $(HOST_DIR)/test_suit_integrated_mutate: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -Itoo
 $(HOST_DIR)/test_suit_integrated_mutate: tools/suit-emit/emit.c
 $(HOST_DIR)/test_suit_integrated $(HOST_DIR)/test_suit_integrated_mutate \
 $(HOST_DIR)/test_suit_integrated_unbound $(HOST_DIR)/test_suit_golden: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                       src/core/suit.c src/core/suit_integrated.c \
+                       src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -520,7 +534,7 @@ $(HOST_DIR)/test_uccs_v3: test/unit/test_uccs_v3.c src/caps/uccs.c src/caps/uccs
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
-                       $(ELEMENT_MODEL) src/core/suit.c src/core/suit_integrated.c \
+                       $(ELEMENT_MODEL) src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
@@ -1274,7 +1288,7 @@ IMX95_HSM_IMAGE_SRCS = test/unit/test_imx95_hsm_image.c test/model/imx95_model.c
                        src/core/hsm_notice.c src/core/crc32.c \
                        src/core/hsm_loop.c src/core/hsm_record.c src/core/hsm_store_ram.c \
                        src/core/reader.c src/core/writer.c \
-                       src/core/suit.c src/core/suit_integrated.c tools/suit-emit/emit.c \
+                       src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c tools/suit-emit/emit.c \
                        src/crypto/soft/verify_p256.c src/crypto/sha256.c \
                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o
 IMX95_HSM_IMAGE_IDS = -DTFW_HSM_IMAGE_IDS=1 \
@@ -1662,7 +1676,7 @@ $(HOST_DIR)/test_ota_info_atecc: test/unit/test_ota_info_atecc.c $(HOST_STAGE_LI
 $(HOST_DIR)/test_ota_manifest: test/unit/test_ota_manifest.c $(ELEMENT_MODEL) \
                         src/core/ota_stage.c src/core/ota_prev_none.c src/store/spi_nor.c test/model/spi_nor_model.c test/model/spi_nor_hal.c \
                         src/core/ota_activate.c src/core/ota_manifest.c src/core/ota_auth.c src/core/auth_session_none.c \
-                        src/core/suit.c boot/boot_image.c boot/boot_platform.c \
+                        src/core/suit.c src/core/suit_sig_classical.c boot/boot_image.c boot/boot_platform.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c src/crypto/sha256.c \
                         src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/caps/bus_none.c src/core/board_lookup.c boards/atmega2560/board.c \
                         src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
@@ -1813,7 +1827,7 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
 # (#1692), with the real install gate and the soft tier's verify.
 $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
                               boot/boot_image.c src/core/ota_auth.c \
-                              src/core/ota_gate_trailer.c src/core/suit.c boot/boot_cose.c \
+                              src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c boot/boot_cose.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
                               test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
@@ -1821,7 +1835,7 @@ $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c 
 	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The install gate of a board with no tfw-boot, its signatures made by micro-ecc
 # and checked by the soft tier's verify (#1692).
-$(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c \
+$(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
                               boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
                               src/proto/crc16.c src/proto/crc16_update.c \
@@ -2114,10 +2128,11 @@ $(HOST_DIR)/test_mps2_map_s: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/
 # region (STM32H5_TFM_NS_CODE_*, overridable to try another), and without them.
 STM32H5_TFM_NS_CODE_START ?= 0x08088400uL
 STM32H5_TFM_NS_CODE_SIZE  ?= 0x0008FC00uL
+STM32H5_TFM_DEFS = -DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(STM32H5_TFM_NS_CODE_START) \
+                   -DTFW_H5_TFM_NS_CODE_SIZE=$(STM32H5_TFM_NS_CODE_SIZE)
 $(HOST_DIR)/test_stm32h5_map_ns: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/stm32h573i-dk -DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(STM32H5_TFM_NS_CODE_START) \
-	  -DTFW_H5_TFM_NS_CODE_SIZE=$(STM32H5_TFM_NS_CODE_SIZE) \
+	@$(HOST_CC) -Iboards/stm32h573i-dk $(STM32H5_TFM_DEFS) \
 	  $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ test/unit/test_stm32h5_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_stm32h5_map_s: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2167,6 +2182,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
                     $(HOST_DIR)/test_stm32h5_rng \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \
+                    $(HOST_DIR)/test_h5_eth_mdio_regs_tfm $(HOST_DIR)/test_stm32h5_adc_tfm \
                     $(HOST_DIR)/test_h5_eth_mac \
                     $(HOST_DIR)/test_h5_eth_wire $(HOST_DIR)/test_h5_wire_transport \
                     $(HOST_DIR)/test_h5_wire_connect $(HOST_DIR)/test_h5_netif \
@@ -2202,6 +2218,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_suit_integrated_mutate \
                     $(HOST_DIR)/test_suit_integrated_unbound \
                     $(HOST_DIR)/test_suit_golden \
+                    $(HOST_DIR)/test_suit_hybrid \
                     $(HOST_DIR)/test_hsm_payload \
                     $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_notice $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_uccs_v3 $(HOST_DIR)/test_verify_p256 $(HOST_DIR)/test_hsslms \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
@@ -2830,8 +2847,12 @@ lint-arch-dirs = src/hal/$(1) $(if $(filter $(2),$(LINT_NO_BOOT_BOARDS)),,boot/h
 # A SoC whose HAL files are built only in a named row is analysed in that row:
 # the rp2350's PWM, converter, tone and flash EEPROM are PERIPH=1 only (the
 # SPEC gate, boards/rp2350-pico2w/profile.mk), and under the default header
-# TFW_EEPROM_SIZE is 0.
+# TFW_EEPROM_SIZE is 0. The stm32h5's hal_clock_tfm.c is built under TFM_NS=1
+# only, whose header has the clock it asserts: it is left out of the stm32h5
+# rows and analysed in a run of its own (LINT_H5_TFM_SRCS).
 LINT_SOC_DEFS_rp2350 := -DTFW_CM_PERIPH=1
+LINT_H5_TFM_SRCS := src/hal/cortex-m/stm32h5/hal_clock_tfm.c
+LINT_SOC_DEFS_stm32h5 := $(addprefix -i ,$(LINT_H5_TFM_SRCS))
 lint-field = $(word $(2),$(subst :, ,$(1)))
 lint-other-socs = $(foreach o,$(filter-out $(1),$(LINT_ARCH_RUNS)),$(if $(filter $(call lint-field,$(1),1),$(call lint-field,$(o),1)),-i src/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3) -i boot/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3)))
 
@@ -2856,6 +2877,9 @@ lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-d
 	          -Iboards/$(word 2,$(subst :, ,$(r))) -Iboot $(call lint-other-socs,$(r)) \
 	          $(LINT_SOC_DEFS_$(word 3,$(subst :, ,$(r)))) \
 	          $(call lint-arch-dirs,$(word 1,$(subst :, ,$(r))),$(word 2,$(subst :, ,$(r)))) && echo "cppcheck $(r) clean" &&) true
+	@$(LINT_CPPCHECK) -Isrc/hal/cortex-m -Iboot/hal/cortex-m -Iboards/stm32h573i-dk -Iboot \
+	          $(STM32H5_TFM_DEFS) $(LINT_H5_TFM_SRCS)
+	@echo "cppcheck cortex-m:stm32h573i-dk:stm32h5 TFM_NS=1 clean"
 	@echo "cppcheck clean"
 
 # The grep gates. Two of them used to live only in the CI workflow, which made
@@ -3009,8 +3033,9 @@ lint-no-delay:
 #                pointer in the contract headers themselves;
 #   hal-address  a HAL function's name that is not a call, outside parentheses
 #                or inside ones that only group a value, which follow "=", ","
-#                or "{", open a macro body or sit directly in such a pair: its
-#                address kept in a table or a variable.
+#                or "{" or a unary "&", open a macro body or sit directly in
+#                such a pair: its address kept in a table or a variable. An "&"
+#                after ")" is taken for unary, as a cast may come before it.
 # A parameter is neither, so a callback parameter of any name, and a HAL
 # function passed as an argument, stay legal, and so does a table of anything
 # else: the ROM entry points and the DICE core's crypto provider are not the
@@ -3023,10 +3048,14 @@ lint-no-delay:
 #
 # In the awk, `plain` counts the outermost open parentheses that only group: a
 # name is inside no call while plain == depth. A name alone in its parentheses
-# is held until they close, as (name)(x) is a call.
+# is held until they close, as (name)(x) is a call, and so is one with only "*"
+# before it (`lead`), as (*name)(x) is. `decl` marks a group that follows "," or
+# opens a macro body: a (*name)(x) there may declare a pointer, so it is
+# refused. `addr` is set on the token after a unary "&".
 LINT_HAL_CONTRACT := include/tfw/hal.h boot/boot_hal.h
 LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
-	function fresh() { depth = 0; plain = 0; level = 0; group = 0; name = ""; kept = ""; alone = 0; prev = "" } \
+	function fresh() { depth = 0; plain = 0; level = 0; group = 0; name = ""; kept = ""; alone = 0; prev = ""; \
+	  lead = 0; decl = 0; addr = 0 } \
 	function start() { fresh(); macro = 0; \
 	  contract = (index(" " contracts " ", " " FILENAME " ") > 0) } \
 	function token(t, at) { \
@@ -3041,21 +3070,25 @@ LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	  else if (t == "[" && group == 3) group = 4; \
 	  else if (t == ")" && group == 3) group = 5; \
 	  else group = 0; \
-	  if (t ~ /^tfw_/ && (t in hal) && plain == depth) { kept = at ": hal-address"; alone = (prev == "(") } \
-	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^[=,{(]$$/)) plain++; depth++ } \
+	  if (t ~ /^tfw_/ && (t in hal) && plain == depth) { kept = at ": hal-address"; alone = (prev == "(" || (lead && !decl)) } \
+	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^[=,{(]$$/ || addr)) { \
+	      if (prev != "(") decl = (prev == "" || prev == ","); plain++ } depth++ } \
 	  else if (t == ")") { if (depth > 0) depth--; if (plain > depth) plain = depth } \
 	  else if (t == "{") { outer[macro, level] = depth; outer_plain[macro, level++] = plain; depth = 0; plain = 0 } \
 	  else if (t == "}") { if (level > 0) { depth = outer[macro, --level]; plain = outer_plain[macro, level] } else { depth = 0; plain = 0 } } \
 	  else if (t == ";" && level == 0) { depth = 0; plain = 0 } \
+	  lead = (t == "(" || (t == "*" && lead)); \
+	  addr = (t == "&" && prev != "&" && (prev !~ /^[]A-Za-z0-9_]/ || prev ~ /^(return|else|do|case)$$/)); \
 	  prev = t } \
 	function tokens(out, f, o) { \
 	  while (match(out, /[A-Za-z0-9_]+|[^A-Za-z0-9_[:space:]]/)) { \
 	    token(substr(out, RSTART, RLENGTH), f ":" phys(o + RSTART)); \
 	    o += RSTART + RLENGTH - 1; out = substr(out, RSTART + RLENGTH) } } \
-	function body(out, f, o,   d, p, l, g, n, w, k, a, v) { \
-	  d = depth; p = plain; l = level; g = group; n = name; w = where; k = kept; a = alone; v = prev; \
+	function body(out, f, o,   d, p, l, g, n, w, k, a, v, ld, dc, ad) { \
+	  d = depth; p = plain; l = level; g = group; n = name; w = where; k = kept; a = alone; v = prev; ld = lead; dc = decl; ad = addr; \
 	  fresh(); macro = 1; tokens(out, f, o); token(";", ""); macro = 0; \
-	  depth = d; plain = p; level = l; group = g; name = n; where = w; kept = k; alone = a; prev = v } \
+	  depth = d; plain = p; level = l; group = g; name = n; where = w; kept = k; alone = a; prev = v; \
+	  lead = ld; decl = dc; addr = ad } \
 	function scan(out, f) { \
 	  if (out !~ /^[[:space:]]*\#/) tokens(out, f, 0); \
 	  else if (match(out, /^[[:space:]]*\#[[:space:]]*define[[:space:]]+[A-Za-z0-9_]+([(][^)]*[)])?/)) \
@@ -3451,7 +3484,7 @@ $(HOST_DIR)/tfwsim-otaboot: $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c tools/tfws
 # channel's handlers, behind tools/tfwsim/hsm_port.c, whose key is the literal
 # tenant key the vectors are signed with. Not in TFWSIM_ELEMENT_SRCS, so the
 # jig and auto simulators answer HSM_* with TFW_ERR_UNKNOWN_CMD as before.
-TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
+TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c src/core/hsm_payload.c \
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
                    src/core/hsm_notice.c src/core/crc32.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
@@ -3952,14 +3985,17 @@ $(HOST_DIR)/test_stm32h5_i2c: test/unit/test_stm32h5_i2c.c src/hal/cortex-m/stm3
 
 # The stm32h5's ADC1 driver against the register model in its test, which
 # includes hal_adc.c and claims cm_regs.h's guard first; the board's profile
-# replaces the host board's, for its channel count and core clock.
-$(HOST_DIR)/test_stm32h5_adc: test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm32h5/hal_adc.c \
+# replaces the host board's, for its channel count and core clock. The _tfm
+# build is the same suite at the clock TF-M leaves.
+$(HOST_DIR)/test_stm32h5_adc_tfm: STM32H5_ADC_DEFS = $(STM32H5_TFM_DEFS)
+$(HOST_DIR)/test_stm32h5_adc $(HOST_DIR)/test_stm32h5_adc_tfm: \
+                              test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm32h5/hal_adc.c \
                               src/hal/cortex-m/stm32h5/soc_regs.h src/hal/cortex-m/stm32h5/h5_calc.h \
                               test/model/cortex-m/stm32h5_reg_model.h \
                               src/core/board_lookup.c boards/stm32h573i-dk/board.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m -Iboards/stm32h573i-dk \
-	    -Itest/model/cortex-m \
+	    -Itest/model/cortex-m $(STM32H5_ADC_DEFS) \
 	    $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) $(EXTRA_CFLAGS) \
 	    -o $@ test/unit/test_stm32h5_adc.c src/core/board_lookup.c boards/stm32h573i-dk/board.c \
 	    $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
@@ -4022,6 +4058,12 @@ $(HOST_DIR)/test_h5_eth_mdio_regs: test/unit/test_h5_eth_mdio_regs.c \
                                    src/hal/cortex-m/stm32h5/hal_eth_mdio.c \
                                    $(HOST_DIR)/regfile_model_mdio.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The same suite at the clock TF-M leaves (TFM_NS=1): MDC's divider changes.
+$(HOST_DIR)/test_h5_eth_mdio_regs_tfm: test/unit/test_h5_eth_mdio_regs.c \
+                                   src/hal/cortex-m/stm32h5/hal_eth_mdio.c \
+                                   $(HOST_DIR)/regfile_model_mdio.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(STM32H5_TFM_DEFS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The STM32H5 Ethernet MAC/DMA driver (#581) over a fake register block and
 # fake descriptor rings: ring wrap, the OWN hand-off and the tail pointers.
@@ -4106,13 +4148,13 @@ $(HOST_DIR)/test_h5_netif: test/unit/test_h5_netif.c src/hal/cortex-m/stm32h5/ha
 	  -Isrc/hal/cortex-m/stm32h5/lwip-port $(HOST_CFLAGS) $(EXTRA_CFLAGS) -w \
 	  -o $@ $@.o $@.netif.o $@.yield.o $@.rng.o $@.sha.o $@.netcfg.o $@.crc.o $@.crcu.o $(H5_NETIF_LWIP) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
-# The STM32H5 SoC hooks (hal_soc.c) on the same register file; the wrap lets
-# the suite log each IWDG key in order. The defsyms bind the names the suite
+# The STM32H5 SoC hooks (hal_soc.c, hal_clock.c) on the same register file; the
+# wrap lets the suite log each IWDG key in order. The defsyms bind the names the suite
 # calls to the hooks, so the suite spells no Cortex-M name (lint-arch-leak):
 # the portable watchdog pair forwards as hal_sys.c does, and the reset marker
 # is the suite's own.
 $(HOST_DIR)/test_stm32h5_soc: test/unit/test_stm32h5_soc.c src/hal/cortex-m/stm32h5/hal_soc.c \
-                              src/hal/cortex-m/stm32h5/soc_reset.c \
+                              src/hal/cortex-m/stm32h5/hal_clock.c src/hal/cortex-m/stm32h5/soc_reset.c \
                               test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ \
 	   -Wl,--wrap=tfw_cm_model_reg \
@@ -4140,6 +4182,24 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 	@$(HOST_CC) $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
 	    $(EXTRA_CFLAGS) -DTFW_RP_I2C_POLLS=2000uL -Iboot/hal/cortex-m/test \
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The rp2350 SPI master over SPI0's register model, the same way. TFW_CM_SPI
+# is what turns the master on, and no board row sets it: hal_bus.c is linked a
+# second time without it, its functions renamed nospi_*, to hold the answer of
+# every image built today.
+HOST_RP2350_SPI_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
+                         -DTFW_RP_SPI_POLLS=2000uL -Iboot/hal/cortex-m/test \
+                         -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m
+$(HOST_DIR)/rp2350_bus_nospi.o: src/hal/cortex-m/rp2350/hal_bus.c src/hal/cortex-m/rp2350/soc_regs.h \
+                                src/hal/cortex-m/rp2350/soc_calc.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) $(EXTRA_CFLAGS) \
+	    $(foreach f,i2c_init i2c_xfer spi_init spi_xfer ow_reset ow_write ow_read,-Dtfw_hal_$(f)=nospi_$(f)) \
+	    -c -o $@ $<
+$(HOST_DIR)/test_rp2350_spi: test/unit/test_rp2350_spi.c src/hal/cortex-m/rp2350/hal_bus.c \
+                             src/hal/cortex-m/rp2350/pl022.c src/hal/cortex-m/rp2350/hal_gpio.c \
+                             test/model/cortex-m/rp2350/spi_model.c $(HOST_DIR)/rp2350_bus_nospi.o \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) -DTFW_CM_SPI=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the

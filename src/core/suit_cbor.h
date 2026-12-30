@@ -4,7 +4,7 @@
  * The SUIT reader's primitives, shared by the image reader (suit.c) and the
  * integrated-payload reader (suit_integrated.c), and the head under the policy
  * payload reader (hsm_payload.c). Internal to src/core: nothing outside the
- * three readers includes this.
+ * three readers and the signature class files (suit_sig_*.c) includes this.
  *
  * Every primitive reads one member at a cursor and moves the cursor past it,
  * checking each length against what remains before reading past it.
@@ -33,6 +33,11 @@
 #define TFW_SUIT_MAN_SEQUENCE 2u
 #define TFW_SUIT_MAN_COMMON   3u
 
+#define TFW_SUIT_TAG_COSE_SIGN1 18u
+#define TFW_SUIT_SIMPLE_NIL     22u
+#define TFW_SUIT_DIGEST_MAX     40u   /* a SUIT_Digest: [-16, bstr(32)] is 36 */
+#define TFW_SUIT_KID_MAX        32u   /* a key id, read and not trusted */
+
 typedef struct {
     const uint8_t *p;
     uint16_t       n;
@@ -57,6 +62,15 @@ tfw_status_t tfw_suit_done(const tfw_suit_cur_t *c);
  * and the r||s signature to `sig`. Whose key verifies them is the caller's. */
 tfw_status_t tfw_suit_auth(tfw_suit_cur_t auth, const tfw_suit_cur_t *wrapped,
                            uint8_t tbs_hash[TFW_SHA256_LEN], uint8_t sig[TFW_SIG_LEN]);
+
+/* The image's authentication wrapper, as tfw_suit_auth reads one: `tbs_hash`
+ * and `sig` are the ES256 block's, for the caller to verify. The board's
+ * signature class answers it, by file selection and exactly one per image:
+ * suit_sig_classical.c, the ES256 block alone, or suit_sig_hybrid.c, which
+ * also takes a second block of TFW_SUIT_PQ_ALG and has verified it on
+ * TFW_OK. */
+tfw_status_t tfw_suit_image_auth(tfw_suit_cur_t auth, const tfw_suit_cur_t *wrapped,
+                                 uint8_t tbs_hash[TFW_SHA256_LEN], uint8_t sig[TFW_SIG_LEN]);
 
 /* suit-common: one component and the shared sequence's four parameters. */
 tfw_status_t tfw_suit_common(tfw_suit_cur_t c, tfw_suit_manifest_t *m);

@@ -65,7 +65,7 @@ CI runs. "none" means no test that proves it.
 | 47 | Every board reflashed with an image that carries its board id | partial | the 2560 and the ESP32-P4 done; the Nano not | none: bench records (remaining 8) |
 | 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([architecture.md](architecture.md#seams), "Seams") | none in this repository (remaining 9) |
 | 49 | ESP32-P4: the trial, confirm and roll back rows need the operator session (#563, #618). `CRYPTO=soft` and `CRYPTO=none` link none, so the rows are not applicable there; the board's `hmac-p256` tier links it | done | `src/hal/esp32/hal_ota.c`, `boards/esp32p4-poe/profile.mk` (`BOARD_FEATURES_ON += AUTH_SESSION`) | none on the board: its row list (`sdk/go/cmd/tfwctl/e2e_rows_test.go`) is that of the `CRYPTO=none` image, on which `TestFirmwareOTAActivate` and `TestFirmwareOTAConfirm` do not run; the run by hand is recorded in `docs/boards/esp32p4-poe.md` |
-| 50 | The manifest's signature is hybrid where our own code checks it, and classical where the checker verifies nothing more; the release record names the class ([ADR](adr-ota-image-format-and-trust.md), decision 3, "Signature class per board") | not started | `src/core/suit.c` reads one ES256 block | none (remaining 11) |
+| 50 | The manifest's signature is hybrid where our own code checks it, and classical where the checker verifies nothing more; the release record names the class ([ADR](adr-ota-image-format-and-trust.md), decision 3, "Signature class per board") | in progress | every image links `src/core/suit_sig_classical.c`, which reads one ES256 block; the reader of both, `src/core/suit_sig_hybrid.c`, is linked by no image | host: `test/unit/test_suit_hybrid.c` (remaining 11) |
 
 ### Open and met items 1 to 14
 
@@ -156,7 +156,7 @@ main, each with where; every other item is unmet (the table above).
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 9. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 10. The W5500 on a real network; hardware.
-11. The hybrid manifest signature ([plan 1807](../plans/1807.md), #1807): a second authentication block in `src/core/suit.c` and `tools/suit-emit/`, the post-quantum algorithm and `TFW_SUIT_ENVELOPE_MAX` as board values, both blocks required on a hybrid board, and the verifier behind a provider entry of its own beside `tfw_crypto_verify_image`; proved by the vectors of RFC 8554 and by hybrid envelopes in `test/unit/test_suit_hybrid.c`. Only the last slice, which makes the product boards hybrid by default, waits for go-xkms rows `pq-hash-based` (go-xkms #3514) and `ota-image-keys`.
+11. The hybrid manifest signature ([plan 1807](../plans/1807.md), #1807): the second authentication block in `tools/suit-emit/`, the post-quantum algorithm as a board value that selects `src/core/suit_sig_hybrid.c`, and the verifier behind `tfw_crypto_verify_image_pq`; proved by hybrid envelopes in `test/unit/test_suit_hybrid.c`. Only the last slice, which makes the product boards hybrid by default, waits for go-xkms rows `pq-hash-based` (go-xkms #3514) and `ota-image-keys`.
 
 ### `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
 

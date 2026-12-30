@@ -49,6 +49,9 @@ class ManifestOffThe4KBParts(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("src/core/suit.c", out.split())
         self.assertIn("src/core/ota_manifest.c", out.split())
+        # One signature class: the second check is in no classical image.
+        self.assertIn("src/core/suit_sig_classical.c", out.split())
+        self.assertNotIn("src/core/suit_sig_hybrid.c", out.split())
 
 
 if __name__ == "__main__":

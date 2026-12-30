@@ -65,10 +65,18 @@
  * HMAC evidence (src/crypto/soft/). */
 #define TFW_FEATURE_ATTEST 1
 
-/* The system clock: the HSI undivided, every bus prescaler at 1
- * (src/hal/cortex-m/stm32h5/hal_soc.c). SysTick and the USART divisor count
- * it; the SoC asserts it is 64 MHz. */
+/* The system clock, which every bus runs at: SysTick, the timers and the
+ * USART, MDIO and ADC divisors count it. The HSI undivided, 64 MHz, which
+ * src/hal/cortex-m/stm32h5/hal_clock.c sets.
+ *
+ * Under TF-M (TFM_NS=1, profile.mk) the 240 MHz PLL1 clock TF-M's BL2 leaves,
+ * which the image does not change (hal_clock_tfm.c). Each file asserts the
+ * clock it is written for. */
+#if defined(TFW_H5_TFM_NS)
+#define TFW_CM_CPU_HZ 240000000uL
+#else
 #define TFW_CM_CPU_HZ 64000000uL
+#endif
 
 /* Flash geometry for tfw-boot, as addresses: the regions are not offsets from
  * zero, so TFW_FLASH_TOTAL is the end of the flash both sit in

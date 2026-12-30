@@ -305,6 +305,18 @@
 #ifndef TFW_SUIT_SCRIPT_CLASS_ID
 #define TFW_SUIT_SCRIPT_CLASS_ID  { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
 #endif
+/* The second signature of the board's SUIT manifest: its COSE algorithm, -46
+ * for HSS/LMS, or 0 on a classical board, whose manifest carries ES256 alone.
+ * Board data, beside the choice of src/core/suit_sig_hybrid.c over
+ * suit_sig_classical.c, which alone reads it. */
+#ifndef TFW_SUIT_PQ_ALG
+#define TFW_SUIT_PQ_ALG  0
+#endif
+/* The longest second signature read: HSS/LMS with one tree of height 20 and
+ * w = 8. */
+#ifndef TFW_SUIT_PQ_SIG_MAX
+#define TFW_SUIT_PQ_SIG_MAX  1776u
+#endif
 #ifndef TFW_PIN_COUNT
 #define TFW_PIN_COUNT  0u
 #endif

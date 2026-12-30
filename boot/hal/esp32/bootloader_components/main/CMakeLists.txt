@@ -69,6 +69,7 @@ idf_component_register(
         "${TFW_L0_GEN}/p256_key_slot.c"
         "${TFW_ROOT}/boot/hal/esp32/l0_crypto.c"
         "${TFW_ROOT}/src/core/suit.c"
+        "${TFW_ROOT}/src/core/suit_sig_classical.c"
         "${TFW_ROOT}/src/proto/crc16.c"
         "${TFW_ROOT}/src/proto/crc16_update.c"
     PRIV_INCLUDE_DIRS

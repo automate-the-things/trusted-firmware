@@ -390,8 +390,9 @@ that board. The HAL symbol is then never referenced, and the board's CAPS page
 says the capability is absent.
 
 The boot HAL (`boot/boot_hal.h`) is built for the QEMU boards and, in the
-default build, for `stm32h573i-dk`, `rp2350-pico2w`, `nrf54l15-dk` and
-`frdm-mcxn947` (`BOOT_SUPPORTED` in `mk/boot.mk`). On `mps2-an505`:
+default build, for `stm32h573i-dk`, `nucleo-h563zi`, `rp2350-pico2w`,
+`nrf54l15-dk` and `frdm-mcxn947` (`BOOT_SUPPORTED` in `mk/boot.mk`). On
+`mps2-an505`:
 
 | `boot_hal.h` function | `mps2-an505` |
 |---|---|

@@ -259,6 +259,29 @@ class TestP256StagesSettings(unittest.TestCase):
                                cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
 
+    def test_a_header_the_vectors_include_rebuilds_each_image(self):
+        """Each vector image is built with the AVR compiler; make then holds it
+        up to date, and out of date once src/crypto/p256_scalar.h is newer
+        (-W), so uecc-avr-vectors-exec never runs a stale image."""
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        with tempfile.TemporaryDirectory() as tmp:
+            build = os.path.join(tmp, "build")
+            for level in ("1", "2"):
+                with self.subTest(level=level):
+                    elf = os.path.join(build, "bench", "uecc-avr-vectors", "uecc_avr_vectors-%s.elf" % level)
+
+                    def make(*args):
+                        return subprocess.run(["make", "--no-print-directory", "BOARD=atmega2560",
+                                               "BUILD_DIR=" + build, *args, elf],
+                                              cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
+
+                    run = make()
+                    self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+                    q = make("-q")
+                    self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
+                    q = make("-q", "-W", "src/crypto/p256_scalar.h")
+                    self.assertEqual(1, q.returncode, "an image older than a header it includes is up to date: " + q.stdout + q.stderr)
+
 
 class TestBootHarnessLauncher(unittest.TestCase):
     def test_absolute_build_dir_runs_the_built_harness(self):

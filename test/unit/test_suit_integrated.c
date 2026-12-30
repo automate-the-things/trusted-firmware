@@ -558,7 +558,12 @@ static void test_the_built_envelope_is_the_vectors_and_reads(void)
                                                        &kind));
 }
 
-/* First, in place of the fetch, in place of the image match, and last.
+/* First, in place of the fetch, in place of the image match, and last, each
+ * without soft failure and with it. Only the two middle positions without soft
+ * failure reach a command check: the fetch's and the image match's. First and
+ * last, the sequence has eight elements and its length is refused; with soft
+ * failure in a middle position, the override map has two entries and its length
+ * is refused.
  * test_suit_integrated_mutate.c swaps one supported command for another. */
 static void test_an_unsupported_command_in_install_is_refused(void)
 {
@@ -581,8 +586,9 @@ static void test_an_unsupported_command_in_install_is_refused(void)
     }
 }
 
-/* Beside the URI, and its label in place of the URI's, before the URI's
- * value. */
+/* Beside the URI, where the override map's length is refused before a label is
+ * read; then as the map's one entry, where the label check refuses it: its
+ * label before the URI's value, and its own label and value. */
 static void test_an_unsupported_parameter_in_install_is_refused(void)
 {
     uint8_t i, soft;
@@ -590,6 +596,7 @@ static void test_an_unsupported_parameter_in_install_is_refused(void)
     for (i = 0u; i < COUNT(parameters); i++) {
         const item_t *p     = &parameters[i];
         bytes_t       label = { { 0u }, 0u };
+        bytes_t       pair  = { { 0u }, 0u };
 
         for (soft = 0u; soft < 2u; soft++) {
             bytes_t seq = { { 0u }, 0u };
@@ -607,6 +614,13 @@ static void test_an_unsupported_parameter_in_install_is_refused(void)
         put(&label, &SUIT_POLICY_MANIFEST[URI_PARAM + 1u], URI_PARAM_LEN - 1u);
         put(&label, fetch_match, sizeof fetch_match);
         assert_unsupported(p->what, build_env(&label, NULL));
+
+        put1(&pair, 0x86u);
+        put1(&pair, 0x14u);
+        put1(&pair, 0xA1u);
+        put_item(&pair, p);
+        put(&pair, fetch_match, sizeof fetch_match);
+        assert_unsupported(p->what, build_env(&pair, NULL));
     }
 }
 

@@ -52,10 +52,15 @@ that carry it.
   64 MHz at reset, so the divisor arithmetic is shared.
 - **The pins** are the three user LEDs on ports GPIOB, GPIOF and GPIOG; a
   Nucleo-144's LEDs light at a high pin.
-- **Soft tier, application only.** The part has no crypto accelerators and
-  the board no secure element, so `BOARD_TIERS` is `soft`. There is no
-  tfw-boot row for this board (`mk/boot.mk`); the boot geometry in
-  `profile.mk` is stated for when one is added.
+- **Soft tier only.** The part has no crypto accelerators and the board no
+  secure element, so `BOARD_TIERS` is `soft`.
+- **The rows `make hw-test` runs** are chosen from
+  `boardImages["nucleo-h563zi"]` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`): the
+  pins, the scheduler and attest, and the refusal row of each feature the
+  image leaves out. `TestTheNucleoRunsItsRowList` holds the list. The board is
+  reset through its ST-LINK, so `hw-test` needs `CM_PROBE_SERIAL`, and it has
+  the STM32H573I-DK's bounds for its first byte and for attest, not measured
+  here.
 - **TrustZone-M split, built only (TZ=1, #590).** `profile.mk` sets
   `TZ_MAP` to `src/hal/cortex-m/tz/tz_map_nucleo_h563zi.h`, which sets the
   split:
@@ -83,10 +88,46 @@ that carry it.
   watermark over the secure image's 128 KiB: option bytes the owner sets.
   Nothing in this tree writes an option byte.
 
+## tfw-boot
+
+One tfw-boot row, `nucleo-h563zi:soft:soft:p256-soft:0:0` of `BOOT_SUPPORTED`
+in `mk/boot.mk`, which `make bootloader-check` builds, in the 32 KiB region at
+the base of flash. The boot HAL is the STM32H573I-DK's
+(`boot/hal/cortex-m/stm32h5/`). Its UART, `boot_uart.c`, takes the console from
+`soc_console.h` as the application's does, so tfw-boot talks on USART3, PD8 and
+PD9; `test_the_boot_uart_is_the_boards_console`
+(`boot/hal/cortex-m/stm32h5/test/test_boot_h5_uart.c`) holds the register
+writes on both boards. Its size is not recorded here: `make bootloader-check`
+prints it, and fails if it leaves the region.
+
+The plain images do not start: that tfw-boot has no pinned key and finds no
+platform block. The set that starts is signed:
+
+```sh
+make board-record      BOARD=nucleo-h563zi CM_PROBE_SERIAL=<serial>
+make cortex-m-dk-image BOARD=nucleo-h563zi
+make bench-flash       BOARD=nucleo-h563zi CM_PROBE_SERIAL=<serial>
+```
+
+`make bench-flash` refuses until the record exists. It writes three parts, each
+read back on its own:
+
+| Part | Address |
+|---|---|
+| tfw-boot | `0x08000000` |
+| the signed application | `0x08008000` |
+| the platform block | `0x080FE000` |
+
+It refuses a set that reaches the last sector of bank 2, `0x081FE000`, which
+`board_profile.h` keeps for a user EEPROM (`TFW_CM_USER_EE_BASE`). No driver
+writes that sector: the image has no EEPROM. The steps are in
+[`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
+
 ## What is not verified
 
 - Every value marked TO CONFIRM above.
 - Nothing has run on the board: no image has been flashed, and the console,
   the LEDs and the watchdog have not been seen to work.
+- tfw-boot and the signed set: never flashed.
 - The TZ=1 images: built and size-checked, never flashed; they need option
   bytes this tree does not write.

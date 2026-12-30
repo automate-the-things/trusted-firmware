@@ -144,6 +144,37 @@ static void test_a_wrong_size_is_refused(void)
     assert_refused_before_activation();
 }
 
+/* A hybrid board's wrapper: the genuine ES256 block, then an HSS/LMS one, its
+ * signature cut to keep the envelope inside this board's bound. A classical
+ * image reads one block, whether the array counts the second or not. */
+static void test_a_second_block_is_refused_on_a_classical_board(void)
+{
+    static const uint8_t second[11] = {   /* 18([ {1: -46}, {}, nil, bstr(64) ]) */
+        0xD2u, 0x84u, 0x44u, 0xA1u, 0x01u, 0x38u, 0x2Du, 0xA0u, 0xF6u, 0x58u, 0x40u
+    };
+    const uint16_t end   = SIG_OFFSET + TFW_SIG_LEN;   /* of the first block */
+    const uint16_t block = sizeof second + TFW_SIG_LEN;
+    uint16_t       n     = end;
+
+    env[n++] = 0x58u;
+    env[n++] = (uint8_t)block;
+    memcpy(&env[n], second, sizeof second);
+    memset(&env[n + sizeof second], 0xA5, TFW_SIG_LEN);
+    n = (uint16_t)(n + block);
+    memcpy(&env[n], &SUIT_ENVELOPE[end], sizeof SUIT_ENVELOPE - end);
+    n = (uint16_t)(n + sizeof SUIT_ENVELOPE - end);
+    TEST_ASSERT_TRUE(n <= TFW_SUIT_ENVELOPE_MAX);
+    TEST_ASSERT_EQUAL_HEX8(0x58u, env[4]);             /* the wrapper's length */
+    env[5] = (uint8_t)(env[5] + 2u + block);
+
+    TEST_ASSERT_EQUAL_HEX8(0x82u, env[6]);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, gate(env, n, SUIT_IMAGE_DIGEST, sizeof SUIT_IMAGE));
+    assert_refused_before_activation();
+    env[6] = 0x83u;
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, gate(env, n, SUIT_IMAGE_DIGEST, sizeof SUIT_IMAGE));
+    assert_refused_before_activation();
+}
+
 static void test_a_wrong_class_id_is_refused(void)
 {
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED,
@@ -816,6 +847,7 @@ int main(void)
     RUN_TEST(test_a_wrong_image_digest_is_refused);
     RUN_TEST(test_a_trailer_measurement_that_disagrees_is_refused);
     RUN_TEST(test_a_wrong_size_is_refused);
+    RUN_TEST(test_a_second_block_is_refused_on_a_classical_board);
     RUN_TEST(test_a_wrong_class_id_is_refused);
     RUN_TEST(test_a_trailer_for_another_board_is_refused);
     RUN_TEST(test_a_sequence_that_is_not_the_trailers_version_is_refused);

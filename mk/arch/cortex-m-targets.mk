@@ -244,9 +244,9 @@ $(CM_QEMU_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c 
 	@echo "built $@"
 
 ## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot, each checked against the build (BOARD=stm32h573i-dk, frdm-mcxn947 or rp2350-pico2w)
-CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
+CM_DK_BOARDS := stm32h573i-dk nucleo-h563zi frdm-mcxn947 rp2350-pico2w
 # The boards bench-flash writes a set to, each with its profile's CM_FLASH_TOOL.
-CM_BENCH_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
+CM_BENCH_BOARDS := stm32h573i-dk nucleo-h563zi frdm-mcxn947 rp2350-pico2w
 CM_DK_DIR    := $(BOOT_INT_DIR)/bench
 CM_DK_DEFS   := -DTFW_CM_LOAD_APP_AT=TFW_APP_REGION_BASE -DTFW_CM_LOAD_PLATFORM_AT=TFW_CM_PLATFORM_BASE \
                 -DTFW_OTA_STORE_STAGE_LEN=0x020000ul

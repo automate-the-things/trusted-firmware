@@ -20,9 +20,6 @@ _Static_assert(TICK_RELOAD <= TFW_CM_SYST_RVR_MAX,
                "SysTick's reload is 24 bits: TFW_CM_CPU_HZ / 1000 must fit");
 _Static_assert(CYCLES_PER_US >= 1u, "tfw_hal_delay_us counts whole cycles per microsecond");
 
-tfw_status_t tfw_hal_tick_init(void);
-void         SysTick_Handler(void);
-
 static volatile tfw_ms_t ticks;
 
 tfw_status_t tfw_hal_tick_init(void)

@@ -96,6 +96,7 @@ cri-digest-check = case "$$TFW_HW_CRI_DIGEST" in *[!0-9A-Fa-f]*) \
 	if [ -n "$$TFW_HW_CRI_DIGEST" ] && [ $${\#TFW_HW_CRI_DIGEST} -ne 64 ]; then \
 	  echo "$(1): REFUSED. CRI_DIGEST is $${\#TFW_HW_CRI_DIGEST} hex digits, not 64 (32 bytes)" >&2; exit 1; fi
 HW_RESET_stm32h573i-dk ?= cmd:STM32_Programmer_CLI -c port=SWD sn=$(CM_PROBE_SERIAL) mode=HOTPLUG -rst
+HW_RESET_nucleo-h563zi ?= $(HW_RESET_stm32h573i-dk)
 hw-test: HW_RESET_DEFAULT := $(if $(HW_RESET)$(filter tcp:% tcp-listen:%,$(PORT)),,$(HW_RESET_$(BOARD)))
 hw-test: HW_RESET := $(or $(HW_RESET),$(HW_RESET_DEFAULT))
 hw-test:
