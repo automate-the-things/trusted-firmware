@@ -74,6 +74,16 @@ const (
 	// holds it, and the board's evidence must match it; it is never read from
 	// the board being enrolled. A control plane holds its own.
 	envAppReference = "TFW_HW_APP_REFERENCE"
+	// envTFM, set to 1, enrols a board that runs the firmware under TF-M: its
+	// certificate is for a per-boot alias key, so it is anchored on a
+	// DeviceID certificate for envDeviceID's key (enrollTarget.endorsed).
+	// envDeviceID is then required, whatever envSoftRoot says.
+	envTFM = "TFW_HW_TFM"
+	// envDeviceIDCert is a PEM file of a TF-M board's DeviceID certificate
+	// and the root it chains to, as the control plane's record holds them.
+	// Unset, the run issues its own, which only the in-process server can
+	// hold.
+	envDeviceIDCert = "TFW_HW_DEVICEID_CERT"
 )
 
 // defaultConnectWait covers a board's boot, its link coming up and its first
@@ -96,8 +106,11 @@ type enrollTarget struct {
 	// the DeviceID key that signs it: a TF-M board's per-boot alias key. The
 	// raw-key path demands one key for both, so the registry and the adapter
 	// anchor on a DeviceID certificate for the pinned key instead
-	// (newEndorsedElement).
+	// (endorsedElement).
 	endorsed bool
+	// deviceIDCert is the operator's file of that certificate and its root
+	// (envDeviceIDCert); empty, the run issues them.
+	deviceIDCert string
 	// appReference is the approved image's application reference the
 	// registry records, from a separate factory boot or the operator's
 	// record: never from the enrolment connection.
@@ -130,7 +143,7 @@ func (tg enrollTarget) rootVerdict(verified *deviceattest01.VerifiedAttestation)
 // a serial port path.
 func enrollTargets(t *testing.T) []enrollTarget {
 	t.Helper()
-	soft := softRootAsked(t)
+	soft, tfm := asked(t, envSoftRoot), asked(t, envTFM)
 	var permitted dice.OperationalFlags
 	operatorID := operatorDeviceID
 	operatorPin := func(t *testing.T) *ecdsa.PublicKey { return operatorDeviceID(t, nil) }
@@ -151,6 +164,9 @@ func enrollTargets(t *testing.T) []enrollTarget {
 		operatorPin = nil
 	}
 	spec := os.Getenv(envDevice)
+	if spec == "" && tfm {
+		t.Fatalf("%s=1 enrols a board: name it with %s", envTFM, envDevice)
+	}
 	if spec == "" && soft {
 		softReference := func(t *testing.T) []byte {
 			return factoryApplicationReference(t, startSoftSerial, notSecurePermitted, nil)
@@ -199,22 +215,21 @@ func enrollTargets(t *testing.T) []enrollTarget {
 			appReference: simReference,
 		}}
 	}
+	transport, open := "serial", openSerialBoard
 	if _, _, err := net.SplitHostPort(spec); err == nil {
-		return []enrollTarget{{
-			name:           "operator-tcp",
-			transport:      "tcp",
-			open:           func(t *testing.T) *tfw.Device { return acceptTCPBoard(t, spec) },
-			deviceID:       operatorID,
-			pinned:         operatorPin,
-			appReference:   operatorApplicationReference,
-			permitted:      permitted,
-			expectSoftRoot: operatorSoft,
-		}}
+		transport, open = "tcp", acceptTCPBoard
+	}
+	openBoard := func(t *testing.T) *tfw.Device { return open(t, spec) }
+	if tfm {
+		target := tfmWireTarget("operator", transport, nil)
+		target.open = openBoard
+		target.deviceIDCert = os.Getenv(envDeviceIDCert)
+		return []enrollTarget{target}
 	}
 	return []enrollTarget{{
-		name:           "operator-serial",
-		transport:      "serial",
-		open:           func(t *testing.T) *tfw.Device { return openSerialBoard(t, spec) },
+		name:           "operator-" + transport,
+		transport:      transport,
+		open:           openBoard,
 		deviceID:       operatorID,
 		pinned:         operatorPin,
 		appReference:   operatorApplicationReference,
@@ -236,11 +251,12 @@ func (tg enrollTarget) pin(t *testing.T) *ecdsa.PublicKey {
 // provisioning knows of it.
 func (tg enrollTarget) element(t *testing.T) *diceElement {
 	t.Helper()
-	device, network := tg.open(t), tg.transport == "tcp"
 	if tg.endorsed {
-		return newEndorsedElement(t, device, network, tg.permitted, tg.pin(t))
+		element, err := tg.endorsedElement(t)
+		require.NoError(t, err)
+		return element
 	}
-	return newDiceElementOver(t, device, network, tg.permitted, tg.pin(t))
+	return newDiceElementOver(t, tg.open(t), tg.transport == "tcp", tg.permitted, tg.pin(t))
 }
 
 // registration is the registry's record of the element's device, the roots it
@@ -248,7 +264,7 @@ func (tg enrollTarget) element(t *testing.T) *diceElement {
 func (tg enrollTarget) registration(t *testing.T, element *diceElement, reference []byte) (deviceRegistry, []*x509.Certificate, string) {
 	t.Helper()
 	if e := element.endorsed; e != nil {
-		return e.record(element.identity, reference), []*x509.Certificate{e.root}, "DeviceID certificate for the provisioned DeviceID"
+		return e.record(element.identity, reference), []*x509.Certificate{e.root}, e.how()
 	}
 	how := "provisioned DeviceID"
 	if tg.permitted.NotSecure {
@@ -334,17 +350,17 @@ func TestEnrollmentFromARecordCarryingTheApprovedReference(t *testing.T) {
 	}
 }
 
-// softRootAsked reads envSoftRoot: 1 admits a soft root, unset refuses it, and
+// asked reads a switch (envSoftRoot, envTFM): 1 is on, unset is off, and
 // anything else is a mistyped run, not a default.
-func softRootAsked(t *testing.T) bool {
+func asked(t *testing.T, name string) bool {
 	t.Helper()
-	switch v := os.Getenv(envSoftRoot); v {
+	switch v := os.Getenv(name); v {
 	case "":
 		return false
 	case "1":
 		return true
 	default:
-		t.Fatalf("%s is 1 or unset, not %q", envSoftRoot, v)
+		t.Fatalf("%s is 1 or unset, not %q", name, v)
 		return false
 	}
 }
@@ -667,6 +683,7 @@ func TestHardwareEnrollmentAdmitsASoftRootWhenAsked(t *testing.T) {
 	t.Setenv(envACMEDirectory, "")
 	t.Setenv(envRecordDir, "")
 	t.Setenv(envSoftRoot, "1")
+	t.Setenv(envTFM, "")
 	records := runHardwareEnrollment(t)
 	require.Len(t, records, 2)
 	for _, record := range records {
@@ -688,6 +705,7 @@ func TestSimulatorEnrollment(t *testing.T) {
 	t.Setenv(envACMEDirectory, "")
 	t.Setenv(envRecordDir, "")
 	t.Setenv(envSoftRoot, "")
+	t.Setenv(envTFM, "")
 	t.Setenv(envAppReference, "")
 	wantV2 := os.Getenv("TFWSIM_ALIAS_TMPL") != "v1"
 	records := runHardwareEnrollment(t)

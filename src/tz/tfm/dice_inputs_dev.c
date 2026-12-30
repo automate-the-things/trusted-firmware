@@ -2,9 +2,10 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The DICE partition's development inputs (#608 slice 4b, plan Q6, Q7):
- * nothing provisions a UDS yet and the boot record BL2 hands over is not read
- * yet, so a development build initialises the core from fixed test values,
- * and the evidence it signs is development evidence. The tier is TrustZone's
+ * nothing provisions a UDS yet, so a development build initialises the core
+ * from fixed test values, and the evidence it signs is development evidence.
+ * The firmware measurement alone is the device's own: the hash of the
+ * non-secure image BL2 booted (dice_boot_record.h). The tier is TrustZone's
  * (owner question 323), as the non-secure client reports it in CAPS: the
  * DeviceID key is TF-M's Crypto partition's (dice_crypto_psa.c), so the
  * evidence's AlgID and the alias certificate name the root CAPS names.
@@ -15,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "tfw/protocol.h"
+#include "dice_boot_record.h"
 #include "dice_partition.h"
 #include "../dice_core.h"
 #include "../../core/secure_zero.h"
@@ -40,7 +42,7 @@ tfw_status_t tfw_dice_partition_inputs(void)
     uint8_t      uds[32];
     uint8_t      cdi[32];
     uint8_t      ueid[TFW_ATTEST_ID_LEN];
-    uint8_t      fw_hash[32];
+    uint8_t      fw_hash[TFW_DICE_BOOT_RECORD_VALUE_LEN];
     /* The key sits in the Crypto partition (the TrustZone tier, as CAPS says),
      * but the UDS and CDI are fixed public values: dev_inputs keeps the
      * signed certificate's development provenance (notSecure, the software
@@ -53,7 +55,7 @@ tfw_status_t tfw_dice_partition_inputs(void)
     dev_value(uds, sizeof uds, 0x10u);
     dev_value(cdi, sizeof cdi, 0x30u);
     dev_value(ueid, sizeof ueid, 0x50u);
-    dev_value(fw_hash, sizeof fw_hash, 0x70u);
+    tfw_dice_boot_record_fw_hash(fw_hash);
     st = tfw_dice_core_init(&tfw_dice_crypto_psa, &in);
     tfw_secure_zero(uds, sizeof uds);
     tfw_secure_zero(cdi, sizeof cdi);

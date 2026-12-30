@@ -208,10 +208,10 @@ rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([below](#atmega2560-ab-by-swap-move)) |
 | ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (it overflows its 4 096-byte boot section); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager does not fit the 14 336-byte budget ([engineering.md](engineering.md#the-32u4-measured)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
-| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | the staging and install session over PSA Firmware Update (`src/tz/ota_fwu_psa.c`) and `make tfm-ota-image` are written; the session runs on the host only (`test/unit/test_ota_fwu_psa.c`), and no image links it. The trial, the confirm and `OTA_INFO` are not written ([plan 1692](../plans/1692.md)) |
+| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | the staging, install, trial and confirm session over PSA Firmware Update (`src/tz/ota_fwu_psa.c`) and `make tfm-ota-image` are written; the session runs on the host only (`test/unit/test_ota_fwu_psa.c`), and no image links it. The update partition and its non-secure client are not written ([plan 1692](../plans/1692.md)) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
 | Cortex-M on tfw-boot (mps2-an500) | per part | the store row and the A/B row (`BOOT_SUPPORTED`); no `BOOT_OTA=1` row | rows in `BOOT_SUPPORTED` |
-| STM32H573I-DK, Pico 2 W, nRF54L15-DK and FRDM-MCXN947 on tfw-boot | per part | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
+| STM32H573I-DK, NUCLEO-H563ZI, Pico 2 W, nRF54L15-DK and FRDM-MCXN947 on tfw-boot | per part | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
 | i.MX 95 M7 (frdm-imx95-m7) | 256 KiB ITCM | AHAB, pending #15 (ADR decision 12) | the install-time check of the trailer, the manifest and the floor is written (`src/core/ota_gate_imx95.c`) and runs on the host; no image stages an update or links it |
 
 ## Device state machine
@@ -474,7 +474,7 @@ It authenticates before it parses: the manifest digest over the bstr-wrapped
 manifest, then ES256 over the Sig_structure
 `["Signature1", h'A10126', h'', payload]`, verified by the element
 against the board id's one image key in slot 2, the key `tfw-boot` already
-uses (`tfw_crypto_verify_image`). No new crypto library. The gate writes
+uses (`tfw_crypto_verify_image`). The gate writes
 `VERIFIED` when every check holds and `FAILED` otherwise. `OTA_ACTIVATE`
 runs the same checks again (`tfw_ota_manifest`, `src/core/ota_activate.c`)
 before it writes anything, so a refused manifest writes no `MARK` and no boot
@@ -490,6 +490,28 @@ A signature over the array wrapped once more is refused
 emits the same bytes (`test/unit/test_suit_emit.c`:
 `test_the_tbs_is_the_vectors`,
 `test_the_signed_payload_is_the_envelopes_digest_array`).
+
+**The signature class** says how many blocks the wrapper holds. It is a file,
+and an image links exactly one:
+
+| Class | File | Wrapper after the digest | `TFW_SUIT_PQ_ALG` | Longest envelope (`TFW_SUIT_ENVELOPE_MAX`) |
+|---|---|---|---|---|
+| classical | `src/core/suit_sig_classical.c` | the ES256 block | 0 | 320 bytes |
+| hybrid | `src/core/suit_sig_hybrid.c` | the ES256 block, then one block of `TFW_SUIT_PQ_ALG` | the COSE algorithm, such as -46 (HSS/LMS) | 2176 bytes |
+
+Every image with the reader links the classical class. The hybrid class is
+built and tested on the host; no board selects it yet, and no provider answers
+its second check.
+
+A hybrid board requires both blocks, over the one digest: ES256 under the same
+image key, and the second under the board's post-quantum image key
+(`tfw_crypto_verify_image_pq`), over a Sig_structure whose protected header
+names that algorithm. The first block alone, the second alone, the two the
+other way round, a third, and the same algorithm twice are refused with
+`TFW_ERR_UNSUPPORTED`; either signature wrong is `TFW_ERR_CRYPTO`
+(`test/unit/test_suit_hybrid.c`). A second block sent to a classical board is
+an extra member and is refused like any other
+(`test/unit/test_suit.c`: `test_a_second_block_is_refused_on_a_classical_board`).
 
 **An unsupported command, condition or parameter is refused**, never skipped
 (§6.1), whether the draft defines it or not and whether
@@ -507,9 +529,9 @@ Existing status codes only:
 
 | Refused | Status |
 |---|---|
-| truncated; a length past what remains or past its bound; an 8-byte argument; an envelope over 320 bytes | `TFW_ERR_RANGE` (11) |
+| truncated; a length past what remains or past its bound; an 8-byte argument; an envelope over `TFW_SUIT_ENVELOPE_MAX` | `TFW_ERR_RANGE` (11) |
 | a wrong type, tag, key or algorithm; an unlisted or extra member; trailing bytes; an indefinite length | `TFW_ERR_UNSUPPORTED` (7) |
-| the manifest digest or the signature | `TFW_ERR_CRYPTO` (14) |
+| the manifest digest or a signature | `TFW_ERR_CRYPTO` (14) |
 | the vendor id, the class id against the board id, an unbound class id, the trailer's `board_id` | `TFW_ERR_UNSUPPORTED` |
 | the image digest against the staged image or the trailer's measurement | `TFW_ERR_CRYPTO` |
 | the size against the staged length or the trailer's `image_len` | `TFW_ERR_RANGE` |
@@ -520,11 +542,12 @@ in `include/tfw/config.h`; each class id is UUIDv5(vendor, board name) in the
 board's `board_profile.h`. The build emits the bytes to sign: `make suit-tbs
 IMAGE_VERSION=<n>` writes `.suit-manifest` and `.suit-tbs` beside the image,
 and `make suit-envelope SUIT_SIG=<r||s>` wraps go-xkms's signature. No signing
-code is in this tree. The vectors are literals in `testdata/suit_vectors.h`.
+code is in this tree. The vectors are literals in `testdata/suit_vectors.h`,
+and the hybrid ones in `testdata/suit_hybrid_vectors.h`.
 
 Of the AVR boards only the ATmega2560 links the reader (`OTA_MANIFEST := 1` in
 its `profile.mk`), on the element and auto tiers: `mk/firmware.mk` adds
-`src/core/suit.c` to the object list for `CRYPTO=atecc608a` or `auto`. The 328P and 32U4 keep the trailer alone (`mk/firmware.mk` refuses `OTA_MANIFEST=1` on them),
+`src/core/suit.c` and the classical class to the object list for `CRYPTO=atecc608a` or `auto`. The 328P and 32U4 keep the trailer alone (`mk/firmware.mk` refuses `OTA_MANIFEST=1` on them),
 and the software tier has no stored key to verify against.
 
 On AVR the application calls the gate at `OTA_ACTIVATE`

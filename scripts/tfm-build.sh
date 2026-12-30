@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: commercial
 #
 # Build TF-M v2.3.1 (Profile Medium, MCUboot as BL2) with the DICE partition
-# (src/tz/tfm) and without TF-M's Initial Attestation service, for one TF-M
-# platform (row #608 slice 4; make tfm-secure).
+# (src/tz/tfm) and TF-M's Initial Attestation service, closed to the
+# non-secure side, for one TF-M platform (row #608 slice 4; make tfm-secure).
 #
 # scripts/tfm-build.sh [--dev-inputs] PLATFORM [WORK]
 #
@@ -14,12 +14,19 @@
 # to its kind: tfw_dice_dev_inputs_marker is refused in a non-development
 # image and required in a development one.
 #
+# The partition reads the image hashes BL2 recorded from the attestation
+# service's token (#1555), on every platform. TF-M is handed a copy of its
+# manifest list that closes the service (scripts/tfm-attest-manifest.py).
+# Without --dev-inputs TF-M's dummy provisioning data stays out of the build,
+# and an image that still holds any is refused (scripts/tfm-dummy-data.py).
+#
 # WORK (default /tmp/tfm-build) holds the TF-M checkout, a venv with the pinned
 # CMake and TF-M's Python tools, the build tree and the logs; it must be
 # outside this repository. The pins are scripts/tfm-pins.sh's, shared with
 # scripts/tfm-measure.sh. After the build the secure image's symbols are
-# checked: the partition is linked, and no micro-ecc, no src/crypto/sha256.c
-# and no Initial Attestation code is (the partition's crypto is PSA Crypto).
+# checked: the partition and the attestation service are linked, and no
+# micro-ecc and no src/crypto/sha256.c is (the partition's crypto is PSA
+# Crypto).
 # A platform that asks for firmware update is then held to
 # scripts/tfm-fwu-facts.sh: the update path's needs of the build (#1692), and
 # stm/stm32h573i_dk to a BL2 that programs no option byte.
@@ -112,6 +119,19 @@ arm/mps2/an521)
 	;;
 esac
 
+# TF-M's manifests with the attestation service closed to the non-secure side.
+MANIFEST_LIST=$(python3 -B "$HERE/tfm-attest-manifest.py" "$WORK/tf-m" "$WORK/attest") ||
+	die "cannot close TF-M's attestation service to the non-secure side"
+# TF-M compiles its dummy provisioning data in unless it is told not to.
+# stm/stm32h573i_dk's BL2 holds such data whatever that switch says, so a second
+# file goes to CMAKE_PROJECT_INCLUDE (scripts/tfm-bl2-no-dummy-otp.cmake).
+PROVISIONING_ARGS=()
+if [ "$DEV_INPUTS" != ON ]; then
+	PROVISIONING_ARGS=(-DTFM_DUMMY_PROVISIONING=OFF)
+	[ "$PLATFORM" != stm/stm32h573i_dk ] ||
+		BL2_ARGS=("${BL2_ARGS[0]};$HERE/tfm-bl2-no-dummy-otp.cmake")
+fi
+
 # CMAKE_EXPORT_COMPILE_COMMANDS leaves build/compile_commands.json: how BL2 was
 # compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's
 # BL2_SETS_OB and BL2_PROTECTED).
@@ -122,11 +142,13 @@ cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFM_TOOLCHAIN_FILE="$WORK/tf-m/toolchain_GNUARM.cmake" \
 	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
 	-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-	-DTFM_PARTITION_INITIAL_ATTESTATION=OFF \
+	-DTFM_PARTITION_INITIAL_ATTESTATION=ON \
+	-DTFM_MANIFEST_LIST="$MANIFEST_LIST" \
 	-DTFW_PARTITION_DICE=ON \
 	-DTFW_DICE_DEV_INPUTS="$DEV_INPUTS" \
 	-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
 	-DTFM_EXTRA_PARTITION_PATHS="$PARTITION" \
+	"${PROVISIONING_ARGS[@]}" \
 	"${EXTRA_CRYPTO[@]}" \
 	"${FWU_ARGS[@]}" \
 	"${BL2_ARGS[@]}" \
@@ -141,8 +163,8 @@ SECURE=$BUILD/bin/tfm_s.axf
 [ -f "$SECURE" ] || die "no $SECURE after the build"
 
 # The secure image's symbols against what the partition must and must not
-# bring: its dispatch in; micro-ecc, src/crypto/sha256.c and TF-M's Initial
-# Attestation service out.
+# bring: its dispatch and the attestation service it asks in; micro-ecc and
+# src/crypto/sha256.c out.
 arm-none-eabi-nm "$SECURE" >"$LOGS/tfm_s.nm" 2>&1 ||
 	die "arm-none-eabi-nm failed; see $LOGS/tfm_s.nm"
 # syms: one name per line ("ADDR TYPE NAME", or "TYPE NAME" undefined).
@@ -153,7 +175,9 @@ syms() {
 names=$(syms)
 grep -qx 'tfw_dice_partition_dispatch' <<<"$names" ||
 	die "the DICE partition is not in $SECURE"
-for pat in '^uECC_' '^tfw_sha256' '^tfw_hmac_sha256$' '^tfm_attest_' '^initial_attest_'; do
+grep -qx 'attest_partition_init' <<<"$names" ||
+	die "TF-M's attestation service is not in $SECURE"
+for pat in '^uECC_' '^tfw_sha256' '^tfw_hmac_sha256$'; do
 	if bad=$(grep -m 1 -e "$pat" <<<"$names"); then
 		die "$SECURE links $bad (matches $pat)"
 	fi
@@ -166,6 +190,12 @@ else
 	[ "$DEV_INPUTS" = OFF ] ||
 		die "--dev-inputs, but $SECURE has no tfw_dice_dev_inputs_marker"
 fi
+
+# The ELF files and what is flashed of them.
+[ "$DEV_INPUTS" = ON ] ||
+	python3 -B "$HERE/tfm-dummy-data.py" "$BUILD" "$BL2" "$BUILD/bin/bl2.bin" \
+		"$SECURE" "$BUILD/bin/tfm_s_signed.bin" >&2 ||
+	die "a build without --dev-inputs holds TF-M's dummy provisioning data, or could not be checked for it"
 
 [ "$FWU" = OFF ] || "$HERE/tfm-fwu-facts.sh" "$WORK" ||
 	die "the $PLATFORM build cannot carry the update path"

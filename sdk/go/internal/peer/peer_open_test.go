@@ -59,6 +59,8 @@ func stubOpenPort(t *testing.T, port io.ReadWriteCloser, err error) {
 func resettingQMP(t *testing.T) string {
 	t.Helper()
 	return fakeQMP(t, func(c net.Conn, dec *json.Decoder) {
+		// As long as the open it serves is given.
+		_ = c.SetDeadline(time.Now().Add(processBound))
 		_, _ = c.Write([]byte(qmpGreeting))
 		expect(dec)
 		_, _ = c.Write([]byte(`{"return": {}}` + "\n"))
@@ -326,9 +328,15 @@ func TestOpenCmdOnATCPPortReportsItsFailures(t *testing.T) {
 	t.Cleanup(func() { dialTCP = saved })
 	// Only the pauses between dials use up the bound, at no wall time.
 	fakeClock(t)
+	// A dial takes no time on that clock, so a pause that did not advance it
+	// would redial for ever: the stub ends the test past the dials that fit.
+	most := int(processBound / tcpRedialPause)
 	dials := 0
 	dialTCP = func(string, string, time.Duration) (io.ReadWriteCloser, error) {
 		dials++
+		if dials > most {
+			t.Fatalf("dials = %d, want at most %d within %v", dials, most, processBound)
+		}
 		return nil, fmt.Errorf("dial %d: connection refused", dials)
 	}
 	const port = TCPPrefix + "board:21574"

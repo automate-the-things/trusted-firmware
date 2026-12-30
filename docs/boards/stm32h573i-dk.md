@@ -14,8 +14,9 @@ decisions it follows are ADR #14
 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md))
 and ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)).
 
-ST's PDFs have not been read. The port's values come from ST's own source
-code on GitHub, read at one commit each:
+The lock check's values come from ST's reference manual RM0481 ("The lock
+check" below). The port's values come from ST's own source code on GitHub, read
+at one commit each:
 
 | Short name | Repository and commit | File |
 |---|---|---|
@@ -26,9 +27,10 @@ code on GitHub, read at one commit each:
 | Connector | `zephyrproject-rtos/zephyr` @ `270ee49bd8fe412446d862a56aae16a0e245104d` | `boards/st/stm32h573i_dk/arduino_r3_connector.dtsi` |
 | Pin table | `zephyrproject-rtos/hal_stm32` @ `9dd7ccaefb5df6bf750d4d52cfd4b88eed2d0923` | `dts/st/h5/stm32h573iikxq-pinctrl.dtsi` |
 
-The repositories are on github.com. The reference manual RM0481 and the
-datasheet DS14121 have not been read, so a register's behaviour that only they
-state is **not confirmed** and is named below where the port leans on it.
+The repositories are on github.com. Outside the lock check, the port has not
+been checked against RM0481 and the datasheet DS14121, so a register's
+behaviour that only they state is **not confirmed** and is named below where
+the port leans on it.
 
 ## The board
 
@@ -60,6 +62,7 @@ What `boards/stm32h573i-dk/` and `src/hal/cortex-m/stm32h5/` set, and why.
 | Security state | The default build (`TFM_NS=0`) runs with TrustZone **off**, the part's factory state, so every address is the Non-secure alias and the core runs from `0x08000000`. The factory TZEN, read on the bench with pyOCD, is `0xC3` (off) ([its record](../development/bench/stm32h573i-dk.md)); [plan 608](../plans/608.md) records TZEN set to `0xB4` (on) on this board since. With `TFM_NS=1` the application is TF-M's non-secure image (below); tfw-boot does not run under TF-M | CMSIS header (`*_BASE_NS`); the factory TZEN from [`../development/bench/stm32h573i-dk.md`](../development/bench/stm32h573i-dk.md) |
 | Memory map | tfw-boot 32 KiB at `0x08000000`; the application slot 128 KiB at `0x08008000`; the platform block in bank 1's last sector, 8 KiB at `0x080FE000`; the application's EEPROM in bank 2's last sector, 8 KiB at `0x081FE000`; `.data`, `.bss`, the stack, the reset marker and the handoff block in SRAM1, the handoff block at its top. With `TFM_NS=1` the application region starts at TF-M's non-secure code start and RAM_BASE and RAM_END are TF-M's non-secure data, the four values `make tfm-ns-image` passes (`TFM_NS_CODE_START`, `TFM_NS_CODE_SIZE`, `TFM_NS_DATA_START`, `TFM_NS_DATA_SIZE`); the platform block moves to `0x081FC000`, and there is no tfw-boot slot or boot trailer | `boards/stm32h573i-dk/profile.mk`, `board_profile.h`; sector size from the CMSIS header |
 | Clock | the HSI, 64 MHz, with its divider HSIDIV forced to 1 and every bus prescaler at 1, so `TFW_CM_CPU_HZ` is 64 MHz. Three flash wait states, the VOS3 table's for 64 MHz, written before the divider | HAL: `stm32h5xx_hal_rcc.c` (the reset clock), `stm32h5xx_ll_utils.c` (the VOS3 latency table); CMSIS `system_stm32h5xx.c` (`SystemInit` clears HSIDIV) |
+| Clock under TF-M | **not run on the board**. With `TFM_NS=1` the clock is the one TF-M's BL2 leaves, PLL1 at 240 MHz on every bus, so `TFW_CM_CPU_HZ` is 240 MHz. The image writes no clock, power or wait-state field, only the flash's programming delay, `WRHIGHFREQ` 2. The console, SysTick, timer, MDIO and ADC divisors follow the clock; where this page gives one as a number, it is the 64 MHz one unless it says otherwise. The I2C timing is for 64 MHz only, so `I2C=1` does not build with `TFM_NS=1` | [The bus clock TF-M leaves](../ethernet-transport/engineering.md#the-bus-clock-tf-m-leaves); `src/hal/cortex-m/stm32h5/hal_clock_tfm.c`, host-tested by `src/hal/cortex-m/stm32h5/test/test_h5_hal_clock_tfm.c` |
 | Console divisor | USART1's kernel clock at reset is PCLK2, so BRR is 64 MHz over the rate: 556 at 115200 baud | HAL: `stm32h5xx_hal_rcc.c`; `tfw_h5_usart_brr` in `src/hal/cortex-m/stm32h5/h5_calc.h` |
 | Console interrupt | USART1 is interrupt 58 (`TFW_H5_USART1_IRQ`, `src/hal/cortex-m/stm32h5/soc_regs.h`); the shared Cortex-M vector table holds 80 external interrupts (`TFW_CM_IRQ_COUNT`, `src/hal/cortex-m/hal_early.c`) | CMSIS header: `USART1_IRQn` |
 | Watchdog | the IWDG on the LSI, 32 kHz typical, a 4 s period (prescaler /32, reload 3999). It cannot be stopped once started, so an image's reset handler pets it rather than disarming it | HAL: `stm32h5xx_hal_conf_template.h` (`LSI_VALUE`); the LSI's spread and the IWDG's state across a system reset are **not confirmed** against RM0481 |
@@ -89,8 +92,8 @@ is in [`../reference/README.md`](../reference/README.md).
 
 | | | Source |
 |---|---|---|
-| Kernel clock | HCLK (CCIPR5 ADCDACSEL 0), so no PLL starts and `TFW_CM_CPU_HZ` stays the core's: 64 MHz | `stm32h5xx_ll_rcc.h` `LL_RCC_ADCDAC_CLKSOURCE_HCLK` |
-| ADC clock | the kernel clock over 2 (CCR CKMODE 0, PRESC 1): 32 MHz. The ADC's highest clock is in DS14121, not read, so the slower of the dividers that need no PLL is taken | `stm32h5xx_ll_adc.h` `LL_ADC_CLOCK_ASYNC_DIV2` |
+| Kernel clock | HCLK (CCIPR5 ADCDACSEL 0), so no PLL starts and `TFW_CM_CPU_HZ` stays the core's: 64 MHz, or 240 MHz under TF-M | `stm32h5xx_ll_rcc.h` `LL_RCC_ADCDAC_CLKSOURCE_HCLK` |
+| ADC clock | the kernel clock over the smallest prescaler that makes no more than 32 MHz (CCR CKMODE 0): over 2 (PRESC 1), 32 MHz, or under TF-M over 8 (PRESC 4), 30 MHz. The ADC's highest clock is in DS14121, not read, so the ADC runs no faster than it has run on the board | `stm32h5xx_ll_adc.h` `LL_ADC_CLOCK_ASYNC_DIV2`, `LL_ADC_CLOCK_ASYNC_DIV8`; `tfw_h5_adc_presc` in `src/hal/cortex-m/stm32h5/h5_calc.h` |
 | Sample time | 640.5 ADC clock cycles on every channel, the longest, so a high-impedance source settles: about 20 µs a sample | `stm32h5xx_ll_adc.h` `LL_ADC_SAMPLINGTIME_640CYCLES_5` |
 | Bring-up | out of deep power-down, regulator on and 20 µs waited, single-ended calibration, 4 ADC clock cycles, ADEN then ADRDY; 12 bits, right aligned, single conversion, an overrun overwrites. INP0's pin switch (OR OP0) is on | HAL: `HAL_ADC_Init`, `ADC_Enable`, `HAL_ADCEx_Calibration_Start`; `stm32h5xx_ll_adc.h` `LL_ADC_DELAY_INTERNAL_REGUL_STAB_US`, `LL_ADC_DELAY_CALIB_ENABLE_ADC_CYCLES`, `LL_ADC_EnableChannel0_GPIO` |
 | Poll bound | 10 ms on the calibration, ADRDY and EOC, past each; a miss is `TFW_ERR_TIMEOUT` | the calibration's length is RM0481's, not read, so the longer bound is taken |
@@ -182,16 +185,17 @@ Footprint, `scripts/tfm-measure.sh`:
 | Partition | flash | RAM |
 |---|---|---|
 | the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
-| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
+| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3624 B (3.5 KiB) | 4152 B (4.0 KiB) |
 
-Measured by CI's tfm-secure job: TF-M TF-Mv2.3.1
-(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
-arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
-secure image's growth with the partition, which also counts the manifest, the
-SPM tables and alignment, is 3672 B (3.5 KiB) of flash and 4192 B (4.0 KiB) of
-RAM. BL2 (MCUboot) is 49220 B (48.0 KiB) of flash and 26168 B (25.5 KiB) of
-RAM; BL2 and the secure image with the partition together are 135232 B
-(132.0 KiB) and 74992 B (73.2 KiB). See `docs/cortex-m/engineering.md`.
+Measured on `make tfm-secure`'s tree: TF-M TF-Mv2.3.1
+(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation with the partition
+only, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119. The link map counts our
+archive only; the secure image's growth with the partition, which also counts
+TF-M's attestation service and the crypto library's larger configuration, is
+26668 B (26.0 KiB) of flash and 7456 B (7.2 KiB) of RAM. BL2 (MCUboot) is
+49092 B (47.9 KiB) of flash and 26168 B (25.5 KiB) of RAM; BL2 and the secure
+image with the partition together are 157836 B (154.1 KiB) and 78560 B
+(76.7 KiB). See `docs/cortex-m/engineering.md`.
 
 ## Bench run
 
@@ -240,6 +244,49 @@ bench, not in the repository.
   `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
   external, BORRSTF as power-on and the watchdog flags as the watchdog;
   `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
+
+## The lock check
+
+`make lock-check BOARD=stm32h573i-dk CM_FLASH_TOOL=pyocd
+CM_PROBE_SERIAL=<serial>` reads whether the UDS in `tfw-boot`'s region is
+protected. The steps, the lock record and the limits are in
+[`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md#the-stm32h573s-lock-check).
+**No part has been read with it.** It is tested against a stand-in for pyOCD,
+`scripts/fake_probe_tool.py`, by `scripts/test_lock_check.py`.
+
+| Read | Address | Value asked for | Source |
+|---|---|---|---|
+| `DBGMCU_SR`, through access port 0 | `0xE00E40FC` | bit 17 clear: access port 1, the core's, is disabled. Bits 16, 1 and 0 are set in every value access port 0 can give | RM0481 Rev 6, 66.4 and 66.12.4 |
+| `WRP1R_CUR` | `0x400220E8` | bit 0 clear: sectors 0 to 3 of bank 1 are write protected | RM0481 Rev 6, 7.11.35 |
+| `HDP1R_CUR` | `0x400220F8` | bits 6:0 are 0 and bits 22:16 are 3: the hide area is sectors 0 to 3. The factory value is first sector 1, last sector 0, an area of no size | RM0481 Rev 6, 7.6.2 and 7.11.39 |
+| the unique id, 96 bits | `0x08FFF800` | recorded, not compared | RM0481 Rev 6, 67.1 |
+
+`profile.mk` works the sectors out from `BOOT_BASE` and `BOOT_SECTION`. The
+product state that closes the debug port with a regression still possible is
+Closed, `0x72` (7.6.10). TZ-Closed, `0xC6`, leaves the Non-secure debug open,
+so it does not count as closed.
+
+The port's state is read by one pyOCD session that opens no core (`-N`):
+
+```sh
+pyocd cmd -t stm32h573iitx -u <serial> -N -c "initdp" \
+    -c "writeap 0 0x04 0xE00E40FC" -c "readap 0 0x0C"
+```
+
+`writeap` sets access port 0's address register and `readap` reads its data
+register. The commands and the line they print are from the source of pyOCD
+0.47.0.
+
+**To confirm on a part (#1902):**
+
+- That this session reads `DBGMCU_SR`, on an open part and on a closed one.
+  RM0481 names two buses for it: 66.4 has access port 0 reach the DBGMCU over
+  an APB bus, and 66.12.4 speaks of the AHB access port.
+- That access port 0 asks for 32-bit accesses without being told to.
+- That an open part never shows bit 17 clear for a time after a reset. The
+  register's reset value has it clear.
+- The two `FLASH` addresses against the CMSIS header above. They come from the
+  device pack's `STM32H573.svd`.
 
 ## TF-M bench run (slice 9)
 
@@ -291,7 +338,12 @@ builds this board's to program no option byte
    TFM_WORK=<dir>` builds BL2 (MCUboot) and TF-M v2.3.1 with our DICE
    partition on fixed test inputs: a development image, never for a shipped
    board, and the one whose DeviceID key the host can derive for step 6. `make
-   tfm-secure` builds the same without the test inputs.
+   tfm-secure` builds the same without the test inputs and without TF-M's dummy
+   provisioning data, and it and `make tfm-image-set` refuse an image that still
+   holds any
+   ([why](../manifest-device-layers/engineering.md#mcuboots-measurements-under-tf-m)).
+   The hashes of the signing keys BL2 trusts are part of that data, so they are
+   written when the board is provisioned.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
    reads the non-secure code and data region from the TF-M build
    (`scripts/tfm-ns-layout.sh`), links our application there with
@@ -341,11 +393,12 @@ builds this board's to program no option byte
    - `APP_REFERENCE` is the approved image's reference, read over serial as
      for `make hw-enroll`
      ([the application reference](../development/hardware-enrollment.md#the-application-reference)).
-     For the development image it is also the last 32 bytes of the header's
-     `TFW_DICE_SMOKE_ATTEST_HEAD`.
+     It is the hash of step 4's signed image, which `make tfm-image-expected
+     TFM_SIGNED=<signed image>` reads: the last 32 bytes of
+     `TFW_DICE_SMOKE_ATTEST_HEAD` in the header it names.
    - `CRI_DIGEST` is optional and adds the two rows that check the request's
-     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` for the
-     development image.
+     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` in the same
+     header, for the development image.
 
 What the run shows and what it does not:
 

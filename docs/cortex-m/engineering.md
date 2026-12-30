@@ -1,6 +1,6 @@
 # Cortex-M — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 ## Files
@@ -52,7 +52,7 @@ text, R17–R24 this page's.
 | R12 | Both MPS2 boards build with two slots (`BOOT_AB=1`), swap-move, slots and platform block in memory QEMU's reset does not reload, a tfw-boot A/B row per board | done | `boot/hal/cortex-m/boot_slots.h`, `boot/hal/cortex-m/mps2/boot_flash.c`, `boards/mps2-an50*/profile.mk` | `test/unit/boot/test_boot_slots_mps2.c` `test_no_two_regions_overlap` |
 | R13 | `make integration-test-cortex-m-wire` runs five A/B Go tests on both boards: OTA_INFO on both slots, a confirmed update kept, an unconfirmed one rolled back, an image below the floor refused, a trial ended by the watchdog and rolled back | done | `test/integration/cortex-m/qemu_wire_test.sh`; `.github/workflows/ci.yml` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go` `TestQEMUABInfo`, `TestQEMUABConfirm`, `TestQEMUABRollback`, `TestQEMUABFloor`, `TestQEMUABWatchdog` |
 | R14 | Each silicon board is written through one probe tool; `make board-record` first, `make flash`, `make boot-flash` and `make bench-flash` refuse without the record, `make board-restore` writes it back | done (tooling), except `frdm-imx95-m7`, which names no probe tool, so its write goals refuse | `mk/arch/cortex-m.mk` (`CM_TOOL_*`, `cm_read_*`, `cm_write_*`), `mk/board-restore.mk` | `scripts/test_cortex_m_flash.py` `test_write_without_record_is_refused`, `test_a_set_without_a_record_is_refused`, `test_restore_needs_a_record` (`make scripts-test`) |
-| R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args` |
+| R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal; `make lock-check` only reads) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args`; `scripts/test_lock_check.py` `test_no_call_writes`, `test_probe_arguments_keep_their_refusal` |
 | R16 | Then hardware, in the order SE052F, i.MX 95 M7, STM32H5 | partial: the STM32H573I-DK has run (R9); the i.MX 95 M7 has not (R8) | — | none yet: needs the boards |
 | R17 | No `#if` outside the places [the reference-part ADR](adr-reference-part-and-emulation.md#context) lists | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
 | R18 | One reset path; the reset marker outlives one reset and decodes to `WATCHDOG`, `SOFTWARE` or `PANIC` | done | `src/hal/cortex-m/hal_early.c`, `hal_reset_decode.h` | `test/unit/test_cm_reset_cause.c` `test_the_markers_are_the_words_the_images_write`; `sdk/go/cmd/tfwctl/reset_qemu_test.go` `TestQEMUResetCause` |
@@ -97,11 +97,15 @@ ADR #15 option (b1) and follow-up F1 (#608). The secure
 world is TF-M v2.3.1 Profile Medium with BL2 (MCUboot) and our DICE layer
 as an Application RoT partition (`src/tz/tfm`, built by `make tfm-secure
 BOARD=stm32h573i-dk`). `scripts/tfm-measure.sh` measures it on the
-STM32H573I-DK: two secure trees, both without TF-M's Initial Attestation
-(the DICE build turns it off), one with the partition; the partition is
-the secure image's growth and, separately, its own input sections in
-`tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`). `make scripts-test`
-runs `scripts/test_tfm_measure.py` over a fixture map.
+STM32H573I-DK: two secure trees, one plain and one with the partition and
+TF-M's Initial Attestation service. The partition reads the hash of the
+image BL2 booted from that service's token, and the build closes the service
+to the non-secure side
+([MCUboot's measurements under TF-M](../manifest-device-layers/engineering.md#mcuboots-measurements-under-tf-m)).
+The secure image's growth is therefore the partition's, the service's and that
+of the crypto configuration they need together; the partition's own share is
+its input sections in `tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`).
+`make scripts-test` runs `scripts/test_tfm_measure.py` over a fixture map.
 
 On the STM32H573I-DK BL2 is MCUboot: `mk/boot.mk` carries a soft tfw-boot row
 for the board (`stm32h573i-dk:soft:soft:p256-soft:0:0`) and none for its
@@ -114,23 +118,23 @@ against it on QEMU `mps2-an521` (the wire run, below).
 | Partition | flash | RAM | Source |
 |---|---|---|---|
 | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | `scripts/tfm-measure.sh` on the stub partition, ADR #15's F1 table (#483) |
-| our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in the `tfm-secure` CI job: TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
+| our DICE partition | 3624 B (3.5 KiB) | 4152 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh --dice-build` on `make tfm-secure`'s tree: TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation in the tree with the partition only, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
 
 The two figures for the partition differ in what they count. The link map
-counts our archive only: 3536 B of flash and 4151 B of RAM. The difference
-between the secure image with the partition (86012 B flash, 48824 B RAM)
-and without it (82340 B flash, 44632 B RAM) also counts the partition's
-manifest, the SPM's tables for it and alignment: 3672 B (3.5 KiB) of flash
-and 4192 B (4.0 KiB) of RAM. In the same run BL2 (MCUboot) is 49220 B
-(48.0 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the secure
-image with the partition 135232 B (132.0 KiB) and 74992 B (73.2 KiB).
+counts our archive only: 3624 B of flash and 4152 B of RAM. The secure image
+is 108744 B of flash and 52392 B of RAM with the partition and 82076 B and
+44936 B without it: 26668 B (26.0 KiB) of flash and 7456 B (7.2 KiB) of RAM
+more. By the two link maps 16740 B of that flash is TF-M's crypto library,
+which the tree with the partition builds with the extra crypto configuration
+described below; TF-M's attestation service and the two libraries that encode
+its token (`libtfm_t_cose_s.a`, `libqcbor.a`) are 5240 B. In the same run BL2
+(MCUboot) is 49092 B (47.9 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the
+secure image with the partition 157836 B (154.1 KiB) and 78560 B (76.7 KiB).
 
 The stub has no crypto and no builders; ours links the DICE core, the
-template walker, the UCCS encoder and the PSA Crypto provider, and at
-3.5 KiB of flash by either figure it comes in under the plan's estimate
-(4 to 6 KB).
-The figures above come from a secure image built without the extra crypto
-configuration described below.
+template walker, the UCCS encoder, the reader of the attestation token and the
+PSA Crypto provider, and at 3.5 KiB of flash it comes in under the plan's
+estimate (4 to 6 KB).
 The `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
 world: it is the SAU and NSC fixture QEMU mps2-an505 runs
 (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
@@ -156,9 +160,14 @@ reusing the job's fetch), builds the non-secure smoke image
 `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
 wrapper and boots BL2, the secure image and the smoke image with
 `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
-through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+through `psa_call` and asks TF-M's attestation service for a token, which
+must be refused. It passes only on `tfw-dice-smoke: PASS`, the key
 matching the one `make tfm-smoke-expected` derives on the host from the
-same development inputs. CI's tfm-secure job runs the smoke.
+same development inputs. An image cannot hold its own hash, so the smoke
+prints the evidence frame, and `scripts/tfm-smoke-attest-check.py` compares
+the firmware hash in it with the one in the signed smoke image
+(`make tfm-image-expected TFM_SIGNED=<signed image>`) and checks its
+signature. CI's tfm-secure job runs the smoke.
 profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
 randomized one), which the partition signs with, so without it `ATTEST`
 answers `TFW_ERR_CRYPTO`. For every platform, `scripts/tfm-build.sh`
@@ -204,12 +213,13 @@ boots BL2, the secure image and ours on one QEMU `mps2-an521`
 QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
 identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
 `ATTEST_CSR`. The frame and the certificate are verified against the
-development DeviceID key `make tfm-smoke-expected` derives on the host
+development DeviceID key `make tfm-image-expected` derives on the host
 (`DEVICEID`), and the certification request against the certificate's
 subject, the per-boot alias key, over the digest the same target derives
-(`CRI_DIGEST`). Then `TestTFMWire/enrol` (`xkms/e2e/tfm_wire_test.go`)
-enrols the image through go-xkms, with the development inputs' firmware
-hash as the application reference (`APP_REFERENCE`). The rows
+from the signed image (`CRI_DIGEST`). Then `TestTFMWire/enrol`
+(`xkms/e2e/tfm_wire_test.go`) enrols the image through go-xkms, with the
+signed image's own hash as the application reference (`APP_REFERENCE`). The
+rows
 it leaves out are named in the script's header with their reasons: the
 soft and element tiers' refusals, the firmware-measurement row (BL2
 measures the image here, not tfw-boot), `TestTFMWire/wire`, which the
@@ -241,6 +251,63 @@ TF-M accepts the partition only with `PLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT`,
 (`config/check_config.cmake`); the first and the last are among the arguments
 `arm/mps2/an521` is given. A platform `scripts/tfm-build.sh` does not name
 builds with its own settings and without the check.
+
+### The security counter
+
+Read in TF-M v2.3.1 (`0b40d7806136baadf489febf8e2f91bf87aca63d`) and MCUboot
+v2.4.0. MCUboot's counter for the non-secure image, `PLAT_NV_COUNTER_BL2_1`, is
+the authority against a rollback. The update adapter, `src/tz/ota_fwu_psa.c`,
+cannot read it, and holds an update against the number of the last confirmed
+image instead.
+
+| Fact | Read in |
+|---|---|
+| BL2 raises the counter to the running image's only when that image is confirmed (`image_ok`) or carries no swap trailer. A trial boot leaves it, so the earlier image can come back | MCUboot `boot/bootutil/src/loader.c`, `boot_update_hw_rollback_protection` |
+| A boot whose counter update fails is an error of that boot | The same function |
+| No partition may use BL2's counters: Protected Storage has its own, and a non-secure caller the non-secure ones | TF-M `platform/ext/common/template/nv_counters_template.c` and `platform/ext/target/rpi/rp2350/nv_counters.c`, `tfm_plat_nv_counter_permissions_check` |
+| An equal counter is accepted | [MCUboot's design page](../reference/mcuboot/design.md), "Hardware-based downgrade prevention" |
+| With a revert, the counter rises only after the new image's health check | [TF-M's rollback page](../reference/tf-m/secure_boot_rollback_protection.rst), "Boot flow with anti-rollback protection" |
+
+Where the counter is kept decides how high it counts:
+
+| Platform | Store | Highest number | Can it go back |
+|---|---|---|---|
+| `arm/mps2/an521` under QEMU | The default store, one bit a step in 64 bytes (`nv_counters_template.c`, `flash_otp_nv_counters_backend.h`), in emulated flash | 512; `TFW_FWU_COUNTER_MAX` is 511 | Yes: a new run starts from nothing |
+| `stm/stm32h573i_dk` | The default store, in internal flash: one 8 KB sector and its backup (`flash_layout.h`) | 512; `TFW_FWU_COUNTER_MAX` is 511 | Not by software. A bench erase of the flash clears it |
+| `rpi/rp2350` | OTP, one 16-bit half a step in 64 bytes (`nv_counters.c`, `rp2350_otp.c`) | 32 | **No** |
+
+`TFW_FWU_COUNTER_MAX` has no default: a build that does not name it does not
+compile. `OTA_END` refuses a number above it: once such an image is confirmed,
+a counter the store cannot hold stops its boot. 511 leaves the last step free.
+
+### A trial over a reset
+
+After a reset the Firmware Update partition answers `psa_fwu_query` from the
+image alone (`tfm_mcuboot_fwu.c`, `fwu_bootloader_get_image_info`):
+
+| MCUboot's boot | State after it | Version it answers |
+|---|---|---|
+| Test swap: the new image runs, not confirmed | `TRIAL` | The new image's |
+| The new image runs, confirmed | `READY` | The new image's |
+| Revert: the trial was not confirmed, and the earlier image is back | `READY` | The earlier image's |
+| The new image was not valid, and the earlier image still runs | `READY` | The earlier image's |
+
+The last three are one state. The partition records no result of an update, as
+[TF-M's page](../reference/tf-m/tfm_fwu_service.rst), "Limitations of current
+implementation", says, and a component with volatile staging returns to `READY`
+(PSA Firmware Update API 1.0.0, "Component with volatile staging"). So the
+adapter keeps one record in Internal Trusted Storage
+(`src/tz/ota_fwu_record.c`), written before the install, and settles it at the
+start against the state and the version. `OTA_INFO` reports from it.
+
+- An image that was flashed without `image_ok` also answers `TRIAL`. With no
+  record that names it, it is not a trial of the update path, and
+  `OTA_CONFIRM` does not take it.
+- `psa_fwu_accept` sets `image_ok` (`fwu_bootloader_mark_image_accepted`). The
+  counter rises at the next boot, but the floor moves at the confirm, so no
+  older image comes in between.
+- The version is the MCUboot header's: major, minor and revision, read as one
+  number of 8, 8 and 16 bits.
 
 ## Remaining work
 
@@ -961,7 +1028,7 @@ Each silicon board names one debug-probe tool in its `profile.mk`
 
 | Board | Tool | Reads besides the flash |
 |---|---|---|
-| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`); with `CM_FLASH_TOOL=pyocd` and target `stm32h573iitx`, the option-byte registers read-only into the record's `.extra.txt` as `NAME : 0xVALUE` lines, `TZEN` and `PRODUCT_STATE` among them, the form `make tfm-flash` reads |
+| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`); with `CM_FLASH_TOOL=pyocd` and target `stm32h573iitx`, the option-byte registers read-only into the record's `.extra.txt` as `NAME : 0xVALUE` lines, `TZEN` and `PRODUCT_STATE` among them, the form `make tfm-flash` reads. `make lock-check`, with pyOCD only: `DBGMCU_SR`, the unique id, `WRP1R_CUR` and `HDP1R_CUR`, into the signed lock record `<board>-<serial>-lock.txt` |
 | `nucleo-h563zi` | `STM32_Programmer_CLI`, as on the STM32H573I-DK; no pyOCD option-byte path in its profile | option bytes, displayed (`-ob displ`) |
 | `rp2350-pico2w` | `picotool` 2.0.0 or later, the board in BOOTSEL | OTP, dumped (`otp dump`) |
 | `nrf54l15-dk` | SEGGER J-Link Commander, `JLinkExe`, over the DK's on-board J-Link, device `NRF54L15_M33` | UICR, 4 KB at `0x00FFD000` (the address is still to confirm) |
@@ -979,8 +1046,8 @@ given on the command line and never written into the repository:
    `CM_PROBE_SERIAL`, refuse to write while no whole record of that board and
    probe exists. Each converts the image to binary, writes it and reads it back
    to compare. `make boot-flash` refuses an image that leaves the boot region.
-   On `stm32h573i-dk`, `frdm-mcxn947` and `rp2350-pico2w`, `make bench-flash`
-   writes the signed set `make cortex-m-dk-image` packed, under the same checks:
+   On `stm32h573i-dk`, `nucleo-h563zi`, `frdm-mcxn947` and `rp2350-pico2w`, `make
+   bench-flash` writes the signed set `make cortex-m-dk-image` packed, under the same checks:
    `bench.hex`, or the HEX `BENCH_FLASH_HEX` names. It reads the HEX once and
    splits it into its boot, application and platform block, each held to its
    region (the boot region, the slot, the platform block's one sector, from
@@ -991,6 +1058,13 @@ given on the command line and never written into the repository:
 3. `make board-restore BOARD=<board> CM_PROBE_SERIAL=<serial>
    BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` checks the record's
    length and hash, writes it at the flash base and reads it back to compare.
+
+`make lock-check BOARD=stm32h573i-dk` writes nothing to the board and needs no
+factory record. Its lock record is a second file in the same directory, one for
+each board and probe, and each run that finds the debug port open replaces it:
+[`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md#the-stm32h573s-lock-check).
+It refuses every `CM_PROBE_ARGS` but `-f <rate>`. The other boards have no lock
+check.
 
 The recipes never erase or write option bytes, never change protection, a
 lock or RDP, and never write OTP or a fuse. `CM_PROBE_ARGS` or

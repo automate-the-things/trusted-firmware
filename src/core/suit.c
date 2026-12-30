@@ -26,9 +26,9 @@
 #define MT_SIMPLE TFW_SUIT_MT_SIMPLE
 
 #define TAG_SUIT_ENVELOPE   TFW_SUIT_TAG_ENVELOPE
-#define TAG_COSE_SIGN1      18u
+#define TAG_COSE_SIGN1      TFW_SUIT_TAG_COSE_SIGN1
 #define COSE_ALG_SHA256     15u   /* -16, as a negative integer's argument */
-#define SIMPLE_NIL          22u
+#define SIMPLE_NIL          TFW_SUIT_SIMPLE_NIL
 
 #define ENV_AUTH            TFW_SUIT_ENV_AUTH
 #define ENV_MANIFEST        TFW_SUIT_ENV_MANIFEST
@@ -43,10 +43,10 @@
 #define PARAM_IMAGE_DIGEST  3u
 #define PARAM_IMAGE_SIZE    14u
 
-#define SUIT_DIGEST_MAX     40u   /* [-16, bstr(32)] is 36 */
+#define SUIT_DIGEST_MAX     TFW_SUIT_DIGEST_MAX
 #define COMPONENT_PARTS_MAX 4u
 #define COMPONENT_PART_MAX  16u
-#define KID_MAX             32u
+#define KID_MAX             TFW_SUIT_KID_MAX
 
 typedef tfw_suit_cur_t cur_t;
 
@@ -176,9 +176,6 @@ static tfw_status_t suit_digest(cur_t c, uint8_t out[TFW_SUIT_DIGEST_LEN])
     return st;
 }
 
-/* COSE_Sign1_Tagged, payload detached: only ES256 in the protected header,
- * nothing or a key id in the unprotected one. The key id is not trusted for
- * anything -- the key is the board's slot -- so it is bounded and skipped. */
 /* The constants this file matches against live in flash: on AVR a const array
  * without TFW_PROGMEM is copied into RAM at startup (#55). Nonzero
  * where ram[0..n) and pgm[0..n) differ; a null ram compares against zeros. */
@@ -192,6 +189,9 @@ static uint8_t pgm_differs(const uint8_t *ram, const uint8_t *pgm, uint8_t n)
     return diff;
 }
 
+/* COSE_Sign1_Tagged, payload detached: only ES256 in the protected header,
+ * nothing or a key id in the unprotected one. The key id is not trusted for
+ * anything -- the key is the board's slot -- so it is bounded and skipped. */
 static tfw_status_t cose_sign1(cur_t c, uint8_t sig[TFW_SIG_LEN])
 {
     static const uint8_t es256[3] TFW_PROGMEM = { 0xA1u, 0x01u, 0x26u };   /* {1: -7} */
@@ -358,7 +358,7 @@ tfw_status_t tfw_suit_read(const uint8_t *env, uint16_t len, tfw_suit_manifest_t
     if (st == TFW_OK) st = bstr(&c, TFW_SUIT_ENVELOPE_MAX, &man);
     wrapped.n = (uint16_t)(c.p - wrapped.p);
     if (st == TFW_OK) st = tfw_suit_done(&c);
-    if (st == TFW_OK) st = tfw_suit_auth(auth, &wrapped, h, sig);
+    if (st == TFW_OK) st = tfw_suit_image_auth(auth, &wrapped, h, sig);
     if (st == TFW_OK) st = tfw_crypto_verify_image(h, sig);
     if (st != TFW_OK) {
         return st;

@@ -77,12 +77,6 @@ BOARDS = {
 DEFAULT_ROW = {"rp2350-pico2w": "soft-i2c-analog-pwm-tone-eeprom"}
 
 
-# The boards without a tfw-boot row: boot-flash refuses them by name, record or
-# no record, until mk/boot.mk's BOOT_SUPPORTED has a row.
-NO_BOOT_ROW = ("nucleo-h563zi",)
-NO_BOOT_ROW_TEXT = "is not a supported configuration. No tfw-boot configuration fits {board}."
-
-
 # Each board's CM_FLASH_TOOL, and the record command a refused write gives: with the
 # tool and the directory of the run that refused, or the record it takes is not
 # the one the next run reads (#608).
@@ -91,8 +85,8 @@ FLASH_TOOL = {"stm32h573i-dk": "stm32cubeprog", "nucleo-h563zi": "stm32cubeprog"
 RECORD_HINT = "make board-record BOARD={board} CM_FLASH_TOOL={tool} CM_PROBE_SERIAL=SN1 CM_RECORD_DIR={records}"
 
 # The boards cortex-m-dk-image signs a set for, and those bench-flash writes one to.
-DK_BOARDS = ("stm32h573i-dk", "frdm-mcxn947", "rp2350-pico2w")
-BENCH_BOARDS = ("stm32h573i-dk", "frdm-mcxn947", "rp2350-pico2w")
+DK_BOARDS = ("stm32h573i-dk", "nucleo-h563zi", "frdm-mcxn947", "rp2350-pico2w")
+BENCH_BOARDS = ("stm32h573i-dk", "nucleo-h563zi", "frdm-mcxn947", "rp2350-pico2w")
 
 
 PRINT = "tfw-print-%: ; @echo $($*)"
@@ -227,11 +221,6 @@ class TestDryRun(Bench):
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
-                if board in NO_BOOT_ROW:
-                    self.assertNotEqual(r.returncode, 0)
-                    self.assertIn(NO_BOOT_ROW_TEXT.format(board=board), r.stderr)
-                    self.assertNotIn(b["tool"], r.stdout)
-                    continue
                 self.assertEqual(r.returncode, 0, r.stderr)
                 binfile = '"$img"'
                 self.assertIn(f'img=$(mktemp --suffix=.bin "{hex_of(board, True)[:-4]}.flash.XXXXXX")', r.stdout)
@@ -245,8 +234,6 @@ class TestDryRun(Bench):
         # (#608): the last line says so and names the set that boots, and
         # bench-flash only on a board it writes.
         for board, b in BOARDS.items():
-            if board in NO_BOOT_ROW:
-                continue
             with self.subTest(board=board):
                 r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -310,6 +297,8 @@ class TestBenchFlash(Bench):
     # and the user EEPROM, as board_profile.h has them without TF-M.
     MAP = {
         "stm32h573i-dk": {"boot": (0x08000000, 32768), "app": (0x08008000, 131072),
+                          "platform": (0x080FE000, 0x2000), "ee": (0x081FE000, 0x2000)},
+        "nucleo-h563zi": {"boot": (0x08000000, 32768), "app": (0x08008000, 131072),
                           "platform": (0x080FE000, 0x2000), "ee": (0x081FE000, 0x2000)},
         "frdm-mcxn947": {"boot": (0x10000000, 32768), "app": (0x10008000, 131072),
                          "platform": (0x101FE000, 0x2000), "ee": (0x101FC000, 0x2000)},
@@ -392,6 +381,7 @@ class TestBenchFlash(Bench):
         # bench-flash takes TFW_CM_PLATFORM_SIZE as the erase unit: it must be
         # the flash driver's sector.
         drivers = {"stm32h573i-dk": ("src/hal/cortex-m/stm32h5/soc_regs.h", "TFW_H5_FLASH_SECTOR"),
+                   "nucleo-h563zi": ("src/hal/cortex-m/stm32h5/soc_regs.h", "TFW_H5_FLASH_SECTOR"),
                    "frdm-mcxn947": ("boot/hal/cortex-m/mcxn94x/mcxn_flash.h", "TFW_MCXN_FLASH_SECTOR"),
                    "rp2350-pico2w": ("boot/hal/cortex-m/rp2350/rp_flash.h", "TFW_RP_FLASH_SECTOR")}
         for board, (header, name) in drivers.items():
@@ -484,9 +474,36 @@ class TestBenchFlash(Bench):
         self.assertIn(RECORD_HINT.format(board=board, tool="picotool", records=self.records), r.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_bench_flash_writes_the_nucleo_set_after_a_record(self):
+        # Without the record of the factory state nothing reaches the probe.
+        # With it, STM32CubeProgrammer writes and reads back each part at its
+        # own address, and is asked for no option byte and no erase.
+        board = "nucleo-h563zi"
+        path = self.bench_set(board)
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"bench-flash: REFUSED. No whole factory record of {board} with probe SN1 in {self.records}/", r.stderr)
+        self.assertIn(RECORD_HINT.format(board=board, tool="stm32cubeprog", records=self.records), r.stderr)
+        self.assertEqual(self.calls(), [])
+
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = len(self.calls())
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = [re.sub(r"\S*/(\w+\.bin)", r"\1", c) for c in self.calls()[before:]]
+        cli = "STM32_Programmer_CLI -c port=SWD sn=SN1"
+        self.assertEqual(calls, [
+            f"{cli} -d boot.bin 0x08000000 -v",
+            f"{cli} -u 0x08000000 64 boot.bin.readback",
+            f"{cli} -d app.bin 0x08008000 -v",
+            f"{cli} -u 0x08008000 80 app.bin.readback",
+            f"{cli} -d platform.bin 0x080FE000 -v",
+            f"{cli} -u 0x080FE000 48 platform.bin.readback"])
+        self.assertIn("each read back equal", r.stdout)
+
     def test_a_board_without_a_bench_set_is_refused(self):
         path = self.bench_set("frdm-mcxn947")
-        for board in ("nucleo-h563zi", "mps2-an505", "atmega2560"):
+        for board in ("nrf54l15-dk", "mps2-an505", "atmega2560"):
             with self.subTest(board=board):
                 r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
                 self.assertNotEqual(r.returncode, 0)
@@ -536,8 +553,7 @@ class TestRefusals(Bench):
         self.assertIn(f"  {hint}\n", r.stderr)
 
     def test_boot_flash_without_record_is_refused(self):
-        # A HEX that fits the boot region, so the record alone stops the write;
-        # a board without a tfw-boot row is stopped before the record is read.
+        # A HEX that fits the boot region, so the record alone stops the write.
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 hexfile = os.path.join(self.tmp, "boot.hex")
@@ -546,9 +562,7 @@ class TestRefusals(Bench):
                 r = self.make("boot-flash", f"BOARD={board}", f"BOOT_FLASH_HEX={hexfile}", "CM_PROBE_SERIAL=SN1",
                               f"CM_RECORD_DIR={self.records}")
                 self.assertNotEqual(r.returncode, 0)
-                refusal = (NO_BOOT_ROW_TEXT.format(board=board) if board in NO_BOOT_ROW else
-                           f"boot-flash: REFUSED. No whole factory record of {board} with probe SN1")
-                self.assertIn(refusal, r.stderr)
+                self.assertIn(f"boot-flash: REFUSED. No whole factory record of {board} with probe SN1", r.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_write_without_serial_is_refused(self):

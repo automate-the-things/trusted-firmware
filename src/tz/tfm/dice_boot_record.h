@@ -1,15 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * What MCUboot (BL2) measured, as TF-M's Measured Boot service returns it to
- * a secure partition (tfm_measured_boot_read_measurement): one slot per
- * image, with the component's name in sw_type and the value. This file checks
- * one slot's answer and takes the value; the call is the partition's.
+ * The image hashes MCUboot (BL2) recorded, as TF-M's Initial Attestation
+ * token carries them. The partition asks for one token, reads the hashes and
+ * clears it: the token never leaves the partition.
  *
- * The value is the service's, not the image hash itself: the service extends
- * a slot that starts as zeros, so it is SHA-256(32 zero bytes || image hash).
- * docs/manifest-device-layers/engineering.md, "MCUboot's measurements under
- * TF-M", says what a TF-M build needs for the service to answer.
+ * The token is COSE_Sign1 (RFC 9052) over a CBOR map. Its claim -75006, the
+ * software components in TF-M's default token profile (PSA_IOT_1), holds one
+ * map per image, encoded by BL2: the image's name, its hash and the hash's
+ * algorithm, under the labels of RFC 9783, section 4.4.1. The value is the hash itself, the one
+ * the signed image carries in IMAGE_TLV_SHA256. The signature is not checked:
+ * the secure partition manager hands the answer over, and the key is the
+ * device's own. docs/manifest-device-layers/engineering.md, "MCUboot's
+ * measurements under TF-M", has the rules.
  */
 #ifndef TFW_TZ_TFM_DICE_BOOT_RECORD_H
 #define TFW_TZ_TFM_DICE_BOOT_RECORD_H
@@ -20,25 +23,31 @@
 
 #define TFW_DICE_BOOT_RECORD_VALUE_LEN 32u
 
-/* The names BL2 gives its images (TF-M's boot_measurement_sw_type): image 0,
- * the secure one, and image 1, the non-secure one. */
-#define TFW_DICE_BOOT_RECORD_S  "RT_0"
-#define TFW_DICE_BOOT_RECORD_NS "RT_1"
+/* measurement-type: the names BL2 gives the secure and the non-secure image. */
+#define TFW_DICE_BOOT_RECORD_S  "SPE"
+#define TFW_DICE_BOOT_RECORD_NS "NSPE"
+/* measurement-desc: BL2's name for SHA-256. */
+#define TFW_DICE_BOOT_RECORD_ALG "SHA256"
 
-/* One slot as the service answered it. sw_type is not NUL-terminated. */
 typedef struct {
-    const uint8_t *sw_type;
-    size_t         sw_type_len;
-    const uint8_t *value;
-    size_t         value_len;
+    uint8_t secure[TFW_DICE_BOOT_RECORD_VALUE_LEN];
+    uint8_t non_secure[TFW_DICE_BOOT_RECORD_VALUE_LEN];
 } tfw_dice_boot_record_t;
 
-/* Copies the slot's value to out when the slot is component's. A slot that
- * names another component or none, or whose value is not a SHA-256, is
- * TFW_ERR_BAD_STATE and out is not written. A slot extended after BL2 wrote
- * it names none: the service clears the name when it extends. An empty
- * component does not ask for such a slot: it is refused too. */
-tfw_status_t tfw_dice_boot_record_read(const tfw_dice_boot_record_t *rec, const char *component,
-                                       uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN]);
+/* Reads both images' hashes from the len bytes at token. The claims may stand
+ * in any order, and one that is not needed is skipped, as is a component of
+ * another name.
+ *
+ * TFW_ERR_BAD_STATE, with both hashes zero, for a token that is truncated,
+ * has a byte more, or is not in the shape above; for either image missing or
+ * named twice; and for a component whose algorithm or length is not
+ * SHA-256's. */
+tfw_status_t tfw_dice_boot_record_read(const uint8_t *token, size_t len, tfw_dice_boot_record_t *out);
+
+/* The hash of the running non-secure image, from a token asked of the
+ * attestation service over a fixed challenge. It is all zeros, which match no
+ * image, when the service gives no token or the reader refuses it. The token
+ * is cleared on every path. */
+void tfw_dice_boot_record_fw_hash(uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN]);
 
 #endif /* TFW_TZ_TFM_DICE_BOOT_RECORD_H */

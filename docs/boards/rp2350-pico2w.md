@@ -52,17 +52,17 @@ The list keeps its slice numbers, which the rest of this page cites.
    check of #429 slice 3; it updates this page's "What is not
    verified", proven by `make board-record BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>` and the
    recorded session.
-4. **The enrolment transport** (owner decision, ADR open question 5, then
-   another project's registry): Wi-Fi on the CYW43439, USB, a UART bridge or a
-   W5x00 module, as a driver under `src/hal/cortex-m/rp2350/` with a host test
+4. **The enrolment transport** (`docs/plans/1893.md`, slices 2, 7 and 13): a
+   W5x00 module on SPI0, as a driver under `src/hal/cortex-m/rp2350/` with a host test
    in `test/unit/` over a model, then an enrolment test beside
    `xkms/e2e/soft_enroll_test.go`; the go-trusted-platform side is that
    project's.
-5. **DICE on OTP** (owner decision, ADR open questions 1-3; an OTP write needs
-   hardware and possibly a sacrificial board): the OTP read and page lock under
-   `boot/hal/cortex-m/rp2350/` are built and proven by a host test over an OTP
-   model; still to do are the write of the page, a new `BOOT_SUPPORTED` row in
-   `mk/boot.mk` that links the read and, on silicon, a bench run.
+5. **DICE on OTP** (`docs/plans/1893.md`, slices 1, 5, 6, 8 and 10; an OTP write
+   on a board waits for the version 1 release candidate): the OTP read and page lock under
+   `boot/hal/cortex-m/rp2350/`, which feed `boot/boot_cdi.h`, are built and
+   proven by a host test over an OTP model; still to do are the write of the
+   page, a new `BOOT_SUPPORTED` row in `mk/boot.mk` that links the read and, on
+   silicon, a bench run.
 6. **Boot-ROM secure boot** (owner decision, ADR open question 1; an OTP write,
    needs hardware): room for the signed IMAGE_DEF in
    `mk/arch/cortex-m/rp2350.ld` and the signing step in the board's
@@ -161,7 +161,7 @@ datasheets", below).
 | I2C | I2C0 on GPIO4 (SDA) and GPIO5 (SCL), pico-sdk 2.1.1's `PICO_DEFAULT_I2C`, with the pad pull-ups on; in the default image (`I2C ?= 1`), off in the `soft:I2C=0` row | `profile.mk`, `board_profile.h` |
 | PWM | eight header GPIOs, one per slice, each channel A: GP2, 4, 6, 8, 10, 12, 14 (slices 1-7) and GP16 (slice 0); 8-bit duty at 1 kHz; in the default image, off in the `soft:PERIPH=0` row | `board.c`, `board_profile.h` |
 | SPEC gate | the AVR gate (#7) is lifted for the RP2350, so the default image carries I2C, PWM, the converter (GPIO26-28), the tone (GP7) and the flash EEPROM (`I2C ?= 1`, `PERIPH ?= 1`; `TFW_CM_I2C`, `TFW_CM_PERIPH`) and `make flash` refuses no row. `soft:I2C=0` and `soft:PERIPH=0` are the rows without them, which size-check also measures; host-tested, not run on a board | `profile.mk`, `board_profile.h` |
-| Not driven | SPI, 1-Wire, USB, the radio | |
+| Not driven | SPI (the SPI0 master on GPIO16 to GPIO19 is built only with `TFW_CM_SPI`, which no row sets), 1-Wire, USB, the radio | |
 
 The HAL: `C` is the core directory `src/hal/cortex-m/`, `S` is
 `src/hal/cortex-m/rp2350/`. Built in CI, never run.
@@ -175,7 +175,8 @@ The HAL: `C` is the core directory `src/hal/cortex-m/`, `S` is
 | `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TFW_FEATURE_TONE` 1, so CAPS lists tone: the tone pin is logical 5, GP7 (`TFW_TONE_PIN`), toggled through SIO's GPIO_OUT_XOR by TIMER1 alarm 0 on NVIC line 4; the alarm steps half a period on the 1 us tick, re-armed from the previous target so a late interrupt does not drift the period; 1 Hz to 25 kHz; 0 Hz stops the tone; a half period that rounds to under 20 us is refused with `TFW_ERR_RANGE`; a start while playing retargets with the old pin low; stop disarms and drives the pin low. Host test: `test/unit/test_rp2350_tone.c` over `test/model/cortex-m/rp2350/tone/` |
 | `tfw_hal_adc_*` | S `hal_adc.c` | the SAR converter, one conversion per read on GPIO26-28 (ADC0-2, `adc_ch` 0-2; GPIO29/ADC3 is the radio's and the temperature sensor is not exposed); clk_adc at 48 MHz from PLL_USB, as §12.4.3 requires (REFDIV 1, FBDIV 100, POSTDIV 5/5; a PLL that never locks is `TFW_ERR_TIMEOUT`); the pad's IE cleared and OD set before a conversion; READY polled with a bound (`TFW_ERR_TIMEOUT`), CS.ERR is `TFW_ERR_INTERNAL`; 12-bit RESULT; only `TFW_ADC_REF_VCC` (ADC_AVDD). Host-tested against `test/model/cortex-m/rp2350/adc/adc_model.c` (`test_rp2350_adc.c`); built, not run on the board |
 | `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` | the DW_apb_i2c I2C0 master, polled, standard mode up to 100 kHz (`TFW_RP_I2C_SS_HZ_MAX`, the SS_SCL counts) and fast mode above it (the FS_SCL counts); SCL counts and spike length from clk_sys (12 MHz: HCNT 7, LCNT 17, SPKLEN 1, about 364 kHz for 400 kHz, never faster), a rate the 16-bit counts cannot make refused with `TFW_ERR_RANGE`. `TFW_ERR_NACK` from IC_TX_ABRT_SOURCE bits 0-4, `TFW_ERR_BUSY` on arbitration lost, `TFW_ERR_TIMEOUT` on a bus that does not come free; a STOP on every return that reached the bus (STOP_DET, else IC_ENABLE.ABORT). **Built and host-tested, not run on the board** |
-| `tfw_hal_spi_*`, `tfw_hal_ow_*` | S `hal_bus.c` | `TFW_ERR_UNSUPPORTED` |
+| `tfw_hal_spi_init`, `_xfer` | S `pl022.c` with `TFW_CM_SPI`, else `hal_bus.c` | the PL022 SPI0 master, polled, a byte at a time: MISO GPIO16, select GPIO17, SCK GPIO18, MOSI GPIO19; modes 0 to 3, 3 MHz, 750 kHz, 187.5 kHz or 93.75 kHz from clk_peri at 12 MHz. The select is driven as a GPIO, as SPI0's own rises between two frames in mode 0. `TFW_ERR_TIMEOUT` with the select high on a frame that does not end. **Built and host-tested, not run on the board.** `TFW_ERR_UNSUPPORTED` without `TFW_CM_SPI`, which no row sets |
+| `tfw_hal_ow_*` | S `hal_bus.c` | `TFW_ERR_UNSUPPORTED` |
 | `tfw_hal_pwm_write`, `_stop` | S `hal_pwm.c` | the PWM block, set up on first use, not at boot: PWM out of reset, then per slice the divider from `tfw_rp_pwm_div` (`soc_calc.h`; 12 MHz gives INT 46, FRAC 14), TOP 255 and EN, free-running; FUNCSEL 4 (PWM) on a pin's first write. Duty 0 is CC 0, 255 is CC 256 (TOP + 1), so both are exact. A row whose slice or channel is not the GPIO's is `TFW_ERR_BAD_PIN`. Stop clears the slice's EN, which stops both its channels, and hands the pin back to SIO driven low |
 
 PWM is built, not run on the board. Its host test drives `hal_pwm.c` over a
@@ -222,6 +223,14 @@ stuck bus and a controller that never goes idle timing out, and the next
 transfer after a timeout; the log of S, Sr, address, data and P is checked
 for each. The SCL counts are literals in `test/unit/test_rp2350_soc.c`. No
 I2C device has been wired to the board.
+
+The SPI master is host-tested over a register model of SPI0
+(`test/unit/test_rp2350_spi.c`, `test/model/cortex-m/rp2350/spi_model.c`): the
+reset line, the four modes and divisors, the pins' functions and pads, the
+bytes inside the chip select, another GPIO as the select, a frame that never
+ends and a block that stays in reset timing out, and the refusal without
+`TFW_CM_SPI`. The divisors are literals in `test/unit/test_rp2350_soc.c`. No
+SPI device has been wired to the board.
 
 Still for the bench: the flash part's JEDEC id (below), the first real erase
 and program through the ROM, and the console on GPIO0/1.
@@ -319,6 +328,7 @@ each group in the source as well.
 | The signed IMAGE_DEF: LOAD_MAP `0x06`, relative, entries of storage address, runtime address and size; HASH_DEF `0x47` size 2, SHA-256 `0x01`; SIGNATURE `0x09` size `0x21`, secp256k1 `0x01`, key then signature; HASH_VALUE `0x4B`; at most 384 bytes | §5.9.1; §5.9.2.2-§5.9.2.4 tables 489-491; §5.9.3.2 table 494; the item order and the hashed words §5.10.2 | matched; the byte order inside the key and the signature is not stated there |
 | Boot ROM: lookup pointer halfword at `0x16`; code `c1 \| c2 << 8`; `IF` `EX` `RE` `RP` `FC` `CX` and their signatures; sector 4096, page 256, erase `20h` | §5.4.1 table 464; §5.4.8.3-.11 | matched |
 | I2C0 `0x40090000`; IC_CON, IC_TAR, IC_DATA_CMD (CMD 8, STOP 9, RESTART 10), FS_SCL_HCNT/LCNT, RAW_INTR_STAT (TX_ABRT 6, STOP_DET 9), the CLR_ registers, ENABLE (ABORT 1), STATUS, TX_ABRT_SOURCE, ENABLE_STATUS, FS_SPKLEN; RESETS I2C0 bit 4; GPIO4/5 F3 I2C0 | §12.2.17 tables 1108-1146; §7.5.3 table 566; §9.4 table 677 | read for row `rp2350` |
+| SPI0 `0x40080000`; SSPCR0 (DSS 3:0, FRF 5:4, SPO 6, SPH 7, SCR 15:8), SSPCR1 (SSE 1, MS 2), SSPDR, SSPSR (RNE 2, BSY 4), SSPCPSR; RESETS SPI0 bit 18; GPIO16 to GPIO19 F1 SPI0 RX, CSn, SCK, TX | §12.3.5 tables 1152-1157; §7.5.3 table 567; §1.2.3 table 3 | read for `pl022.c` |
 | The SCL counts: LCNT > SPKLEN+7, HCNT > SPKLEN+5, low LCNT+1 and high HCNT+SPKLEN+7 cycles; fast mode 1300 ns low, 600 ns high; spikes 50 ns, SPKLEN at least 1 | §12.2.14.1, figure 94; §12.2.14.2.1; §12.2.11 | read for row `rp2350`; literals in `test_rp2350_soc.c` |
 | OTP `0x40120000`: SW_LOCKn `+4n`, SEC 1:0, NSEC 3:2; guarded reads, ECC `0x40138000`, raw `0x4013C000`; a page's lock words from row `0xF80 + 2n`; `otp_access` code `OA`, IS_WRITE `0x10000`, IS_ECC `0x20000`; the parity masks of an ECC row; pages 3 to 60 free for the user | §2.2 table 13; §13.1; §13.5.3; §13.6.2; §13.7; §13.9 table 1452; §5.4.8.21 | read for row `rp2350`; literals in `test_boot_rp2350_otp_calc.c` |
 | Pico 2 W pins: GPIO23 radio power, 24 SPI data/IRQ, 25 SPI CS, 29 SPI CLK/ADC3; GPIO26-28 ADC-capable | [DS] §2.1 | matched |

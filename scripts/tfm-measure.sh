@@ -13,10 +13,14 @@
 # build below), and builds only base: CI's tfm-secure job measures the tree it
 # has just built and checked.
 #
-# Two secure trees, both without TF-M's Initial Attestation service (the DICE
-# build turns it off): base, and dice with the partition built as
-# scripts/tfm-build.sh builds it (no development inputs). The partition is
-# measured twice: the secure image's growth over base, and its own input
+# Two secure trees, both without TF-M's dummy provisioning data: base, without
+# TF-M's Initial Attestation service, and dice, with the partition and the
+# service it reads the image hashes from, built as scripts/tfm-build.sh builds
+# them (no development inputs, the service closed to the non-secure side).
+#
+# Two figures: the secure image's growth over base, which is what the partition
+# costs with all it brings, the attestation service included; and the
+# partition's own input
 # sections in the secure image's link map (bin/tfm_s.map), summed over the
 # objects of libtfm_app_rot_partition_tfw_dice.a.
 set -euo pipefail
@@ -75,7 +79,7 @@ secure() {
 		-DTFM_PROFILE="$PROFILE" \
 		-DTFM_TOOLCHAIN_FILE="$WORK/tf-m/toolchain_GNUARM.cmake" \
 		-DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-		-DTFM_PARTITION_INITIAL_ATTESTATION=OFF \
+		-DTFM_DUMMY_PROVISIONING=OFF \
 		"$@" >"$LOGS/configure-$name.log" 2>&1 ||
 		die "configure $name failed; see $LOGS/configure-$name.log"
 	cmake --build "$WORK/build-$name" -- install \
@@ -83,9 +87,13 @@ secure() {
 		die "build $name failed; see $LOGS/build-$name.log"
 }
 
-secure base
+secure base -DTFM_PARTITION_INITIAL_ATTESTATION=OFF
 if [ -z "$DICE_BUILD" ]; then
+	MANIFEST_LIST=$(python3 -B "$HERE/tfm-attest-manifest.py" "$WORK/tf-m" "$WORK/attest") ||
+		die "cannot close TF-M's attestation service to the non-secure side"
 	secure dice \
+		-DTFM_PARTITION_INITIAL_ATTESTATION=ON \
+		-DTFM_MANIFEST_LIST="$MANIFEST_LIST" \
 		-DTFW_PARTITION_DICE=ON \
 		-DTFW_DICE_DEV_INPUTS=OFF \
 		-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
@@ -170,7 +178,7 @@ read -r mt md mb < <(mapsize "$MAP" "$PARTITION_LIB")
 	die "no input sections from $PARTITION_LIB in $MAP"
 
 echo "TF-M $TFM_TAG ($TFM_COMMIT)"
-echo "platform $PLATFORM, $PROFILE, BL2 on, Initial Attestation off, CMAKE_BUILD_TYPE=$BUILD_TYPE"
+echo "platform $PLATFORM, $PROFILE, BL2 on, Initial Attestation with the DICE partition only, CMAKE_BUILD_TYPE=$BUILD_TYPE"
 echo "$(arm-none-eabi-gcc --version | head -n 1); cmake $CMAKE_PIN"
 echo
 echo "| Image | text | data | bss | flash, bytes | RAM, bytes |"
@@ -178,6 +186,6 @@ echo "|---|---|---|---|---|---|"
 row "BL2 (MCUboot)" "$bt" "$bd" "$bb"
 row "secure image, Profile Medium" "$st" "$sd" "$sb"
 row "secure image with the DICE partition" "$pt" "$pd" "$pb"
-row "the DICE partition (difference)" $((pt - st)) $((pd - sd)) $((pb - sb))
+row "the DICE partition and the attestation service (difference)" $((pt - st)) $((pd - sd)) $((pb - sb))
 row "the DICE partition (link map, $PARTITION_LIB)" "$mt" "$md" "$mb"
 row "BL2 + secure image with the DICE partition" $((bt + pt)) $((bd + pd)) $((bb + pb))

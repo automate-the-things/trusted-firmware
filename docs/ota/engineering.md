@@ -26,7 +26,7 @@ CI runs. "none" means no test that proves it.
 | 8 | ATmega328P: one internal slot, the backup in the store (row limit: no restore, option (a)) | partial | `boot/boot_swap_none.c`, `boards/atmega328p/profile.mk` (`BOOT_PREV`) | none: the store row overflows its boot section by 1 484 B and is not in `BOOT_SUPPORTED` (remaining 1) |
 | 9 | ATmega32U4: one internal slot with the restore from the store | partial | `boot/boot_prev.c` (written, on no supported row: 1 710 B over its 4 096-byte boot section, [below](#the-32u4-measured)) | none on a supported row (remaining 2) |
 | 10 | ATtiny85: no OTA | done | nothing linked | none: a decision |
-| 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | partial | `src/tz/ota_fwu_psa.c` (`OTA_BEGIN` to `OTA_STATUS` and `OTA_ACTIVATE` over PSA Firmware Update), `src/tz/mcuboot_image.c`; `make tfm-ota-image` builds the update. No image links them, and no board names `TFM_OTA_SRCS` | `test/unit/test_ota_fwu_psa.c: test_activate_installs_only_after_the_gate`; `test/unit/test_ota_fwu_psa.c: test_end_accepts_a_trailer_that_describes_the_image`; `scripts/test_tfm_ota_image_mk.py`; the trial, the confirm, `OTA_INFO` and a run on a target: none (remaining 5) |
+| 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | partial | `src/tz/ota_fwu_psa.c` (`OTA_BEGIN` to `OTA_CONFIRM` over PSA Firmware Update), `src/tz/ota_fwu_record.c` (the update record), `src/tz/mcuboot_image.c`; `make tfm-ota-image` builds the update. No image links them, and no board names `TFM_OTA_SRCS` | `test/unit/test_ota_fwu_psa.c: test_activate_installs_only_after_the_gate`; `test/unit/test_ota_fwu_psa.c: test_end_accepts_a_trailer_that_describes_the_image`; `test/unit/test_ota_fwu_psa.c: test_confirm_accepts_and_cleans`; `test/unit/test_ota_fwu_psa.c: test_a_reverted_trial_reports_fell_back`; `scripts/test_tfm_ota_image_mk.py`; a run on a target: none (remaining 5) |
 | 12 | Generic Cortex-M port: the same swap-move as boot-HAL data | done | `boot/boot_swap.c`, `boot/hal/cortex-m/boot_slots.h` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABRollback`; `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABFloor` |
 | 13 | ESP32-P4: ESP-IDF's OTA composed (#48) | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_info_reports_the_running_slot_and_the_session`; `test/unit/test_esp_ota.c: test_auth_activate_and_confirm_are_on_the_wire` |
 | 14 | i.MX 95 M7: AHAB composed (#15) | partial | `src/core/ota_gate_imx95.c`: the application's check of the trailer, the manifest and the floor; no image links it yet, because the board names no `OTA_STORE` | `test/unit/test_imx95_ota_gate.c: test_a_sequence_below_the_floor_is_refused`; the composition itself: none (remaining 6) |
@@ -65,7 +65,7 @@ CI runs. "none" means no test that proves it.
 | 47 | Every board reflashed with an image that carries its board id | partial | the 2560 and the ESP32-P4 done; the Nano not | none: bench records (remaining 8) |
 | 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([architecture.md](architecture.md#seams), "Seams") | none in this repository (remaining 9) |
 | 49 | ESP32-P4: the trial, confirm and roll back rows need the operator session (#563, #618). `CRYPTO=soft` and `CRYPTO=none` link none, so the rows are not applicable there; the board's `hmac-p256` tier links it | done | `src/hal/esp32/hal_ota.c`, `boards/esp32p4-poe/profile.mk` (`BOARD_FEATURES_ON += AUTH_SESSION`) | none on the board: its row list (`sdk/go/cmd/tfwctl/e2e_rows_test.go`) is that of the `CRYPTO=none` image, on which `TestFirmwareOTAActivate` and `TestFirmwareOTAConfirm` do not run; the run by hand is recorded in `docs/boards/esp32p4-poe.md` |
-| 50 | The manifest's signature is hybrid where our own code checks it, and classical where the checker verifies nothing more; the release record names the class ([ADR](adr-ota-image-format-and-trust.md), decision 3, "Signature class per board") | not started | `src/core/suit.c` reads one ES256 block | none (remaining 11) |
+| 50 | The manifest's signature is hybrid where our own code checks it, and classical where the checker verifies nothing more; the release record names the class ([ADR](adr-ota-image-format-and-trust.md), decision 3, "Signature class per board") | in progress | every image links `src/core/suit_sig_classical.c`, which reads one ES256 block; the reader of both, `src/core/suit_sig_hybrid.c`, is linked by no image | host: `test/unit/test_suit_hybrid.c` (remaining 11) |
 
 ### Open and met items 1 to 14
 
@@ -128,9 +128,9 @@ main, each with where; every other item is unmet (the table above).
     geometry in `boot/hal/cortex-m/boot_slots.h` (the table above).
 12. The Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update
     and checked in our update partition ([plan 1692](../plans/1692.md)). The
-    session for `0x68`–`0x6B` and `0x6D` is written and host-tested
-    (`src/tz/ota_fwu_psa.c`); no image links it, and the partition, the trial,
-    the confirm and `OTA_INFO` are not written.
+    session for `0x68`–`0x6E` is written and host-tested
+    (`src/tz/ota_fwu_psa.c`); no image links it, and the partition and its
+    non-secure client, with the trial's deadline, are not written.
 13. The i.MX 95 M7 under AHAB (with #15). The check of the trailer, the
     manifest and the floor is written (`tfw_imx95_ota_gate`,
     `src/core/ota_gate_imx95.c`); the staging it runs behind and the AHAB
@@ -156,7 +156,7 @@ main, each with where; every other item is unmet (the table above).
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 9. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 10. The W5500 on a real network; hardware.
-11. The hybrid manifest signature ([plan 1807](../plans/1807.md), #1807): a second authentication block in `src/core/suit.c` and `tools/suit-emit/`, the post-quantum algorithm and `TFW_SUIT_ENVELOPE_MAX` as board values, both blocks required on a hybrid board, and the verifier behind a provider entry of its own beside `tfw_crypto_verify_image`; proved by the vectors of RFC 8554 and by hybrid envelopes in `test/unit/test_suit_hybrid.c`. Only the last slice, which makes the product boards hybrid by default, waits for go-xkms rows `pq-hash-based` (go-xkms #3514) and `ota-image-keys`.
+11. The hybrid manifest signature ([plan 1807](../plans/1807.md), #1807): the second authentication block in `tools/suit-emit/`, the post-quantum algorithm as a board value that selects `src/core/suit_sig_hybrid.c`, and the verifier behind `tfw_crypto_verify_image_pq`; proved by hybrid envelopes in `test/unit/test_suit_hybrid.c`. Only the last slice, which makes the product boards hybrid by default, waits for go-xkms rows `pq-hash-based` (go-xkms #3514) and `ota-image-keys`.
 
 ### `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
 
@@ -376,7 +376,7 @@ the "est." figures stand.
 | `src/core/ota_manifest.c`, `src/core/ota_manifest_none.c` | `OTA_ACTIVATE`'s manifest check: reads the envelope after the staged image and holds it to the staged trailer through `tfw_suit_gate`. The stub, which answers `TFW_OK`, on every stager that does not link the reader |
 | `src/core/ota_gate_imx95.c` | The i.MX 95 M7's gate behind that check (`BOARD_OTA_GATE_SRCS`, `TFW_OTA_INSTALL_GATE`): the trailer and its signature, the board id, the manifest and the floor, on a board with no tfw-boot. No image links it yet |
 | `src/core/ota_gate_trailer.c` | The install gate the i.MX 95 M7 and the TF-M session share: the trailer's signature, the board id, the floor and the manifest |
-| `src/tz/ota_fwu_psa.c`, `src/tz/mcuboot_image.c` | The staging commands and `OTA_ACTIVATE` over PSA Firmware Update, for a board under TF-M, and the read of MCUboot's image header the trailer is held to. No image links them yet |
+| `src/tz/ota_fwu_psa.c`, `src/tz/ota_fwu_record.c`, `src/tz/mcuboot_image.c` | The staging commands, `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_INFO` over PSA Firmware Update, for a board under TF-M; the record of the last update they report from after a reset; and the read of MCUboot's image header the trailer is held to. No image links them yet |
 | `src/core/ota_activate.c` | `OTA_ACTIVATE`, on every stager over an external store |
 | `src/core/ota_auth.c` | `OTA_AUTH`: holds the authorization for the next command only, an activate or a confirm. On every stager, and on every image for a two-slot tfw-boot (`BOOT_AB=1`), with or without the stager |
 | `src/core/ota_ctl.c` | `OTA_INFO` and `OTA_CONFIRM`, on every image for a two-slot tfw-boot (`BOOT_AB=1`), with or without the stager; `ota_floor_auto.c` beside it reads the floor from `ota_floor_atecc.c` or `ota_floor_eeprom.c` by the tier in tfw-boot's handoff, and a board with no element tier links `ota_floor_eeprom.c` alone |

@@ -19,8 +19,9 @@ Exit 0 with "PASS" when every file matches. Exit 1 with "FAIL" naming each
 difference. When the upstream host cannot be reached, exit 0 with a
 "SKIP (<reason>)" summary: nothing was compared, and the line says so. A host
 that answers but lacks the commit is a FAIL, not a skip, and so is an archive
-host that answers with an HTTP error status or with a certificate that does
-not verify. A vendored dir with no file under src/ is a FAIL, found before any
+host that answers with an HTTP error status, or whose TLS fails in any way
+other than a timeout: a certificate that does not verify, or an answer that is
+not TLS. A vendored dir with no file under src/ is a FAIL, found before any
 network is tried, so it is never a SKIP.
 """
 import hashlib
@@ -88,6 +89,17 @@ def fetch_archive(url):
         return res.read()
 
 
+def answered_wrong(e):
+    """Whether e, raised by fetch_archive, shows a host that was reached and
+    answered with an HTTP error status or a TLS error. A timeout during TLS
+    is no answer, whether it is a TimeoutError or an SSLError saying so."""
+    if isinstance(e, urllib.error.HTTPError):
+        return True
+    why = e.reason if isinstance(e, urllib.error.URLError) else e
+    return (isinstance(why, ssl.SSLError) and not isinstance(why, TimeoutError)
+            and "timed out" not in str(why))
+
+
 def archive_blobs(data, paths):
     """Returns {path: bytes or None} for each path in the release archive (a
     zip or a gzipped tar, read in memory, nothing extracted), whose entries
@@ -149,9 +161,8 @@ def main_archive(root, url, want):
         return 1
     try:
         data = fetch_archive(url)
-    except (OSError, urllib.error.URLError) as e:
-        if isinstance(e, urllib.error.HTTPError) or isinstance(
-                getattr(e, "reason", None), ssl.SSLCertVerificationError):
+    except OSError as e:
+        if answered_wrong(e):
             print("lwip-upstream-check: FAIL: %s: %s" % (url, e))
             return 1
         print("lwip-upstream-check: SKIP (no network: %s: %s); nothing compared" % (url, e))

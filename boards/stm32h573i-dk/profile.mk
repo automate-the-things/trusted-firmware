@@ -34,8 +34,8 @@ RAM_BASE       := $(TFM_NS_DATA_START)
 RAM_END        := $(shell printf '0x%X' $$(( $(TFM_NS_DATA_START) + $(TFM_NS_DATA_SIZE) - 1 )))
 endif
 
-# The core clock, TFW_CM_CPU_HZ in board_profile.h.
-F_CPU          := 64000000
+# The core clock, TFW_CM_CPU_HZ in board_profile.h: the HSI, or under TF-M the clock its BL2 leaves.
+F_CPU          := $(if $(filter 1,$(TFM_NS)),240000000,64000000)
 
 # The region tfw-boot measures (mk/release.mk's provenance): the application slot, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h, which boot/hal/cortex-m reads by address.
 FWHASH_BASE    := $(APP_BASE)
@@ -92,3 +92,20 @@ CM_PROBE_TARGET   := stm32h573iitx
 CM_PYOCD_OB_REGS  := OPTSR_CUR=0x40022050 OPTSR2_CUR=0x40022070 NSBOOTR_CUR=0x40022080 SECBOOTR_CUR=0x40022088 OTPBLR_CUR=0x40022090 \
                      SECWM1R_CUR=0x400220E0 WRP1R_CUR=0x400220E8 HDP1R_CUR=0x400220F8 SECWM2R_CUR=0x400221E0 WRP2R_CUR=0x400221E8 HDP2R_CUR=0x400221F8
 CM_PYOCD_OB_BYTES := TZEN=OPTSR2_CUR:24 PRODUCT_STATE=OPTSR_CUR:8
+
+# make lock-check (mk/arch/cortex-m.mk), from RM0481 Rev 6; docs/boards/stm32h573i-dk.md says what is still to confirm on a part. Nothing here writes a protection.
+# DBGMCU_SR as access port 0 sees it (66.12.4): bit 17 is set while the core's access port, 1, is enabled; bit 16 and bits 1:0 say that port 0 is enabled and that
+# ports 0 and 1 are present, which each value read through port 0 says.
+CM_LOCK_PORT := DBGMCU_SR=0xE00E40FC:0x00020000:0x00010003
+# The unique id, 96 bits (67.1).
+CM_LOCK_UID  := UID_31_0=0x08FFF800 UID_63_32=0x08FFF804 UID_95_64=0x08FFF808
+# tfw-boot's region in 8 KiB sectors of bank 1, first to last.
+cm_h5_first = (($(BOOT_BASE) - $(CM_FLASH_BASE)) / 8192)
+cm_h5_last  = (($(BOOT_BASE) + $(BOOT_SECTION) - 1 - $(CM_FLASH_BASE)) / 8192)
+# WRP1R_CUR (7.11.35): one bit for four sectors, 0 write protected, 1 not.
+cm_h5_wrp   = ((2 << $(cm_h5_last) / 4) - (1 << $(cm_h5_first) / 4))
+# HDP1R_CUR (7.11.39): the hide area's first sector in bits 6:0, its last in bits 22:16. The factory value is first 1, last 0, an area of no size (7.6.2). The area is
+# hidden only while the hide level is 2 or more (7.6.2), which the image raises and no option byte shows.
+cm_h5_hdp   = ($(cm_h5_last) << 16 | $(cm_h5_first))
+CM_LOCK_PARTS = $(shell printf 'WRP=WRP1R_CUR:0x%08X:0x00000000:0x%08X HDP=HDP1R_CUR:0x007F007F:0x%08X:0x00000001' \
+                  $$(($(cm_h5_wrp))) $$(($(cm_h5_wrp))) $$(($(cm_h5_hdp))))

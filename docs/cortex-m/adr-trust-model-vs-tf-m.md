@@ -214,7 +214,8 @@ checked against those pinned pages.
   report to be an RFC 9783 PSA attestation token
   (<https://www.rfc-editor.org/rfc/rfc9783>, June 2025). That token is a CBOR claims set
   in a tagged `COSE_Sign1` (or `COSE_Mac0` for symmetric keys) with no CWT tag.
-  Its claims (RFC 9783 §4) are:
+  Its claims (RFC 9783 §4, TF-M's `PSA_2_0_0` token profile; the default
+  profile, `PSA_IOT_1`, uses other keys) are:
   - `nonce`: key 10, 32, 48 or 64 bytes.
   - Instance ID: `ueid` key 256, 33 bytes, `0x01` followed by H(IAK).
   - Implementation ID: key 2396, 32 bytes.

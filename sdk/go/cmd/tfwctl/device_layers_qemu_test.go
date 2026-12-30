@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,10 +17,15 @@ import (
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/peer"
 )
 
-// The version-3 row's image (#1555): the MPS2 image with the security-event
+// qemuReferenceEnv names the reference CoSWID the host wrote beside the image
+// the row boots.
+const qemuReferenceEnv = "TFW_QEMU_REFERENCE"
+
+// The version-3 row's image: the MPS2 image with the security-event
 // record, built with ALIAS_UCCS_V3=1 and no application. Its certificate must
 // be a version-3 one, which DeviceLayers alone accepts: one layer, "fw", with
-// the measurement the running image's evidence frame carries. It must carry a
+// the measurement the running image's evidence frame carries and the digest the
+// reference CoSWID gives the host for that image. It must carry a
 // record digest too; TestFirmwareAliasCarriesTheRecordDigest, which the same
 // row runs on this image, compares that digest with the record's.
 func TestQEMUVersion3NamesTheRunningFirmware(t *testing.T) {
@@ -27,6 +33,13 @@ func TestQEMUVersion3NamesTheRunningFirmware(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, target.QMP,
 		"%s names no QMP socket: run `make cortex-m-qemu-v3-wire`, which starts this test", peer.ResetEnv)
+	path := os.Getenv(qemuReferenceEnv)
+	require.NotEmpty(t, path,
+		"%s names no reference CoSWID: run `make cortex-m-qemu-v3-wire`, which sets it", qemuReferenceEnv)
+	ref, err := os.ReadFile(path)
+	require.NoError(t, err)
+	want, err := referenceFirmware(ref)
+	require.NoError(t, err)
 	_, dev := qemuBoot(t, target)
 
 	nonce := make([]byte, tfw.AliasNonceLen)
@@ -44,6 +57,8 @@ func TestQEMUVersion3NamesTheRunningFirmware(t *testing.T) {
 	require.Equal(t, "fw", set.Layers[0].Name)
 	require.Equal(t, qemuRunning(t, dev), hex.EncodeToString(set.Layers[0].Measurement[:]),
 		"the fw layer is not the running image's measurement")
+	require.Equal(t, hex.EncodeToString(want), hex.EncodeToString(set.Layers[0].Measurement[:]),
+		"the fw layer is not the digest in %s", path)
 
 	_, ok, err := tfw.SecurityEventDigest(uccs)
 	require.NoError(t, err)

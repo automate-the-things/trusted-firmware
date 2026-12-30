@@ -68,5 +68,5 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - go-trusted-platform enrolls devices — [go-trusted-platform#1095](../../../go-trusted-platform/issues/1095); [go-trusted-platform#698](../../../go-trusted-platform/issues/698), [go-trusted-platform#774](../../../go-trusted-platform/issues/774) closed.
 - Downstream: go-trusted-platform imports `sdk/go`, so it keeps zero in-house dependencies.
 - Downstream: the OP-TEE TA's `SEAL` and `UNSEAL` (#288) serve go-xkms's sealed blob.
-- Standards watch: draft-ietf-suit-manifest, pinned -37 — `src/core/suit.c`, `tools/suit-emit/`.
+- Standards watch: draft-ietf-suit-manifest, pinned -38 — `src/core/suit.c`, `tools/suit-emit/`.
 - Standards watch: draft-ietf-suit-mti, pinned -23 — `src/core/suit.c` (the ES256 profile's authentication half).
