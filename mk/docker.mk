@@ -146,11 +146,14 @@ docker-build-toolchain:
 	@$(DOCKER) run --rm $(TOOLCHAIN_IMAGE)-$(IMAGE_BUILD_ID) cat /etc/ci-toolchain.txt
 	@$(DOCKER) image rm $(TOOLCHAIN_IMAGE)-$(IMAGE_BUILD_ID) >/dev/null
 
+# IMAGE_KEEP_BUILD=1 keeps the name <image>-<IMAGE_BUILD_ID>, for a job that
+# goes on to use its own build: another job of the daemon can move ESP32_IMAGE
+# at any time, or have tagged it first. That job then removes the name.
 ## docker-build-esp32: build the esp32 image (ESP32_IMAGE)
 docker-build-esp32:
 	@$(DOCKER_BUILD) --target esp32 $(ESP32_CACHE_FROM) --label tfw.image.inputs=$(ESP32_TAG) -t $(ESP32_IMAGE)-$(IMAGE_BUILD_ID) .
 	@$(call docker_tag,$(ESP32_IMAGE)-$(IMAGE_BUILD_ID),$(ESP32_IMAGE))
-	@$(DOCKER) image rm $(ESP32_IMAGE)-$(IMAGE_BUILD_ID) >/dev/null
+	@$(if $(IMAGE_KEEP_BUILD),:,$(DOCKER) image rm $(ESP32_IMAGE)-$(IMAGE_BUILD_ID) >/dev/null)
 
 ## docker-build-optee: build the optee image (OPTEE_IMAGE)
 docker-build-optee:

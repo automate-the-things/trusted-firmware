@@ -4323,7 +4323,7 @@ jobs:
       contents: read
     env:
       # The tag suffix the consumers name the image by (mk/docker.mk
-      # IMAGE_CLASS): the handed-over image loads under their local tag.
+      # IMAGE_CLASS): a job on this host then finds the image it holds.
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
     outputs:
@@ -4364,16 +4364,26 @@ jobs:
           if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
           fi
-          make docker-build-esp32 ${bp:+"$bp"}
+          # The private modules' credentials go in as a BuildKit secret, as in
+          # the toolchain job: never a build argument or a layer.
+          ( umask 077; : > "${RUNNER_TEMP:?}/gomodauth.env"
+            for v in GOPRIVATE GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+              if [ -n "${!v:-}" ]; then printf '%s=%s\n' "$v" "${!v}" >> "${RUNNER_TEMP:?}/gomodauth.env"; fi
+            done )
+          make docker-build-esp32 ${bp:+"$bp"} IMAGE_KEEP_BUILD=1 MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
+          rm -f "${RUNNER_TEMP:?}/gomodauth.env"
 
-      # `save` checks that the image's history carries no private address
-      # before it writes the file. docker load reads gzip as it is.
+      # The build is read once, under the name only this job has; from there
+      # on its id is what `save` checks (no private address in its history)
+      # and writes, so a run that moves the shared tag changes nothing. The
+      # file carries no tag. docker load reads gzip as it is.
       - name: Hand the esp32 image to the run's jobs
         id: save
         run: |
           d="${RUNNER_TEMP:?}/handoff-esp32"
           mkdir -p "$d"
-          id=$(scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
+          id=$(docker image inspect -f '{{.Id}}' "$(make -s esp32-image)-${IMAGE_BUILD_ID:?}")
+          id=$(ESP32_IMAGE="$id" scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
           gz=gzip
           if command -v pigz >/dev/null 2>&1; then gz=pigz; fi
           "$gz" -1 -f "$d/esp32.tar" </dev/null
@@ -4390,7 +4400,12 @@ jobs:
 
       - name: Tear down
         if: always()
-        run: rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
+        run: |
+          rm -rf "${RUNNER_TEMP:?}/handoff-esp32"
+          rm -f "${RUNNER_TEMP:?}/gomodauth.env"
+          if image=$(make -s esp32-image); then
+            docker image rm "$image-${IMAGE_BUILD_ID:?}" >/dev/null 2>&1 || true   # the shared tag keeps the image
+          fi
 
   esp32-build:
     # CUSTOMIZE (trusted-firmware): the ESP32 stages need the esp32 image
@@ -4505,16 +4520,19 @@ jobs:
       # The image is the run's: main's published build, whose digest preflight
       # resolved once, or the esp32-image job's one build. That build is looked
       # for on this runner's daemon first, by its id, and downloaded only when
-      # the daemon lacks it, so jobs that share a host load it once. The
-      # artifact is this run's own, by the name the builder wrote.
+      # the daemon lacks it. --look takes the host's turn first and keeps it
+      # until the image is loaded, so of the jobs that share a host one
+      # downloads it. The artifact is this run's own, by the name the builder
+      # wrote.
       - name: Look for the run's esp32 image on the daemon
         id: esp32_held
         if: ${{ needs.esp32-image.outputs.id != '' }}
         env:
           IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+          IMAGE_TURN_FILE: ${{ runner.temp }}/esp32-turn
         run: |
           held=false
-          if docker image inspect "$IMAGE_ID" >/dev/null 2>&1; then held=true; fi
+          if scripts/ensure-image.sh --look docker-build-esp32 "$(make -s esp32-image)"; then held=true; fi
           echo "held=$held" >> "$GITHUB_OUTPUT"
       - name: Download the run's esp32 image
         id: dl_esp32
@@ -4545,6 +4563,8 @@ jobs:
           IMAGE_REF: ${{ needs.preflight.outputs.esp32_ref }}
           IMAGE_TAR: ${{ (steps.dl_esp32.outcome == 'success' || steps.dl_esp32_retry.outcome == 'success') && format('{0}/handoff-esp32/esp32.tar.gz', runner.temp) || '' }}
           IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+          IMAGE_TURN_FILE: ${{ runner.temp }}/esp32-turn
+          IMAGE_ID_FILE: ${{ runner.temp }}/esp32-image-id
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -4555,7 +4575,9 @@ jobs:
           fi
           make docker-image-esp32 ${bp:+"$bp"}
           rm -rf "${RUNNER_TEMP:?}/handoff-esp32"   # loaded: its disk goes to the build
-          echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
+          # The id, not the tag: another run can move the tag between two steps.
+          id=$(cat "$IMAGE_ID_FILE")
+          echo "ESP32_IMAGE=${id:?}" >> "$GITHUB_ENV"
 
       # Ruling 901, as the image job's check (v1.80): the job no longer
       # follows the image job, so it checks the image it uses itself.
@@ -4730,16 +4752,19 @@ jobs:
       # The image is the run's: main's published build, whose digest preflight
       # resolved once, or the esp32-image job's one build. That build is looked
       # for on this runner's daemon first, by its id, and downloaded only when
-      # the daemon lacks it, so jobs that share a host load it once. The
-      # artifact is this run's own, by the name the builder wrote.
+      # the daemon lacks it. --look takes the host's turn first and keeps it
+      # until the image is loaded, so of the jobs that share a host one
+      # downloads it. The artifact is this run's own, by the name the builder
+      # wrote.
       - name: Look for the run's esp32 image on the daemon
         id: esp32_held
         if: ${{ needs.esp32-image.outputs.id != '' }}
         env:
           IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+          IMAGE_TURN_FILE: ${{ runner.temp }}/esp32-turn
         run: |
           held=false
-          if docker image inspect "$IMAGE_ID" >/dev/null 2>&1; then held=true; fi
+          if scripts/ensure-image.sh --look docker-build-esp32 "$(make -s esp32-image)"; then held=true; fi
           echo "held=$held" >> "$GITHUB_OUTPUT"
       - name: Download the run's esp32 image
         id: dl_esp32
@@ -4770,6 +4795,8 @@ jobs:
           IMAGE_REF: ${{ needs.preflight.outputs.esp32_ref }}
           IMAGE_TAR: ${{ (steps.dl_esp32.outcome == 'success' || steps.dl_esp32_retry.outcome == 'success') && format('{0}/handoff-esp32/esp32.tar.gz', runner.temp) || '' }}
           IMAGE_ID: ${{ needs.esp32-image.outputs.id }}
+          IMAGE_TURN_FILE: ${{ runner.temp }}/esp32-turn
+          IMAGE_ID_FILE: ${{ runner.temp }}/esp32-image-id
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -4780,7 +4807,9 @@ jobs:
           fi
           make docker-image-esp32 ${bp:+"$bp"}
           rm -rf "${RUNNER_TEMP:?}/handoff-esp32"   # loaded: its disk goes to the build
-          echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
+          # The id, not the tag: another run can move the tag between two steps.
+          id=$(cat "$IMAGE_ID_FILE")
+          echo "ESP32_IMAGE=${id:?}" >> "$GITHUB_ENV"
 
       # The esp32-qemu firmware, built in the esp32 image and run under
       # Espressif's QEMU: this leg's machine and part (#1535).
