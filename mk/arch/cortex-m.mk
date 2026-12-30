@@ -195,15 +195,16 @@ cm_write_held = \
 # $(call cm_addr,ADDR): ADDR, a C number (0x hex or decimal), as 0x and eight upper-case hex digits; empty if it is not a number.
 cm_addr = $(shell a='$(strip $(1))'; case "$$a" in (''|*[!0-9A-Fa-fxX]*) exit 0;; esac; { printf '0x%08X' "$$(( a ))"; } 2>/dev/null)
 cm_write_image = $(if $(CM_FLASH_HELD),$(call cm_write_held,$(call cm_addr,$(1)),$(call cm_addr,$(FWHASH_BASE)),$(1)),$(cm_write_image_hex))
+# ARCH_FLASH_IMAGE is mk/boot.mk's: $<, or the patched HEX of boot-flash-uds.
 cm_write_image_hex = \
   $(CM_PROBE_CHECK); \
   $(CM_RECORD_GUARD); \
-  img=$$(mktemp --suffix=.bin "$(basename $<).flash.XXXXXX") || { echo "$@: cannot create the image file beside $<" >&2; exit 1; }; \
+  img=$$(mktemp --suffix=.bin "$(basename $(ARCH_FLASH_IMAGE)).flash.XXXXXX") || { echo "$@: cannot create the image file beside $(ARCH_FLASH_IMAGE)" >&2; exit 1; }; \
   trap 'rm -f "$$img" "$$img.jlink" "$$img.readback" "$$img.readback.jlink"' EXIT; \
-  python3 -B scripts/fwhash.py --base $(1) --size $(2) --write-image "$$img" $< > /dev/null || \
-    { echo "$@: $< does not fit [$(1), $(1) + $(2)) of $(BOARD): nothing written" >&2; exit 1; }; \
+  python3 -B scripts/fwhash.py --base $(1) --size $(2) --write-image "$$img" $(ARCH_FLASH_IMAGE) > /dev/null || \
+    { echo "$@: $(ARCH_FLASH_IMAGE) does not fit [$(1), $(1) + $(2)) of $(BOARD): nothing written" >&2; exit 1; }; \
   $(call cm_write_verify,"$$img",$(1)); \
-  echo "$@: $(BOARD) has the image of $< at $(1), read back equal"
+  echo "$@: $(BOARD) has the image of $(ARCH_FLASH_IMAGE) at $(1), read back equal"
 
 CM_BOARD_RECORD = \
   $(CM_PROBE_CHECK); \

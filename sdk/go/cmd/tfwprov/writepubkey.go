@@ -77,14 +77,15 @@ const slotUnknown = "the write or its read-back failed and the slot's content is
 
 // halfNotWritten is what BAD_STATE and PROTECTED_REGION prove. The firmware
 // answers them before it writes a word of the half it was sent. The error does
-// not say which half that was, and an X accepted before it stays in the slot.
+// not say which half that was, and Y is sent only once the slot has read back
+// the new X, which then stays in it.
 const halfNotWritten = "the half it answers was not written; if that was Y, the slot holds the new X beside its old Y"
 
 // writePubKey writes key, X||Y, into slot. Device.ProvWritePubKey compares
-// the slot's read-back with the key and fails with a *tfw.ReadBackError when
-// they differ, which says what the slot holds. BAD_STATE and PROTECTED_REGION
-// are a halfNotWritten. An UNSUPPORTED answer is explained by
-// explainUnsupported. Any other failure is a slotUnknown.
+// each read-back of the slot with what it sent and fails with a
+// *tfw.ReadBackError when they differ, which says what the slot holds.
+// BAD_STATE and PROTECTED_REGION are a halfNotWritten. An UNSUPPORTED answer is
+// explained by explainUnsupported. Any other failure is a slotUnknown.
 func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) error {
 	fmt.Printf("  writing the public key into slot %d\n", slot)
 	if err := dev.ProvWritePubKey(ctx, slot, key); err != nil {
