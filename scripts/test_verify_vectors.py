@@ -544,6 +544,21 @@ class TestVerifyVectors(unittest.TestCase):
                                  f" underscores:\n  {name} and {twin[rel](name)}\n")
                         self.assertEqual((r.returncode, clash in r.stdout), (1, rel in rels))
 
+    # (30) So are two such names with others of the family before, between and
+    # after them: each name is held against all the earlier ones.
+    def test_family_names_that_become_one_apart_fail(self):
+        for rel, name, twin, after in (
+                (C, "TFWV_APPCMD_BLINK_REPLY", "TFWV_APPCMD_BLINKREPLY", "TFWV_APPCMD_UNKNOWN_STATUS"),
+                (G, "AppCmdBlinkReply", "AppCmdBlinkReplY", "AppCmdUnknownStatus")):
+            with self.subTest(rel):
+                self.setUp()
+                line = next(l for l in self.read(rel) if re.match(rf"(#define |\t){name}\b", l))
+                self.edit(rel, rf"^(#define |\t){after}\b",
+                          lambda l: l + "\n" + line.replace(name, twin))
+                self.assertFails(self.run_script(),
+                                 f"APP_CMD vectors in {rel} whose names differ only in case or"
+                                 f" underscores:\n  {name} and {twin}\n")
+
 
 if __name__ == "__main__":
     unittest.main()

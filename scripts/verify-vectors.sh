@@ -97,6 +97,7 @@ g_family() {
 # Literals that passed the check as "name bytes", the bytes in lowercase hex.
 decode() { sed -E 's/^TFWV_//; s/u$//; s/["_]|\\x//g' | tr 'A-Z' 'a-z' | sort; }
 # The names that decode makes the same as an earlier one, each with that one.
+# The key has to fold a name as decode does, and to take every name it takes.
 clashes() {
   awk '{ key = tolower($1); gsub(/_/, "", key)
          if (key in first) print first[key] " and " $1; else first[key] = $1 }'
