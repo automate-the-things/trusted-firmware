@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tfw-boot's read of the external SPI store under hostile contents (#75).
  *

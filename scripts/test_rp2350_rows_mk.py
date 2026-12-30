@@ -7,8 +7,8 @@ bus, the converter, PWM, the tone and the RP2350's flash EEPROM with tfw-boot's
 flash helper; the PERIPH=0 row links the core hal_eeprom.c, which keeps
 ota_ctl.c's and app_runner.c's entry points, and no flash helper. The I2C=0
 and PERIPH=0 rows drop their -D switch (TFW_CM_I2C, TFW_CM_PERIPH) and the
-sources it names: the I2C bus for bus_none.c, and PWM and the tone. The owner
-lifted the AVR gate for rp2350 (ruling 697), so `make flash` refuses no row.
+sources it names: the I2C bus for bus_none.c, and PWM and the tone. The AVR
+gate does not hold rp2350, so `make flash` refuses no row.
 Make variables and recipes only: nothing is compiled, so no cross toolchain is
 needed."""
 

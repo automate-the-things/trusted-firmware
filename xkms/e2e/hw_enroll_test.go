@@ -1,17 +1,7 @@
 //go:build codec_json
 
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package e2e
 
@@ -42,9 +32,13 @@ import (
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
 )
 
-// The hardware enrollment run (#7): one device-attest-01 enrollment, through
-// the flow the tests above prove, of a device and against an ACME server that
-// are both parameters. `make hw-enroll` sets these; run by hand\n// with none of them set it is the simulator's. CI does not run it: `make\n// xkms-test` deselects it (#163 decision 2). Procedure: docs/development/hardware-enrollment.md.
+// The hardware enrollment run: one device-attest-01 enrollment, through the
+// harness in device_attest_dice_e2e_test.go, of a device and against an ACME
+// server that are both parameters. soft_enroll_test.go proves the same flow on
+// the software root. `make hw-enroll` sets these; run by hand with none of them
+// set, it is the simulator's. CI does not run it: `make xkms-test` leaves out
+// this package, and `make xkms-e2e-soft` names the tests it runs.
+// Procedure: docs/development/hardware-enrollment.md.
 const (
 	// envDevice is the board: a serial port path, or the "host:port" this
 	// host listens on for a board over Ethernet. Unset, the simulator.
@@ -115,7 +109,7 @@ type enrollTarget struct {
 	// (deviceIDFromAttestation): nothing provisioned anchors the key, so the
 	// run passes only on a software root (softRootVerdict). A soft-root run
 	// with a provisioned DeviceID admits either root: a CRYPTO=auto board
-	// whose element answers enrols on its hardware root (docs/SPEC.md #55).
+	// whose element answers enrols on its hardware root.
 	expectSoftRoot bool
 }
 
@@ -142,7 +136,7 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	operatorPin := func(t *testing.T) *ecdsa.PublicKey { return operatorDeviceID(t, nil) }
 	operatorSoft := false
 	if soft {
-		permitted = softRootPermitted
+		permitted = notSecurePermitted
 		if os.Getenv(envDeviceID) == "" {
 			operatorID = deviceIDFromAttestation
 			operatorPin = nil
@@ -159,7 +153,7 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	spec := os.Getenv(envDevice)
 	if spec == "" && soft {
 		softReference := func(t *testing.T) []byte {
-			return factoryApplicationReference(t, startSoftSerial, softRootPermitted, nil)
+			return factoryApplicationReference(t, startSoftSerial, notSecurePermitted, nil)
 		}
 		return []enrollTarget{{
 			name:           "tfwsim-auto-serial",
@@ -483,7 +477,7 @@ type enrollment struct {
 
 // softRootVerdict is nil when go-xkms judged this run's verified alias
 // certificate software-rooted and the certificate's signed DiceTcbInfo flags
-// include notSecure (docs/SPEC.md row #55: a soft root is told apart from a
+// include notSecure (a soft root is told apart from a
 // hardware one). Permitting notSecure and learning the DeviceID from the
 // device let issuance succeed for a software-signed certificate that claims
 // a hardware root; this refuses that run.

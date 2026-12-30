@@ -20,7 +20,7 @@ BOOT_BASE      := 0x3e000
 BOOT_BUDGET    := 8192
 RAM_END        := 0x21FF
 
-# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): the A/B primary, TFW_APP_REGION_SIZE = TFW_SWAP_SLOT_LEN in board_profile.h, never the whole part, whose upper half holds the secondary slot (review #1659 round 13).
+# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): the A/B primary, TFW_APP_REGION_SIZE = TFW_SWAP_SLOT_LEN in board_profile.h, never the whole part, whose upper half holds the secondary slot.
 FWHASH_BASE    := 0
 FWHASH_SIZE    := 65536
 
@@ -51,6 +51,9 @@ BOARD_TIERS    := soft atecc608a auto
 BOARD_ROWS     := soft:ETH=0 atecc608a:ETH=0 auto:ETH=0 \
                   optiga:ETH=1 optiga:ETH=0 auto:ETH=1,DHCP=1
 # The two optiga rows are measurements, not a tier (row optiga-trust-m): they build and size-check the OPTIGA Trust M provider on this board, the Ethernet node and the shieldless Mega, so its flash cost is a number.
+
+# The provisioning image tfwprov drives, a jig image and never a production one (scripts/prov-absent-check.py): a row so that size-check holds it to the same budgets.
+BOARD_ROWS     += atecc608a:PROVISION=1
 
 # The SUIT manifest reader and gate: the element-tier image carries src/core/suit.c.
 OTA_MANIFEST   := 1

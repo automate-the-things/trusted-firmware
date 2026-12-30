@@ -1,0 +1,3 @@
+### Changed
+
+- **The core and capability sources keep one copy of repeated code, and their comments match it (#1754).** `src/core/platform_id.c` reads and parses the platform block in one helper, `src/core/le32.h` holds the little-endian writer the two evidence frames share, and `src/caps/tone.h` declares the tone handlers. `include/tfw/protocol.h` no longer defines `TFW_HDR_SOF` and `TFW_HDR_STATUS`, and `include/tfw/status.h` no longer declares `tfw_status_name`, which had no definition. The application SDK pages and `include/tfw/app.h` say what the measurements claim carries when the application supplies no evidence: the firmware hash in versions 1 and 2 of the claims set, and an `app` layer of 32 zero bytes in version 3.

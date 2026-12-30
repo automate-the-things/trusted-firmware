@@ -17,6 +17,17 @@ void tfw_bus_init(void)
 {
 }
 
+uint8_t tfw_bus_i2c_holds(tfw_pin_t pin)
+{
+    (void)pin;
+    return 0u;
+}
+
+tfw_status_t tfw_bus_i2c_take(void)
+{
+    return TFW_OK;
+}
+
 uint8_t tfw_bus_spi_holds(tfw_pin_t pin)
 {
     (void)pin;

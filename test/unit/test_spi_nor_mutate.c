@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The SPI NOR store driver (src/store/spi_nor.c, #163) under seeded mutation,
  * linked as test_spi_nor is: random reads, programs and erases at the edges

@@ -41,8 +41,16 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 	if path == "" {
 		return errors.New("--slot belongs to --write-pubkey <file>")
 	}
-	if slot < 0 || slot > 15 {
-		return fmt.Errorf("--write-pubkey requires --slot, an element slot 0-15 (the public-key slots are %d and %d)",
+	// The firmware answers RANGE for any other slot before it touches the
+	// element, which writePubKey would report as a slotUnknown.
+	var id uint8
+	switch slot {
+	case int(tfw.SlotImageSigning):
+		id = tfw.SlotImageSigning
+	case int(tfw.SlotSecureBootKey):
+		id = tfw.SlotSecureBootKey
+	default:
+		return fmt.Errorf("--write-pubkey requires --slot %d (image signing) or --slot %d (secure boot), the element's public-key slots",
 			tfw.SlotImageSigning, tfw.SlotSecureBootKey)
 	}
 	if len(args) != 1 {
@@ -59,19 +67,38 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 	// By here the write has reported its own result; a Close error on the
 	// way out changes nothing written to the device.
 	defer func() { _ = link.Close() }()
-	return writePubKey(context.Background(), tfw.New(link, tfw.WithTimeout(timeout)), uint8(slot), key)
+	return writePubKey(context.Background(), tfw.New(link, tfw.WithTimeout(timeout)), id, key)
 }
+
+// slotUnknown is what a failed write leaves. One status covers the words of a
+// half and the read-back after them (tfw_prov_write_pubkey,
+// src/caps/provision_atecc.c), and X is in the slot before Y is sent.
+const slotUnknown = "the write or its read-back failed and the slot's content is unknown"
+
+// halfNotWritten is what BAD_STATE and PROTECTED_REGION prove. The firmware
+// answers them before it writes a word of the half it was sent. The error does
+// not say which half that was, and an X accepted before it stays in the slot.
+const halfNotWritten = "the half it answers was not written; if that was Y, the slot holds the new X beside its old Y"
 
 // writePubKey writes key, X||Y, into slot. Device.ProvWritePubKey compares
 // the slot's read-back with the key and fails with a *tfw.ReadBackError when
-// they differ. An UNSUPPORTED answer is explained by explainUnsupported.
+// they differ, which says what the slot holds. BAD_STATE and PROTECTED_REGION
+// are a halfNotWritten. An UNSUPPORTED answer is explained by
+// explainUnsupported. Any other failure is a slotUnknown.
 func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) error {
 	fmt.Printf("  writing the public key into slot %d\n", slot)
 	if err := dev.ProvWritePubKey(ctx, slot, key); err != nil {
-		if errors.Is(err, tfw.StatusErrUnsupported) {
+		var readBack *tfw.ReadBackError
+		switch {
+		case errors.Is(err, tfw.StatusErrUnsupported):
 			return explainUnsupported(ctx, dev, slot, err)
+		case errors.As(err, &readBack):
+			return fmt.Errorf("write public key into slot %d: %w", slot, err)
+		case errors.Is(err, tfw.StatusErrBadState), errors.Is(err, tfw.StatusErrProtectedRegion):
+			return fmt.Errorf("write public key into slot %d: %s: %w", slot, halfNotWritten, err)
+		default:
+			return fmt.Errorf("write public key into slot %d: %s: %w", slot, slotUnknown, err)
 		}
-		return fmt.Errorf("write public key into slot %d: %w", slot, err)
 	}
 	fmt.Printf("  slot %d reads back %s\n", slot, hex.EncodeToString(key))
 	return nil
@@ -80,16 +107,21 @@ func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) e
 // explainUnsupported says why the part answered refusal, an UNSUPPORTED, to the
 // write of slot. Two parts give that status: one whose UDS is an eFuse key, which
 // has no slots (src/caps/provision_uds.c), and an element that reports its
-// execution error (src/crypto/atecc608a/atecc.c). readTier tells them apart.
+// execution error (src/crypto/atecc608a/atecc.c). An answer to PROV_INFO other
+// than UNSUPPORTED rules out the first. UNSUPPORTED there too leaves both: older
+// firmware on an element passes the execution error through PROV_INFO as well.
 func explainUnsupported(ctx context.Context, dev *tfw.Device, slot uint8, refusal error) error {
 	_, efuse, err := readTier(ctx, dev)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the part refused the write of slot %d: %w; its tier could not be read: %w", slot, refusal, err)
+		return fmt.Errorf("write public key into slot %d: %s: %w; the part's tier could not be read: %w",
+			slot, slotUnknown, refusal, err)
 	case efuse:
-		return fmt.Errorf("--write-pubkey needs a secure element; this part's UDS is an eFuse key and it has no public-key slots: %w", refusal)
+		return fmt.Errorf("write public key into slot %d: either this part's UDS is an eFuse key and it has no public-key slots, "+
+			"or it is a secure element whose older firmware reports the element's own error this way, and %s: %w",
+			slot, slotUnknown, refusal)
 	default:
-		return fmt.Errorf("the secure element refused the write of slot %d: %w", slot, refusal)
+		return fmt.Errorf("write public key into the secure element's slot %d: %s: %w", slot, slotUnknown, refusal)
 	}
 }
 

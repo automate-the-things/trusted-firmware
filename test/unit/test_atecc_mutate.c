@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Seeded mutation of the ATECC608A driver's I2C transactions
  * (src/crypto/atecc608a/atecc.c), with the bus faked in this file rather than

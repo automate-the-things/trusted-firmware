@@ -58,7 +58,7 @@ printf '    100\\t      2\\t      0\\t    102\\t     66\\t%s\\n' "$3"
 FAKE_CC = """#!/bin/sh
 echo 0.0.0-fake
 """
-# provenance-one converts nothing (review #1705): one run of objcopy fails and
+# provenance-one converts nothing: one run of objcopy fails and
 # leaves a file that provenance() looks for.
 FAKE_OBJCOPY = """#!/bin/sh
 : > "$0.ran"
@@ -83,7 +83,7 @@ def write_pair(target, objcopy, elf=None, hex_=None, flags=HEX_FLAGS):
 
 
 # The tier each measured board ships, which names the manifest. The 328P is
-# element-only and refuses CRYPTO=soft (owner ruling 2026-10-17, m522).
+# element-only and refuses CRYPTO=soft.
 TIERS = {"atmega328p": "atecc608a", "mps2-an505": "soft", "mps2-an500": "soft",
          "frdm-imx95-m7": "soft", "stm32h573i-dk": "soft",
          "rp2350-pico2w": "soft", "nrf54l15-dk": "soft", "frdm-mcxn947": "soft"}
@@ -194,7 +194,7 @@ class ProvenanceMeasurement(unittest.TestCase):
 
 
 class ProvenanceSnapshot(unittest.TestCase):
-    """Review #1659 round 14: a version 1 or 2 build holds no image lock, so
+    """A version 1 or 2 build holds no image lock, so
     another build of the image directory can replace the ELF or the HEX
     while provenance-one reads them; the manifest's fields are one build's."""
 
@@ -245,7 +245,7 @@ exec python3 -B '{os.path.join(_HERE, "fwhash.py")}' "$@"
         self._refused()
 
     def test_a_pair_the_conversion_did_not_record_publishes_nothing(self):
-        # Reviews #1682 and #1705: another build wrote the ELF or the HEX and
+        # Another build wrote the ELF or the HEX and
         # both files are stable, so neither their times nor a change while
         # they are copied tells; the record of the conversion does, and an ELF
         # that converts to the same HEX is still another ELF.
@@ -508,8 +508,8 @@ class ItcmSlotBoard(unittest.TestCase):
                                "BUILD_DIR=" + d).strip()
         self.assertEqual(extra, "")
 
-    # Owner ruling 1873 item 459, Q7: remoteproc is development-only, so the
-    # boot container's image (IMX_BOOT=1) carries no resource table (#50).
+    # remoteproc is development-only, so the
+    # boot container's image (IMX_BOOT=1) carries no resource table.
     @unittest.skipUnless(shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-readelf"),
                          "no Arm cross toolchain (arm-none-eabi-gcc, arm-none-eabi-readelf): CI runs it")
     def test_imx_boot_links_no_resource_table(self):

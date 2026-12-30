@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -137,12 +139,19 @@ func recordDigest(t *testing.T, dev *tfw.Device) ([]byte, int) {
 // mints: the digest is the one of the record read off the wire, and a signal
 // that grows the record changes it. The simulator built with the version-1
 // claims set (TFWSIM_ALIAS_TMPL=v1) must carry no digest at all; a board this
-// row is selected for has the record, so there a missing digest fails.
+// row is selected for has the record, so there a missing digest fails. The
+// certificate is read in attest-cert's text form: --json exits 1 on a version-3
+// one from an image without an application, which has no app_evidence to print.
 func TestFirmwareAliasCarriesTheRecordDigest(t *testing.T) {
 	p := certServing(t)
 	mint := func(seed byte) ([]byte, bool) {
 		t.Helper()
-		uccs, err := tfw.AliasUCCS(cliAttestCert(t, p.serial, aliasNonce(seed)))
+		var out bytes.Buffer
+		require.NoError(t, run(context.Background(), p.serial, "attest-cert",
+			[]string{hex.EncodeToString(aliasNonce(seed))}, false, &out))
+		der, err := hex.DecodeString(strings.TrimSpace(out.String()))
+		require.NoError(t, err)
+		uccs, err := tfw.AliasUCCS(der)
 		require.NoError(t, err)
 		digest, ok, err := tfw.SecurityEventDigest(uccs)
 		require.NoError(t, err)

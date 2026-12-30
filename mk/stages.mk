@@ -31,7 +31,7 @@ endef
 # example's reproducible-check, its image built twice from clean copies, is
 # for the ATmega2560.
 build: build-tools firmware-matrix bootloader-check sdk-build tfwsim tfwsim-atecc608a \
-       tfwsim-app-example reproducible-check bootloader-reproducible-check provenance \
+       tfwsim-app-example reproducible-check bootloader-reproducible-check provenance sbom \
        platform-bake-no-link-check platform-bake-build-check header-deps-check
 	@$(MAKE) --no-print-directory app-firmware-check BOARD=atmega2560
 	@$(MAKE) --no-print-directory app-firmware-check BOARD=mps2-an505
@@ -111,6 +111,24 @@ test-tools:
 scripts-test: cm-dk-pack-test
 	@python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
+# ----------------------------------------------------------- licence-check
+## licence-check: hold the licence of every dependency to docs/licence-allowlist, no network
+# The dependencies are the modules of the sbom-go files, tests included, and every entry of
+# scripts/sbom-components.json. The recipe's status, which make prints as "Error <n>", is 1 when a
+# dependency is off the list and 2 when the list is malformed or an input is missing; make itself
+# exits 2 for both. No stage runs this target while a dependency is off the list.
+LICENCE_ALLOWLIST ?= docs/licence-allowlist
+LICENCE_BOM = $(BUILD_DIR)/licence-check/components.cdx.json
+licence-check: export TFW_REL_VERSION = $(value VERSION)
+licence-check: sbom-go
+	@mkdir -p $(dir $(LICENCE_BOM))
+	@python3 -B scripts/sbom_firmware.py --all --name trusted-firmware --version "$$TFW_REL_VERSION" \
+	  --source-commit "$(SOURCE_COMMIT)" --dpkg-query "$(DPKG_QUERY)" > $(LICENCE_BOM) || exit 2; \
+	 $(CYCLONEDX) validate --input-format json --input-version v1_6 --fail-on-errors \
+	   --input-file $(LICENCE_BOM) >&2 || exit 2; \
+	 python3 -B scripts/licence_check.py "$(LICENCE_ALLOWLIST)" $(LICENCE_BOM) \
+	   $(foreach m,$(GO_MODULES) $(XKMS_DIR),$(REL_DIR)/sbom/$(subst /,-,$(m)).test.cdx.json)
+
 # -------------------------------------------------------- integration-test
 ## integration-test: stage 3 -- integration-test-host in the integration image, under compose
 # The template's contract: the integration image built at this commit (with the
@@ -138,12 +156,14 @@ integration-test-host: integration-test-tools $(IT_GATES)
 # two soft-root rows (soft, net-identity) about 200 s each, the Go suites about
 # 3 min. Five shards, each about 4 min or less of make: integration-test-simavr
 # with boot part 1, each soft-root row a boot part of its own (mk/boot.mk), and
-# the Go suites in two. The shards together are IT_GATES, integration-test-boot
-# as its parts (scripts/test_it_shards.py).
+# the Go suites in two. The version-3 images' round (boot part 4, #1555) runs
+# in shard 4 and is not in those times: it has not been timed yet. The shards
+# together are IT_GATES, integration-test-boot as its parts
+# (scripts/test_it_shards.py).
 IT_SHARD_1 := integration-test-simavr integration-test-boot-1
 IT_SHARD_2 := integration-test-boot-2
 IT_SHARD_3 := integration-test-boot-3
-IT_SHARD_4 := sdk-test app-sdk-check
+IT_SHARD_4 := sdk-test app-sdk-check integration-test-boot-4
 IT_SHARD_5 := xkms-test xkms-test-v1 xkms-e2e-soft
 IT_SHARDS  := 1 2 3 4 5
 
@@ -215,7 +235,7 @@ vuln: security-tools go-govulncheck xkms-vuln
 	@echo "stage vuln: green"
 
 security-tools:
-	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy git)
+	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy cyclonedx-gomod cyclonedx git)
 
 # sdk-lint covers sdk/go; go-vet covers every other module in GO_MODULES.
 go-vet:
@@ -318,4 +338,4 @@ deps-check-tools:
 .PHONY: build build-tools test test-tools integration-test integration-test-host integration-test-tools \
         security security-novuln vuln security-tools go-vet go-mod-verify go-gosec go-govulncheck go-golangci \
         secrets-scan trivy-image xkms-security xkms-vuln deps-check xkms-deps-check deps-check-tools scripts-test \
-        test-shards-list it-shards-list test-asan-host-1 test-asan-host-2
+        test-shards-list it-shards-list test-asan-host-1 test-asan-host-2 licence-check

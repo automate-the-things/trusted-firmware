@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
+//go:build qemu
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
+	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/peer"
+)
+
+// The version-3 row's image (#1555): the MPS2 image with the security-event
+// record, built with ALIAS_UCCS_V3=1 and no application. Its certificate must
+// be a version-3 one, which DeviceLayers alone accepts: one layer, "fw", with
+// the measurement the running image's evidence frame carries. It must carry a
+// record digest too; TestFirmwareAliasCarriesTheRecordDigest, which the same
+// row runs on this image, compares that digest with the record's.
+func TestQEMUVersion3NamesTheRunningFirmware(t *testing.T) {
+	target, err := peer.FromEnv()
+	require.NoError(t, err)
+	require.NotEmpty(t, target.QMP,
+		"%s names no QMP socket: run `make cortex-m-qemu-v3-wire`, which starts this test", peer.ResetEnv)
+	_, dev := qemuBoot(t, target)
+
+	nonce := make([]byte, tfw.AliasNonceLen)
+	for i := range nonce {
+		nonce[i] = byte(0x30 + i)
+	}
+	cert, err := dev.AttestCert(context.Background(), nonce)
+	require.NoError(t, err, "ATTEST_CERT")
+	uccs, err := tfw.AliasUCCS(cert)
+	require.NoError(t, err)
+
+	set, err := tfw.DeviceLayers(uccs)
+	require.NoError(t, err, "the certificate's claims set is not a version-3 one")
+	require.Len(t, set.Layers, 1, "an image without an application has one layer")
+	require.Equal(t, "fw", set.Layers[0].Name)
+	require.Equal(t, qemuRunning(t, dev), hex.EncodeToString(set.Layers[0].Measurement[:]),
+		"the fw layer is not the running image's measurement")
+
+	_, ok, err := tfw.SecurityEventDigest(uccs)
+	require.NoError(t, err)
+	require.True(t, ok, "the claims set carries no record digest")
+}

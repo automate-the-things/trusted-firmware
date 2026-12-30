@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The MCXN947's early clock and WWDT0 (hal_soc.c), over a register model.
- * boot/hal/cortex-m/rp2350/test/cm_regs.h comes ahead of the real one, so
+ * boot/hal/cortex-m/test/cm_regs.h comes ahead of the real one, so
  * every TFW_CM_REG lands in tfw_cm_model_reg below, and the interrupt mask is
  * the test's. Each access calls the model once, so the model keeps a trace:
  * an access is logged, with the register's value after it, when the next

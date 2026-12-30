@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* Secure zero under mutation (issue #163): src/core/secure_zero.c asked to
  * clear every length 0..300 at every alignment 0..7, and at seeded random
  * offsets and lengths, inside a guarded arena of seeded random non-zero bytes.

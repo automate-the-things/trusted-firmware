@@ -22,7 +22,7 @@
 #define PARAM_URI           21u
 
 /* suit-install: [20, {21: "#..."}, 21, policy, 3, policy] -- the URI, the
- * fetch from it, and the image match (draft-ietf-suit-manifest-37 §7.3,
+ * fetch from it, and the image match (draft-ietf-suit-manifest-38 §7.3,
  * §7.5). The report policies are read and not acted on. */
 static tfw_status_t install(tfw_suit_cur_t c, tfw_suit_cur_t *uri)
 {

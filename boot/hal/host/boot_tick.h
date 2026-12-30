@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * boot/hal/host/boot_tick.h -- the host boot HAL's tick rate (boot/boot_hal.h).
  *

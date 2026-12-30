@@ -117,7 +117,10 @@
 
 /* The tone's reload: half its period in core cycles, less one, since the
  * timer counts RELOAD down to 0 inclusive. 0 for a frequency it cannot hit:
- * 0 Hz, or one above the TFW_MPS2_TONE_HALF_MIN bound. */
+ * 0 Hz, or one above the TFW_MPS2_TONE_HALF_MIN bound. The half period is cut
+ * to whole cycles, not rounded as cm_tone.h's is: rounding would let a tone
+ * just above the bound through (20001 Hz on AN505, 499.98 cycles), and one
+ * cycle in 500 or more is not a difference to hear. */
 static inline uint32_t tfw_mps2_tone_reload(uint32_t cpu_hz, uint16_t hz)
 {
     if (hz == 0u)

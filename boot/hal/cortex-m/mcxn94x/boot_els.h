@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* boot/hal/cortex-m/mcxn94x/boot_els.h -- tfw-boot DICE layer 0 on the
  * MCXN947 EdgeLock Secure Subsystem (ELS), BOOT_TIER=enclave.
  *

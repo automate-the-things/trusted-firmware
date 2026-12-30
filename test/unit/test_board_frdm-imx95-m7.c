@@ -35,7 +35,7 @@ static void test_the_board_is_the_next_provisional_cortex_m_id(void)
     TEST_ASSERT_EQUAL_STRING("frdm-imx95-m7", tfw_board_name());
 }
 
-/* AHAB alone (docs/plans/1440.md slice 8, owner ruling 1881 TF-1 (a)): no
+/* AHAB alone (docs/plans/1440.md slice 8): no
  * tfw-boot region, the application at the ITCM base, below the platform
  * block. */
 static void test_ahab_alone_leaves_no_boot_region_and_the_app_at_itcm_0(void)
@@ -124,9 +124,9 @@ static void test_the_pwm_pins_carry_the_tpm_channels(void)
     }
 }
 #elif TFW_FEATURE_PWM
-/* PWM=1 with TFW_IMX95_TPM_BASE zero, as the image builds today (Codex P1,
- * board.c:35), or with the TPM known but no pad handoff (Codex P1 on #443,
- * hal_pwm.c): the channel table is there, but no pin offers one, so
+/* PWM=1 with TFW_IMX95_TPM_BASE zero, as the image builds today (board.c),
+ * or with the TPM known but no pad handoff (hal_pwm.c): the channel table
+ * is there, but no pin offers one, so
  * PWM_WRITE is refused before the pin is made an output and CAPS lists no
  * channel. Run by mk/host.mk's test_board_frdm-imx95-m7_pwm and _pwm_base. */
 static void test_no_pin_offers_the_unknown_tpm(void)

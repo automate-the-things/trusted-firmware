@@ -1,6 +1,6 @@
 # Wire protocol — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 ## Exported surface
@@ -170,15 +170,17 @@ value one for one; the full inventory is `api.md`.
 - **The golden vectors are literals, asserted equal across languages by
   `make verify-vectors`.** A failure there is a wire break, not a test to
   update.
-- **No wait on a peripheral register is unbounded.** `hal_bus.c`'s I2C and SPI
-  paths both poll with a spin limit (`TWI_SPIN_LIMIT`, `SPI_SPIN_LIMIT`) and
-  return `TFW_ERR_TIMEOUT` rather than loop forever; `PULSE_IN` bounds the same
+- **No wait on a peripheral register is unbounded.** The AVR's
+  `src/hal/avr/hal_bus.c` polls I2C and SPI under one spin limit (`SPIN_LIMIT`),
+  and the Cortex-M ports' I2C waits have bounds of their own; each returns
+  `TFW_ERR_TIMEOUT` rather than loop forever. `PULSE_IN` bounds the same
   way at the capability layer. A bus held by a stuck peripheral -- a shorted
   clock, a slave holding the line -- costs one refused command, not the
   device's ability to answer any other.
-- **Every peripheral the HAL exports an init for is called exactly once at
-  boot**, from `main.c`: `tfw_hal_adc_init()` unconditionally, `tfw_bus_init()`
-  (`src/caps/bus.c`) for I2C and SPI. Neither is gated by an `#if` in
+- **No capability runs on a peripheral that was never set up.** `main.c` calls
+  `tfw_hal_adc_init()` and `tfw_bus_init()` (`src/caps/bus.c`) once at boot. The
+  second leaves I2C and SPI off, and the first command of each, or a driver's
+  start, sets the peripheral up. Neither call is gated by an `#if` in
   `main.c` -- `tfw_bus_init()` or `bus_none.c`'s no-op stub is always the one
   linked, chosen by `mk/firmware.mk`'s `BUS_SRCS` the same way `CRYPTO_SRCS`
   chooses a crypto tier's `tfw_crypto_init()`.
@@ -216,9 +218,9 @@ All in `include/tfw/config.h`, resolved `-D` > board profile > default:
 | `TFW_FRAME_IDLE_MS` | 250 | how long a partial frame may sit before the framer abandons it |
 | `TFW_UART_BAUD` | 115200 | matched by `serialport.DefaultBaud` in the Go SDK |
 | `TFW_PROTO_VERSION_MAJOR` / `_MINOR` | 2 / 0 | rejected on major mismatch, tolerated in both directions on minor |
-| `TFW_I2C_DEFAULT_HZ` | 100000 | `tfw_bus_init()`'s boot-time I2C clock |
+| `TFW_I2C_DEFAULT_HZ` | 100000 | the I2C clock of an `I2C_XFER` with no `I2C_CONFIG` before it |
 | `TFW_I2C_HZ_MIN` / `_MAX` | 1000 / 400000 | `I2C_CONFIG`'s accepted interval, capped at Fast-mode |
-| `TFW_SPI_DEFAULT_MODE` / `_CLKDIV` / `_LSB_FIRST` | 0 / 3 / 0 | `tfw_bus_init()`'s boot-time SPI mode 0, slowest divider, MSB-first |
+| `TFW_SPI_DEFAULT_MODE` / `_CLKDIV` / `_LSB_FIRST` | 0 / 3 / 0 | the SPI settings of an `SPI_XFER` with no `SPI_CONFIG` before it: mode 0, slowest divider, MSB-first |
 
 ## Test strategy
 

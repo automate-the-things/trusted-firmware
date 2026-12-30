@@ -185,7 +185,7 @@ def main(argv):
                                capture_output=True, check=False)
             raise
         print(f"release-alpha: cut {' '.join(cut)} on {head} and pushed them to {REMOTE}")
-    print(f"next (coordinator, runbook step 12): consumer-check {SDK_MODULE} {cut[1]}")
+    print(f"run next: consumer-check {SDK_MODULE} {cut[1]}")
     return 0
 
 

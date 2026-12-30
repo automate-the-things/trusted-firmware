@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# in-toolchain-template: v9 (v8 was ci-template v1.85.3; v7 was v1.85.0; v6 was v1.36; v5 was v1.34.1).
+# in-toolchain-template: v10 (v9 was ci-template v1.90.0; v8 was ci-template v1.85.3; v7 was v1.85.0; v6 was v1.36; v5 was v1.34.1).
+# v10: two host bounds. IN_IMAGE_CPUS_MAX (default 8) caps --cpus, GOMAXPROCS
+# and -p: a runner with no CPU quota otherwise gives the stage every core of the
+# host. CI_CGROUP_PARENT (default ci.slice) is the container's --cgroup-parent,
+# so the host's CI slice bounds all stages together.
 # v9: the pids bound is 16384 (it was 4096). It counts threads, and on a host
 # with many cores a parallel build passed 4096, so a fork failed with
 # "resource temporarily unavailable". It bounds a runaway process; it is not a
@@ -64,10 +68,29 @@ if [ -z "$cpus" ]; then
     *) cpus=$(((quota + period - 1) / period)) ;;
   esac
 fi
-case $cpus in
-  "" | 0* | *[!0-9]*) echo "IN_IMAGE_CPUS must be a positive integer: $cpus" >&2; exit 2 ;;
-esac
-# The daemon refuses --cpus above its own CPU count, and the job container can
+# require_cpu_count exits 2 unless $2 is a decimal integer from 1 to 999999
+# with no leading zero: a longer value would make the -gt below fail quietly.
+require_cpu_count() {
+  if ! [[ $2 =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "$1 must be a positive integer from 1 to 999999: $2" >&2
+    exit 2
+  fi
+}
+require_cpu_count IN_IMAGE_CPUS "$cpus"
+# v10: the cap holds whatever the cgroup, nproc or IN_IMAGE_CPUS gives.
+cpus_max=${IN_IMAGE_CPUS_MAX:-8}
+require_cpu_count IN_IMAGE_CPUS_MAX "$cpus_max"
+if [ "$cpus" -gt "$cpus_max" ]; then cpus=$cpus_max; fi
+# v10: set CI_CGROUP_PARENT empty to pass no --cgroup-parent. Each /-separated
+# part starts with a letter, a digit or an underscore, so an empty, dot or
+# dash-led part is refused.
+cgroup_parent=${CI_CGROUP_PARENT-ci.slice}
+cgroup_parent_re='^/?[A-Za-z0-9_][A-Za-z0-9_.@:-]*(/[A-Za-z0-9_][A-Za-z0-9_.@:-]*)*$'
+if [ -n "$cgroup_parent" ] && ! [[ $cgroup_parent =~ $cgroup_parent_re ]]; then
+  echo "CI_CGROUP_PARENT must be a cgroup name or path such as ci.slice or /ci/builds, or empty: $cgroup_parent" >&2
+  exit 2
+fi
+# CUSTOMIZE: the daemon refuses --cpus above its own CPU count, and the job container can
 # see more CPUs than the daemon that runs the stage (a pooled runner host), so
 # the bound is capped at the daemon's NCPU when the daemon reports one.
 if ! daemon_cpus=$(docker info --format '{{.NCPU}}' 2>/dev/null); then daemon_cpus=; fi
@@ -118,6 +141,7 @@ args=(
   --env TMPDIR=/var/tmp
   --env GOTMPDIR=/var/tmp
 )
+if [ -n "$cgroup_parent" ]; then args+=(--cgroup-parent "$cgroup_parent"); fi
 modcache=/var/tmp/gomodcache # CUSTOMIZE: /var/tmp, above
 if [ "$cache" = on ] && [ -n "${CI_GO_CACHE_DIR:-}" ]; then
   case $CI_GO_CACHE_DIR in

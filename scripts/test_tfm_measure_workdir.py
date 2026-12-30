@@ -5,7 +5,7 @@
 The script's optional argument names the work directory every later path is
 built from, CMake's toolchain file and CONFIG_SPE_PATH among them, so a
 relative argument must be made absolute against the invocation directory
-first (Codex P2 on #493, #640). Each run here puts stub arm-none-eabi-gcc,
+first. Each run here puts stub arm-none-eabi-gcc,
 arm-none-eabi-size and git first on PATH; the stub git logs its argv and
 reports HEAD as forty zeros, so the script stops at the pinned-commit check
 before any clone, venv or cmake. No network, no toolchain.

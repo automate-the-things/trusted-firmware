@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A single-slot stager (the 328P, the 32U4) links OTA_ACTIVATE without the rest
  * of ota_ctl.c (#77): OTA_END does not write the MARK, so ACTIVATE is the only

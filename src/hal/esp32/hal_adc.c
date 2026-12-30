@@ -66,14 +66,9 @@ tfw_status_t tfw_hal_adc_read(uint8_t channel, uint16_t *out_raw)
     }
     /* The channel's IO init takes the pad off LEDC and the GPIO matrix, so the
      * pin is no longer the tone's, PWM-driven or a MODE output a capture
-     * loops back, as MODE and the SPI CS do (#48, Codex P1). */
+     * loops back. */
     if (adc_oneshot_channel_to_io(ADC_UNIT_1, (adc_channel_t)channel, &io) == ESP_OK) {
-#if TFW_FEATURE_TONE
-        tfw_esp_tone_release(io);
-#endif
-#if TFW_FEATURE_PWM
-        tfw_esp_pwm_release(io);
-#endif
+        tfw_esp_pad_release(io);
         tfw_esp_gpio_release(io);
     }
     if (adc_oneshot_read(unit, (adc_channel_t)channel, &raw) != ESP_OK) {

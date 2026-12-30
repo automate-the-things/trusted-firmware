@@ -78,6 +78,7 @@
 #include "boot_platform.h"
 #include "boot_verify.h"
 #include "sha256.h"
+#include "../sha256_span.h"
 #include "deviceid_p256.h"
 
 #define UDS_LEN 32u
@@ -175,8 +176,8 @@ static uint32_t slot_addr(const char *nm_path, const char *name, size_t len)
         }
     }
     (void)fclose(f);
-    die("tfw-boot.elf has no slot to provision", name);
-    return 0u;
+    fprintf(stderr, "cm_image: %s has no slot %s to provision\n", nm_path, name);
+    exit(2);
 }
 
 /* An erased slot is the proof the address is right: the build leaves both
@@ -194,21 +195,6 @@ static void patch_slot(const char *nm_path, const char *name,
         }
     }
     memcpy(&boot[off], bytes, len);
-}
-
-static void sha256_span(const uint8_t *p, uint32_t n, uint8_t out[32])
-{
-    tfw_sha256_t ctx;
-    uint32_t     off = 0u;
-
-    tfw_sha256_init(&ctx);
-    while (off < n) {
-        uint32_t left = n - off;
-        uint16_t take = left > 32768uL ? (uint16_t)32768u : (uint16_t)left;
-        tfw_sha256_update(&ctx, &p[off], take);
-        off += take;
-    }
-    tfw_sha256_final(&ctx, out);
 }
 
 /* The signature covers the trailer's prefix, version and length included,

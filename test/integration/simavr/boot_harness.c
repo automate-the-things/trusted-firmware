@@ -18,17 +18,6 @@
  * USART at the actual baud divisor, and the jump landing where the application
  * is.
  *
- * ------------------------------------------------------------------------
- * WHAT CHANGED SINCE THIS FILE WAS WRITTEN AND COULD NOT RUN.
- *
- * It used to say there was nothing to run, because the only signature backend
- * was ed25519-donna and its verify path is 72 930 bytes against a 4 096-byte
- * boot section. That was true and is no longer: BOOT_SIG=atecc608a verifies
- * P-256 in the element, holds no curve arithmetic at all, and every row of
- * BOOT_SUPPORTED in mk/boot.mk links. There is an image; this runs it; it is in
- * `make ci`.
- * ------------------------------------------------------------------------
- *
  * WHICH CONFIGURATION, AND WHY NOT THE 328P.
  *
  * atmega2560 with OTA in the boot section -- a row of BOOT_SUPPORTED, and the
@@ -172,7 +161,9 @@ static void on_device_tx(struct avr_irq_t *irq, uint32_t value, void *param)
     }
 }
 
-static void run_cycles(long n)
+/* n calls of avr_run: one instruction each, or one sleep. Not n cycles; for
+ * those, run_until_cycles. */
+static void run_instructions(long n)
 {
     for (long i = 0; i < n; i++) { avr_run(avr); }
 }
@@ -237,20 +228,16 @@ static int wait_for(int (*done)(void), long budget, const char *what)
 #define STORE_STEPS_MEASURE_BYTE  588L
 #define STORE_MEASURES              2L   /* the secondary before the swap, the primary after */
 /* What does not grow with the image (the swap, its journal, the start to the
- * BOOT event): the store row's taken boot, 62.08 M steps on the verify node
- * (verify.4, 2026-10-16), less 13 328 x 3 640 = 48.51 M of the per-byte terms,
- * rounded up. */
+ * BOOT event): the store row's taken boot, 62.08 M steps, less
+ * 13 328 x 3 640 = 48.51 M of the per-byte terms, rounded up. */
 #define STORE_STEPS_FIXED    13600000L
-/* The store row's 75 M over its 62.08 M: the margin it ran under before the
- * budget was derived, kept. */
+/* The margin over the steps computed: 75 M over the store row's 62.08 M. */
 #define STORE_MARGIN_NUM            6L
 #define STORE_MARGIN_DEN            5L
 /* One frame in, one frame out, at 115 200 on a polled USART. */
 #define BUDGET_EXCHANGE   800000L
 
-/* The application's USART's status register, UCSRnA, by data-space address,
- * and its RXC bit: up while a received byte waits in UDRn, down once the
- * firmware has read it. n is the profile's TFW_UART_N (boot_harness_io.h). */
+/* The steps the device has to read one byte put on its UART (feed, below). */
 #define BUDGET_BYTE 20000L
 
 static int rx_held;
@@ -457,7 +444,7 @@ static int     soft_row;
  * image runs on its soft root. */
 static int     el_absent;
 static uint8_t soft_priv[32], soft_pub[64];
-/* The soft-ed25519 leg (#137, CA m522): BOOT_SIG=ed25519-donna, signed with
+/* The soft-ed25519 leg (#137): BOOT_SIG=ed25519-donna, signed with
  * the host build of the same donna (boot_harness_donna.h). */
 static int     ed_row;
 static uint8_t ed_priv[32], ed_pub[32];
@@ -836,24 +823,40 @@ static unsigned frame_request(uint8_t *out, uint8_t seq, uint8_t cmd,
     return i;
 }
 
+/* The next whole frame in from_device whose SOF is at or after *at, or NULL. A
+ * length out of range, a frame cut short and a wrong CRC are passed over. *at
+ * moves one byte past the SOF, not past the frame, so a false SOF never hides
+ * the frame behind it. In f: [1] the length, [2] the sequence number, [3] the
+ * opcode, [4] the status, [5] the payload, of f[1] - 3 bytes. */
+static const uint8_t *next_frame(unsigned *at)
+{
+    while (*at + 6u <= from_device_n) {
+        const uint8_t *f    = &from_device[*at];
+        unsigned       left = from_device_n - *at;
+        unsigned       len  = f[1];
+
+        (*at)++;
+        if (f[0] != TFW_SOF || len < 3u || len > 200u || len + 4u > left) { continue; }
+        if (tfw_crc16(&f[1], (uint16_t)(len + 1u)) ==
+            (uint16_t)(f[len + 2u] | (f[len + 3u] << 8))) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
 /* The bootloader announces why it is in the OTA loop with an EVENT frame whose
  * STATUS carries the reason. That is how a host learns "tampered" from
  * "downgrade" without a second round trip, and it is what this harness reads to
  * tell the two refusals apart. */
 static int find_event(uint8_t *status)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 3 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 3] != TFW_OP_EVENT) { continue; }
-        *status = from_device[i + 4];
+    const uint8_t *f;
+    unsigned       at = 0u;
+
+    while ((f = next_frame(&at)) != NULL) {
+        if (f[3] != TFW_OP_EVENT) { continue; }
+        *status = f[4];
         return 1;
     }
     return 0;
@@ -867,19 +870,13 @@ static int find_event(uint8_t *status)
  */
 static int find_event_with_payload_len(uint8_t plen, uint8_t first)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 3 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 3] != TFW_OP_EVENT || from_device[i + 4] != TFW_OK) { continue; }
-        if (len - 3u != plen) { continue; }
-        if (plen > 0u && from_device[i + 5] != first) { continue; }
+    const uint8_t *f;
+    unsigned       at = 0u;
+
+    while ((f = next_frame(&at)) != NULL) {
+        if (f[3] != TFW_OP_EVENT || f[4] != TFW_OK) { continue; }
+        if (f[1] - 3u != plen) { continue; }
+        if (plen > 0u && f[5] != first) { continue; }
         return 1;
     }
     return 0;
@@ -890,22 +887,16 @@ static int app_booted(void)        { return find_event_with_payload_len(1u, TFW_
 
 static int find_response(uint8_t seq, uint8_t *status, uint8_t *payload, uint8_t *plen)
 {
-    for (unsigned i = 0; i + 6 <= from_device_n; i++) {
-        if (from_device[i] != TFW_SOF) { continue; }
-        unsigned len = from_device[i + 1];
-        if (len < 3 || len > 200) { continue; }
-        unsigned total = len + 4;
-        if (i + total > from_device_n) { continue; }
-        uint16_t want = tfw_crc16(&from_device[i + 1], (uint16_t)(len + 1));
-        uint16_t got  = (uint16_t)(from_device[i + total - 2]
-                                   | (from_device[i + total - 1] << 8));
-        if (want != got) { continue; }
-        if (from_device[i + 2] != seq) { continue; }
-        if (!(from_device[i + 3] & TFW_OP_RESPONSE_BIT)) { continue; }
-        if (from_device[i + 3] == TFW_OP_EVENT) { continue; }
-        *status = from_device[i + 4];
-        *plen   = (uint8_t)(len - 3u);
-        memcpy(payload, &from_device[i + 5], *plen);
+    const uint8_t *f;
+    unsigned       at = 0u;
+
+    while ((f = next_frame(&at)) != NULL) {
+        if (f[2] != seq) { continue; }
+        if (!(f[3] & TFW_OP_RESPONSE_BIT)) { continue; }
+        if (f[3] == TFW_OP_EVENT) { continue; }
+        *status = f[4];
+        *plen   = (uint8_t)(f[1] - 3u);
+        memcpy(payload, &f[5], *plen);
         return 1;
     }
     return 0;
@@ -1748,16 +1739,7 @@ static void test_another_boards_image_refuses(elf_firmware_t *boot, elf_firmware
     check(el.counter == 0u, "the floor did not move for a refused image");
 }
 
-/*
- * Issue #28: a healthy device, asked over the wire to take an update.
- *
- * RESET(1) is sent to the RUNNING APPLICATION. It leaves the request in SRAM
- * and takes a real watchdog reset; tfw-boot, entered through BOOTRST, finds the
- * request, opens the session instead of jumping, and answers PING. Left alone it
- * gives up after TFW_BOOT_SESSION_IDLE_SECONDS and boots the application it
- * always could have; told to RESET it does so at once; and in neither case does
- * the NEXT reset enter the bootloader again.
- */
+/* Sends one request and runs until its response arrives or BUDGET_EXCHANGE is spent. */
 static void send_and_wait(uint8_t seq, uint8_t cmd, const uint8_t *payload,
                           uint8_t plen)
 {
@@ -1777,7 +1759,7 @@ static int response_status_is(uint8_t seq, uint8_t want)
 }
 
 /*
- * Codex P1 on #82: a reset finds CONFIRMED and the element refuses the counter
+ * A reset finds CONFIRMED and the element refuses the counter
  * read (0x0F), so recovery is entered before the settle. A transfer begun there
  * would replace CONFIRMED with STAGED at its first page and lose the floor
  * advance; OTA_BEGIN is refused and the block left alone. The next reset reads
@@ -1822,6 +1804,16 @@ static uint64_t run_until_cycles(int (*done)(void), uint64_t budget)
     return avr->cycle - start;
 }
 
+/*
+ * Issue #28: a healthy device, asked over the wire to take an update.
+ *
+ * RESET(1) is sent to the RUNNING APPLICATION. It leaves the request in SRAM
+ * and takes a real watchdog reset; tfw-boot, entered through BOOTRST, finds the
+ * request, opens the session instead of jumping, and answers PING. Left alone it
+ * gives up after TFW_BOOT_SESSION_IDLE_SECONDS and boots the application it
+ * always could have; told to RESET it does so at once; and in neither case does
+ * the NEXT reset enter the bootloader again.
+ */
 static void test_requested_update_session(elf_firmware_t *boot, elf_firmware_t *app)
 {
     const uint8_t soft[1] = { 0u }, to_boot[1] = { 1u };
@@ -1939,8 +1931,10 @@ static void test_junk_stream_cannot_park_the_session(elf_firmware_t *boot, elf_f
     start = avr->cycle;
     while (!app_booted() && avr->cycle - start < nominal * 2u) {
         avr_raise_irq(uart_in, 0xEEu);          /* never SOF: no frame forms */
-        /* A fixed pace, not a wait (#163): the rate is the input under test. */
-        run_cycles(cycles_per_byte);
+        /* A fixed pace, not a wait (#163): the rate is the input under test.
+         * The count is of instructions, so a byte takes at least
+         * cycles_per_byte cycles, and usually more. */
+        run_instructions(cycles_per_byte);
         if (from_device_n > RXCAP - 64u) { from_device_n = 0; }
     }
     printf("  (junk-stream timeout: %llu cycles, nominal %llu)\n",
@@ -2743,15 +2737,15 @@ static void test_a_wrongly_authorized_store_image_is_forgotten(elf_firmware_t *b
           p.boot_state == TFW_BOOT_STATE_GOOD, "the floor unmoved, the block still GOOD");
 }
 
-/* ---- The 328P's fallback: PREV copied back (issue #52) --------------------
+/* ---- The 32U4's fallback: PREV copied back (issue #52) --------------------
  *
- * The 328P has one internal slot. The application backs the running image up
+ * The 32U4 has one internal slot. The application backs the running image up
  * to the store's PREV at OTA_BEGIN; tfw-boot copies it back when a trial ends
  * unconfirmed or a pending image is refused (boot/boot_prev.c), and evaluates
  * it as every boot. PREV is laid out as the region itself, trailer at its end.
  * The harness lays in PREV what the application's backup leaves. Run as the
- * "prev" row, a 328P BOOT_STORE=1 tfw-boot; the row is not in BOOT_SUPPORTED
- * until its size is measured.
+ * "prev" row, a 32U4 BOOT_STORE=1 tfw-boot; the row is not in BOOT_SUPPORTED,
+ * since with the restore it does not fit the boot section.
  *
  * These pin the documented round ("The same image is not activated again"):
  * each fallback clears the store's MARK (item 56), so the reset after it takes
@@ -2886,7 +2880,7 @@ static void bridge_until_reset(FILE *host, int *eof)
         }
         /* A slice of free running, not a wait (#163): the host bounds the
          * exchange, and between its bytes there is nothing to wait for. */
-        run_cycles(BRIDGE_BYTE_STEPS);
+        run_instructions(BRIDGE_BYTE_STEPS);
         bridge_flush(host);
     }
 }
@@ -3136,7 +3130,7 @@ static void attach_eth(void)
 }
 
 /* The network settings the link reads at TFW_NETCFG_ADDR (include/tfw/eth.h):
- * a device at 192.168.1.50 connecting out to the harness at .10, port 9000. */
+ * a device at 192.0.2.50, its gateway 192.0.2.1, connecting out to `endpoint`. */
 static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
 {
     uint8_t raw[TFW_NETCFG_LEN];
@@ -3148,9 +3142,9 @@ static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
     raw[0] = 'T'; raw[1] = 'F'; raw[2] = 'N'; raw[3] = 'C';
     raw[4] = TFW_NETCFG_VERSION;
     memcpy(&raw[6], mac, sizeof mac);
-    raw[12] = 192u; raw[13] = 168u; raw[14] = 1u;   raw[15] = 50u;
+    raw[12] = 192u; raw[13] = 0u;   raw[14] = 2u;   raw[15] = 50u;
     raw[16] = 255u; raw[17] = 255u; raw[18] = 255u; raw[19] = 0u;
-    raw[20] = 192u; raw[21] = 168u; raw[22] = 1u;   raw[23] = 1u;
+    raw[20] = 192u; raw[21] = 0u;   raw[22] = 2u;   raw[23] = 1u;
     memcpy(&raw[24], endpoint, 4u);
     raw[28] = (uint8_t)(port >> 8); raw[29] = (uint8_t)(port & 0xFFu);
     crc = tfw_crc16(raw, 30u);
@@ -3161,7 +3155,7 @@ static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
 
 static void provision_netcfg(void)
 {
-    static const uint8_t endpoint[4] = { 192u, 168u, 1u, 10u };
+    static const uint8_t endpoint[4] = { 192u, 0u, 2u, 10u };
 
     provision_netcfg_to(endpoint, 9000u);
 }
@@ -3574,12 +3568,12 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
 }
 
 /*
- * The soft base row with BOOT_SIG=ed25519-donna in place of p256-soft (#137,
- * CA m511, m522): the same genuine image, the same first-byte line, so the two
+ * The soft base row with BOOT_SIG=ed25519-donna in place of p256-soft (#137):
+ * the same genuine image, the same first-byte line, so the two
  * verifiers are measured on one footing. The row fits no boot section, so
  * mk/boot.mk builds it at the address the caller names (ARCH_BOOT_TEXT_START,
  * 0x2c000) and install() keeps it there. A measurement, not a supported row:
- * ES256 stays the only activate algorithm in code until the owner rules.
+ * ES256 is the only activate algorithm in code.
  */
 static void test_the_soft_base_row_ed25519(elf_firmware_t *boot, elf_firmware_t *app)
 {
@@ -4179,7 +4173,7 @@ static void test_the_mega_keeps_its_identity_over_tcp(elf_firmware_t *boot, elf_
  * harness opens its client socket only when socket 0 sends its SYN. */
 #define BRIDGE_CONNECT_WAIT_S 600u   /* the listener compiles its test first */
 #define BRIDGE_IDLE_S         600    /* no byte either way for this long: give up */
-#define BRIDGE_SLICE          20000L /* cycles between two looks at the socket */
+#define BRIDGE_SLICE          20000L /* instructions between two looks at the socket */
 
 static int net_syn(void)
 {
@@ -4222,7 +4216,7 @@ static int bridge_copy(int fd)
             printf("  the listener closed the connection\n");
             tfw_bridge_trace_note((double)avr->cycle / 16e6, "listener closed");
             w5x_model_peer_close();
-            run_cycles(BRIDGE_SLICE);
+            run_instructions(BRIDGE_SLICE);
             return 1;
         }
         if (r > 0) {
@@ -4359,8 +4353,6 @@ int main(int argc, char **argv)
     printf("simavr tfw-boot integration: %s + %s on %s\n",
            boot_elf, app_elf, TFW_SIMAVR_MCU);
 
-    /* The BOOT_STORE=1 row has no session in the boot, so the session tests
-     * are not its tests; the row is named by the caller, mk/boot.mk. */
     /* "image <file>": the running image the bridge boots, as a release records
      * it (make boot-release-image), its body and then its trailer. */
     if (argc > 4 && strcmp(argv[3], "image") == 0) {
@@ -4423,6 +4415,8 @@ int main(int argc, char **argv)
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
     }
+    /* The BOOT_STORE=1 row has no session in the boot, so the session tests
+     * are not its tests; the row is named by the caller, mk/boot.mk. */
     if (argc > 3 && strcmp(argv[3], "store") == 0) {
         test_a_store_image_runs_its_trial_and_settles(&boot, &app);
         test_an_unconfirmed_store_image_swaps_back(&boot, &app);
@@ -4433,10 +4427,10 @@ int main(int argc, char **argv)
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
     }
-    /* The 328P's BOOT_STORE=1 row: one slot, PREV in the store (#52). */
+    /* The 32U4's BOOT_STORE=1 row: one slot, PREV in the store (#52). */
     if (argc > 3 && strcmp(argv[3], "prev") == 0) {
         if (boot_harness_prev_addr() < 0) {
-            printf("FAIL: the prev row needs a board with PREV in its store (the 328P)\n");
+            printf("FAIL: the prev row needs a board with PREV in its store (the 32U4)\n");
             return 1;
         }
         test_an_unconfirmed_trial_restores_prev(&boot, &app);

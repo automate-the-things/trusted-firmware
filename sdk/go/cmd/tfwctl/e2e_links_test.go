@@ -97,7 +97,7 @@ func TestE2ELinksAllowList(t *testing.T) {
 	assert.Len(t, ethSends, len(ethAdmits), "ethSends names a verb ethAdmits does not")
 }
 
-// OTA control on both links (owner ruling 1881 TF-1): both verbs are on the
+// OTA control on both links: both verbs are on the
 // Ethernet allow-list, and each needs the operator session first, which only
 // serial opens (AUTH_CHALLENGE stays off the list). Inside it, an activate
 // with nothing staged and a confirm outside TRIAL are refused by state; the

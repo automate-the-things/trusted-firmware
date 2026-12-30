@@ -49,3 +49,5 @@ CM_FLASH_TOOL    := pyocd
 CM_PROBE_TARGET  := mcxn947vdf
 CM_FLASH_BASE    := 0x10000000
 CM_NOEXTRA_WHY   := no protected-flash read: its place in the MCXN947 map is not cited yet
+# Why make lock-check and make boot-provision-uds are refused (mk/arch/cortex-m.mk).
+CM_LOCK_NONE_WHY := has only a development row on the soft tier: its device secret moves to the EdgeLock secure subsystem (\#426)

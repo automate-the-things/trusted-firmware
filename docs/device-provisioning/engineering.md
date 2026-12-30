@@ -1,6 +1,6 @@
 # Device provisioning — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 See [`architecture.md`](architecture.md) for component boundaries and trust
@@ -20,9 +20,9 @@ merges.
 | R3 | Provisioning commands are absent from every production image | met | file selection: `mk/firmware.mk` (`PROV_SRCS` only for `PROVISION=1`) and `src/core/commands.def` (the entries only under `TFW_FEATURE_PROVISION`), held by `scripts/prov-absent-check.py` over every image's object list, run by `make scripts-test` ([below](#the-production-image-check-scriptsprov-absent-checkpy)) |
 | R4 | Fuses and lock bits, the secure element and the serial are set by independent tools | met | the ISP programmer (`avrdude`, the operator's; `boot-flash` writes no fuse but the `EESAVE` bit, and that only under `BOOT_FIRST_FLASH=1` (R7), `mk/arch/avr.mk`), `tfwprov --commit` (the element), `tfwprov --bake-eeprom` and `make platform-bake` (the serial); [`architecture.md`](architecture.md), component boundaries |
 | R5 | None of those tools can undo another's step | met | each refuses to redo its own (R1). `tfwprov` sends no EEPROM write in any mode: `sdk/go/cmd/tfwprov/noeeprom_test.go` (`TestTfwprovNeverSendsAnEEPROMWrite`, ids from `src/core/commands.def`), and the application's `EEPROM_WRITE` refuses the platform block anyway (`src/caps/storage.c`, `sdk/go/commands.go`). The bake image links no element, crypto-provider, bus or provisioning unit: `scripts/prov-absent-check.py` over every board's `platform-bake-srcs`, under `make scripts-test`. No code on the part sets a fuse or lock bit, and `boot-flash` refuses a chip erase without EESAVE (R7) |
-| R6 | The soft root's UDS sits in boot-section flash under lock bits, on the boards with a soft-root `tfw-boot`; the ATmega328P and ATmega32U4 are element tier only | met on the ATmega2560; the Cortex-M soft rows wait for a lock check (#1902) | `make boot-provision-uds` (`mk/boot.mk`) places the UDS: it puts `BOOT_PUBKEY` and 32 bytes from the bench host's random source into a private temporary copy of the release `tfw-boot`, has `boot-flash` write it and keeps nothing; `BOOT_SUPPORTED` in `mk/boot.mk` holds which boards have a soft root, and any other is refused. So is a board whose profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`: that is every Cortex-M soft row, since `make lock-check` reads only an AVR lock byte. Before the UDS is drawn the target reads the lock byte (`ARCH_LOCK_OPEN` in `mk/arch/avr.mk`) and writes nothing when `LB1` or `LB2` is programmed or the byte cannot be read, so a second run cannot replace a locked part's identity. `LB1` and `LB2` are bits 0 and 1 there, and a `BOOT_LOCK_PROGRAMMED` that puts them elsewhere is refused. A programmer reached over a network (`ISP_PORT=net:...`) is refused before the draw, and so is a run without `BENCH_PUBKEY`, the bench key's public half that `BOOT_PUBKEY` must not be. The byte values in avrdude's verification errors are masked. After the write the target reads the `EESAVE` fuse back and fails unless it is programmed. `scripts/test_boot_flash_uds.py` (`make scripts-test`), over a stand-in `avrdude`: the written image differs from the release only in the key and UDS slots, no command line, output or file holds the UDS, a private key, the bench key, a missing `BENCH_PUBKEY`, a network programmer, a locked part and an unreadable lock byte are refused with no write, a part left without `EESAVE` fails, and the last line names `make lock-check` with the programmer that wrote the part. The lock bits are the operator's last `avrdude` step ([`architecture.md`](architecture.md), data flow), and no tool sets them: the write cannot be undone without a chip erase. `make lock-check` (`mk/boot.mk`, `ARCH_LOCK_CHECK` in `mk/arch/avr.mk`) reads the lock byte back and refuses to call the part provisioned unless every bit of the profile's `BOOT_LOCK_PROGRAMMED` reads programmed, naming each that does not; a board whose profile names none is refused. `scripts/test_lock_check.py` (`make scripts-test`), literal lock bytes on the ATmega2560: `0x0C` and `0x00` pass, `0xFF` and the factory `0xCF` refused with the bits named, `0x1C` refused naming `BLB11 (bit 4)` alone, the ATtiny85 (no boot section, no expected value) refused before `avrdude` runs; the ATmega328P and ATmega32U4 by literal too, `0x0C` passing, `0xFF` refused, one bit short refused naming it. Every ATmega profile names `LB1 LB2 BLB11 BLB12` (`0x33`) from its data sheet's Lock Bit Byte table and Boot Loader Lock Bits section ([`../reference/README.md`](../reference/README.md), "Board sources"; [`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md), "The lock byte, per board"); `BLB0` stays unprogrammed because it guards the application section, which `tfw-boot` must read to verify and write to install an update. |
+| R6 | The soft root's UDS sits in boot-section flash under lock bits, on the boards with a soft-root `tfw-boot`; the ATmega328P and ATmega32U4 are element tier only | met on the ATmega2560; each Cortex-M board is refused with its own reason, and the `stm32h573i-dk` and `nrf54l15-dk` soft rows wait for a lock check (#1902) | `make boot-provision-uds` (`mk/boot.mk`) places the UDS: it puts `BOOT_PUBKEY` and 32 bytes from the bench host's random source into a private temporary copy of the release `tfw-boot`, has `boot-flash` write it and keeps nothing; `BOOT_SUPPORTED` in `mk/boot.mk` holds which boards have a soft root, and any other is refused. So is a board on which `make lock-check` could not show the UDS locked, with the reason its architecture file gives (`ARCH_LOCK_OPEN_REFUSED`): an AVR board whose profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, and each Cortex-M board (`CM_LOCK_NONE_WHY`; [`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md), "The protection, per Cortex-M board"). An architecture file that defines no reason is refused as well. Before the UDS is drawn the target reads the lock byte (`ARCH_LOCK_OPEN` in `mk/arch/avr.mk`) and writes nothing when `LB1` or `LB2` is programmed or the byte cannot be read, so a second run cannot replace a locked part's identity. `LB1` and `LB2` are bits 0 and 1 there, and a `BOOT_LOCK_PROGRAMMED` that puts them elsewhere is refused. A programmer reached over a network (`ISP_PORT=net:...`) is refused before the draw, and so is a run without `BENCH_PUBKEY`, the bench key's public half that `BOOT_PUBKEY` must not be. The byte values in avrdude's verification errors are masked. After the write the target reads the `EESAVE` fuse back and fails unless it is programmed. `scripts/test_boot_flash_uds.py` (`make scripts-test`), over a stand-in `avrdude`: the written image differs from the release only in the key and UDS slots, no command line, output or file holds the UDS, a private key, the bench key, a missing `BENCH_PUBKEY`, a network programmer, a locked part and an unreadable lock byte are refused with no write, a part left without `EESAVE` fails, and the last line names `make lock-check` with the programmer that wrote the part. The lock bits are the operator's last `avrdude` step ([`architecture.md`](architecture.md), data flow), and no tool sets them: the write cannot be undone without a chip erase. `make lock-check` (`mk/boot.mk`, `ARCH_LOCK_CHECK` in `mk/arch/avr.mk`) reads the lock byte back and refuses to call the part provisioned unless every bit of the profile's `BOOT_LOCK_PROGRAMMED` reads programmed, naming each that does not; a board whose profile names none is refused. `scripts/test_lock_check.py` (`make scripts-test`), literal lock bytes on the ATmega2560: `0x0C` and `0x00` pass, `0xFF` and the factory `0xCF` refused with the bits named, `0x1C` refused naming `BLB11 (bit 4)` alone, the ATtiny85 (no boot section, no expected value) refused before `avrdude` runs; the ATmega328P and ATmega32U4 by literal too, `0x0C` passing, `0xFF` refused, one bit short refused naming it. Every ATmega profile names `LB1 LB2 BLB11 BLB12` (`0x33`) from its data sheet's Lock Bit Byte table and Boot Loader Lock Bits section ([`../reference/README.md`](../reference/README.md), "Board sources"; [`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md), "The lock byte, per board"); `BLB0` stays unprogrammed because it guards the application section, which `tfw-boot` must read to verify and write to install an update. |
 | R7 | EESAVE is programmed at the first boot flash | met | `make boot-flash BOOT_FIRST_FLASH=1` (`mk/arch/avr.mk`, `ARCH_BOOT_FIRST_FLASH`): it writes the profile's `BOOT_EESAVE_FUSE` with `BOOT_EESAVE_BIT` cleared and no other bit changed, worked out from the byte it read, reads it back, and refuses before the chip erase unless it holds. Without `BOOT_FIRST_FLASH=1` it refuses the erase while `EESAVE` is unprogrammed. `scripts/test_boot_flash_eesave.py` (`make scripts-test`), against a stand-in `avrdude` on every board whose profile names `EESAVE`: refused and nothing written; the one bit written, then the flash; a write that does not hold refused before the flash; an already programmed part flashed with no fuse write |
-| R8 | The factory record is written together with it | met | the factory record is the board's state before its first write, the `FACTORY_*` lines `make board-restore` reads, not `tfwprov --record` (the provisioning record: the UEID and the DeviceID key, written at bake and commit). The same `BOOT_FIRST_FLASH=1` step reads every fuse byte, the lock byte, the EEPROM and the flash, and writes `build/factory-<board>-<UTC>.mk` with the two raw reads, before its one fuse write. `scripts/test_boot_flash_eesave.py` (`test_first_flash_writes_the_record_then_eesave_then_flashes`: every read before the fuse write, each byte in the record as read; `test_first_flash_refuses_when_eesave_does_not_hold`: the record stays) |
+| R8 | The factory record is written together with it | met | the factory record is the board's state before its first write, the `FACTORY_*` lines `make board-restore` reads, not `tfwprov --record` (the provisioning record: the UEID and the DeviceID key, written at bake and commit). The same `BOOT_FIRST_FLASH=1` step reads every fuse byte, the lock byte, the EEPROM and the flash, and writes `build/records/factory-<board>-<UTC>.mk` with the two raw reads, before its one fuse write. `scripts/test_boot_flash_eesave.py` (`test_first_flash_writes_the_record_then_eesave_then_flashes`: every read before the fuse write, each byte in the record as read; `test_first_flash_refuses_when_eesave_does_not_hold`: the record stays) |
 
 ## Exported surface
 
@@ -200,7 +200,10 @@ also asked with `ETH=0` and with `ETH=1`. Then come every extra row of
 `firmware-matrix-list` and the example application (`test/app/example`) on
 each board's first tier. Each of these is asked with `PROVISION=0`, and with
 `PROVISION=1` too unless make's `provision-backend` answers `none`: such a tier
-has no provisioning backend, and make refuses its `PROVISION=1`.
+has no provisioning backend, and make refuses its `PROVISION=1`. A matrix row
+that sets `PROVISION=1` itself ([below](#the-provisioning-images-size)) is a jig
+image: it is asked once, as one, and its board's production images are asked as
+before.
 
 - A production image (`PROVISION=0`) links no provisioning unit:
   `src/caps/provision.c`, any `src/caps/provision_*.c` and any
@@ -228,6 +231,23 @@ holds it to R5. It asks make for every board's bake list
 element's driver, an architecture's own provider, other element code, and the
 bus the element sits on. Each list must hold `tools/platform-bake/bake.c`, or
 the probe read nothing.
+
+### The provisioning image's size
+
+The ATmega328P and the ATmega2560 each name their provisioning image as a row
+(`atecc608a:PROVISION=1` in `BOARD_ROWS`, `boards/<board>/profile.mk`), so
+`make firmware-matrix`, and with it `make build`, builds it and fails when it is
+over the board's flash or RAM budget. On the ATmega328P the same check reads the
+deepest stack path. `scripts/test_board_rows.py` holds both rows in the list.
+
+| Image | Flash, bytes | RAM, bytes |
+|---|---|---|
+| `BOARD=atmega328p CRYPTO=atecc608a PROVISION=1` | 19 250 / 28 672 | 883 / 1 024 |
+| `BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1` | 31 310 / 65 536 | 1 199 / 2 048 |
+
+Measured with avr-gcc 14.2.0. The ATmega2560's is the Ethernet image, that
+board's default. The rows are not in a release: `make provenance` records each
+board's tiers (`board-tiers`), never the matrix.
 
 ## Invariants
 
@@ -406,24 +426,73 @@ Sources:
 [DS40002237A](https://ww1.microchip.com/downloads/en/Appnotes/Migrating-from-the-ATECC608A-to-the-ATECC608B-DS40002237A.pdf),
 [ECC608 Trust Click schematic v100](https://download.mikroe.com/documents/add-on-boards/click/ecc608-trust-click/ecc608-trust-click-schematic.pdf).
 
-**The slot map is an open owner decision.** The `--commit` sequence above
-assumes a blank part. The TFLXTLS is not blank: its zones are locked, so
-`tfwprov --commit` refuses it. Its slot policies (DS40002515B §3.2.3) do not
-match ours:
+### The slot map
+
+The map is decided, option (a1) of
+[the slot-map ADR](adr-trustflex-608c-slot-map.md#decision), and it is not built
+yet. The `--commit` sequence above assumes a blank part. The TFLXTLS is not
+blank: its zones are locked, so `tfwprov --commit` refuses it. Its slot policies
+(DS40002515B §3.2.3) do not match the slots a blank part takes:
 
 - Slot 0 holds a permanent primary key that Microchip generated. It signs
   external messages, so it can serve as the DeviceID, but `ProvGenKey` cannot
   replace it.
 - Slot 1, where `SlotUDS` points, is an internal-sign private key, not a secret,
   so the CDI HMAC fails. The element tier therefore answers `NOT_PROVISIONED`.
-- A 32-byte secret fits only slot 5. That slot takes an encrypted write under
-  the slot-6 I/O protection key, which needs GenDig, and the driver does not
-  implement it.
+- Slot 6, the I/O protection key's, takes a 32-byte secret in a clear write until
+  it is slot-locked, unless Microchip fixed it at manufacture. The firmware uses
+  no command whose output that key protects. Slot 5 takes a secret only in an
+  encrypted write, which needs GenDig, and the driver does not implement it.
 - The secure-boot public key belongs in slot 15, not slot 2.
 
-`SlotUDS` is pinned in `sdk/go/provision.go`, so moving it is a wire-visible
-choice for the owner, not a driver fix. The shipped layout, the options and a
-proposed answer are in [the slot-map ADR](adr-trustflex-608c-slot-map.md).
+| Role | ATmega328P and ATmega2560, which carry the part | Every other board |
+|---|---|---|
+| DeviceID | slot 0, as shipped | slot 0 |
+| UDS | slot 6, seeded, checked, then slot-locked | slot 1 |
+| Image-signing public key | slot 15, written, checked, then slot-locked | slot 2 |
+| Boot counter | counter 0 | counter 0 |
+
+The slot numbers become board-profile data. `SlotUDS` and `SlotImageSigning`
+keep their values in `sdk/go/provision.go`, which gains a constant for slot 6.
+The wire is extended only, in the provisioning image:
+
+| Id | Role | Request and reply |
+|---|---|---|
+| `0x7D` | slot lock: locks the board's UDS slot or image slot, for good | begins `[slot:1]`; the rest is open |
+| `0x7E` | configuration read: one of the zone's four 32-byte blocks; writes nothing | `[block:1]`, 0 to 3; 32 bytes |
+
+`PROV_SEED_UDS` is to accept its own board's UDS slot. `PROV_WRITE_PUBKEY`
+already accepts slot 15.
+
+`tfwprov`'s plan for the part reads the whole configuration zone first and
+stops, before any write, when slot 6 or 15 cannot be written, when either is
+slot-locked already, or when slot 0 is tied to the persistent latch. It then:
+
+1. reads slot 0's public point for the record
+2. seeds the UDS into slot 6
+3. writes the image-signing key into slot 15 and reads it back
+4. checks an HMAC keyed by slot 6 and a stored-mode Verify on slot 15, both
+   before any lock
+5. locks slot 6 — **irreversible**
+6. locks slot 15 — **irreversible**
+
+Not built yet, in the order of [the plan](../plans/1895.md), which also holds
+the choices still open to the owner:
+
+- the slot numbers as board data: `src/crypto/atecc608a/atecc.h` and
+  `boot/verify/verify_atecc608a.c` name slots 0, 1 and 2 for every board, and
+  `PROV_SEED_UDS` refuses slot 6 with `TFW_ERR_RANGE`
+- the two commands: every image answers `TFW_ERR_UNKNOWN_CMD` to `0x7D` and
+  `0x7E`
+- the plan in `tfwprov`: its `--dry-run`, `--commit` and `--verify` know a blank
+  part's slots only
+- the bench read of a real part's configuration zone, with no write. It answers
+  whether slots 6 and 15 can be written and whether slot 0 is latched; that slot
+  6 keys an HMAC and that Verify accepts slot 15 are
+  [open bench questions](adr-trustflex-608c-slot-map.md#open-questions-for-the-owner)
+  too, answered by the checks before the locks
+- the slot locks of one real part and its enrolment, `make hw-enroll`, held
+  until the version 1 release candidate
 
 ## Test strategy
 
@@ -443,7 +512,7 @@ proposed answer are in [the slot-map ADR](adr-trustflex-608c-slot-map.md).
 | Go unit (wire) | `sdk/go/cmd/tfwprov/uds_test.go`, over a fake that answers as `src/caps/provision_uds.c` does | the eFuse-UDS steps, and `provision` on such a part: a commit that records the point and names the tier, a second commit refused with no burn, `--dry-run` and `--verify` that only read, a failed burn and a lost reply, `SlotDeviceID` in every frame, `--config` refused here and required on an element with no further frame, and the `PROVISION=1` hint kept for every other `PROV_INFO` error |
 | Go unit (wire) | `sdk/go/cmd/tfwprov/noeeprom_test.go` | every `tfwprov` wire mode (`provision`: `--dry-run`, `--verify`, `--commit` on a blank, config-locked and locked element, `--commit` refused at each step, and the three modes on an eFuse-UDS part that is empty, provisioned, fails the burn or loses its reply) sends no frame whose id `src/core/commands.def` gates on `TFW_FEATURE_EEPROM` other than a read (R5); the same recorder, sent an `EEPROM_WRITE`, flags it |
 | Build (ISP recipe) | `scripts/test_boot_flash_eesave.py`, under `make scripts-test` | `make boot-flash` run for real against a stand-in `avrdude` that holds a part's fuse bytes, with the EESAVE fuse, bit and part asked of each board's profile: the refusal, the first boot flash (factory record, then the one bit, then the flash, R7 and R8), a fuse write that does not hold, an already programmed part, and `BOOT_FIRST_FLASH=1` with `BOOT_EEPROM_RESTORE=1` refused |
-| Build (lock read-back) | `scripts/test_lock_check.py`, under `make scripts-test` | `make lock-check` run for real against the same stand-in `avrdude`, with literal lock bytes against the ATmega2560's `BOOT_LOCK_PROGRAMMED`: the operator's `0x0C` and `0x00` pass; `0xFF`, the factory `0xCF` and one bit short (`0x1C`) refused with each unprogrammed bit named; an unreadable lock byte refused; a board whose profile names no bit (the ATtiny85) refused before `avrdude` runs; no call writes. The ATmega328P and ATmega32U4 by literal against their own profiles: `0x0C` passes, `0xFF` refused, one bit short (`0x2C`, `0x0D`) refused naming that bit (R6) |
+| Build (lock read-back) | `scripts/test_lock_check.py`, under `make scripts-test` | `make lock-check` run for real against the same stand-in `avrdude`, with literal lock bytes against the ATmega2560's `BOOT_LOCK_PROGRAMMED`: the operator's `0x0C` and `0x00` pass; `0xFF`, the factory `0xCF` and one bit short (`0x1C`) refused with each unprogrammed bit named; an unreadable lock byte refused; a board whose profile names no bit (the ATtiny85) refused before `avrdude` runs; no call writes. The ATmega328P and ATmega32U4 by literal against their own profiles: `0x0C` passes, `0xFF` refused, one bit short (`0x2C`, `0x0D`) refused naming that bit. Each Cortex-M and ESP32 board refused with its own reason and no probe call, also when the command line or the environment empties the reason; an architecture file that defines no reason refused (R6) |
 | Simulator / tfwsim | `sdk/go/cmd/tfwctl/e2e_firmware_test.go` (`TestFirmwareEEPROM`) | wire-level EEPROM reserved-region enforcement (`tfwctl eeprom-write` refused at `0x000`, at `0x0C0`, the old end, and across `0x13F`, the reserved region's last byte; written and read back at `0x180`) exercised against the real firmware build, not a model |
 | Integration (simavr) | `test/integration/simavr/boot_harness.c`'s `test_signed_image_boots` | a serial baked into the emulated EEPROM reaches `ATTEST`'s `DeviceID` over the real wire, through `tfw_platform_id_init`, on the real compiled application — end to end, not mocked |
 

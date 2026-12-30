@@ -1,6 +1,8 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tools/tfwsim/boot_host.c -- the real tfw-boot in front of the soft simulator
- * (sim_boot.h, #52).
+ * (sim_boot.h).
  *
  *   --boot-key FILE    the P-256 public key tfw-boot verifies with: 64 raw bytes,
  *                      X then Y, big-endian (micro-ecc's form). Turns the
@@ -23,13 +25,15 @@
  * status 3: recovery on this build serves no UART (BOOT_OTA=0), so there is
  * nothing more the device would say.
  *
- * Without the key, nothing here runs and a reset is the mock's count.
+ * Without the key no boot pass runs and a reset is the mock's count;
+ * --app-image or --boot-floor without it is an error, exit status 2.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "sim_boot.h"
+#include "sim_file.h"
 #include "boot_host.h"
 #include "boot_platform.h"
 #include "hal_mock.h"
@@ -53,23 +57,16 @@ static uint8_t     enabled;
 static const char *image_path;
 static const char *floor_arg;
 
+/* The file's bytes into buf; -1, reported, when it does not fit. */
 static int read_file(const char *path, uint8_t *buf, size_t cap, size_t *len)
 {
-    FILE  *f = fopen(path, "rb");
-    size_t n;
+    uint8_t *file = sim_read_file("tfwsim", path, cap, len);
 
-    if (f == NULL) {
-        perror(path);
+    if (file == NULL) {
         return -1;
     }
-    n = fread(buf, 1u, cap, f);
-    if (n == cap && fgetc(f) != EOF) {
-        fprintf(stderr, "tfwsim: %s is longer than %zu bytes\n", path, cap);
-        (void)fclose(f);
-        return -1;
-    }
-    (void)fclose(f);
-    *len = n;
+    memcpy(buf, file, *len);
+    free(file);
     return 0;
 }
 
@@ -183,6 +180,10 @@ int tfwsim_boot_power_on(void)
     if (!enabled) {
         if (image_path != NULL) {
             fprintf(stderr, "tfwsim: --app-image needs --boot-key\n");
+            return 2;
+        }
+        if (floor_arg != NULL) {
+            fprintf(stderr, "tfwsim: --boot-floor needs --boot-key\n");
             return 2;
         }
         return 0;

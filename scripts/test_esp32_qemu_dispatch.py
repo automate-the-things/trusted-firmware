@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The ESP32 QEMU dispatch workflow's drift guard (#1428, Tenant Agent
-2026-12-07 09:12Z on #1429).
+"""The ESP32 QEMU dispatch workflow's drift guard: the workflow repeats a
+job of ci.yml, and the two must not part.
 
 .github/workflows/esp32-qemu-dispatch.yml runs ci.yml's esp32-qemu-test on
 any branch by workflow_dispatch, in its own workflow so ci.yml's literal
@@ -10,8 +10,9 @@ any branch by workflow_dispatch, in its own workflow so ci.yml's literal
       file itself, and nothing else;
   D2  no job is named `CI Gate`, and no job or workflow name is an
       expression (an expression could render as `CI Gate`);
-  D3  its one job's steps equal ci.yml's esp32-qemu-test steps, `if:` keys
-      aside, so a change to one fails here until the other follows.
+  D3  its test job's steps equal ci.yml's esp32-qemu-test steps, `if:` keys
+      aside, so a change to one fails here until the other follows. Its two
+      other jobs resolve and build the image that job runs on.
 
 Standard library only; the workflow text is read with test_ci_workflow_text.load.
 
@@ -71,7 +72,7 @@ class Esp32QemuDispatchTests(unittest.TestCase):
     def test_d2_no_ci_gate_name(self):
         self.assertEqual(self.wf["name"], "ESP32 QEMU dispatch")
         jobs = self.wf["jobs"]
-        self.assertEqual(sorted(jobs), ["esp32-qemu-dispatch"])
+        self.assertEqual(sorted(jobs), ["esp32-image", "esp32-qemu-dispatch", "preflight"])
         for jid, job in jobs.items():
             name = job.get("name", jid)
             self.assertNotIn("${{", name, f"job {jid}: name is an expression")

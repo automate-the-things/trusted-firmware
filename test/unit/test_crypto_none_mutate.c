@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for src/crypto/none/provider.c (#163). test_crypto_none
  * kills every mutant of the refusals and of the drain itself; the one it

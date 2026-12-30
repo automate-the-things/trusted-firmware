@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* Seeded mutation of the state the application reads at start-up and did not
  * write itself (#75, #77): the RAM handoff tfw-boot leaves (src/core/handoff.c),
  * the platform block in EEPROM (src/core/platform_id.c, the floor reader

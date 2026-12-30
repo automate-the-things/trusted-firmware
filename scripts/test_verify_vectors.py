@@ -42,6 +42,17 @@ AGREE = [
     "OTA_ACTIVATE vectors agree: 1 value, both languages",
 ]
 
+# One vector of each family that is compared by name: what the script calls the
+# family, the C macro and the Go constant.
+FAMILIES = [
+    ("SYS_INFO reply", "TFWV_SYSINFO_OLD_REPLY", "SysInfoOldReply"),
+    ("CAPS reply", "TFWV_CAPS_PIN13_REPLY", "CapsPin13Reply"),
+    ("APP_INFO reply", "TFWV_APPINFO_REFUSED_REPLY", "AppInfoRefusedReply"),
+    ("APP_CMD", "TFWV_APPCMD_TRAILING_REQUEST", "AppCmdTrailingRequest"),
+    ("application evidence", "TFWV_APPEV_WITH_UCCS", "AppEvWithUccs"),
+    ("image trailer", "TFWV_TRAILER_DEVIMAGE_SPAN", "TrailerDevImageSpan"),
+]
+
 
 class TestVerifyVectors(unittest.TestCase):
     def setUp(self):
@@ -119,7 +130,8 @@ class TestVerifyVectors(unittest.TestCase):
     def test_sysinfo_string_drift(self):
         self.edit(G, r'^\tSysInfo[A-Za-z]* *= *"', lambda l: l.replace('"\\x78', '"\\x79', 1))
         r = self.run_script()
-        self.assertFails(r, f"string vector(s) in {G} with no counterpart in {C}:", "\\x79")
+        self.assertFails(r, "SYS_INFO reply vectors differ:",
+                         f"  {C}: sysinfooldreply 78", f"  {G}: sysinfooldreply 79")
 
     # (5) Two CAPS replies that swap names: same value set, different pairing.
     def test_caps_swapped(self):
@@ -298,6 +310,254 @@ class TestVerifyVectors(unittest.TestCase):
                 self.setUp()
                 self.edit(C, rf"^#define {name}\b", lambda l: l.replace("TFWV_", "GONE_", 1))
                 self.assertFails(self.run_script(), C)
+
+    # (16) The SHA-256 and HMAC inputs are read as C reads them, one fragment at
+    # a time. Each refused spelling is one that bash alone reads as the old bytes.
+    def test_input_spelling(self):
+        for name, old, new, ok in (
+                ("TFWV_HMAC_TC1_DATA", '"Hi There"', r'"\x4" "8i There"', False),
+                ("TFWV_HMAC_TC1_DATA", '"Hi There"', r'"\0110i There"', False),
+                ("TFWV_HMAC_TC1_DATA", '"Hi There"', r'"\x48i" " There"', True),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\x6" "1bc"', False),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\0141bc"', False),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\x61bc"', False),
+                ("TFWV_SHA256_ABC_INPUT", '"abc"', r'"\x61" "bc"', True)):
+            with self.subTest(name, new=new):
+                self.setUp()
+                lines, i = self.read(C), self.value_line(name)
+                self.assertIn(old, lines[i])
+                lines[i] = lines[i].replace(old, new, 1)
+                self.write(C, lines)
+                r = self.run_script()
+                if ok:
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                else:
+                    self.assertFails(r, f"{name} in {C} is not plain text and \\xHH: ")
+
+    # (17) C reads every hex digit after \x and Go two, so a frame the two sides
+    # spell alike is the same bytes only when it is \xHH throughout.
+    def test_frame_not_hex_escapes_fails(self):
+        c_line = '#define TFWV_FRAME_EXTRA "%s"'
+        for text in (r"\x0a5", r"\xa", r"\xa5A", r"\012", ""):
+            with self.subTest(text):
+                self.setUp()
+                self.edit(C, r"^#define TFWV_CRC_CHECK_RESULT ",
+                          lambda l: l + "\n" + c_line % text)
+                self.edit(G, r"^\tCRCZeroZero *= ", lambda l: l + f'\n\tFrameExtra = "{text}"')
+                self.assertFails(self.run_script(),
+                                 f"wire frame(s) in {C} that are not \\xHH throughout:\n"
+                                 + c_line % text,
+                                 f"wire frame(s) in {G} that are not \\xHH throughout:\n"
+                                 f'\tFrameExtra = "{text}"')
+
+    # (18) A string that a backslash continues on the next line is refused, also
+    # when the fragments that close on their line hold the whole vector.
+    def test_continued_string_fails(self):
+        for name, msg in (
+                ("TFWV_SHA256_ABC_INPUT", "TFWV_SHA256_ABC_INPUT in"),
+                ("TFWV_SHA256_ABC", "TFWV_SHA256_ABC in"),
+                ("TFWV_HMAC_TC1_DATA", "TFWV_HMAC_TC1_DATA in"),
+                ("TFWV_HMAC_TC1", "TFWV_HMAC_TC1 in"),
+                ("TFWV_CSR_CRI", "TFWV_CSR_CRI in"),
+                ("TFWV_CSR_CRI_DIGEST", "TFWV_CSR_CRI_DIGEST in"),
+                ("TFWV_OTA_ACTIVATE_SIG_STRUCTURE", "OTA_ACTIVATE vectors differ:")):
+            for cont in ('"\\x00\\\n\\x00"', '"\\\n00"', '"\\"\\\n00"'):
+                with self.subTest(name, cont=cont):
+                    self.setUp()
+                    lines, i = self.read(C), self.value_line(name)
+                    while lines[i].endswith("\\"):
+                        i += 1
+                    lines[i] += " " + cont
+                    self.write(C, lines)
+                    self.assertFails(self.run_script(), msg)
+
+    # (19) A C CRC result or frame that is more than its literal is reported by
+    # name, also when Go has no counterpart that would miss it.
+    def test_text_after_a_c_literal_fails(self):
+        crc = f"CRC result(s) in {C} that are not one 0x...u literal:\n"
+        frame = f"wire frame(s) in {C} that are not \\xHH throughout:\n"
+        for line, msg in (
+                ("#define TFWV_CRC_EXTRA_RESULT 0xBEEFu + 1u", crc),
+                ("#define TFWV_CRC_EXTRA_RESULT 0xBEEF", crc),
+                ("#define TFWV_CRC_EXTRA_RESULT \\\n  0xBEEFu", crc),
+                ('#define TFWV_FRAME_EXTRA "\\xa5" + 1', frame),
+                ('#define TFWV_FRAME_EXTRA "\\xa5" "\\x01"', frame),
+                ('#define TFWV_FRAME_EXTRA \\\n  "\\xa5"', frame)):
+            with self.subTest(line):
+                self.setUp()
+                self.edit(C, r"^#define TFWV_CRC_CHECK_RESULT ", lambda l: l + "\n" + line)
+                self.assertFails(self.run_script(), msg + line.split("\n")[0])
+
+    # (20) A digit in a CRC macro's name does not hide its value.
+    def test_crc_name_with_a_digit(self):
+        self.edit(C, r"^#define TFWV_CRC_CHECK_RESULT ",
+                  lambda l: l + "\n#define TFWV_CRC_EXTRA2_RESULT 0xBEEFu")
+        self.assertFails(self.run_script(),
+                         f"value(s) in {C} with no counterpart in {G}:", "  0xbeef")
+
+    def run_families(self, *edits):
+        """Run the script on a fresh copy with each (rel, fn) edit made to the
+        line of every vector of FAMILIES: one run shows all six families."""
+        self.setUp()
+        for rel, fn in edits:
+            for _, macro, const in FAMILIES:
+                name = macro if rel == C else const
+                [(old, new)] = self.edit(rel, rf"^(#define |\t){name}\b", fn)
+                self.assertNotEqual(old, new)
+        return self.run_script()
+
+    def assertRefused(self, r, what, rel, name):
+        self.assertFails(r, f"{what} vector(s) in {rel} that are not \\xHH throughout,"
+                            f" or one number for a status:\n  {name} ")
+
+    @staticmethod
+    def first_byte(new):
+        """An edit that spells the first byte of a vector as new."""
+        return lambda l: re.sub(r'"\\x..', lambda _: '"' + new, l, count=1)
+
+    # (21) One byte changed on either side, in each family. A printable character
+    # that changes only its case is a changed byte.
+    def test_family_byte_changed(self):
+        for c_byte, g_byte in ((r"\xee", None), (None, r"\xee"), (r"\x41", r"\x61")):
+            r = self.run_families(*((rel, self.first_byte(b))
+                                    for rel, b in ((C, c_byte), (G, g_byte)) if b))
+            for what, _, const in FAMILIES:
+                with self.subTest(what, c=c_byte, go=g_byte):
+                    self.assertFails(r, f"{what} vectors differ:",
+                                     f"  {C}: {const.lower()} {(c_byte or '')[2:]}",
+                                     f"  {G}: {const.lower()} {(g_byte or '')[2:]}")
+                    self.assertNotIn(f"{what} vectors agree", r.stdout)
+
+    # (22) A byte that is not spelled \xHH is refused by name on each side that
+    # has it: a character whose case differs, a lost escape, an escape that C and
+    # Go read differently, a short one, an octal one, and no byte at all.
+    def test_family_not_hex_escapes_fails(self):
+        for c_byte, g_byte in (("A", "a"), ("41", "41"), (r"\x41A", r"\x41A"),
+                               (r"\x4", r"\x4"), (r"\101", r"\101"), (None, None)):
+            if c_byte is None:
+                c_fn = g_fn = lambda l: l[:l.index('"')] + '""'
+            else:
+                c_fn, g_fn = self.first_byte(c_byte), self.first_byte(g_byte)
+            r = self.run_families((C, c_fn), (G, g_fn))
+            for what, macro, const in FAMILIES:
+                with self.subTest(what, c=c_byte, go=g_byte):
+                    self.assertRefused(r, what, C, macro)
+                    self.assertRefused(r, what, G, const)
+
+    # (23) A name that one side does not have, in each family.
+    def test_family_name_missing(self):
+        for rel, other in ((C, G), (G, C)):
+            r = self.run_families((rel, lambda l: None))
+            for what, _, const in FAMILIES:
+                with self.subTest(what, rel=rel):
+                    self.assertFails(r, f"{what} vectors differ:\n  {other}: {const.lower()} ")
+                    self.assertNotIn(f"  {rel}: ", r.stdout)
+
+    # (24) A vector is one literal on one line: a string or a macro continued on
+    # the next line, a second fragment and text after the literal are refused.
+    def test_family_more_than_a_literal_fails(self):
+        for rel, fn in (
+                (C, lambda l: l.replace('"', '"\\\n', 1)),
+                (C, lambda l: l.replace('"', '\\\n  "', 1)),
+                (C, lambda l: l[:-1] + '\\\n"'),
+                (C, lambda l: l + ' "\\x00"'),
+                (C, lambda l: l + " + 1"),
+                (G, lambda l: l + ' + "\\x00"'),
+                (G, lambda l: l + "[1:]"),
+                (G, lambda l: l.replace("=", "string =", 1))):
+            r = self.run_families((rel, fn))
+            for what, macro, const in FAMILIES:
+                with self.subTest(what, rel=rel, line=fn('X = "Y"')):
+                    self.assertRefused(r, what, rel, macro if rel == C else const)
+
+    # (25) A macro of a family is compared whatever it is called: only a length
+    # and an offset are C's own.
+    def test_family_other_name(self):
+        def extra(tail):
+            return lambda l: l + "\n" + re.match(r"#define TFWV_[A-Z]+_", l).group() + tail
+
+        r = self.run_families((C, extra('EXTRA "\\xa5"')))
+        for what, macro, _ in FAMILIES:
+            with self.subTest(what):
+                key = macro.split("_")[1].lower() + "extra"
+                self.assertFails(r, f"{what} vectors differ:\n  {C}: {key} a5\n")
+        for tail in ("EXTRA_LEN 1u", "EXTRA_HASH_AT 1u"):
+            with self.subTest(tail):
+                r = self.run_families((C, extra(tail)))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    # (26) The bytes are the contract, not how a hex digit is spelled.
+    def test_family_hex_digit_case(self):
+        self.edit(C, r"^#define TFWV_CAPS_PIN13_REPLY\b", lambda l: l.replace(r"\xff", r"\xFF"))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    # (27) An APP_CMD status is one number on each side, and the same one.
+    def test_appcmd_status(self):
+        macro, const = "TFWV_APPCMD_UNKNOWN_STATUS", "AppCmdUnknownStatus"
+        for rel, name, new, same_form in (
+                (C, macro, "8u", True), (G, const, "8", True),
+                (C, macro, "7u + 1u", False), (C, macro, "7", False),
+                (G, const, "7 + 1", False)):
+            with self.subTest(rel, new=new):
+                self.setUp()
+                self.edit(rel, rf"^(#define |\t){name}\b", lambda l: re.sub(r"7u?$", new, l))
+                r = self.run_script()
+                if same_form:
+                    self.assertFails(r, "APP_CMD vectors differ:",
+                                     f"  {C}: appcmdunknownstatus ", f"  {G}: appcmdunknownstatus ",
+                                     f"  {rel}: appcmdunknownstatus 8")
+                else:
+                    self.assertRefused(r, "APP_CMD", rel, name)
+
+    # (28) A status is a number: a string whose hex digits are the other side's
+    # decimal ones is refused by name, however the name spells its last word.
+    def test_status_string_fails(self):
+        macro, const = "TFWV_APPCMD_STOPPED_STATUS", "AppCmdStoppedStatus"
+        for rel, old, name in (
+                (C, macro, macro), (C, macro, "TFWV_APPCMD_STOPPEDSTATUS"),
+                (G, const, const), (G, const, "AppCmdStoppedstatus")):
+            with self.subTest(rel, name=name):
+                self.setUp()
+                self.edit(rel, rf"^(#define |\t){old}\b",
+                          lambda l: re.sub(r"\b19u?$", r'"\\x19"', l.replace(old, name)))
+                self.assertRefused(self.run_script(), "APP_CMD", rel, name)
+
+    # (29) Two names of one side that compare as the same name are refused by
+    # name, also where the other side has the same two values under them.
+    def test_family_names_that_become_one_fail(self):
+        twin = {C: lambda n: "".join(n.rsplit("_", 1)),
+                G: lambda n: n[:-1] + n[-1].upper()}
+
+        def add_twin(rel):
+            def fn(line):
+                name = re.search(r"\w+", line.removeprefix("#define")).group()
+                return line + "\n" + self.first_byte(r"\xee")(line.replace(name, twin[rel](name)))
+            return fn
+
+        for rels in ((C,), (G,), (C, G)):
+            r = self.run_families(*((rel, add_twin(rel)) for rel in rels))
+            for what, macro, const in FAMILIES:
+                for rel, name in ((C, macro), (G, const)):
+                    with self.subTest(what, rels=rels, rel=rel):
+                        clash = (f"{what} vectors in {rel} whose names differ only in case or"
+                                 f" underscores:\n  {name} and {twin[rel](name)}\n")
+                        self.assertEqual((r.returncode, clash in r.stdout), (1, rel in rels))
+
+    # (30) So are two such names with others of the family before, between and
+    # after them: each name is held against all the earlier ones.
+    def test_family_names_that_become_one_apart_fail(self):
+        for rel, name, twin, after in (
+                (C, "TFWV_APPCMD_BLINK_REPLY", "TFWV_APPCMD_BLINKREPLY", "TFWV_APPCMD_UNKNOWN_STATUS"),
+                (G, "AppCmdBlinkReply", "AppCmdBlinkReplY", "AppCmdUnknownStatus")):
+            with self.subTest(rel):
+                self.setUp()
+                line = next(l for l in self.read(rel) if re.match(rf"(#define |\t){name}\b", l))
+                self.edit(rel, rf"^(#define |\t){after}\b",
+                          lambda l: l + "\n" + line.replace(name, twin))
+                self.assertFails(self.run_script(),
+                                 f"APP_CMD vectors in {rel} whose names differ only in case or"
+                                 f" underscores:\n  {name} and {twin}\n")
 
 
 if __name__ == "__main__":

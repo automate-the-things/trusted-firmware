@@ -3,7 +3,7 @@
 /*
  * A register model of the RP2350's I2C0 (DW_apb_i2c) with one device on the
  * bus, for test_rp2350_i2c.c. i2c_model.c defines the register hook the
- * stand-in cm_regs.h (boot/hal/cortex-m/rp2350/test/) sends every register
+ * stand-in cm_regs.h (boot/hal/cortex-m/test/) sends every register
  * access to; the test sets the device and the faults up in rp_i2c and reads
  * back what reached the wire.
  */

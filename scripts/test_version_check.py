@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# The Makefile checks VERSION on every build (review #1645 round 3), not only
+# The Makefile checks VERSION on every build, not only
 # under ALIAS_UCCS_V3=1: `make version` echoes it in a recipe and mk/boot.mk
 # names a file with it, so text a shell or a C comment misreads is refused
 # while make parses, before any recipe runs, and a make function in it never

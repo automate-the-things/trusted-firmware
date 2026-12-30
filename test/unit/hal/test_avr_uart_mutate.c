@@ -51,6 +51,7 @@ static uint8_t *reg(unsigned r)
     return &regs[mine + r];
 }
 
+#define UDRE  5u
 #define UDRIE 5u
 #define TXC   6u
 #define U2X   1u
@@ -61,11 +62,26 @@ static void rx_isr(uint8_t b)
     TFW_UART_RX_VECT();
 }
 
-/* One data-register-empty interrupt: what it wrote to UDR, or -1 for none. */
+/* One data-register-empty interrupt: what it wrote to UDR, or -1 for none.
+ * UDRE reads set when it runs, so a UCSRA without it was written by the
+ * interrupt. That write is done as the USART does it: a 1 to TXC clears TXC, a
+ * 0 leaves it, and the error flags must be written 0. */
 static int udre_isr(void)
 {
-    *reg(R_UDR) = 0xC9u;    /* sent by no test */
+    uint8_t before = (uint8_t)(*reg(R_UCSRA) | (1u << UDRE));
+    uint8_t after;
+
+    *reg(R_UCSRA) = before;
+    *reg(R_UDR)   = 0xC9u;    /* sent by no test */
     TFW_UART_UDRE_VECT();
+    after = *reg(R_UCSRA);
+    if ((after & (1u << UDRE)) == 0u) {
+        TEST_ASSERT_EQUAL_HEX8(1u << U2X, after & (uint8_t)~(1u << TXC));
+        if ((after & (1u << TXC)) != 0u) {
+            before = (uint8_t)(before & (uint8_t)~(1u << TXC));
+        }
+        *reg(R_UCSRA) = before;
+    }
     return *reg(R_UDR) == 0xC9u ? -1 : *reg(R_UDR);
 }
 
@@ -235,8 +251,24 @@ static void test_transmit_ring_holds_ring_minus_one(void)
     }
 }
 
+/* Runs first: the unit's own record of having sent is as reset leaves it. TXC
+ * is clear and stays so until a frame ends, so idle has to read 1 without it,
+ * or a reset asked for before the first byte would wait for ever. */
+static void test_idle_before_the_first_byte(void)
+{
+    TEST_ASSERT_BITS_LOW(1u << TXC, *reg(R_UCSRA));
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+    TEST_ASSERT_EQUAL_INT(-1, udre_isr());                     /* sends nothing */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try(0x01u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
+}
+
 static void test_idle_needs_both_an_empty_ring_and_txc(void)
 {
+    /* Once a byte has been sent, TXC decides. */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try(0x5Au));
+    TEST_ASSERT_EQUAL_INT(0x5A, udre_isr());
     *reg(R_UCSRA) = 0x00u;
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
     *reg(R_UCSRA) = (uint8_t)(1u << TXC);
@@ -248,6 +280,11 @@ static void test_idle_needs_both_an_empty_ring_and_txc(void)
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try(0x01u));
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
     TEST_ASSERT_EQUAL_INT(0x01, udre_isr());
+    /* The byte is shifting out: the TXC of the frame before it does not count. */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
+    TEST_ASSERT_EQUAL_INT(-1, udre_isr());
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
+    *reg(R_UCSRA) |= (uint8_t)(1u << TXC);                     /* its frame ends */
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
 }
 
@@ -268,6 +305,7 @@ static void test_init_empties_both_rings(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_idle_before_the_first_byte);
     RUN_TEST(test_init_programs_divisor_and_frame);
     RUN_TEST(test_init_refuses_a_rate_ubrr_cannot_hold_and_writes_nothing);
     RUN_TEST(test_receive_in_order_and_empty_leaves_out_alone);

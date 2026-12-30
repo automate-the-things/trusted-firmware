@@ -32,7 +32,7 @@ shown=0
 if [ -r "$err" ]; then
 	# collect2's "ld returned 1 exit status" wraps every failure and names
 	# none, so it does not count as a cause: a log whose only error line is
-	# collect2's is shown whole (Codex P1 on #531).
+	# collect2's is shown whole.
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
 		*collect2:* | *"ld returned"*) ;;

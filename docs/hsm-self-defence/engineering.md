@@ -16,8 +16,8 @@ of the i.MX 95 port". Policy format and check:
 
 | Code | Today | What the row needs from it |
 |---|---|---|
-| `tfw_suit_read` (`src/core/suit.h:75`) | Reads and authenticates an envelope against the board's image key; detached payload only | A key argument and the integrated payload (ADR D1, D3), slice 1. **Met:** `tfw_suit_read_integrated` (`src/core/suit_integrated.c`), beside `tfw_suit_read` so no image link grows; vectors `SUIT_POLICY_*` and `SUIT_TENANT_PUB`; `test/unit/test_suit_integrated.c` |
-| `tfw_suit_gate` (`src/core/suit.h:139`) | The image gate before activation | Unchanged, with its vectors |
+| `tfw_suit_read` (`src/core/suit.h:89`) | Reads and authenticates an envelope against the board's image key; detached payload only | A key argument and the integrated payload (ADR D1, D3), slice 1. **Met:** `tfw_suit_read_integrated` (`src/core/suit_integrated.c`), beside `tfw_suit_read` so no image link grows; vectors `SUIT_POLICY_*` and `SUIT_TENANT_PUB`; `test/unit/test_suit_integrated.c` |
+| `tfw_suit_gate` (`src/core/suit.h:153`) | The image gate before activation | Unchanged, with its vectors |
 | `TFW_SUIT_VENDOR_ID` (`include/tfw/config.h`), `TFW_SUIT_CLASS_ID` (`boards/*/board_profile.h`) | Vendor id; one class id per board | Two more class ids per board that runs the row (ADR D2), in its board profile. **Met:** `TFW_SUIT_POLICY_CLASS_ID` and `TFW_SUIT_SCRIPT_CLASS_ID` in every profile with an image class id (atmega328p, atmega2560, atmega32u4, esp32-qemu, esp32p4-poe, frdm-imx95-m7) and in mps2-an505's, all zero by default in `include/tfw/config.h` (no class); `tfw_suit_read_integrated` holds them and returns the kind |
 | `tools/suit-emit/` | Emits image envelopes for the vectors | Emits policy sets and scripts, signed with a throwaway test key |
 | `testdata/suit_vectors.h` | Literal SUIT vectors | New literal vectors beside the old ones; no old vector changes |
@@ -30,15 +30,18 @@ slice 2); the channel commands `0x76`–`0x7A` (`src/core/hsm_cmd.c`, slice 4)
 and `0x7C` (slice 11b-1); their tests are under Requirements. Slice 3 links
 the engine and its loop (`src/core/hsm_loop.c`) into the mps2-an505 QEMU image
 (`boards/mps2-an505/profile.mk`, `HSM := 1`). The port the engine acts
-through is `src/core/hsm_port.h`, four functions: `tfw_hsm_port_act` (A1–A6,
+through is `src/core/hsm_port.h`, five functions: `tfw_hsm_port_act` (A1–A6,
 `TFW_HSM_ACT_*` in `src/core/hsm.h`), `tfw_hsm_port_key` (ADR D3),
-`tfw_hsm_port_sense` and `tfw_hsm_port_measure`. Its implementations are
-tfwsim's (`tools/tfwsim/hsm_port.c`: act, measure, key), QEMU's
-(`src/hal/cortex-m/mps2/hsm_port.c`: all four), the i.MX 95's
-(`src/hal/cortex-m/imx95/hsm_port.c`: all four; the key is
+`tfw_hsm_port_sense`, `tfw_hsm_port_measure` and `tfw_hsm_port_notice` (the
+tamper-event record, which `src/core/hsm_notice.c` writes). Its
+implementations are tfwsim's (`tools/tfwsim/hsm_port.c`: act, measure, key,
+notice), QEMU's (`src/hal/cortex-m/mps2/hsm_port.c`: all five), the i.MX 95's
+(`src/hal/cortex-m/imx95/hsm_port.c`: all five; the key is
 `TFW_IMX95_HSM_TENANT_PUB`, all zero) and
 the unit tests' (`test/unit/test_hsm_engine.c`, `test/unit/test_hsm_cmd.c`,
-`test/unit/test_hsm_loop.c`).
+`test/unit/test_hsm_loop.c`). The notice answers `TFW_ERR_UNSUPPORTED` in
+tfwsim, in QEMU and, until slice 5 of [plan 50](../plans/50.md), on the
+i.MX 95.
 
 ### On main from row imx95
 
@@ -287,7 +290,7 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 | 20 | Seam to go-xkms: the keys locked or wiped are go-xkms's, and its SPEC names the seam | **Met on this side**: go-xkms's rows `ele-cross-domain-lock` (go-xkms#1802) and `hsm-self-defence` (go-xkms#2655) name it, and the remainder is tracked there: the M7's signed request, and go-xkms's question at its start before it opens the key store (#50 plan question 5, slice 11). Whether the M7 may delete the keys itself waits on the i.MX 95 Security Reference Manual (architecture Q4). The seam's text on this side is architecture.md §6 | — (docs: `docs/hsm-self-defence/architecture.md` §6) | — |
 | 21 | Seam to go-trusted-platform: policies and scripts arrive through its control plane (`hsm-device-lifecycle`); A6 is read back after recovery | **Partial.** The record and its read are met over a RAM store; the durable store is open (ADR `adr-a6-durable-store.md`, PROPOSED, option (c)) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c`, `test/unit/test_hsm_record_fail.c`; `TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe` (`sdk/go/hsm_record_tfwsim_test.go`) |
 | 22 | The A55 detector, the NPU model, the IMA log and the System Manager are outside; the model work starts only after the HSM node runs | **Met** by omission: no code of ours for them | — | — |
-| 23 | Before a response acts, the A55 is sent the tamper-event record; it causes quarantine only, and only the signed request locks go-xkms's store or deletes a key | **Open**: slice 1 (host) and slice 5 (the board's channel) of [plan 50](../plans/50.md) | — | — |
+| 23 | Before a response acts, the A55 is sent the tamper-event record; it causes quarantine only, and only the signed request locks go-xkms's store or deletes a key | **Partial: host.** The record, its place in each response and the resend while lockdown is latched (slice 1 of [plan 50](../plans/50.md)). Open: the board's channel (slice 5), until which the i.MX 95 port refuses the record, and the signed request (slice 7) | `src/core/hsm_notice.c`, `src/core/crc32.c`, `src/core/hsm_engine.c`, `src/core/hsm_port.h` | `test_the_record_is_the_contracts_vector`, `test_the_sequence_starts_at_one_and_rises` (`test/unit/test_hsm_notice.c`); `test_a_lockdown_sends_the_notice_before_its_first_action`, `test_a_stop_is_announced_before_the_a55_goes_off`, `test_a_response_that_only_records_sends_no_notice`, `test_a_wipe_sends_no_zeroisation_code`, `test_a_refused_notice_changes_no_action` (`test_hsm_engine.c`); `test_a_heartbeat_while_latched_sends_the_notice_again` (`test_hsm_cmd.c`); `test_the_boards_notice_is_unsupported_without_a_channel` (`test_imx95_hsm_port.c`) |
 
 ### What the row lacks
 

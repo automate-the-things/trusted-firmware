@@ -13,7 +13,8 @@
  *     refusal before the erase, and refilled by a successful activate;
  *   - OTA_DATA's last byte exactly, and one past it;
  *   - the activate check's image end at each bound of its range (the
- *     digest, the slot, the trailer's room), a slot-filling image, an
+ *     digest, the slot, the trailer's room), a slot-filling sealed image, the
+ *     sealed span at a sector's edge and with no room for an envelope, an
  *     unreadable digest, description or trailer, an image with no appended
  *     SHA-256, and a measurement wrong in its last byte only;
  *   - the trailer outside the uploaded stream: a session that sent no
@@ -51,6 +52,9 @@
 #define INFO_LEN  44u
 #define APP_LEN   1500u    /* ESP-IDF's image, its digest the last 32 bytes */
 #define DESC_AT   0x20u    /* the app description's magic word */
+#define ENV_LEN   230u     /* the manifest envelope's length */
+/* The whole upload of an image of app bytes, its signature sector included. */
+#define SEALED(app) mock_esp_sealed_len((app) + TFW_BOOT_TRAILER_LEN, ENV_LEN)
 
 static uint8_t img[MOCK_ESP_SLOT_LEN];
 static uint8_t running[MOCK_ESP_SLOT_LEN];
@@ -130,8 +134,8 @@ static tfw_status_t info(uint8_t which, uint8_t out[INFO_LEN])
 }
 
 /* ESP-IDF's image of app bytes, digest appended, then trailer v1 naming
- * that digest and its span, as test_esp_ota builds it. */
-static void signed_image(uint32_t app, uint32_t secure_version, uint32_t version)
+ * that digest and its span. */
+static void image_and_trailer(uint32_t app, uint32_t secure_version, uint32_t version)
 {
     uint8_t *t = &img[app];
 
@@ -147,10 +151,18 @@ static void signed_image(uint32_t app, uint32_t secure_version, uint32_t version
     memset(&t[TFW_BOOT_TR_SIGNATURE], 0x5A, TFW_BOOT_SIG_LEN);   /* layer 0's to verify */
 }
 
+/* The same with the envelope, padding and signature sector after it, as
+ * test_esp_ota builds it. */
+static void signed_image(uint32_t app, uint32_t secure_version, uint32_t version)
+{
+    image_and_trailer(app, secure_version, version);
+    mock_esp_seal(img, app + TFW_BOOT_TRAILER_LEN, ENV_LEN);
+}
+
 static void stage_img(uint32_t app)
 {
-    TEST_ASSERT_EQUAL(TFW_OK, begin(app + TFW_BOOT_TRAILER_LEN));
-    stream(0u, app + TFW_BOOT_TRAILER_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, begin(SEALED(app)));
+    stream(0u, SEALED(app));
     TEST_ASSERT_EQUAL(TFW_OK, end());
 }
 
@@ -327,19 +339,55 @@ static void test_an_image_end_past_the_slot_is_range(void)
 static void test_an_image_end_with_no_room_for_the_trailer_is_range(void)
 {
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE,
-                      activate_with_end(MOCK_ESP_SLOT_LEN - TFW_BOOT_TRAILER_LEN + 1u));
+                      activate_with_end(SEALED(APP_LEN) - TFW_BOOT_TRAILER_LEN + 1u));
     expect_nothing_activated();
 }
 
-static void test_an_image_whose_trailer_fills_the_slot_activates(void)
+/* The last sector is the signature's; the envelope ends where it starts. */
+static void test_a_sealed_image_that_fills_the_slot_activates(void)
 {
-    const uint32_t app = MOCK_ESP_SLOT_LEN - TFW_BOOT_TRAILER_LEN;
+    const uint32_t app = MOCK_ESP_SLOT_LEN - MOCK_ESP_SECTOR - ENV_LEN - 2u - TFW_BOOT_TRAILER_LEN;
 
     signed_image(app, 2u, 2u);
     stage_img(app);
+    TEST_ASSERT_EQUAL_UINT32(MOCK_ESP_SLOT_LEN, mock_esp.len[1]);
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
     TEST_ASSERT_EQUAL_UINT(1u, mock_esp.set_boots);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_esp.boot_slot);
+}
+
+/* The trailer's end is the slot's: no byte is left to read a length from. */
+static void test_an_image_whose_trailer_fills_the_slot_is_range(void)
+{
+    const uint32_t app = MOCK_ESP_SLOT_LEN - TFW_BOOT_TRAILER_LEN;
+
+    image_and_trailer(app, 2u, 2u);
+    TEST_ASSERT_EQUAL(TFW_OK, begin(MOCK_ESP_SLOT_LEN));
+    stream(0u, MOCK_ESP_SLOT_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, end());
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_activate(0u));
+    expect_nothing_activated();
+}
+
+/* An envelope that ends on a sector's edge has the signature in the next
+ * sector; one byte more moves the signature a sector on. */
+static void test_the_sealed_span_moves_a_sector_at_the_edge(void)
+{
+    const uint32_t app = MOCK_ESP_SECTOR - ENV_LEN - 2u - TFW_BOOT_TRAILER_LEN;
+    uint32_t       i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        signed_image(app + i, 2u, 2u);
+        TEST_ASSERT_EQUAL_UINT32((2u + i) * MOCK_ESP_SECTOR, SEALED(app + i));
+        TEST_ASSERT_EQUAL(TFW_OK, begin(2u * MOCK_ESP_SECTOR));
+        stream(0u, 2u * MOCK_ESP_SECTOR);
+        TEST_ASSERT_EQUAL(TFW_OK, end());
+        TEST_ASSERT_EQUAL(i == 0u ? TFW_OK : TFW_ERR_RANGE, authorized_activate(0u));
+    }
+    expect_nothing_activated();
+    stage_img(app + 1u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
 }
 
 static void __attribute__((noinline)) dirty_stack(void)
@@ -398,8 +446,6 @@ static void test_an_upload_that_stops_before_the_digest_is_range(void)
 {
     const uint32_t sent = APP_LEN - TFW_BOOT_MEASURE_LEN;
 
-    /* esp_ota_end refuses an image that ends past the bytes written, so
-     * this session's stream is a whole ESP-IDF image of its own. */
     mock_esp_image(img, sent, 2u);
     TEST_ASSERT_EQUAL(TFW_OK, begin(sent));
     stream(0u, sent);
@@ -581,7 +627,9 @@ int main(void)
     RUN_TEST(test_an_image_end_one_past_the_digest_is_not_range);
     RUN_TEST(test_an_image_end_past_the_slot_is_range);
     RUN_TEST(test_an_image_end_with_no_room_for_the_trailer_is_range);
-    RUN_TEST(test_an_image_whose_trailer_fills_the_slot_activates);
+    RUN_TEST(test_a_sealed_image_that_fills_the_slot_activates);
+    RUN_TEST(test_an_image_whose_trailer_fills_the_slot_is_range);
+    RUN_TEST(test_the_sealed_span_moves_a_sector_at_the_edge);
     RUN_TEST(test_the_activate_record_reserved_bytes_are_zero);
     RUN_TEST(test_a_trailer_past_the_uploaded_stream_is_range);
     RUN_TEST(test_a_trailer_uploaded_one_byte_short_is_range);

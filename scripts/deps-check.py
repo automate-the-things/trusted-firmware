@@ -17,7 +17,7 @@
 #   a toolchain pin   HELD_<NAME>="..." in scripts/tool-pins.sh
 #   a Go module       a `held: <reason>` comment on its line in go.mod
 #
-# A Go module release younger than RECENT (7 days, CA m823) is reported, not
+# A Go module release younger than RECENT (7 days) is reported, not
 # failed: the module cache lags the proxy, so no one can bump to it on the day
 # it appears. From 7 days old it fails like any other. A release whose time go
 # list does not give is behind: an unanswered check is not a pass.
@@ -27,6 +27,7 @@
 # are current.
 
 import datetime
+import http.client
 import json
 import os
 import re
@@ -43,7 +44,7 @@ DOCKERFILE_PINS = [
     ("build/docker/devcontainer/Dockerfile", ["BASE_IMAGE", "BASE_DIGEST"]),
 ]
 TIMEOUT = 60
-# A Go module release younger than this is reported, not failed (CA m823).
+# A Go module release younger than this is reported, not failed.
 RECENT = datetime.timedelta(days=7)
 # An upstream lookup is tried ATTEMPTS times when it fails transiently, with
 # BACKOFF seconds before each retry. BOUND is the whole lookup, every attempt
@@ -106,8 +107,10 @@ def fetch(url, headers=None, method="GET"):
         except urllib.error.HTTPError as e:
             kind = Transient if e.code >= 500 or e.code == 429 else LookupFailed
             raise kind(f"{url}: {e}") from e
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise Transient(f"{url}: {e}") from e
+        except UnicodeDecodeError as e:
+            raise LookupFailed(f"{url}: the answer is not UTF-8 text") from e
     return attempt(once)
 
 
@@ -195,13 +198,21 @@ def base_digest(image):
         repo = "library/" + repo
     body, _ = fetch("https://auth.docker.io/token?service=registry.docker.io"
                     f"&scope=repository:{repo}:pull")
-    token = json.loads(body)["token"]
+    try:
+        token = json.loads(body)["token"]
+    except (ValueError, KeyError, TypeError):
+        token = None
+    if not token or not isinstance(token, str):
+        raise LookupFailed(f"auth.docker.io: no token for {repo} in the answer")
     _, headers = fetch(f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}",
                        method="HEAD", headers={
                            "Authorization": "Bearer " + token,
                            "Accept": "application/vnd.oci.image.index.v1+json, "
                                      "application/vnd.docker.distribution.manifest.list.v2+json"})
-    return headers["Docker-Content-Digest"]
+    digest = headers.get("Docker-Content-Digest")
+    if not digest:
+        raise LookupFailed(f"registry-1.docker.io: no Docker-Content-Digest for {repo}:{tag} in the answer")
+    return digest
 
 
 def toolchain():
@@ -228,7 +239,10 @@ def toolchain():
         image = pins["BASE_IMAGE"]
         codename = image.split(":", 1)[1].split("-", 1)[0]
         body, _ = fetch("https://deb.debian.org/debian/dists/stable/Release")
-        stable = re.search(r"^Codename: (\S+)$", body, re.M).group(1)
+        m = re.search(r"^Codename: (\S+)$", body, re.M)
+        if not m:
+            raise LookupFailed("https://deb.debian.org/debian/dists/stable/Release: no Codename in the answer")
+        stable = m.group(1)
         if codename != stable:
             reason = held("BASE_IMAGE")
             tag = "held   " if reason else "BEHIND "
@@ -288,7 +302,11 @@ def toolchain():
                      ("actionlint", ci_tool("actionlint", "ACTIONLINT", "https://github.com/rhysd/actionlint")),
                      ("golangci-lint", ci_tool("golangci-lint", "GOLANGCI",
                                                "https://github.com/golangci/golangci-lint")),
-                     ("trivy", ci_tool("trivy", "TRIVY", "https://github.com/aquasecurity/trivy"))]:
+                     ("trivy", ci_tool("trivy", "TRIVY", "https://github.com/aquasecurity/trivy")),
+                     ("cyclonedx-gomod", ci_tool("cyclonedx-gomod", "CYCLONEDX_GOMOD",
+                                                 "https://github.com/CycloneDX/cyclonedx-gomod")),
+                     ("cyclonedx-cli", ci_tool("cyclonedx-cli", "CYCLONEDX_CLI",
+                                               "https://github.com/CycloneDX/cyclonedx-cli"))]:
         guarded(name, fn)
     return rep
 

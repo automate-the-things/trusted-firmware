@@ -304,8 +304,8 @@ static void test_an_absent_element_reports_no_tier_and_refuses_everything(void)
     TEST_ASSERT_EQUAL(0u, tfw_crypto_algorithms());
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_random(out, 8u));
     /* Not provisioned, the status ATTEST carries: a 328P image with no
-     * element is a device with no identity, not one with a broken bus
-     * (owner ruling 2026-10-17, m522). */
+     * element is a device with no identity, not one with a broken
+     * bus. */
     TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_crypto_sign(out, sig, &alg));
 }
 

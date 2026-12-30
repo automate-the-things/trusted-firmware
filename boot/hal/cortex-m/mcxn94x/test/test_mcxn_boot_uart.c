@@ -3,7 +3,7 @@
 /*
  * tfw-boot's MCXN947 bring-up of its UART, boot/hal/cortex-m/mcxn94x/boot_uart.c,
  * on the host: every SYSCON and PORT access lands in this test's register
- * model by address (boot/hal/cortex-m/rp2350/test/cm_regs.h), and the polled
+ * model by address (boot/hal/cortex-m/test/cm_regs.h), and the polled
  * LPUART it hands LP_FLEXCOMM4 to, mcxn_uart.c, is the test's stand-in, so
  * the test sees the unit's base, the clock and the rate, and chooses whether
  * the start succeeds. test_mcxn_uart.c covers mcxn_uart.c itself.

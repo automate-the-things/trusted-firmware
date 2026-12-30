@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tfw_boot_measure on the ESP32 measure (boot/hal/esp32/measure_esp32.c,
  * #163): the application region read through the boot HAL's flash, not a

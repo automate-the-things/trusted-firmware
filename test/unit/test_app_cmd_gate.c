@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * test_app_cmd_gate.c -- the application's session view against a gate that
  * closes (#635).

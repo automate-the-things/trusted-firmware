@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package xkms_test
 
@@ -53,13 +43,9 @@ var (
 	_ xkms.AVRAlgorithm         = avr.AlgorithmEd25519
 )
 
-// TestAVRBackendIsConstructableFromTheSDK is the finding this file answers.
-//
-// BackendTypeAVR was exported on its own: a label for a capability with no way
-// to configure or construct it, which left a consumer needing
-// go-xkms/pkg/backend/avr -- an import go-trusted-platform's layer guard
-// refuses outright. Reaching the constructor and its refusals through the SDK
-// is what makes the backend usable rather than merely named.
+// TestAVRBackendIsConstructableFromTheSDK: a consumer of this package alone
+// reaches the constructor, its configuration and its refusals. The backend type
+// by itself would be a label for a capability with no way to construct it.
 func TestAVRBackendIsConstructableFromTheSDK(t *testing.T) {
 	require.NotNil(t, xkms.NewAVRBackend)
 	require.NotNil(t, xkms.DefaultAVRConfig)

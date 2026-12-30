@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The floor dispatch of an image for either tfw-boot
  * (src/core/ota_floor_auto.c, #163 and #618) alone: the handoff's tier and

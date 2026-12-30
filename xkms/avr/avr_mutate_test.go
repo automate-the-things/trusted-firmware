@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package avr
 
 import (
@@ -17,6 +20,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -277,17 +281,17 @@ func TestEveryMutatedKeyReplyIsRefused(t *testing.T) {
 		cases++
 	}
 	for n := 0; n < devicePointLen; n++ {
-		refuse("cut to "+itoa(n), point[:n])
+		refuse("cut to "+strconv.Itoa(n), point[:n])
 	}
 	for _, tail := range [][]byte{{0x00}, {0x04}, point[:32], point} {
-		refuse("extended by "+itoa(len(tail)), append(bytes.Clone(point), tail...))
+		refuse("extended by "+strconv.Itoa(len(tail)), append(bytes.Clone(point), tail...))
 	}
 	refuse("sec1 prefix", append([]byte{0x04}, point...)[:devicePointLen])
 	for i := range point {
 		for _, mask := range []byte{0x01, 0x80} {
 			bad := bytes.Clone(point)
 			bad[i] ^= mask
-			refuse("byte "+itoa(i)+" ^ "+itoa(int(mask)), bad)
+			refuse("byte "+strconv.Itoa(i)+" ^ "+strconv.Itoa(int(mask)), bad)
 		}
 	}
 	refuse("all zero", make([]byte, devicePointLen))
@@ -336,20 +340,20 @@ func TestEveryMutatedAnchoredCertificateIsRefused(t *testing.T) {
 	for i := range good {
 		bad := bytes.Clone(good)
 		bad[i] ^= 0x01
-		refuse("byte "+itoa(i)+" ^ 01", bad)
+		refuse("byte "+strconv.Itoa(i)+" ^ 01", bad)
 	}
 	for n := 1; n < len(good); n++ {
 		serveCert(link, good[:n])
 		got, err := b.AttestKey(ctx, attrs, nonce)
 		require.Nil(t, got, "cut to %d", n)
-		requirePackageError(t, "cut to "+itoa(n), err)
+		requirePackageError(t, "cut to "+strconv.Itoa(n), err)
 		cases++
 	}
 	for _, tail := range [][]byte{{0x00}, {0x30, 0x00}, good[:16]} {
 		serveCert(link, append(bytes.Clone(good), tail...))
 		got, err := b.AttestKey(ctx, attrs, nonce)
 		require.Nil(t, got, "extended by %d", len(tail))
-		requirePackageError(t, "extended by "+itoa(len(tail)), err)
+		requirePackageError(t, "extended by "+strconv.Itoa(len(tail)), err)
 		cases++
 	}
 	// The right certificate for another challenge.
@@ -417,14 +421,14 @@ func TestEveryMutatedPossessionSignatureIsRefused(t *testing.T) {
 		for _, mask := range []byte{0x01, 0x80} {
 			bad := bytes.Clone(good)
 			bad[i] ^= mask
-			refuse("byte "+itoa(i)+" ^ "+itoa(int(mask)), bad)
+			refuse("byte "+strconv.Itoa(i)+" ^ "+strconv.Itoa(int(mask)), bad)
 		}
 	}
 	for n := 0; n < len(good); n++ {
-		refuse("cut to "+itoa(n), good[:n])
+		refuse("cut to "+strconv.Itoa(n), good[:n])
 	}
 	for _, tail := range [][]byte{{0x00}, good[:1], good} {
-		refuse("extended by "+itoa(len(tail)), append(bytes.Clone(good), tail...))
+		refuse("extended by "+strconv.Itoa(len(tail)), append(bytes.Clone(good), tail...))
 	}
 	// r and s swapped, and each half zero.
 	half := len(good) / 2
@@ -518,5 +522,3 @@ func FuzzPossessionSign(f *testing.F) {
 		require.True(t, ecdsa.VerifyASN1(pub, digest[:], sig), "% x signed as % x", raw, sig)
 	})
 }
-
-func itoa(n int) string { return big.NewInt(int64(n)).String() }

@@ -78,9 +78,13 @@ is answered. Until then `tfw_crypto_init` refuses and sends nothing, and:
 | `ATTEST` | `TFW_ERR_CRYPTO`: the evidence cannot be signed |
 
 With the enclave up, the tier is `TFW_CRYPTO_SOC_ENCLAVE` and the one algorithm
-is ES256. The provider verifies no image signature (`tfw_crypto_verify_image`
-answers `TFW_ERR_UNSUPPORTED`), so the OTA gate would refuse every image on this
-tier (`src/crypto/ele/provider.c`, `src/core/ota_gate_imx95.c`).
+is ES256. `tfw_crypto_verify_image`, the OTA gate's signature check, asks the
+enclave under the key in the image's own slot (`boot/verify/p256_key_slot.c`),
+once the slot's SHA-256 is `pubkey_hash` of the platform block at `0x0003F000`.
+The slot is built erased: until the key and the block are provisioned, or while
+the enclave is not up, every image is refused (`src/crypto/ele/provider.c`,
+`src/core/ota_gate_imx95.c`). Host-tested against the model enclave, not run on
+the board.
 
 ## tfw-boot
 
@@ -112,13 +116,13 @@ exists off the board. A row that is not this board's says why.
 
 | Row | SPEC | Status | Evidence | Issue |
 |---|---|---|---|---|
-| `wire-protocol` | shipped | not run | over LPUART7 only; LPUART host-tested on the register model | #49 |
-| `device-capabilities` | shipped | not run | GPIO, UART, watchdog and pulse timing (`PULSE_IN`, `PULSE_CAPTURE`, on SysTick) linked by default; PWM on a TPM, the SAR ADC, I²C on an LPI2C and tone on a GPT built only in their opt-in rows (`soft:PWM=1`, `soft:ADC=1`, `soft:I2C=1`, `soft:TONE=1`), host-tested on register models, and answering unsupported until their bases are known (PWM also until the pad handoff, `TFW_IMX95_PWM_PAD_HANDOFF`) (the design, question 17); EEPROM, SPI and 1-Wire not linked | #49 |
+| `wire-protocol` | in progress | not run | over LPUART7 only; LPUART host-tested on the register model | #49 |
+| `device-capabilities` | in progress | not run | GPIO, UART, watchdog and pulse timing (`PULSE_IN`, `PULSE_CAPTURE`, on SysTick) linked by default; PWM on a TPM, the SAR ADC, I²C on an LPI2C and tone on a GPT built only in their opt-in rows (`soft:PWM=1`, `soft:ADC=1`, `soft:I2C=1`, `soft:TONE=1`), host-tested on register models, and answering unsupported until their bases are known (PWM also until the pad handoff, `TFW_IMX95_PWM_PAD_HANDOFF`) (the design, question 17); EEPROM, SPI and 1-Wire not linked | #49 |
 | `boards` | shipped | not run | `test/unit/test_board_frdm-imx95-m7.c`; `make board-sweep` | #49 |
 | `dice-attestation` | shipped | not run | soft tier only; the enclave provider built in the `ele` row and host-tested (`test/unit/test_ele_crypto_provider.c`), its init refusing until questions 3 and 4 are answered | #49 |
 | `secure-boot` | shipped | not run | no tfw-boot row; AHAB alone (#1440 slice 8), the container is trusted-imx95's | #49 |
-| `device-provisioning` | shipped | not run | nothing board-specific built | #49 |
-| `host-sdk` | shipped | not this board's | host side; reaches the board over the wire protocol | — |
+| `device-provisioning` | in progress | not run | nothing board-specific built | #49 |
+| `host-sdk` | in progress | not this board's | host side; reaches the board over the wire protocol | — |
 | `xkms-adapter` | in progress | not this board's | the AVR backend for go-xkms | — |
 | `ethernet-transport` | in progress | not this board's | the AVR boards' W5x00 transport; the M7's Ethernet is the design's question 14 | — |
 | `cortex-m` | in progress | not run | built in CI's `make firmware BOARD=frdm-imx95-m7 (toolchain image)` step; QEMU has no i.MX 95 (the design, section 9.5) | #161 |
@@ -140,7 +144,7 @@ exists off the board. A row that is not this board's says why.
 | `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate, for the running M7 to check at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`); no image links it or an OTA command, since `profile.mk` names no `OTA_STORE` | #52 |
 | `device-onboarding` | in progress | not run | nothing board-specific; the board supplies DICE evidence through `dice-attestation` | — |
 | `public-surface-stability` | shipped | not this board's | repository-wide | — |
-| `docs-match-main` | shipped | not this board's | repository-wide | — |
+| `docs-match-main` | in progress | not this board's | repository-wide | — |
 | `maintenance` | in progress | not this board's | repository-wide | — |
 | `sbom` | planned | not this board's | repository-wide | #1675 |
 

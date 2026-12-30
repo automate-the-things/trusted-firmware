@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The application runner under mutation (issue #163): src/core/app_runner.c
  * driven by seeded random sequences of start, poll, stop, evidence and
  * after-update calls, in any order, over descriptors mutated field by field,

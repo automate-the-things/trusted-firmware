@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Single-slot OTA (#163) under seeded mutation, linked as test_ota_single
  * is: the staging commands, OTA_AUTH and OTA_ACTIVATE through the dispatcher

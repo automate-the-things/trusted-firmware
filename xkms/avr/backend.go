@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -72,10 +62,10 @@ type Backend struct {
 	// thread-safe. This is where those two meet.
 	//
 	// The mutex belongs to the DEVICE, not to this backend: every Backend
-	// built on the same *tfw.Device holds the same one (see acquireWire). A
-	// migration that registers one device under both "tfw" and "avr" gets two
-	// providers, and two private locks over one conversation would let them
-	// consume each other's replies.
+	// built on the same *tfw.Device holds the same one (see acquireWire), and a
+	// call takes it through lockWire, which keeps it shared past a Close. Two
+	// providers with private locks over one conversation would consume each
+	// other's replies.
 	wire   *sync.Mutex
 	device *tfw.Device
 
@@ -96,11 +86,6 @@ type Backend struct {
 	// deviceIDSPKI is the same key as configured, the DER the alias leaf's
 	// SubjectPublicKeyInfo must equal byte for byte.
 	deviceIDSPKI []byte
-
-	// backendType is the name this backend was constructed under: BackendType,
-	// or LegacyBackendType when AutoInitialize built it from the "avr" entry.
-	// Empty reads as BackendType.
-	backendType types.BackendType
 
 	closed atomic.Bool
 }
@@ -142,10 +127,13 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 	// caller's and this does change it: a backend that issues every command on
 	// that link owns the deadline those commands are given, and the alternative
 	// is a Config field that lies.
-	tfw.WithTimeout(config.RequestTimeout)(device)
-
+	//
+	// It is written under the wire lock: Do reads it for every frame, so a
+	// second backend built on a device in use would otherwise change the
+	// deadline in the middle of a running call.
 	wire := acquireWire(device)
 	wire.Lock()
+	tfw.WithTimeout(config.RequestTimeout)(device)
 	ctx, cancel := context.WithTimeout(ctx, config.RequestTimeout)
 	caps, err := device.Caps(ctx)
 	cancel()
@@ -175,7 +163,7 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 		return nil, err
 	}
 
-	level, levelErr := b.AttestLevel()
+	level := b.attestLevelLogged()
 	logger.Info("avr device attached",
 		"protocol", protocolString(*caps),
 		"firmware", firmwareString(*caps),
@@ -185,17 +173,6 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 		"algorithms", caps.Algorithms.String(),
 		"attestation_feature", caps.Has(tfw.FeatureAttest),
 	)
-	if levelErr != nil {
-		// Not fatal, and deliberately so. Tiers extend, so a host older than
-		// the firmware it meets is the ordinary state of a fleet mid-upgrade
-		// and refusing here would take that fleet down on a host upgrade
-		// alone. The level has already degraded to unattested, which is the
-		// safe direction; this says out loud that it did.
-		logger.Warn("device reports a crypto tier this host cannot classify",
-			"crypto_tier", uint8(caps.CryptoTier),
-			"error", levelErr,
-		)
-	}
 
 	return b, nil
 }
@@ -293,19 +270,9 @@ func (b *Backend) anchorRoots(store rootSource) error {
 // backend segment of every Key ID it holds ("tfw:<type>:<algorithm>:<cn>").
 const BackendType types.BackendType = "tfw"
 
-// LegacyBackendType is the name the backend also registers under so Key IDs
-// and configurations written as "avr:..." still resolve. go-xkms v0.67.0-alpha
-// removed its built-in AVR backend and leaves the name to this adapter; a
-// backend AutoInitialize builds from BackendConfigs["avr"] reports this type
-// and stamps it as the store type of its key.
-const LegacyBackendType types.BackendType = "avr"
-
-// Type returns the backend type identifier: the name it was constructed under.
+// Type returns the backend type identifier, BackendType.
 func (b *Backend) Type() types.BackendType {
-	if b.backendType == "" {
-		return BackendType
-	}
-	return b.backendType
+	return BackendType
 }
 
 // Capabilities reports what this backend can do, derived from what the device
@@ -370,6 +337,24 @@ func (b *Backend) AttestLevel() (types.AttestLevel, error) {
 	return trust.level, nil
 }
 
+// attestLevelLogged is AttestLevel for a caller that carries on with the level
+// it gets: a tier this host cannot classify is logged and reads as Unattested.
+//
+// Not fatal, and deliberately so. Tiers extend, so a host older than the
+// firmware it meets is the ordinary state of a fleet mid-upgrade, and refusing
+// would take that fleet down on a host upgrade alone. Unattested is the safe
+// direction; the warning says out loud that the level degraded.
+func (b *Backend) attestLevelLogged() types.AttestLevel {
+	level, err := b.AttestLevel()
+	if err != nil {
+		b.logger.Warn("device reports a crypto tier this host cannot classify",
+			"crypto_tier", uint8(b.caps.CryptoTier),
+			"error", err,
+		)
+	}
+	return level
+}
+
 // Identity reads the element's hardware identity: its serial number, its die
 // revision and the lock state of both zones. Reading it writes nothing.
 //
@@ -380,10 +365,6 @@ func (b *Backend) AttestLevel() (types.AttestLevel, error) {
 // and not a fault, which is why the device record is keyed on the identity
 // public key and this is a bench-time cross-check rather than the key.
 func (b *Backend) Identity(ctx context.Context) (*Identity, error) {
-	if b.closed.Load() {
-		return nil, ErrBackendClosed
-	}
-
 	// The deadline is set AFTER the wire is acquired, not before: RequestTimeout
 	// bounds this call's own exchange with the device, and a queue of other
 	// legitimate callers serialised ahead of it on the same wire is not part of
@@ -391,11 +372,13 @@ func (b *Backend) Identity(ctx context.Context) (*Identity, error) {
 	// waiting behind them against the caller that did the waiting, so enough
 	// concurrent callers would make every one but the first fail on a device
 	// that answered every request it received.
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx, b.config.RequestTimeout)
 	info, err := b.device.ProvInfo(ctx)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}
@@ -408,18 +391,16 @@ func (b *Backend) Identity(ctx context.Context) (*Identity, error) {
 // cause say how long it has been running and why it last restarted, which is
 // how a device that keeps resetting is told from one that is simply up.
 func (b *Backend) Health(ctx context.Context) (*Health, error) {
-	if b.closed.Load() {
-		return nil, ErrBackendClosed
-	}
-
 	// See the comment in Identity: the deadline starts once the wire is ours,
 	// not before, so queueing behind other concurrent callers is not charged
 	// against this call's own timeout.
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx, b.config.RequestTimeout)
 	info, err := b.device.SysInfo(ctx)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}
@@ -476,11 +457,13 @@ func (b *Backend) GetKey(ctx context.Context, attrs *types.KeyAttributes) (crypt
 	// See the comment in Identity: the deadline starts once the wire is ours,
 	// not before, so queueing behind other concurrent callers is not charged
 	// against this call's own timeout.
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx, b.config.RequestTimeout)
 	point, err := b.device.ProvPubKey(ctx, b.config.Slot)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}
@@ -549,7 +532,8 @@ func (b *Backend) RotateKey(ctx context.Context, attrs *types.KeyAttributes) err
 }
 
 // Close marks the backend closed and lets go of its share of the device's
-// lock. The link underneath belongs to the caller who opened it and is not
+// lock. It does not wait for a call already on the wire: that call holds a
+// share of its own (see lockWire) and runs to its end. The link underneath belongs to the caller who opened it and is not
 // closed here.
 func (b *Backend) Close() error {
 	if !b.closed.Swap(true) {
@@ -559,15 +543,17 @@ func (b *Backend) Close() error {
 }
 
 // deviceWire is the one lock over a device's conversation, shared by every
-// Backend built on that device, and the count of those backends.
+// Backend built on that device, and the count of those backends and of the
+// calls they are running.
 type deviceWire struct {
 	mu   sync.Mutex
 	refs int
 }
 
 // wires maps each device a live Backend is built on to its shared lock. An
-// entry lives while any Backend on that device is open, so a device the host
-// has finished with is not kept reachable from here.
+// entry lives while any Backend on that device is open or any call on it is
+// running, so a device the host has finished with is not kept reachable from
+// here.
 var (
 	wiresMu sync.Mutex
 	wires   = map[*tfw.Device]*deviceWire{}
@@ -602,6 +588,31 @@ func releaseWire(device *tfw.Device) {
 	}
 }
 
+// lockWire takes the wire for one call, or refuses with ErrBackendClosed.
+//
+// The call holds a reference of its own until unlockWire. Without it a Close
+// during the call would drop the device's entry, and a backend built on the
+// device before the call ended would get a second lock over the same
+// conversation. The backend's own reference goes only after closed is set, and
+// under wiresMu, so an open backend seen here still has its entry.
+func (b *Backend) lockWire() error {
+	wiresMu.Lock()
+	if b.closed.Load() {
+		wiresMu.Unlock()
+		return ErrBackendClosed
+	}
+	wires[b.device].refs++
+	wiresMu.Unlock()
+	b.wire.Lock()
+	return nil
+}
+
+// unlockWire gives back the wire and the reference lockWire took.
+func (b *Backend) unlockWire() {
+	b.wire.Unlock()
+	releaseWire(b.device)
+}
+
 // hasDeviceKey reports whether the device has a crypto provider to hold an
 // identity at all. A tier this host cannot classify counts as no key: an
 // identity whose backing cannot be described is not one to hand out.
@@ -629,7 +640,7 @@ func (b *Backend) hasDeviceKey() bool {
 func (b *Backend) canAttest() bool {
 	return b.caps.Has(tfw.FeatureAttest) &&
 		b.caps.Has(tfw.FeatureAliasCert) &&
-		b.caps.Algorithms.Can(tfw.AlgECDSAP256SHA256) &&
+		b.Algorithms().Can(AlgorithmECDSAP256SHA256) &&
 		b.hasDeviceKey()
 }
 

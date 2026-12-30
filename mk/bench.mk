@@ -17,8 +17,8 @@ ifeq ($(CRYPTO),auto)
 $(eval $(call AUTO_RENAMES,$(BENCH_DIR)))
 endif
 # Version 3's build-written headers (mk/firmware.mk), which these objects
-# include through alias_tmpl.h and which this rule has no .d to find: before
-# they compile, and again whenever their bytes change. The id header reaches
+# include through alias_tmpl.h: made before the first compile, when no .d
+# names them yet, and read again whenever their bytes change. The id header reaches
 # alias_tmpl_v3.o alone. Outside the image directory's lock the benchmark's
 # ELF is built by a make under it (mk/firmware.mk, ALIAS_V3_LOCKED_MAKE), so
 # these objects read the headers while no firmware build rewrites them.
@@ -28,7 +28,10 @@ $(BENCH_DIR)/src/caps/alias_tmpl_v3.o: $(ALIAS_V3_ID_H)
 endif
 $(BENCH_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_CFLAGS) -frandom-seed=$(notdir $<) -c -o $@ $<
+	@$(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+
+# See the same line in mk/firmware.mk: the headers each object read.
+-include $(BENCH_OBJS:.o=.d)
 
 ifeq ($(ALIAS_V3_OUTER),)
 $(BENCH_TARGET).elf: $(BENCH_OBJS)
@@ -44,13 +47,15 @@ BENCH_HARNESS_SRCS := test/integration/simavr/bench_harness.c \
 
 $(BENCH_DIR)/bench_harness: $(BENCH_HARNESS_SRCS) test/bench/targets.h
 	@mkdir -p $(BENCH_DIR)
-	@$(CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow \
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow \
 	   -Iinclude -Isrc/proto -Itest/bench -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' \
 	   -DTFW_SIMAVR_MCU='"$(MCU)"' -DTFW_BENCH_F_CPU=$(F_CPU)uL \
 	   -DTFW_BENCH_BOARD='"$(BOARD)"' \
 	   -o $@ $(BENCH_HARNESS_SRCS) -lsimavr -lelf
 	@echo "built $@"
+# The headers the harness read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(BENCH_DIR)/bench_harness.d
 
 ## bench-run: measure one board and enforce its budget
 bench-run: $(BENCH_DIR)/bench_harness $(BENCH_TARGET).elf $(TARGET).elf

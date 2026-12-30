@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The STM32H5 tfw-wire TCP link (hal_eth_wire.c) under the real transport and
  * framer (#553): a connection that is replaced mid-frame must not leave its

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A one-slot board: its image has no OTA_CONFIRM (src/core/ota_ctl.c needs
  * BOOT_AB) and its boot no confirm request, so the confirm is the CONFIRMED

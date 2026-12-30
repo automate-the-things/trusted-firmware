@@ -17,11 +17,19 @@
  * lists it (boot/hal/esp32/bootloader_components/main/CMakeLists.txt), and no
  * other board carries a byte of it.
  *
+ * Which signatures an image needs is decided the same way: suit.c links with
+ * exactly one of src/core/suit_sig_classical.c, one ES256 signature, and
+ * src/core/suit_sig_hybrid.c, that one and a post-quantum one. A board has one
+ * class. A hybrid image refuses the classical envelope, so taking the second
+ * signature off gives nothing that reads.
+ *
  * Accepted, byte for byte in this order and nothing else:
  *
  *   107({ 2: bstr .cbor [ bstr .cbor [-16, bstr(32)],            ; manifest digest
  *                         bstr .cbor 18([ h'A10126', {} / {4: bstr},
- *                                         nil, bstr(64) ]) ],     ; ES256, detached
+ *                                         nil, bstr(64) ]),       ; ES256, detached
+ *                         bstr .cbor 18([ {1: TFW_SUIT_PQ_ALG},   ; hybrid alone
+ *                                         {} / {4: bstr}, nil, bstr ]) ],
  *         3: bstr .cbor { 1: 1, 2: uint32,                        ; version, sequence
  *                         3: bstr .cbor { 2: [ [+ bstr] ],        ; one component
  *                                         4: bstr .cbor [ 20, {   ; override-parameters
@@ -30,9 +38,10 @@
  *                                              3: bstr .cbor [-16, bstr(32)],
  *                                              14: uint32 } ] } } })
  *
- * The manifest digest covers the bstr-wrapped manifest, header included; the
- * signature covers the COSE Sig_structure whose payload is the bstr-wrapped
- * manifest digest. Nothing in the manifest is read until both hold.
+ * The manifest digest covers the bstr-wrapped manifest, header included; each
+ * signature covers the COSE Sig_structure of its own protected header, whose
+ * payload is the [-16, bstr(32)] array, not wrapped again. Nothing in the
+ * manifest is read until the digest and every signature hold.
  */
 #ifndef TFW_CORE_SUIT_H
 #define TFW_CORE_SUIT_H
@@ -40,13 +49,17 @@
 #include <stdint.h>
 
 #include "tfw/boot.h"
+#include "tfw/config.h"
 #include "tfw/status.h"
 
 #define TFW_SUIT_ID_LEN       16u
 #define TFW_SUIT_DIGEST_LEN   32u
-/* The largest envelope read. The profile's envelope is about 230 bytes with a
- * key id; anything past this is refused before a byte of it is parsed. */
-#define TFW_SUIT_ENVELOPE_MAX 320u
+/* The largest envelope any board reads: a hybrid one with TFW_SUIT_PQ_SIG_MAX
+ * bytes of second signature and both key ids is 2084 bytes. */
+#define TFW_SUIT_ENVELOPE_LIMIT 2176u
+/* The largest envelope this board reads. A classical one is about 230 bytes
+ * with a key id; anything past this is refused before a byte of it is parsed. */
+#define TFW_SUIT_ENVELOPE_MAX (TFW_SUIT_PQ_ALG == 0 ? 320u : TFW_SUIT_ENVELOPE_LIMIT)
 /* The largest envelope with an integrated payload, payload included: the
  * policy set's buffer. Slice 2 of docs/hsm-self-defence/ fixes it against
  * the M7's memory map. */
@@ -65,17 +78,18 @@ typedef struct {
 } tfw_suit_manifest_t;
 
 /* Parse and authenticate an envelope. TFW_OK only when the structure is the
- * profile's exactly, the manifest digest matches and the signature verifies
- * against the board's image key; `out` is written only then.
+ * profile's exactly, the manifest digest matches and every signature of the
+ * board's class verifies against its stored key; `out` is written only then.
  *
  *   TFW_ERR_RANGE        truncated, or a length past what is there or allowed
  *   TFW_ERR_UNSUPPORTED  a member, type, tag or algorithm the profile lacks,
- *                        or a tier with no stored image key
- *   TFW_ERR_CRYPTO       the manifest digest or the signature does not hold */
+ *                        another number or order of signatures than the
+ *                        board's class, or a tier with no stored image key
+ *   TFW_ERR_CRYPTO       the manifest digest or a signature does not hold */
 tfw_status_t tfw_suit_read(const uint8_t *env, uint16_t len, tfw_suit_manifest_t *out);
 
 /* The same reader for an envelope whose payload is integrated
- * (draft-ietf-suit-manifest-37 §5.5, §7.5), verified under `key` and never
+ * (draft-ietf-suit-manifest-38 §5.5, §7.5), verified under `key` and never
  * the board's image key: the policy set and the script of
  * docs/hsm-self-defence/adr-response-policy-format.md D1, D3. In
  * src/core/suit_integrated.c, which no image reader links. Accepted, in this

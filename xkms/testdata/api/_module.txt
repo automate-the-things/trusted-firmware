@@ -1,0 +1,59 @@
+package xkms
+AVRAlgorithm type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Algorithm
+AVRAlgorithmECDSAP256SHA256 const github.com/jeremyhahn/trusted-firmware/xkms/avr.Algorithm = "ecdsa-p256-sha256"
+AVRAlgorithmEd25519 const github.com/jeremyhahn/trusted-firmware/xkms/avr.Algorithm = "ed25519"
+AVRAlgorithmHMACSHA256 const github.com/jeremyhahn/trusted-firmware/xkms/avr.Algorithm = "hmac-sha256"
+AVRAlgorithms type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Algorithms
+AVRAttestation type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Attestation
+AVRAttestationConfig type = github.com/jeremyhahn/trusted-firmware/xkms/avr.AttestationConfig
+AVRBackend type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Backend
+AVRBackendType const github.com/jeremyhahn/go-xkms/pkg/types.BackendType = "tfw"
+AVRConfig type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Config
+AVRConfigKeyConfig const untyped string = "config"
+AVRConfigKeyDevice const untyped string = "device"
+AVRDefaultKeyCN const untyped string = "avr-device-id"
+AVRDefaultRequestTimeout const time.Duration = 30000000000
+AVRDeviceKey type = github.com/jeremyhahn/trusted-firmware/xkms/avr.DeviceKey
+AVRFormatDICE const untyped string = "dice"
+AVRHealth type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Health
+AVRIdentity type = github.com/jeremyhahn/trusted-firmware/xkms/avr.Identity
+AVRSecurityEventRecord type = github.com/jeremyhahn/trusted-firmware/xkms/avr.SecurityEventRecord
+DefaultAVRConfig var func() *github.com/jeremyhahn/trusted-firmware/xkms/avr.Config
+ErrAVRAuthRequired var error
+ErrAVRBackendClosed var error
+ErrAVRCommandUnavailable var error
+ErrAVRDecryptionUnsupported var error
+ErrAVRDeletionUnsupported var error
+ErrAVRDeviceBusy var error
+ErrAVRDeviceCrypto var error
+ErrAVRDeviceInternal var error
+ErrAVRDeviceProtocol var error
+ErrAVRDeviceRefused var error
+ErrAVRDeviceUnreachable var error
+ErrAVRElementUnreachable var error
+ErrAVRGenerationUnsupported var error
+ErrAVRInvalidArgument var error
+ErrAVRInvalidAttestation var error
+ErrAVRInvalidDevicePoint var error
+ErrAVRInvalidFactoryConfig var error
+ErrAVRInvalidKeyAttributes var error
+ErrAVRInvalidNonce var error
+ErrAVRInvalidSlot var error
+ErrAVRMalformedCertificate var error
+ErrAVRMissingKeyCN var error
+ErrAVRNilConfig var error
+ErrAVRNilDevice var error
+ErrAVRNoDeviceKey var error
+ErrAVRNotProvisioned var error
+ErrAVRPossessionMismatch var error
+ErrAVRProtectedRegion var error
+ErrAVRProtocolVersion var error
+ErrAVRRotationUnsupported var error
+ErrAVRSecurityEventMismatch var error
+ErrAVRSigningUnsupported var error
+ErrAVRTrustStoreInit var error
+ErrAVRUnknownCryptoTier var error
+ErrAVRUnknownKey var error
+ErrAVRUnsupportedByDevice var error
+NewAVRBackend var func(ctx context.Context, config *github.com/jeremyhahn/trusted-firmware/xkms/avr.Config, device *github.com/jeremyhahn/trusted-firmware/sdk/go.Device) (*github.com/jeremyhahn/trusted-firmware/xkms/avr.Backend, error)
+RegisterAVRBackend func() error

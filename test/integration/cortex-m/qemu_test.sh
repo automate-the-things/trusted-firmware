@@ -69,19 +69,9 @@ wait=${CM_WAIT:-60s}
 # shellcheck source=/dev/null
 . "$dir/addrs.env"
 
-# The sockets in a short directory of their own: a Unix socket's path is
-# limited to about a hundred bytes, which a CI checkout's build path can pass.
-sockdir=$(mktemp -d)
-pid=
-
-stop() {
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        timeout 10 tail --pid="$pid" -f /dev/null || true
-    fi
-    pid=
-}
-trap 'stop; rm -rf "$sockdir"' EXIT
+# $sockdir, $pid and stop.
+# shellcheck source=test/integration/cortex-m/qemu_common.sh
+. "$(dirname "$0")/qemu_common.sh"
 
 # start <name> <application> [noplatform]: a QEMU booting tfw-boot with
 # <application> in the slot, its UART at $sockdir/<name>.sock, its pid in $pid.

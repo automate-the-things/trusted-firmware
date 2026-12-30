@@ -1,6 +1,6 @@
 # OTA — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 What is on the wire and in `sdk/go` on main (issues #75, #52, #48). The frames,
@@ -144,7 +144,10 @@ there. A device with no valid block there is provisioned with
 | `OTA_CONFIRM` | `TFW_ERR_BAD_STATE` (19) | no trial is running, or no running image was handed off by tfw-boot |
 | any | `TFW_ERR_BAD_ARGC` (5) | the payload length is wrong for the command |
 
-A store or EEPROM failure returns the driver's status.
+An EEPROM failure, or a store failure while `OTA_ACTIVATE` writes the held
+signature, returns the driver's status. On an external store, a failure of the
+re-read or of the `MARK` write in `OTA_ACTIVATE` answers `TFW_ERR_BAD_STATE`
+(`src/core/ota_activate.c`).
 
 ### EEPROM_WRITE on the network block (#233)
 
@@ -194,7 +197,7 @@ confirm payload:  ["tfw-ota-confirm",  measurement: bstr32, version: uint]
   remains: an authorization replays only for the same image at the same
   version, which its signer already approved once.
 - No SUIT construct covers this: SUIT authenticates a manifest
-  (draft-ietf-suit-manifest-37 §8.3), and a second envelope with an invoke
+  (draft-ietf-suit-manifest-38 §8.3), and a second envelope with an invoke
   sequence per command would put the envelope parser on the boot path. COSE_Sign1
   over a fixed payload reuses the manifest's algorithm, header and key.
 
@@ -313,7 +316,9 @@ trailer's `image_version`, and there `ESP_SECURE_VERSION` into the app's
 `ESP_IMAGE_VERSION`). `OTA_ACTIVATE` and layer 0 refuse an image whose
 `secure_version` is above its trailer's `image_version`
 (`TFW_ERR_PROTECTED_REGION`, 16): the eFuse never rises past what the signed
-trailer names. A release keeps `ESP_SECURE_VERSION` unless it closes a security
+trailer names. `OTA_ACTIVATE` also refuses a `secure_version` above 16, the bits
+the eFuse has for it, with `TFW_ERR_RANGE` (11). A release keeps
+`ESP_SECURE_VERSION` unless it closes a security
 hole, so most releases burn nothing.
 ESP-IDF's bootloader raises the eFuse floor to the image's `secure_version` as it
 loads the entry layer 0 wrote `ESP_OTA_IMG_VALID` (`test/integration/esp32/qemu_test.py`,
@@ -344,21 +349,25 @@ application never writes `tfw_floor`; the writer, `l0_floor_store.c`, links
 into the bootloader only. A damaged record, or a `tfw_floor` that cannot be
 read, answers `TFW_ERR_CRC` (1) from both commands. An application on a board
 whose table has no `tfw_floor` falls back to the eFuse secure version, that
-bootloader's floor.
+bootloader's floor. Under anti-rollback that bootloader boots only an image
+whose `secure_version` and `image_version` are equal, so on such a board
+`OTA_ACTIVATE` takes no other. It keeps no record, so the 16-step bound below
+does not apply there.
 
 | Command | Status | When |
 |---|---|---|
-| `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1; or the slot's image is not one ESP-IDF can describe, has no appended SHA-256, or leaves no room for the trailer |
+| `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1; or the slot's image is not one ESP-IDF can describe, has no appended SHA-256, runs on past the uploaded length, or leaves no room in it for the rest of the sealed image: the trailer, the envelope, the padding and the signature sector; or the envelope's length is 0 or above 320 (`TFW_SUIT_ENVELOPE_MAX`); or the trailer's version is more than 16 (`TFW_BOOT_FLOOR_MAX_STEP`) above the `tfw_floor` record, further than layer 0 raises it at one confirm; or, under anti-rollback, the app's `secure_version` is above 16. Nothing is written |
 | `OTA_ACTIVATE`, `OTA_CONFIRM` | `TFW_ERR_AUTH_REQUIRED` (17) | no `OTA_AUTH` immediately precedes it and, for `OTA_ACTIVATE`, no activation is pending |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | the session is not complete, the running image is a trial, or ESP-IDF refuses the boot partition |
 | `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending (the boot partition is the completed slot), no `OTA_AUTH` has arrived since it, and `mode` is the pending one's: a retry, as above. The mode is held in RAM (`src/hal/esp32/hal_ota.c`, the static `activated`, set by `tfw_otactl_cmd_activate` after `tfw_stage_activate` succeeds, the `OTA_AUTH` then cleared by `tfw_ota_auth_settle`) and both are checked in `tfw_otactl_cmd_activate` while `tfw_stage_install_pending` holds, before the slot is re-checked. Nothing is written to `tfw_auth` and the boot partition is not set again |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | an activation is pending and an `OTA_AUTH`, with any signature, has arrived since it, or `mode` is not its mode (`src/hal/esp32/hal_ota.c`, `tfw_otactl_cmd_activate`) |
 | `OTA_ACTIVATE` | `TFW_ERR_UNSUPPORTED` (7) | the trailer's magic or version is wrong, or its board id is not this board's |
-| `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the floor (layer 0's, above); under anti-rollback, also when the app's `secure_version` is above the trailer's version or below the eFuse |
+| `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the floor (layer 0's, above); under anti-rollback, also when the app's `secure_version` is above the trailer's version or below the eFuse, or, with no `tfw_floor`, is not the trailer's version |
 | `OTA_ACTIVATE`, `OTA_INFO` | `TFW_ERR_CRC` (1) | `tfw_floor` holds a damaged record and no valid one, or cannot be read |
 | `OTA_ACTIVATE` | `TFW_ERR_CRYPTO` (14) | the trailer's image length or measurement is not the slot's |
 | `OTA_CONFIRM` | `TFW_ERR_BAD_STATE` (19) | the running image is not a trial |
-| `OTA_CONFIRM` | `TFW_ERR_INTERNAL` (18) | ESP-IDF cannot describe the running image (`esp_ota_get_partition_description` or `esp_partition_get_sha256` fails), so no request is written; a failed write of the request answers its status, as below. Either way the trial stays on |
+| `OTA_CONFIRM` | `TFW_ERR_INTERNAL` (18) | ESP-IDF names no running partition, or cannot describe the running image (`esp_ota_get_partition_description`, `esp_partition_get_sha256` or `esp_image_get_metadata` fails), so no request is written; a failed write of the request answers its status, as below. Either way the trial stays on |
+| `OTA_INFO` | `TFW_ERR_INTERNAL` (18) | ESP-IDF names no running partition, one of those three calls fails on the image asked for, or slot 1's image runs on past the uploaded length |
 
 A failed write to `tfw_auth` returns its status, and a failed read
 `TFW_ERR_INTERNAL` (18).
@@ -378,7 +387,13 @@ A failed write to `tfw_auth` returns its status, and a failed read
   `image_version` (0 for an image with no trailer) and the image's SHA-256.
 - Slot 1 is the session's slot. `state` is the OTA state. Once that state is
   complete, `image_version` and `measurement` are the slot's; until then both
-  are zero.
+  are zero. A trailer counts only inside the uploaded length: `image_version`
+  is 0 for an image uploaded without one, whatever an earlier upload left
+  after it. An image that runs on past the uploaded length is refused with
+  `TFW_ERR_INTERNAL`: after a short upload the slot keeps an earlier image's
+  bytes there, its digest among them. `OTA_ACTIVATE` holds the whole sealed
+  image, the signature sector included, to the same length; `OTA_INFO` does
+  not look past the trailer.
 
 ## `sdk/go`
 

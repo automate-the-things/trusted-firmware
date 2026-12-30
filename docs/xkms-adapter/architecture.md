@@ -50,9 +50,8 @@ go-xkms's `RegisterExternalBackend`, under the type `tfw` with `avr.NewKeyProvid
 as the factory. A program that blank-imports the package gets `tfw` as a backend
 type that go-xkms's `AutoInitialize` constructs from
 `AutoConfig.BackendConfigs["tfw"]`, whose entries are the attached `*tfw.Device`
-and an optional `*avr.Config`. The same `init` registers the type `avr` with
-`avr.NewLegacyKeyProvider`, so configurations and Key IDs that name `avr` still
-resolve; go-xkms has no backend of its own under that name.
+and an optional `*avr.Config`. It registers no other type: `avr` names the device
+family, and go-xkms refuses a configuration or a Key ID that uses it as a backend.
 
 ## The link
 
@@ -132,14 +131,17 @@ verifier nonce = SHA-256(ACME key authorization)       32 bytes
         │
         ▼
    parse → dice.Verify (P-256 device-signed leaf, UCCS extension,
-   constant-time nonce compare, anchor when roots are configured)
+   constant-time nonce compare, anchor when roots or a DeviceID key are configured)
 ```
 
 The nonce check is **unconditional**. The device has no clock, so that nonce is
 the only thing separating a live answer from a replayed recording, and a
-mismatch refuses. Anchoring is conditional, because roots belong to whoever
-configured them and a device on a bench has none; `Attestation.Anchored` reports
-which happened and never conflates "no roots configured" with "anchored".
+mismatch refuses. Anchoring is conditional, because the anchor, a trust store or
+the provisioned key in `AttestationConfig.DeviceIDKey`, belongs to whoever
+configured it and a device on a bench may have neither; `Attestation.Anchored`
+reports which happened and never conflates "no anchor configured" with
+"anchored". A version-2 claims set is the exception: go-xkms never accepts one
+unanchored, so with no anchor configured `AttestKey` refuses it.
 
 This host never hashes the key authorization. `deviceattest01.DICENonce` is the
 one place that hashing happens, so a device, a provisioning tool and a verifier
@@ -161,7 +163,9 @@ the `tcg-dice-UCCS-evidence` extension; claim 273 is decoded by go-xkms's
 `dice.ApplicationEvidence`, the decoder its enrolment server uses, so a claim
 that server would refuse is refused here too. When the verified claims set
 carries a security-event digest, `AttestKey` reads the record beside the
-certificate and compares the two ([`api.md`](api.md#attestation)). Nothing about
+certificate and compares the two. It reads none with `CertificateOnly` set, and
+with `NetworkLink` alone it refuses the evidence, since that link carries no
+record ([`api.md`](api.md#attestation)). Nothing about
 the DICE formats is
 reimplemented here.
 
@@ -197,10 +201,11 @@ committed to. `GetKey` returns a `*DeviceKey` that fails the `crypto.Signer`
 assertion instead, which puts the discovery where a negotiation can still act on
 it.
 
-**Returning an unverified certificate when no roots are configured.** The
-certificate is returned, but only after every check that does not need a root
+**Returning an unverified certificate when no anchor is configured.** A
+certificate with a version-1 claims set is returned, but only after every check that does not need an anchor
 has passed — the challenge above all. What is optional is anchoring, not
-freshness. A `nil` trust store never means "skip the nonce".
+freshness. A `nil` trust store never means "skip the nonce". A version-2 claims
+set is refused.
 
 **Inferring hardware backing from the attestation feature bit.** The bit says a
 command is compiled in. The crypto tier says what the root of trust is. Only the

@@ -5,9 +5,8 @@
  * (#130, #163). The unit is one initialised array and no code, so gcov finds
  * no functions in it and no coverage report can list it: its test is what it
  * holds. The slot is compiled into this suite's own unit, so the definition's
- * size is in view: every reader (verify_p256_soft.c, verify_p256_rom.c,
- * verify_digest_soft.c, l0_gate.c) declares 64 bytes for itself, and a slot
- * of any other size would link beside them unseen.
+ * size is in view: every reader takes 64 bytes from boot/verify/p256_key.h's
+ * declaration, and the definition is held to the same size.
  *
  * Mutants tried, each killed by the test named, or equivalent:
  *   a byte other than 0xFF (first, middle, last)   test_boot_p256_slot.c

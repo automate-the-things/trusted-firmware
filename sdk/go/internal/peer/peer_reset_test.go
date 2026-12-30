@@ -200,53 +200,78 @@ func TestRunHookRunsTheCommand(t *testing.T) {
 	}
 }
 
+// runHeldHook hands run a hook command that prints no-probe-found, starts a
+// child holding the hook's output open, writes the child's pid and ends with
+// the shell command last. run must return within its bound plus hookWaitDelay,
+// and the child must be gone after it. The first bound is first; one that
+// passed before the hook had written the pid says nothing about the child, so
+// the hook is run again with twice the bound, up to processBound. It returns
+// how long the last run took and its error.
+func runHeldHook(t *testing.T, last string, first time.Duration, run func(argv []string, bound time.Duration) error) (time.Duration, error) {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "hook.sh")
+	body := "echo no-probe-found\nsleep 600 &\necho $! > \"$1.tmp\"\nmv \"$1.tmp\" \"$1\"\n" + last + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for bound := first; ; bound = min(2*bound, processBound) {
+		pidFile := filepath.Join(dir, "child-"+bound.String()+".pid")
+		start := time.Now()
+		hookErr := run([]string{"sh", script, pidFile}, bound)
+		took := time.Since(start)
+		if limit := bound + hookWaitDelay + 5*time.Second; took > limit {
+			t.Fatalf("the hook took %v, want under %v", took, limit)
+		}
+		raw, err := os.ReadFile(pidFile)
+		if errors.Is(err, os.ErrNotExist) && bound < processBound {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("the hook's child pid: %v (the hook: %v)", err, hookErr)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !childGone(t, pid, 10*time.Second) {
+			t.Fatalf("the hook's child %d still runs after the hook returned", pid)
+		}
+		return took, hookErr
+	}
+}
+
 // TestRunHookBoundsAHookWhoseChildHoldsItsOutput runs a hook that starts a
 // child holding the hook's output open and then either blocks or exits at
 // once: runHook returns within its bound plus hookWaitDelay, and the child is
-// gone after it returns (Codex on #568).
+// gone after it returns.
 func TestRunHookBoundsAHookWhoseChildHoldsItsOutput(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("reads the child's state from /proc")
 	}
 	for _, tc := range []struct {
 		name, last string
-		want       func(error) bool
+		// bound is waited out only by a hook that blocks. One that exits is
+		// given a long bound, so it is never killed before it exits.
+		bound time.Duration
+		want  func(error) bool
 	}{
-		{name: "the hook waits on its child", last: "wait", want: func(err error) bool {
+		{name: "the hook waits on its child", last: "wait", bound: time.Second, want: func(err error) bool {
 			return err != nil && strings.Contains(err.Error(), "killed")
 		}},
-		{name: "the hook exits first", last: "exit 0", want: func(err error) bool {
+		{name: "the hook exits first", last: "exit 0", bound: processBound, want: func(err error) bool {
 			return errors.Is(err, exec.ErrWaitDelay)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			script := filepath.Join(dir, "hook.sh")
-			pidFile := filepath.Join(dir, "child.pid")
-			body := "sleep 600 &\necho $! > \"$1.tmp\"\nmv \"$1.tmp\" \"$1\"\n" + tc.last + "\n"
-			if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			const bound = time.Second
-			start := time.Now()
-			err := runHook("sh "+script+" "+pidFile, bound)
-			took := time.Since(start)
+			took, err := runHeldHook(t, tc.last, tc.bound, func(argv []string, bound time.Duration) error {
+				return runHook(strings.Join(argv, " "), bound)
+			})
 			if !tc.want(err) {
 				t.Fatalf("runHook: %v", err)
 			}
-			if limit := bound + hookWaitDelay + 5*time.Second; took > limit {
-				t.Fatalf("runHook took %v, want under %v", took, limit)
-			}
-			raw, err := os.ReadFile(pidFile)
-			if err != nil {
-				t.Fatalf("the hook's child pid: %v", err)
-			}
-			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !childGone(t, pid, 10*time.Second) {
-				t.Fatalf("the hook's child %d still runs after runHook returned", pid)
+			if tc.bound == processBound && took >= processBound {
+				t.Fatalf("runHook took %v, want it to end hookWaitDelay after the hook's exit", took)
 			}
 		})
 	}
@@ -266,33 +291,12 @@ func TestOpenCmdBoundsAResetWhoseChildHoldsItsOutput(t *testing.T) {
 		t.Error("a failed reset dialled the board")
 		return nil, errors.New("dialled")
 	}
-	dir := t.TempDir()
-	script := filepath.Join(dir, "reset.sh")
-	pidFile := filepath.Join(dir, "child.pid")
-	body := "echo no-probe-found\nsleep 600 &\necho $! > \"$1.tmp\"\nmv \"$1.tmp\" \"$1\"\nwait\n"
-	if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	const bound = time.Second
-	start := time.Now()
-	_, err := OpenCmd(TCPPrefix+"board:21574", []string{"sh", script, pidFile}, bound)
-	took := time.Since(start)
+	_, err := runHeldHook(t, "wait", time.Second, func(argv []string, bound time.Duration) error {
+		_, err := OpenCmd(TCPPrefix+"board:21574", argv, bound)
+		return err
+	})
 	if err == nil || !strings.Contains(err.Error(), "resetting the board") || !strings.Contains(err.Error(), "no-probe-found") {
 		t.Fatalf("OpenCmd: %v, want the reset's failure and its output", err)
-	}
-	if limit := bound + hookWaitDelay + 5*time.Second; took > limit {
-		t.Fatalf("OpenCmd took %v, want under %v", took, limit)
-	}
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("the reset's child pid: %v", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !childGone(t, pid, 10*time.Second) {
-		t.Fatalf("the reset's child %d still runs after OpenCmd returned", pid)
 	}
 }
 
@@ -544,7 +548,7 @@ func TestOpenResetWaitsPastTheTCPReadFloor(t *testing.T) {
 
 // TestOpenResetWireKeepsReadDeadlines: a board that sends its BOOT and then
 // goes silent fails a read by the deadline the Device sets on the wire, not at
-// the test's timeout (Codex P1 on #568).
+// the test's timeout.
 func TestOpenResetWireKeepsReadDeadlines(t *testing.T) {
 	saved, savedHook := dialTCP, runHook
 	t.Cleanup(func() { dialTCP, runHook = saved, savedHook })

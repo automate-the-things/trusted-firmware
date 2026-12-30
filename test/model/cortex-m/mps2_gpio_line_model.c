@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * TFW_CM_REG's target for test/unit/test_mps2_gpio_line.c (built with
  * -DTFW_CM_MODEL_REGFILE): the suite models GPIO block 0's line itself, and

@@ -14,12 +14,22 @@
  * version binds, one that encodes the claims set.
  *
  * Exactly one file defines it, chosen by mk/firmware.mk and mk/host.mk:
- * alias_tmpl_v1.c, the claims set of src/caps/uccs.c, or alias_tmpl_v2.c, the
- * claims set of src/caps/uccs_v2.c with the A6 record's digest in submods. The
- * makefile that links one names its numbers' header in TFW_ALIAS_TMPL_HEADER
- * (alias_tmpl_v1.h, the default in include/tfw/config.h, or alias_tmpl_v2.h),
- * as it names the board's in TFW_BOARD_HEADER. File selection only; no
- * preprocessor conditional picks a version (lint-conditionals).
+ * alias_tmpl_v1.c, the claims set of src/caps/uccs.c; alias_tmpl_v2.c, the
+ * claims set of src/caps/uccs_v2.c with the A6 record's digest in submods; or
+ * alias_tmpl_v3.c, the claims set of src/caps/uccs_v3.c with one evidence file
+ * per layer. The makefile that links one names its numbers' header in
+ * TFW_ALIAS_TMPL_HEADER, as it names the board's in TFW_BOARD_HEADER:
+ *
+ *   alias_tmpl_v1.h          version 1, the default in include/tfw/config.h
+ *   alias_tmpl_v2.h          version 2
+ *   alias_tmpl_v3.h          version 3, the "fw" layer alone
+ *   alias_tmpl_v3_app.h      version 3, "fw" and "app"
+ *   alias_tmpl_v3_hsm.h      version 3, "fw" and the security-event record
+ *   alias_tmpl_v3_app_hsm.h  version 3, "fw", "app" and the security-event
+ *                            record
+ *
+ * File selection only; no preprocessor conditional picks a version
+ * (lint-conditionals).
  */
 
 #include <stdint.h>

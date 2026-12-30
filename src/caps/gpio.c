@@ -9,7 +9,7 @@
 uint8_t tfw_gpio_pin_taken(tfw_pin_t pin)
 {
     return (uint8_t)((tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) ||
-                     tfw_bus_spi_holds(pin));
+                     tfw_bus_spi_holds(pin) || tfw_bus_i2c_holds(pin));
 }
 
 /*

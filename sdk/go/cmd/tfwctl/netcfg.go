@@ -35,7 +35,7 @@ func runNetcfg(ctx context.Context, dev *tfw.Device, args []string, asJSON bool,
 			return err
 		}
 		// On the element tier the block is written inside the operator auth
-		// session (the network peer-binding ADR, option B, owner ruling 130):
+		// session (the network peer-binding ADR, option B):
 		// the same exchange `auth` makes, in the same connection.
 		if op.key != "" {
 			if err := openAuthSession(ctx, dev, op.serial, op.key); err != nil {

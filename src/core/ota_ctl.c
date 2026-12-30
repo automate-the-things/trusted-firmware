@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * OTA_INFO and OTA_CONFIRM -- issue #77, ADR decision 8 (owner
- * ruling 2026-10-17, items 21 and 55), docs/ota/adr-ota-image-format-and-trust.md.
+ * OTA_INFO and OTA_CONFIRM -- issue #77, ADR decision 8,
+ * docs/ota/adr-ota-image-format-and-trust.md.
  *
  *   OTA_INFO     [slot:1] -> [slots:1][active:1][flags:1][floor:4][state:1]
  *                            [image_version:4][measurement:32]

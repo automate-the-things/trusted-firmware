@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* test_caps_wire.c -- the device-capabilities command table as
  * docs/device-capabilities/api.md states it: each command's id and its
  * min/max payload, the reserved pulse-count ids, and NO_TONE's optional pin.

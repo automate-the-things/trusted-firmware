@@ -1,11 +1,11 @@
 diff --git a/uECC.c b/uECC.c
-index 70db1411..259cc37b 100644
+index 70db141..b9e7a9b 100644
 --- a/uECC.c
 +++ b/uECC.c
-@@ -861,6 +861,16 @@ static void XYcZ_addC(uECC_word_t * X1,
+@@ -860,6 +860,16 @@ static void XYcZ_addC(uECC_word_t * X1,
+     uECC_vli_set(X1, t7, num_words);                  /* move x3' to output */
  }
  
- /* result may overlap point. */
 +/* trusted-firmware local change (patches/0002-ladder-yield-hook.patch): the
 + * Montgomery ladder calls this after every step, at positions that do not
 + * depend on the scalar, so a single-threaded caller can service deadlines
@@ -16,9 +16,9 @@ index 70db1411..259cc37b 100644
 +    g_yield_function = yield_function;
 +}
 +
+ /* result may overlap point. */
  static void EccPoint_mult(uECC_word_t * result,
                            const uECC_word_t * point,
-                           const uECC_word_t * scalar,
 @@ -886,6 +896,9 @@ static void EccPoint_mult(uECC_word_t * result,
          nb = !uECC_vli_testBit(scalar, i);
          XYcZ_addC(Rx[1 - nb], Ry[1 - nb], Rx[nb], Ry[nb], sub, curve);
@@ -29,3 +29,26 @@ index 70db1411..259cc37b 100644
      }
  
      nb = !uECC_vli_testBit(scalar, 0);
+diff --git a/uECC.h b/uECC.h
+index dcbdbfa..28fe127 100644
+--- a/uECC.h
++++ b/uECC.h
+@@ -135,6 +135,18 @@ Returns the function that will be used to generate random bytes.
+ */
+ uECC_RNG_Function uECC_get_rng(void);
+ 
++/* uECC_set_yield() function.
++trusted-firmware local change (patches/0002-ladder-yield-hook.patch).
++Set the function that a scalar multiplication calls after every step of its ladder, at
++positions that do not depend on the scalar, so that a single-threaded caller can service
++deadlines during a long multiplication. uECC_verify() does not call it.
++
++Inputs:
++    yield_function - The function to call, or 0 (the default) to call none. It must not
++                     start another multiplication, which would call it again.
++*/
++void uECC_set_yield(void (*yield_function)(void));
++
+ /* uECC_curve_private_key_size() function.
+ 
+ Returns the size of a private key for the curve in bytes.

@@ -65,10 +65,18 @@
  * HMAC evidence (src/crypto/soft/). */
 #define TFW_FEATURE_ATTEST 1
 
-/* The system clock: the HSI undivided, every bus prescaler at 1
- * (src/hal/cortex-m/stm32h5/hal_soc.c). SysTick and the USART divisor count
- * it; the SoC asserts it is 64 MHz. */
+/* The system clock, which every bus runs at: SysTick, the timers and the
+ * USART, MDIO and ADC divisors count it. The HSI undivided, 64 MHz, which
+ * src/hal/cortex-m/stm32h5/hal_clock.c sets.
+ *
+ * Under TF-M (TFM_NS=1, profile.mk) the 240 MHz PLL1 clock TF-M's BL2 leaves,
+ * which the image does not change (hal_clock_tfm.c). Each file asserts the
+ * clock it is written for. */
+#if defined(TFW_H5_TFM_NS)
+#define TFW_CM_CPU_HZ 240000000uL
+#else
 #define TFW_CM_CPU_HZ 64000000uL
+#endif
 
 /* Flash geometry for tfw-boot, as addresses: the regions are not offsets from
  * zero, so TFW_FLASH_TOTAL is the end of the flash both sit in
@@ -124,11 +132,11 @@ _Static_assert(TFW_APP_REGION_SIZE <= TFW_H5_TFM_NS_CODE_SIZE,
  * does not run from: the H5 reads one bank while it erases or programs the
  * other, so the application keeps fetching from bank 1 through the erase and
  * SysTick's interrupt keeps counting time. A sector in bank 1 would stall
- * every fetch for the erase, and the ticks of the stall would be lost (Codex
- * P1 on #394). The sector is TFW_H5_FLASH_SECTOR (stm32h5xx_hal_flash_ex.h's
+ * every fetch for the erase, and the ticks of the stall would be lost.
+ * The sector is TFW_H5_FLASH_SECTOR (stm32h5xx_hal_flash_ex.h's
  * FLASH_SECTOR_SIZE, src/hal/cortex-m/stm32h5/soc_regs.h). No slot, budget or
  * record of profile.mk reaches it: the application slot ends at 0x08028000,
- * and the linker script (mk/arch/cortex-m/stm32h5.ld) places nothing outside
+ * and the linker script (mk/arch/cortex-m/image.ld) places nothing outside
  * the slot. */
 #define TFW_CM_USER_EE_BASE   (TFW_FLASH_TOTAL - TFW_CM_USER_EE_SIZE)
 #define TFW_CM_USER_EE_SIZE   0x00002000uL

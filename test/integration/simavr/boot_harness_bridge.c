@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The net-bridge mode's loopback socket: see boot_harness_bridge.h. Loopback
  * only: the address is fixed here, the caller names the port. */
 #define _POSIX_C_SOURCE 200809L

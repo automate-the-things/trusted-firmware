@@ -390,7 +390,7 @@ static void test_an_unreadable_record_refuses_the_mint_and_leaves_no_certificate
     TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_alias_cmd(&r, &w));
 }
 
-/* Review round 1 (low 1): a take the record refuses partway, after its first
+/* A take the record refuses partway, after its first
  * pass read every entry and its second pass failed on one, leaves the digest
  * the claims set encodes exactly as the last good take left it. */
 static void test_a_take_refused_partway_keeps_the_last_taken_digest(void)
@@ -531,7 +531,7 @@ static uint16_t sig_int(const uint8_t *p, uint8_t out[32])
     return (uint16_t)(2u + p[1]);
 }
 
-/* Review round 28 (L1): the signature in the certificate the device paged out
+/* The signature in the certificate the device paged out
  * verifies, under the element's DeviceID public key, over SHA-256 of the TBS
  * bytes as paged -- not over a digest rebuilt from the parts -- so a step
  * table that hashed other bytes than it pages out fails here. */

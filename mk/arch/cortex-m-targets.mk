@@ -53,6 +53,10 @@ CM_QEMU_PULSE_BUILD  := $(BUILD_DIR)/qemu-pulse
 CM_QEMU_ONEWIRE_BOARDS := mps2-an505 mps2-an500
 CM_QEMU_ONEWIRE_BUILD  := $(BUILD_DIR)/qemu-onewire
 
+# The version-3 row (#1555): the base row's image built with ALIAS_UCCS_V3=1, so its certificate names the firmware layer beside the security-event record's digest (sdk/go/cmd/tfwctl/device_layers_qemu_test.go). mps2-an505 alone: the other board's image issues no certificate.
+CM_QEMU_V3_BOARDS := mps2-an505
+CM_QEMU_V3_BUILD  := $(BUILD_DIR)/qemu-v3
+
 ## cm-frame-bound-check: the Cortex-M build refuses a frame past TFW_CM_FRAME_MAX, and a VLA (row 482)
 CM_FRAME_PROBE_BOARD ?= mps2-an500
 cm-frame-bound-check:
@@ -109,6 +113,7 @@ $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS)): integration-test
 	@$(if $(filter $*,$(CM_QEMU_PULSE_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-pulse-wire BOARD=$*,true)
 	@$(if $(filter $*,$(CM_QEMU_ONEWIRE_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-onewire-wire BOARD=$*,true)
 	@$(if $(filter $*,$(CM_QEMU_PWM_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-pwm-wire BOARD=$*,true)
+	@$(if $(filter $*,$(CM_QEMU_V3_BOARDS)),$(MAKE) --no-print-directory cortex-m-qemu-v3-wire BOARD=$*,true)
 	@echo "$@: green"
 
 # The store row's run, after the base row's, whose application it stages.
@@ -177,6 +182,14 @@ cortex-m-qemu-onewire-wire:
 	@$(MAKE) --no-print-directory cortex-m-qemu-wire-run BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
 	   SOFT_ID=$(CM_QEMU_SOFT_ID) ONEWIRE=1 $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_ONEWIRE_BUILD) CM_QEMU_ONEWIRE=1
 
+# The version-3 row's run, after the PWM row's: the base row's tfw-boot and the ALIAS_UCCS_V3=1 application, every path under CM_QEMU_V3_BUILD.
+cortex-m-qemu-v3-wire:
+	@$(MAKE) --no-print-directory firmware BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
+	   SOFT_ID=$(CM_QEMU_SOFT_ID) ALIAS_UCCS_V3=1 BUILD_DIR=$(CM_QEMU_V3_BUILD)
+	@$(MAKE) --no-print-directory bootloader BOARD=$(BOARD) $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_V3_BUILD)
+	@$(MAKE) --no-print-directory cortex-m-qemu-wire-run BOARD=$(BOARD) CRYPTO=$(CM_QEMU_TIER) \
+	   SOFT_ID=$(CM_QEMU_SOFT_ID) ALIAS_UCCS_V3=1 $(CM_QEMU_ROW) BUILD_DIR=$(CM_QEMU_V3_BUILD) CM_QEMU_V3=1
+
 # One OTA test against a boot qemu_wire_test.sh started for it, as it starts hw-test: PORT and HW_RESET are that boot's pty and QMP socket, STAGED the directory cm_image wrote the staged images and their authorizations into.
 CYCLE_TEST ?= TestQEMUOTACycle
 cortex-m-qemu-cycle:
@@ -197,7 +210,7 @@ cortex-m-qemu-wire-run: cortex-m-qemu-image
 	   echo "$@: python3 is not on PATH: qmp_pty.py reads the pty's path over QMP"; exit 1; }
 	@MAKE='$(MAKE)' QEMU_RAM='$(RAM_BASE) $(RAM_BUDGET)' QEMU_UART='$(QEMU_UART)' \
 	   QEMU_ELF='$(abspath $(TARGET).elf)' test/integration/cortex-m/qemu_wire_test.sh $(CM_QEMU_DIR) $(QEMU_MACHINE) $(BOARD) \
-	   $(if $(filter 1,$(CM_QEMU_AB)),ab,$(if $(CM_QEMU_STAGED),store,$(if $(filter 1,$(CM_QEMU_SPI)),spi,$(if $(filter 1,$(CM_QEMU_I2C)),i2c,$(if $(filter 1,$(CM_QEMU_TONE)),tone,$(if $(filter 1,$(CM_QEMU_PWM)),pwm,$(if $(filter 1,$(CM_QEMU_ONEWIRE)),onewire,$(if $(filter 1,$(CM_QEMU_PULSE)),pulse))))))))
+	   $(if $(filter 1,$(CM_QEMU_AB)),ab,$(if $(CM_QEMU_STAGED),store,$(if $(filter 1,$(CM_QEMU_SPI)),spi,$(if $(filter 1,$(CM_QEMU_I2C)),i2c,$(if $(filter 1,$(CM_QEMU_TONE)),tone,$(if $(filter 1,$(CM_QEMU_PWM)),pwm,$(if $(filter 1,$(CM_QEMU_ONEWIRE)),onewire,$(if $(filter 1,$(CM_QEMU_PULSE)),pulse,$(if $(filter 1,$(CM_QEMU_V3)),v3)))))))))
 
 # The signed image both runs boot.
 cortex-m-qemu-image: $(CM_QEMU_DIR)/cm_image
@@ -231,9 +244,9 @@ $(CM_QEMU_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c 
 	@echo "built $@"
 
 ## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot, each checked against the build (BOARD=stm32h573i-dk, frdm-mcxn947 or rp2350-pico2w)
-CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
-# The boards bench-flash writes a set to. The Pico 2 W's first set is written by row rp2350's first bench run.
-CM_BENCH_BOARDS := stm32h573i-dk frdm-mcxn947
+CM_DK_BOARDS := stm32h573i-dk nucleo-h563zi frdm-mcxn947 rp2350-pico2w
+# The boards bench-flash writes a set to, each with its profile's CM_FLASH_TOOL.
+CM_BENCH_BOARDS := stm32h573i-dk nucleo-h563zi frdm-mcxn947 rp2350-pico2w
 CM_DK_DIR    := $(BOOT_INT_DIR)/bench
 CM_DK_DEFS   := -DTFW_CM_LOAD_APP_AT=TFW_APP_REGION_BASE -DTFW_CM_LOAD_PLATFORM_AT=TFW_CM_PLATFORM_BASE \
                 -DTFW_OTA_STORE_STAGE_LEN=0x020000ul
@@ -298,7 +311,7 @@ cm-dk-pack-test:
 	@echo "cm-dk-pack-test: one start-address and one end-of-file record"
 	@rm -rf $(CM_DK_DIR)
 
-## bench-flash: write the packed bench set cortex-m-dk-image left through the debug probe, its boot, application and platform block each on its own, the user EEPROM left as it was (needs a board-record; BENCH_FLASH_HEX picks the hex)
+## bench-flash: write the packed bench set cortex-m-dk-image left with the board's write tool (a debug probe, or picotool over USB), its boot, application and platform block each on its own, the user EEPROM left as it was (needs a board-record; BENCH_FLASH_HEX picks the hex)
 # The set is one HEX of three parts, which boot-flash refuses past BOOT_SECTION. fwhash.py reads it once and splits it (review of #1727): every record in the boot region [BOOT_BASE, + BOOT_SECTION), the slot [APP_BASE, + FWHASH_SIZE) or the platform block [TFW_CM_PLATFORM_BASE, + TFW_CM_PLATFORM_SIZE), each part at its region's base, no region reaching the user EEPROM, every region whole sectors (TFW_CM_PLATFORM_SIZE, the one-sector block, scripts/test_cortex_m_flash.py holds it to the flash driver's sector), or nothing is written. Each part is then written, read back and compared on its own: no byte between them reaches the probe, so the probe's sector erase never touches the user EEPROM. The record and probe checks are boot-flash's.
 BENCH_FLASH_HEX ?= $(CM_DK_DIR)/bench.hex
 bench-flash: $(BENCH_FLASH_HEX)
@@ -349,6 +362,8 @@ $(CM_QEMU_DIR)/hsm_sets: test/integration/cortex-m/hsm_sets.c tools/suit-emit/em
 	   -Iinclude -Isrc -Isrc/crypto -Itools/suit-emit -Isrc/third_party/micro-ecc $(UECC_DEFS) \
 	   -o $@ $^
 	@echo "built $@"
+# The headers the signers and the sets read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(CM_QEMU_DIR)/cm_image.d $(CM_DK_DIR)/cm_image.d $(CM_QEMU_DIR)/hsm_sets.d
 
 # TZ=1: the TrustZone-M split, a -mcmse secure image with its NSC veneer import library and a non-secure image linked against it, for boards whose profile.mk names TZ_MAP.
 TZ_DIR      = $(BUILD_DIR)/tz/$(BOARD)
@@ -557,12 +572,15 @@ TFM_NS_IMAGE ?=
 TFM_SET      := bl2.bin s.bin ns.bin layout.env
 
 # The one place the layout's arguments are written: scripts/tfm-flash-layout.sh on TFM_WORK's checkout and build with the board's flash aliases, its output
-# checked by scripts/tfm-layout-check.sh (each address once, distinct, inside the part's FLASH_TOTAL; BL2_SETS_OB once, 0 or 1). tfm-layout and tfm-image-set both run it; a missing
+# checked by scripts/tfm-layout-check.sh (each address once, distinct, inside the part's FLASH_TOTAL; BL2_SETS_OB and BL2_PROTECTED once, 0 or 1). tfm-layout and tfm-image-set both run it; a missing
 # macro or a bad address fails either with the script's message.
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: on a board with TF-M, print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
+# Printed beside a set whose BL2_PROTECTED is not 1. A note, never a refusal: it is the only BL2 this tree builds for a board (scripts/tfm-build.sh).
+TFM_DEV_BL2_NOTE = echo "$@: DEVELOPMENT BL2 (BL2_PROTECTED=0): its build does not show WRP and HDP on its own pages; never for a shipped board"
+
+## tfm-layout: on a board with TF-M, print BL2_AT, S_AT, NS_AT, BL2_SETS_OB and BL2_PROTECTED, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
@@ -589,11 +607,10 @@ tfm-image-set:
 	 cp $(TFM_NS_IMAGE) $(TFM_SET_DIR)/ns.bin
 	@cd $(TFM_SET_DIR) && sha256sum $(TFM_SET) > images.sha256
 	@echo "$@: $(BOARD) set in $(TFM_SET_DIR):"; cat $(TFM_SET_DIR)/layout.env
+	@grep -qx BL2_PROTECTED=1 $(TFM_SET_DIR)/layout.env || $(TFM_DEV_BL2_NOTE)
 
 # The newest whole record's option bytes, as board-record read them (cm_extra_<tool>): TZEN must read TFM_TZEN_ON, once. Only a record that shows TFM_TZEN_OFF sends the reader to the
 # setting; for no value, two or another one the state is unknown, and the answer is a new record. Nothing here reads or writes the board's option bytes.
-# $(call tfm_record_cmd,TOOL): the record to take next, into the directory this run reads.
-tfm_record_cmd = make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(1) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL) CM_RECORD_DIR=$(CM_RECORD_DIR)
 TFM_TZEN_GUARD = \
   ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
   tzen=$$(sed -n 's/^.*TZEN[[:space:]]*:[[:space:]]*\(0x[0-9A-Fa-f]*\).*$$/\1/p' "$$ob" 2>/dev/null); \
@@ -601,10 +618,10 @@ TFM_TZEN_GUARD = \
     $(TFM_TZEN_ON)) ;; \
     $(TFM_TZEN_OFF)) \
       echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on): it shows $(TFM_TZEN_OFF), off. A lane may set it on this development board (company ruling 1881): docs/boards/$(BOARD).md, TF-M bench run, step 2; then take a new record:" >&2; \
-      echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; \
+      echo "  $(call cm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; \
     *) \
       echo "$@: REFUSED. $$ob gives no single TZEN value of $(TFM_TZEN_ON) (on) or $(TFM_TZEN_OFF) (off), so the board's state is unknown. Take a new record, which only reads the board:" >&2; \
-      echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; esac; \
+      echo "  $(call cm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1;; esac; \
   echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
 
 # The record's SECBOOTR_CUR against the set's BL2_AT ($$bl2_at): bits 31 to 8 are SECBOOTADD, the address the board starts at, and the low byte is the boot lock, which is not compared. At
@@ -614,10 +631,10 @@ TFM_BOOT_GUARD = \
   boot=$$(sed -n 's/^[[:space:]]*SECBOOTR_CUR[[:space:]]*:[[:space:]]*\([^[:space:]]*\)[[:space:]]*$$/\1/p' "$$ob" 2>/dev/null); \
   if ! printf '%s\n' "$$boot" | tr '\n' ' ' | grep -Eq '^0x[0-9A-Fa-f]{8} $$'; then \
     echo "$@: REFUSED. $$ob gives no single readable SECBOOTR_CUR (read: '$$boot'), and this set's BL2 at $$bl2_at needs $$need: docs/boards/$(BOARD).md, TF-M bench run, step 2. Take a new record, which only reads the board, and name the same CM_FLASH_TOOL here:" >&2; \
-    echo "  $(call tfm_record_cmd,pyocd)" >&2; exit 1; fi; \
+    echo "  $(call cm_record_cmd,pyocd)" >&2; exit 1; fi; \
   if [ $$(( boot & 0xFFFFFF00 )) -ne $$(( bl2_at )) ]; then \
     echo "$@: REFUSED. $$ob shows SECBOOTR_CUR $$boot, so the board does not start this set's BL2: at $$bl2_at it needs $$need. docs/boards/$(BOARD).md, TF-M bench run, step 2, says who sets it and how it goes back; then take a new record:" >&2; \
-    echo "  $(call tfm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1; fi; \
+    echo "  $(call cm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1; fi; \
   echo "$@: $$ob shows SECBOOTR_CUR $$boot, the address of this set's BL2"
 
 ## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, only when the record shows TZEN on and the secure boot address of the set's BL2, and never a set whose BL2 programs option bytes (BL2_SETS_OB=1)
@@ -638,13 +655,14 @@ tfm-flash:
 	 for f in $(TFM_SET); do case " $$(tr -s ' ' ' ' < "$$d/images.sha256" | cut -d' ' -f2 | tr -d '*' | tr '\n' ' ') " in \
 	   *" $$f "*) ;; *) echo "$@: REFUSED. images.sha256 does not cover $$f" >&2; exit 1;; esac; done; \
 	 layout=$$(scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL) < "$$d/layout.env") || { \
-	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT and BL2_SETS_OB once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD) TFM_WORK=$(TFM_WORK)" >&2; exit 1; }; \
-	 bl2_at= s_at= ns_at= sets_ob=; \
+	   echo "$@: REFUSED. This set's layout.env fails scripts/tfm-layout-check.sh (above): each of BL2_AT, S_AT, NS_AT, BL2_SETS_OB and BL2_PROTECTED once, nothing else. A set without one BL2_SETS_OB of 0 may hold a BL2 that programs option bytes on its first boot. Run make tfm-image-set BOARD=$(BOARD) TFM_WORK=$(TFM_WORK)" >&2; exit 1; }; \
+	 bl2_at= s_at= ns_at= sets_ob= protected=; \
 	 for kv in $$layout; do case "$$kv" in \
-	   BL2_AT=*) bl2_at=$${kv#*=};; S_AT=*) s_at=$${kv#*=};; NS_AT=*) ns_at=$${kv#*=};; BL2_SETS_OB=*) sets_ob=$${kv#*=};; esac; done; \
+	   BL2_AT=*) bl2_at=$${kv#*=};; S_AT=*) s_at=$${kv#*=};; NS_AT=*) ns_at=$${kv#*=};; BL2_SETS_OB=*) sets_ob=$${kv#*=};; BL2_PROTECTED=*) protected=$${kv#*=};; esac; done; \
 	 if [ "$$sets_ob" != 0 ]; then \
 	   echo "$@: REFUSED. This set's BL2 programs option bytes on its first boot (layout.env BL2_SETS_OB='$$sets_ob': its build defines TFM_ENABLE_SET_OB, or left no record that it does not): the secure watermarks, WRP and HDP, which no recipe here may write (docs/plans/608.md, slice 9). make tfm-secure-dev BOARD=$(BOARD) TFM_WORK=$(TFM_WORK) builds a BL2 that programs none" >&2; exit 1; fi; \
 	 $(TFM_BOOT_GUARD); \
+	 [ "$$protected" = 1 ] || $(TFM_DEV_BL2_NOTE); \
 	 for p in "bl2.bin $$bl2_at" "s.bin $$s_at" "ns.bin $$ns_at"; do set -- $$p; \
 	   case "$$2" in 0x[0-9A-Fa-f]*) ;; *) echo "$@: layout.env gives no address for $$1" >&2; exit 1;; esac; \
 	   f=$$d/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
@@ -666,7 +684,7 @@ integration-test-tfm-wire: tfm-smoke-expected
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
-        cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire \
+        cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire cortex-m-qemu-v3-wire \
         cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-set cm-dk-verify cm-dk-pack-test bench-flash \
         $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)) \
         $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS))

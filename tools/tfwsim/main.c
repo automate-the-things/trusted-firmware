@@ -15,7 +15,7 @@
  *   tfwsim --eth      also an Ethernet device: it dials the endpoint in its
  *                     EEPROM network block over a host TCP socket and serves
  *                     the Ethernet allow-list there, as an ETH=1 image does
- *                     (tools/tfwsim/eth_socket.c, issue #55)
+ *                     (tools/tfwsim/eth_socket.c)
  *   tfwsim --netcfg-addr  print TFW_NETCFG_ADDR, where this build reads its
  *                     network settings, and exit
  *
@@ -58,6 +58,7 @@
 #include "ota_stage.h"
 #include "ota_trial.h"
 #include "sim_boot.h"
+#include "sim_hex.h"
 #include "tier.h"
 #include "eth_socket.h"
 #include "tfw/eth.h"
@@ -69,19 +70,15 @@ _Noreturn void tfwsim_reboot(void) { longjmp(reboot, 1); }
 
 /* One pass: hand the bytes to the device, let it run, take back what it said.
  * Polled several times because a single poll handles at most one EVENT --
- * a complete frame, a bad CRC, or (since tfw_transport_poll() was fixed to
- * yield there too) one malformed byte sequence -- and emits what the ring
- * will take, the same reason the firmware's main loop polls rather than
- * processing to completion.
+ * a complete frame, a bad CRC or one malformed byte sequence -- and emits what
+ * the ring will take, the same reason the firmware's main loop polls rather
+ * than processing to completion.
  *
  * The iteration count is sized to the input rather than a flat constant: a
  * poll() call consumes at least one byte whenever it produces an event, so
  * draining every event a chunk of n bytes could possibly contain never takes
  * more than n polls, plus a fixed margin for encoding and draining the reply
- * after the last one. A flat 16 was enough only because tfw_transport_poll()
- * used to loop past a malformed byte sequence internally rather than
- * returning after each one -- n bytes of nothing but noise could produce far
- * more than sixteen separate BAD_FORMAT events now that it does. */
+ * after the last one. */
 static void pump(const uint8_t *in, size_t n, int out_fd)
 {
     uint8_t out[1024];
@@ -110,22 +107,13 @@ static void pump(const uint8_t *in, size_t n, int out_fd)
 /* Presets for the peripherals the mock HAL answers, so a host test can see a
  * success the mock would otherwise never give: a pulse, a capture, a bus that
  * answers, a 1-Wire device present. Each is an environment variable and each
- * unset leaves the mock as tfw_mock_reset() left it, which is what every
- * existing caller gets.
+ * unset leaves the mock as tfw_mock_reset() left it.
  *
  *   TFWSIM_PULSE_IN_US    the width every pulse-in measures, in us
  *   TFWSIM_CAPTURE_US     comma-separated edge intervals, in us (at most 32)
  *   TFWSIM_BUS_RESPONSE   hex bytes an I2C read or a 1-Wire read returns
  *   TFWSIM_OW_PRESENCE    1 for a device answering a 1-Wire reset
  */
-static int hex_nibble(char c)
-{
-    if (c >= '0' && c <= '9') { return c - '0'; }
-    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
-    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
-    return -1;
-}
-
 static void preset_mock(void)
 {
     const char *v;
@@ -152,8 +140,8 @@ static void preset_mock(void)
         uint8_t b[32];
         uint8_t n = 0u;
 
-        while (n < sizeof b && hex_nibble(v[0]) >= 0 && hex_nibble(v[1]) >= 0) {
-            b[n++] = (uint8_t)((hex_nibble(v[0]) << 4) | hex_nibble(v[1]));
+        while (n < sizeof b && hex_bytes(v, 2u, &b[n], 1u) == 0) {
+            n++;
             v += 2;
         }
         tfw_mock_set_bus_response(b, n);
@@ -173,6 +161,9 @@ static void preset_mock(void)
  * the key `tfwprov --commit` makes is the key the next boot attests with.
  */
 __attribute__((weak)) int tfwsim_reboot_on_reset(void) { return 0; }
+
+/* Nothing to hand over again where nothing restarts in place (tier.h). */
+__attribute__((weak)) void tfwsim_tier_handoff(tfw_reset_cause_t cause) { (void)cause; }
 
 static void boot(void)
 {
@@ -240,10 +231,9 @@ static int run(int in_fd, int out_fd, int eth)
         nfds_t        np = 1u;
         ssize_t       n  = 0;
 
-        /* Without --eth this waits on stdin alone, forever: the same blocking
-         * read it always was. With it, the socket is waited on too, and the
-         * wait is a 1 ms tick so the link's reconnect deadline arrives with
-         * no traffic to carry it. */
+        /* Without --eth this waits on stdin alone, forever. With it, the
+         * socket is waited on too, and the wait is a 1 ms tick so the link's
+         * reconnect deadline arrives with no traffic to carry it. */
         p[0].fd = in_fd; p[0].events = POLLIN; p[0].revents = 0;
         if (eth && tfwsim_eth_fd() >= 0) {
             p[1].fd = tfwsim_eth_fd(); p[1].events = POLLIN; p[1].revents = 0;
@@ -272,10 +262,12 @@ static int run(int in_fd, int out_fd, int eth)
         tfw_mock_advance(1u);
         pump(buf, (size_t)n, out_fd);
         /* No tfw_mock_reset() and no tier seed: a reset keeps what a device
-         * keeps. The cause is the one the AVR reports for its own reset. */
+         * keeps, and tfw-boot hands its block over again. The cause is the one
+         * the AVR reports for its own reset. */
         if (tfwsim_reboot_on_reset() && tfw_mock_reset_count() != resets) {
             resets = tfw_mock_reset_count();
             tfw_mock_set_reset_cause(TFW_RESET_WATCHDOG);
+            tfwsim_tier_handoff(TFW_RESET_WATCHDOG);
             boot();
             pump(0, 0u, out_fd);
         }

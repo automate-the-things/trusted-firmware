@@ -5,8 +5,9 @@
 The wrapper runs every CI stage in a sibling container. Each case writes a stub
 `docker` first on PATH that records every argv and runs the real script in an
 empty directory with an environment built from scratch. A bad setting is
-refused with exit 2 before any container is made; the CPU bound is capped at
-the daemon's NCPU; the memory bound and the uid reach `docker create`; the
+refused with exit 2 before docker is called, but for the one `docker info` that
+comes before the memory bound is read; the CPU bound is capped at the daemon's
+NCPU; the memory bound and the uid reach `docker create`; the
 cache volumes follow CI_CACHE, CI_CACHE_CLASS and the network; the container
 is removed on exit and the script exits with the command's status. No Docker
 daemon.
@@ -54,6 +55,11 @@ elif cmd == "cp":
 elif cmd == "start":
     sys.exit(int(os.environ.get("STUB_RC") or 0))
 '''
+
+
+# The one docker call the script makes before it has read every setting: the
+# daemon's CPU count.
+INFO = ["info", "--format", "{{.NCPU}}"]
 
 
 def flag_values(argv, flag):
@@ -109,27 +115,35 @@ class TestInToolchainImage(unittest.TestCase):
         p, calls = self.run_script("img:tag")
         self.assertEqual(p.returncode, 2)
         self.assertIn("usage:", p.stderr)
-        self.assertFalse([c for c in calls if c[0] == "create"])
+        self.assertEqual(calls, [])
 
     def test_bad_settings_refused_before_create(self):
+        # Each with the docker calls made before the refusal.
         cases = [
-            ("IN_IMAGE_NETWORK", "host"),
-            ("IN_IMAGE_UID", "0"),
-            ("IN_IMAGE_UID", "abc"),
-            ("CI_CACHE", "maybe"),
-            ("CI_CACHE_CLASS", "dev"),
-            ("IN_IMAGE_CACHE", "rel:/c"),
-            ("IN_IMAGE_CACHE_SAVE", "2"),
-            ("IN_IMAGE_CPUS", "0"),
-            ("IN_IMAGE_MEMORY", "16G"),
-            ("IN_IMAGE_MEMORY", "0"),
+            ("IN_IMAGE_NETWORK", "host", []),
+            ("IN_IMAGE_UID", "0", []),
+            ("IN_IMAGE_UID", "abc", []),
+            ("CI_CACHE", "maybe", []),
+            ("CI_CACHE_CLASS", "dev", []),
+            ("IN_IMAGE_CACHE", "rel:/c", []),
+            ("IN_IMAGE_CACHE_SAVE", "2", []),
+            ("IN_IMAGE_CPUS", "0", []),
+            ("IN_IMAGE_CPUS", "08", []),
+            ("IN_IMAGE_CPUS", "1000000", []),
+            ("IN_IMAGE_CPUS_MAX", "0", []),
+            ("IN_IMAGE_CPUS_MAX", "x", []),
+            ("CI_CGROUP_PARENT", "../x", []),
+            ("CI_CGROUP_PARENT", "-x", []),
+            ("CI_CGROUP_PARENT", "a//b", []),
+            ("IN_IMAGE_MEMORY", "16G", [INFO]),
+            ("IN_IMAGE_MEMORY", "0", [INFO]),
         ]
-        for var, value in cases:
+        for var, value, before in cases:
             with self.subTest(var=var, value=value):
                 p, calls = self.run_script(**{var: value})
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn(var, p.stderr)
-                self.assertFalse([c for c in calls if c[0] in ("create", "run")], calls)
+                self.assertEqual(calls, before)
 
     def test_image_cache_restored_under_its_name_into_the_parent(self):
         cache = os.path.join(self.dir, "cache")
@@ -180,7 +194,7 @@ class TestInToolchainImage(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("IN_IMAGE_CACHE", p.stderr)
         self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
-        self.assertFalse([c for c in calls if c[0] in ("create", "cp", "run")], calls)
+        self.assertEqual(calls, [])
 
     def test_image_cache_top_level_container_dir_refused(self):
         # Its parent is empty: nowhere to send the tree under its name.
@@ -209,6 +223,33 @@ class TestInToolchainImage(unittest.TestCase):
                 create = self.only(calls, "create")
                 self.assertEqual(flag_values(create, "--cpus"), ["2"])
                 self.assertIn("GOMAXPROCS=2", flag_values(create, "--env"))
+
+    def test_cpus_capped_at_the_maximum(self):
+        for env, want in (
+            ({"IN_IMAGE_CPUS": "32"}, "8"),
+            ({"IN_IMAGE_CPUS": "4"}, "4"),
+            ({"IN_IMAGE_CPUS": "64", "IN_IMAGE_CPUS_MAX": "16"}, "16"),
+        ):
+            with self.subTest(env=env):
+                p, calls = self.run_script(STUB_NCPU="64", **env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                create = self.only(calls, "create")
+                self.assertEqual(flag_values(create, "--cpus"), [want])
+                stage_env = flag_values(create, "--env")
+                self.assertIn(f"GOMAXPROCS={want}", stage_env)
+                self.assertIn(f"GOFLAGS=-p={want}", stage_env)
+
+    def test_cgroup_parent(self):
+        for env, want in (
+            ({}, ["ci.slice"]),
+            ({"CI_CGROUP_PARENT": "/ci/builds"}, ["/ci/builds"]),
+            ({"CI_CGROUP_PARENT": ""}, []),
+        ):
+            with self.subTest(env=env):
+                p, calls = self.run_script(**env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                create = self.only(calls, "create")
+                self.assertEqual(flag_values(create, "--cgroup-parent"), want)
 
     def test_memory_bound_and_uid(self):
         p, calls = self.run_script(IN_IMAGE_MEMORY="16g", IN_IMAGE_UID="4242")

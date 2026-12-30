@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -44,8 +34,8 @@ const (
 	// with its leading 0x01 RAND type byte.
 	vecAliasCertUeidHex = "01a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
-	// vecAliasCertHex is the whole certificate, 504 bytes of DER since #48
-	// put the hardware root type in the non-critical DiceTcbInfo's
+	// vecAliasCertHex is the whole certificate, 504 bytes of DER, with
+	// the hardware root type in the non-critical DiceTcbInfo's
 	// (2.23.133.5.4.1) vendorInfo beside its flags. avr/internal/vecgen
 	// writes it with the header.
 	vecAliasCertHex = "" +

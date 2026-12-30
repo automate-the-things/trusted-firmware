@@ -16,7 +16,9 @@
  * (any ADC access with ADCEN clear is an error). Each of ADCAL, ADRDY and
  * EOC can be made to hang, for the bounded waits.
  *
- * Runs under `make host-test`, against the STM32H573I-DK's board profile.
+ * Runs under `make host-test`, against the STM32H573I-DK's board profile,
+ * twice (mk/host.mk): at the 64 MHz this firmware sets, and as
+ * test_stm32h5_adc_tfm at the 240 MHz TF-M leaves.
  */
 
 #include <stddef.h>
@@ -29,6 +31,9 @@ static volatile uint32_t *model_reg(uintptr_t addr);
 #include "hal_adc.c"
 
 #include "unity.h"
+
+/* CCR PRESC, bits 21:18: HCLK over 2 at 64 MHz, over 8 at 240 MHz. */
+#define PRESC ((TFW_CM_CPU_HZ == 240000000uL ? 0x4u : 0x1u) << 18)
 
 enum { EV_KERCLK, EV_CLK, EV_DEEPPWD_OFF, EV_VREG, EV_CAL, EV_EN, EV_START, EV_DIS };
 
@@ -274,7 +279,7 @@ static void test_init_brings_the_adc_up_in_order(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
     TEST_ASSERT_EQUAL_HEX32(TFW_H5_RCC_ADCDACSEL_HCLK, m.ccipr5 & TFW_H5_RCC_CCIPR5_ADCDACSEL);
     TEST_ASSERT_EQUAL_HEX32(0u, m.ccr & TFW_H5_ADC_CCR_CKMODE);
-    TEST_ASSERT_EQUAL_HEX32(1u << 18, m.ccr & TFW_H5_ADC_CCR_PRESC);
+    TEST_ASSERT_EQUAL_HEX32(PRESC, m.ccr & TFW_H5_ADC_CCR_PRESC);
     TEST_ASSERT_EQUAL_HEX32(0u, m.cal_dif);                         /* single-ended */
     TEST_ASSERT_EQUAL_HEX32(0u, m.difsel);
     TEST_ASSERT_TRUE(m.or_ & TFW_H5_ADC_OR_OP0);
@@ -294,7 +299,7 @@ static void test_init_clears_a_leftover_clock_mode_and_differential_selection(vo
     settle();
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
-    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_PRESC_CODE << TFW_H5_ADC_CCR_PRESC_POS, m.ccr);
+    TEST_ASSERT_EQUAL_HEX32(PRESC, m.ccr);
     TEST_ASSERT_EQUAL_HEX32(0u, m.difsel);
 }
 
@@ -330,7 +335,7 @@ static void test_init_keeps_the_common_registers_reference_and_sensor_bits(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
     settle();
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
-    TEST_ASSERT_EQUAL_HEX32(0x01C40000u, m.ccr);
+    TEST_ASSERT_EQUAL_HEX32(0x01C00000u | PRESC, m.ccr);
 }
 
 static void test_init_leaves_cfgr_at_its_reset_value_plus_ovrmod(void)
@@ -378,7 +383,7 @@ static void test_each_channel_is_one_conversion_of_its_12_bits(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
 }
 
-/* (Codex P1, board.c:34) The GPIO commands reach the analog-only pins: an
+/* The GPIO commands reach the analog-only pins (board.c): an
  * output or a pull-up left on one would drive or bias the input. Each read
  * puts its pin back to analog, no pull, and leaves the bank's other pins. */
 static void test_a_read_puts_its_pin_back_to_analog_no_pull(void)
@@ -797,7 +802,7 @@ static void test_the_arithmetic(void)
     TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFDu, tfw_h5_adc_smpr(0xFFFFFFFFu, 0u, 5u));
     TEST_ASSERT_EQUAL_HEX32(0x00000E00u, tfw_h5_adc_smpr(0u, 13u, 7u));
     TEST_ASSERT_EQUAL_UINT32(1280u, tfw_h5_spins_us(64000000uL, 20u));
-    TEST_ASSERT_EQUAL_UINT32(8u, tfw_h5_adc_cal_en_spins());
+    TEST_ASSERT_EQUAL_UINT32(8u, tfw_h5_adc_cal_en_spins(64000000uL));
     TEST_ASSERT_EQUAL_UINT32(20u, TFW_ADC_COUNT);
 }
 

@@ -4,9 +4,8 @@
 // The verbs for everything that is not GPIO or the scheduler: the converter,
 // PWM and tone, pulse measurement, EEPROM, the three buses, and attestation.
 //
-// They live beside run() rather than inside it because the switch in main.go
-// was already the length at which a reader stops finding things. The split is
-// by what the command touches, not by when it was written.
+// They live beside run() rather than inside it to keep the switch in main.go
+// readable. The split is by what the command touches.
 //
 // The rule this file exists to satisfy is the project's own: a command that
 // exists on the wire and is not reachable from tfwctl is a gap in tfwctl. Every
@@ -421,7 +420,7 @@ func runPeripheral(ctx context.Context, dev *tfw.Device, cmd string, args []stri
 		// invocation before a second one ever reached the device. Chaining
 		// here is what makes `tfwctl auth ... -- eeprom-read ...` a
 		// trustworthy demonstration rather than one that only works if the
-		// operator has separately disabled DTR-on-close (see issue #17).
+		// operator has separately disabled DTR-on-close.
 		if len(args) < 2 {
 			return fmt.Errorf("usage: auth <device serial, %d hex bytes> <operator key, PEM EC private key file> [-- <verb> <args...>]", tfw.SerialLen)
 		}
@@ -452,7 +451,7 @@ func runPeripheral(ctx context.Context, dev *tfw.Device, cmd string, args []stri
 // challenge, answered with the operator key at keyPath over the device serial
 // serialHex. It is the one exchange tfwctl makes, for `auth` and for
 // `netcfg set` before its EEPROM_WRITE (the network peer-binding ADR, option
-// B, owner ruling 130).
+// B).
 func openAuthSession(ctx context.Context, dev *tfw.Device, serialHex, keyPath string) error {
 	serial, err := parseNonce(serialHex, tfw.SerialLen)
 	if err != nil {
@@ -552,9 +551,9 @@ func externalECKeySigner(path string) (crypto.Signer, error) {
 }
 
 func parseNonce(s string, want int) ([]byte, error) {
-	b, err := hex.DecodeString(strings.TrimPrefix(s, "0x"))
+	b, err := parseHex(s)
 	if err != nil {
-		return nil, fmt.Errorf("nonce %q: %w", s, err)
+		return nil, fmt.Errorf("nonce: %w", err)
 	}
 	if len(b) != want {
 		return nil, fmt.Errorf("nonce is %d bytes, want exactly %d", len(b), want)

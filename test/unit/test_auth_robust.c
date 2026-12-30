@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* test_auth_robust.c -- seeded hostile AUTH session sequences, with
  * test_auth_session's link, each request checked for the exact status the
  * wire-protocol row names (docs/wire-protocol/api.md, AUTH_CHALLENGE 0x61 and

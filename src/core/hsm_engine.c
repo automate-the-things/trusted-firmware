@@ -8,6 +8,9 @@
  * verified set, the last verdict V and its age against the window W. Lockdown
  * is A1, A2, A3 then A6 and sets the latch; nothing here clears it but
  * tfw_hsm_init, the reset.
+ *
+ * A response that does more than record tells the A55 first (hsm_notice.h):
+ * that it was asserted, then, before what takes the A55 down, that it stops.
  */
 #include <string.h>
 
@@ -33,27 +36,57 @@ static tfw_status_t act_recorded(uint8_t action, uint32_t now)
     return st;
 }
 
-/* Lockdown, latched (R6). An action the SoC cannot perform yet does not stop
- * the ones after it. */
-static void lockdown(tfw_hsm_t *h, uint32_t now)
+/* The actions the A55 does not outlive: off, without its keys, shut down. */
+static uint8_t stops(uint8_t action)
+{
+    return (uint8_t)(action == TFW_HSM_ACT_POWER_OFF || action == TFW_HSM_ACT_KEYS_LOCK
+                     || action == TFW_HSM_ACT_SHUTDOWN);
+}
+
+/* The actions in order, the wipe excluded: R3 alone wipes. The stop is
+ * announced once, before the first action that stops the A55. */
+static void run(tfw_hsm_t *h, const uint8_t *act, uint8_t n, uint32_t now)
+{
+    uint8_t announced = 0u;
+
+    for (uint8_t i = 0u; i < n; i++) {
+        if (act[i] == TFW_HSM_ACT_KEYS_WIPE) {
+            continue;
+        }
+        if (announced == 0u && stops(act[i]) != 0u) {
+            tfw_hsm_notice_send(&h->notice, TFW_HSM_NOTICE_SHUTDOWN_IMMINENT);
+            announced = 1u;
+        }
+        (void)act_recorded(act[i], now);
+    }
+}
+
+/* P's actions, asserted first unless all that runs is the record. */
+static void respond(tfw_hsm_t *h, const uint8_t *act, uint8_t n, uint32_t now)
+{
+    for (uint8_t i = 0u; i < n; i++) {
+        if (act[i] != TFW_HSM_ACT_RECORD && act[i] != TFW_HSM_ACT_KEYS_WIPE) {
+            tfw_hsm_notice_send(&h->notice, TFW_HSM_NOTICE_TAMPER_ASSERTED);
+            break;
+        }
+    }
+    run(h, act, n, now);
+}
+
+/* Lockdown, latched (R6), after the wipe when `wipe` is set (R3): one
+ * response. An action the SoC cannot perform yet does not stop the ones after
+ * it, and the wipe counts done only once acknowledged. */
+static void lockdown(tfw_hsm_t *h, uint8_t wipe, uint32_t now)
 {
     static const uint8_t seq[] = { TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF,
                                    TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_RECORD };
 
-    for (uint8_t i = 0u; i < sizeof seq; i++) {
-        (void)act_recorded(seq[i], now);
+    tfw_hsm_notice_send(&h->notice, TFW_HSM_NOTICE_TAMPER_ASSERTED);
+    if (wipe != 0u && act_recorded(TFW_HSM_ACT_KEYS_WIPE, now) == TFW_OK) {
+        h->wiped = 1u;
     }
+    run(h, seq, sizeof seq, now);
     h->locked = 1u;
-}
-
-/* P's actions in order, the wipe excluded: R3 alone wipes. */
-static void run(const uint8_t *act, uint8_t n, uint32_t now)
-{
-    for (uint8_t i = 0u; i < n; i++) {
-        if (act[i] != TFW_HSM_ACT_KEYS_WIPE) {
-            (void)act_recorded(act[i], now);
-        }
-    }
 }
 
 /* V is "compromised" and was received within W of `now`. */
@@ -113,14 +146,14 @@ static void decide(tfw_hsm_t *h, uint8_t signal, uint8_t reported, uint32_t now)
 
     /* R1: no P, the built-in default. R5: heartbeat loss, whatever P says. */
     if (h->set.n == 0u || signal == TFW_HSM_SIG_HEARTBEAT_LOSS) {
-        lockdown(h, now);
+        lockdown(h, 0u, now);
         return;
     }
     /* R2: a signal P does not name. P names only S1-S6 (the reader admits no
      * other), so a rule found is R3's deterministic signal. */
     r = rule_for(h, signal);
     if (r == NULL) {
-        lockdown(h, now);
+        lockdown(h, 0u, now);
         return;
     }
     /* R3: the wipe, counted done only once acknowledged, then lockdown. Only
@@ -134,25 +167,22 @@ static void decide(tfw_hsm_t *h, uint8_t signal, uint8_t reported, uint32_t now)
 
         (void)tfw_hsm_record_append(TFW_HSM_REC_DECISION, h->verdict, TFW_OK, now);
         if (corroborates != 0u) {
-            if (act_recorded(TFW_HSM_ACT_KEYS_WIPE, now) == TFW_OK) {
-                h->wiped = 1u;
-            }
-            lockdown(h, now);
+            lockdown(h, 1u, now);
             return;
         }
     }
     /* R2: P's actions, or its script's; a script the engine does not hold
      * locks down. */
     if (r->n != 0u) {
-        run(r->body, r->n, now);
+        respond(h, r->body, r->n, now);
         return;
     }
     sc = script_for(h, r->body);
     if (sc == NULL) {
-        lockdown(h, now);
+        lockdown(h, 0u, now);
         return;
     }
-    run(sc->act, sc->n, now);
+    respond(h, sc->act, sc->n, now);
 }
 
 void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now)
@@ -185,6 +215,9 @@ tfw_status_t tfw_hsm_select(tfw_hsm_t *h, uint8_t index)
 void tfw_hsm_heartbeat(tfw_hsm_t *h, uint32_t now)
 {
     h->beat_at = now;
+    if (h->locked != 0u) {
+        tfw_hsm_notice_send(&h->notice, h->notice.code);
+    }
 }
 
 void tfw_hsm_tick(tfw_hsm_t *h, uint32_t now)

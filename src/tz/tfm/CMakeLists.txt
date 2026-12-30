@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# The DICE partition's build inside TF-M (#608), added by TF-M through
+# The DICE partition's build inside TF-M, added by TF-M through
 # TFM_EXTRA_PARTITION_PATHS (scripts/tfm-build.sh). The partition is the
 # dispatch, its TF-M glue, the DICE core over the PSA Crypto provider and the
-# certificate and CSR builders the core reaches; no src/crypto/ code. The
+# certificate and CSR builders the core reaches; no src/crypto/ source. The
 # template walker (src/caps/tmpl.c) names no hash: its SHA-256 signing pass is
 # src/caps/tmpl_digest.c, left out here; the core hashes through the provider.
 # From the core's tfw_alias_cert and tfw_csr_cri no call reaches
@@ -39,10 +39,9 @@ target_sources(tfm_app_rot_partition_tfw_dice
         ${TFW_ROOT}/src/core/secure_zero.c
 )
 
-# The sources TF-M generates from tfw_dice.yaml. Never run; generated names
-# and the dead-code link assumption unverified: this build has not run yet, so
-# these file names and the assumption that the linker drops the core's unused
-# code are unchecked until the first real build.
+# The sources TF-M generates from tfw_dice.yaml. make tfm-secure compiles and
+# links them. No src/crypto/ source is listed above, so a live reference from
+# the core to one fails that link.
 target_sources(tfm_app_rot_partition_tfw_dice
     PRIVATE
         ${TFW_DICE_GENERATED}/auto_generated/intermedia_tfw_dice.c

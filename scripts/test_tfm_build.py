@@ -234,6 +234,8 @@ class TfmBuildTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 got = [a for a in self.configure(cmake_calls) if "PROJECT_INCLUDE" in a]
                 self.assertEqual(got, extra)
+                # Said for that BL2 alone.
+                self.assertEqual("DEVELOPMENT BL2: it programs no option byte" in proc.stdout, bool(extra))
         with open(injected, encoding="utf-8") as f:
             self.assertIn(os.path.basename(NO_OPTION_BYTES), f.read())
 

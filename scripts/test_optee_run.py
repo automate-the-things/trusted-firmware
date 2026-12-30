@@ -20,6 +20,7 @@ import unittest
 import optee_run
 
 FAKE = r'''
+import os
 import sys
 
 mode, record = sys.argv[1], sys.argv[2]
@@ -45,6 +46,15 @@ def typed():
 if mode == "eof":
     say(b"NOTICE:  BL1: Booting BL2\n")
     sys.exit(0)
+if mode in ("gone-at-login", "gone-at-prompt"):
+    # The read end closes before the prompt is printed, so the write that
+    # answers it always finds no reader.
+    if mode == "gone-at-prompt":
+        say(b"buildroot login: ")
+        typed()
+    os.close(0)
+    say(b"buildroot login: " if mode == "gone-at-login" else b"# ")
+    os._exit(5)
 say(b"NOTICE:  BL1: Booting BL2\nWelcome to Buildroot, type root to login\nbuildroot login: ")
 if typed() != b"root\r":
     sys.exit(4)
@@ -58,6 +68,8 @@ with open(record, "wb") as f:
     f.write(line)
 if mode == "status":
     say(b"Running test suite\nTFW-GUEST-STATUS=3\n# ")
+elif mode == "status-125":
+    say(b"TFW-GUEST-STATUS=125\n# ")
 elif mode == "noshare":
     say(b"TFW-GUEST-ERROR=no-share\n# ")
 elif mode == "echo-only":
@@ -81,8 +93,19 @@ class OpteeRun(unittest.TestCase):
             os.unlink(os.path.join(self.tmp, name))
         os.rmdir(self.tmp)
 
+    def qemu(self, mode):
+        return " ".join(shlex.quote(a) for a in (sys.executable, "-I", self.fake, mode, self.record))
+
+    def run_main(self, mode):
+        """main()'s exit number and stderr, the console discarded."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO())):
+            rc = optee_run.main(["--mount", "/mnt/host", "--cmd", "xtest -l 0", self.qemu(mode)])
+        return rc, err.getvalue()
+
     def run_fake(self, mode, cmd="xtest -l 0"):
-        qemu = " ".join(shlex.quote(a) for a in (sys.executable, "-I", self.fake, mode, self.record))
+        qemu = self.qemu(mode)
         console, err = io.BytesIO(), io.StringIO()
         with contextlib.redirect_stderr(err):
             status = optee_run.run(qemu, cmd, "/mnt/host", console)
@@ -122,6 +145,22 @@ class OpteeRun(unittest.TestCase):
         status, _, err = self.run_fake("eof")
         self.assertIsNone(status)
         self.assertIn("while waiting for the login", err)
+
+    def test_a_write_to_a_qemu_that_has_exited_fails_the_run(self):
+        for mode, state in (("gone-at-login", "prompt"), ("gone-at-prompt", "status")):
+            with self.subTest(mode=mode):
+                status, _, err = self.run_fake(mode)
+                self.assertIsNone(status)
+                self.assertIn(f"QEMU exited (status 5) while waiting for the {state}", err)
+
+    def test_the_message_tells_a_guests_125_from_a_failed_run(self):
+        rc, err = self.run_main("status-125")
+        self.assertEqual(rc, optee_run.RUN_FAILED)
+        self.assertIn("optee-run: the guest command exited 125", err)
+        rc, err = self.run_main("noshare")
+        self.assertEqual(rc, optee_run.RUN_FAILED)
+        self.assertIn("optee-run: ", err)
+        self.assertNotIn("the guest command exited", err)
 
     def test_an_empty_command_is_refused_before_qemu_starts(self):
         err = io.StringIO()

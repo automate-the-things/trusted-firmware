@@ -77,10 +77,16 @@ BOARDS = {
 DEFAULT_ROW = {"rp2350-pico2w": "soft-i2c-analog-pwm-tone-eeprom"}
 
 
-# The boards without a tfw-boot row: boot-flash refuses them by name, record or
-# no record, until mk/boot.mk's BOOT_SUPPORTED has a row.
-NO_BOOT_ROW = ("nucleo-h563zi",)
-NO_BOOT_ROW_TEXT = "is not a supported configuration. No tfw-boot configuration fits {board}."
+# Each board's CM_FLASH_TOOL, and the record command a refused write gives: with the
+# tool and the directory of the run that refused, or the record it takes is not
+# the one the next run reads (#608).
+FLASH_TOOL = {"stm32h573i-dk": "stm32cubeprog", "nucleo-h563zi": "stm32cubeprog", "rp2350-pico2w": "picotool",
+              "nrf54l15-dk": "jlink", "frdm-mcxn947": "pyocd"}
+RECORD_HINT = "make board-record BOARD={board} CM_FLASH_TOOL={tool} CM_PROBE_SERIAL=SN1 CM_RECORD_DIR={records}"
+
+# The boards cortex-m-dk-image signs a set for, and those bench-flash writes one to.
+DK_BOARDS = ("stm32h573i-dk", "nucleo-h563zi", "frdm-mcxn947", "rp2350-pico2w")
+BENCH_BOARDS = ("stm32h573i-dk", "nucleo-h563zi", "frdm-mcxn947", "rp2350-pico2w")
 
 
 PRINT = "tfw-print-%: ; @echo $($*)"
@@ -90,7 +96,7 @@ def slot(board):
     """The board's application slot as (base, size): [FWHASH_BASE, FWHASH_BASE
     + FW_SLOT_SIZE), the region size-check and flash hold the HEX to
     (mk/firmware.mk): FWHASH_SIZE less the boot trailer on a board with a
-    tfw-boot row (review #1659 round 14)."""
+    tfw-boot row."""
     p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FWHASH_BASE",
                         "tfw-print-FW_SLOT_SIZE", f"BOARD={board}"],
                        cwd=REPO, capture_output=True, text=True, check=False)
@@ -163,7 +169,7 @@ class Bench(unittest.TestCase):
         """A stand-in .hex under the temporary directory; FW_DIR points there.
         By default 1 KiB of Intel HEX at the start of the board's application
         slot: flash depends on size-check, which reads the HEX over the slot
-        and refuses anything else (review #1659 round 12), so only a stand-in
+        and refuses anything else, so only a stand-in
         it accepts reaches the flash recipe's own refusals. content (bytes)
         replaces it, for the tests of that check."""
         fw = os.path.join(self.tmp, "fw-" + board)
@@ -183,9 +189,9 @@ class Bench(unittest.TestCase):
 
 class TestDryRun(Bench):
     def test_flash_lines(self):
-        # Reviews #1685, #1686: flash checks the HEX itself, into a directory
-        # of its own (mktemp -d), and programs the image that check wrote
-        # there, never the HEX read again nor a file named for a process id.
+        # flash checks the HEX itself, into a directory of its own
+        # (mktemp -d), and programs the image that check wrote there,
+        # never the HEX read again nor a file named for a process id.
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 r = self.make("flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board), dry=True)
@@ -202,7 +208,7 @@ class TestDryRun(Bench):
                 self.assertIn(f"command -v {b['tool']} >/dev/null", out)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", out)
                 self.assertIn(f"[ \"$(stat -c %s \"$f\")\" -eq {b['total']} ] && sha256sum -c --status \"$f.sha256\"", out)
-                self.assertIn("make board-record BOARD=" + board + " CM_PROBE_SERIAL=SN1", out)
+                self.assertIn(RECORD_HINT.format(board=board, tool=FLASH_TOOL[board], records="build/records"), out)
                 self.assertNotIn("objcopy", out)
                 self.assertNotIn("mktemp --suffix=.bin", out)
                 self.assertIn(b["write"].format(bin=binfile), out)
@@ -215,17 +221,31 @@ class TestDryRun(Bench):
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
-                if board in NO_BOOT_ROW:
-                    self.assertNotEqual(r.returncode, 0)
-                    self.assertIn(NO_BOOT_ROW_TEXT.format(board=board), r.stderr)
-                    self.assertNotIn(b["tool"], r.stdout)
-                    continue
                 self.assertEqual(r.returncode, 0, r.stderr)
                 binfile = '"$img"'
                 self.assertIn(f'img=$(mktemp --suffix=.bin "{hex_of(board, True)[:-4]}.flash.XXXXXX")', r.stdout)
                 write = b["write"].format(bin=binfile).replace(b["app"], b["base"])
                 self.assertIn(write, r.stdout)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", r.stdout)
+
+    def test_boot_flash_names_the_signed_set(self):
+        # The plain build has no pinned key and boot-flash writes no platform
+        # block, so the board halts silently after a write that read back equal
+        # (#608): the last line says so and names the set that boots, and
+        # bench-flash only on a board it writes.
+        for board, b in BOARDS.items():
+            with self.subTest(board=board):
+                r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                named = f"make cortex-m-dk-image BOARD={board}"
+                if board not in DK_BOARDS:
+                    self.assertNotIn("cortex-m-dk-image", r.stdout)
+                    continue
+                self.assertIn("it halts silently", r.stdout)
+                self.assertIn(named, r.stdout)
+                self.assertLess(r.stdout.index("read back equal"), r.stdout.index(named))
+                (self.assertIn if board in BENCH_BOARDS else self.assertNotIn)(
+                    f"make bench-flash BOARD={board}", r.stdout)
 
     def test_record_lines(self):
         for board, b in BOARDS.items():
@@ -271,15 +291,19 @@ class TestBenchFlash(Bench):
     """bench-flash writes a packed bench set (#426): the boot, the application
     and the platform block, each part on its own at its region's base and read
     back on its own, and no byte between them, so the user EEPROM is left as it
-    was (review of #1727)."""
+    was."""
 
     # Per board: the boot region, the slot (FWHASH_SIZE), the platform block
     # and the user EEPROM, as board_profile.h has them without TF-M.
     MAP = {
         "stm32h573i-dk": {"boot": (0x08000000, 32768), "app": (0x08008000, 131072),
                           "platform": (0x080FE000, 0x2000), "ee": (0x081FE000, 0x2000)},
+        "nucleo-h563zi": {"boot": (0x08000000, 32768), "app": (0x08008000, 131072),
+                          "platform": (0x080FE000, 0x2000), "ee": (0x081FE000, 0x2000)},
         "frdm-mcxn947": {"boot": (0x10000000, 32768), "app": (0x10008000, 131072),
                          "platform": (0x101FE000, 0x2000), "ee": (0x101FC000, 0x2000)},
+        "rp2350-pico2w": {"boot": (0x10000000, 32768), "app": (0x10008000, 131072),
+                          "platform": (0x103FF000, 0x1000), "ee": (0x103FE000, 0x1000)},
     }
     DATA = {"boot": b"B" * 64, "app": b"A" * 80, "platform": b"P" * 48}
 
@@ -351,13 +375,15 @@ class TestBenchFlash(Bench):
                     base, size = regions[name]
                     self.assertIn(f"--part {name}:0x{base:08X}:{size}:", r.stdout)
                 base, size = regions["ee"]
-                self.assertIn(f"--keep-out 0x{base:08X}:{size} --sector 8192", r.stdout)
+                self.assertIn(f"--keep-out 0x{base:08X}:{size} --sector {regions['platform'][1]} ", r.stdout)
 
     def test_the_platform_block_is_one_flash_sector(self):
         # bench-flash takes TFW_CM_PLATFORM_SIZE as the erase unit: it must be
         # the flash driver's sector.
         drivers = {"stm32h573i-dk": ("src/hal/cortex-m/stm32h5/soc_regs.h", "TFW_H5_FLASH_SECTOR"),
-                   "frdm-mcxn947": ("boot/hal/cortex-m/mcxn94x/mcxn_flash.h", "TFW_MCXN_FLASH_SECTOR")}
+                   "nucleo-h563zi": ("src/hal/cortex-m/stm32h5/soc_regs.h", "TFW_H5_FLASH_SECTOR"),
+                   "frdm-mcxn947": ("boot/hal/cortex-m/mcxn94x/mcxn_flash.h", "TFW_MCXN_FLASH_SECTOR"),
+                   "rp2350-pico2w": ("boot/hal/cortex-m/rp2350/rp_flash.h", "TFW_RP_FLASH_SECTOR")}
         for board, (header, name) in drivers.items():
             with self.subTest(board=board):
                 with open(os.path.join(REPO, header), encoding="utf-8") as f:
@@ -421,13 +447,67 @@ class TestBenchFlash(Bench):
         self.assertIn("bench-flash: REFUSED. No whole factory record of frdm-mcxn947 with probe SN1", r.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_bench_flash_writes_the_pico_set_at_the_flash_base(self):
+        # picotool over USB: each part a `load -v` at its own address, the boot
+        # at the flash base, and a `save` of the same range before the next.
+        board = "rp2350-pico2w"
+        path = self.bench_set(board)
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = len(self.calls())
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = [re.sub(r"\S*/(\w+\.bin)", r"\1", c) for c in self.calls()[before:]]
+        self.assertEqual(calls, [
+            "picotool load -v boot.bin -t bin -o 0x10000000 --ser SN1",
+            "picotool save -r 0x10000000 0x10000040 boot.bin.readback -t bin --ser SN1",
+            "picotool load -v app.bin -t bin -o 0x10008000 --ser SN1",
+            "picotool save -r 0x10008000 0x10008050 app.bin.readback -t bin --ser SN1",
+            "picotool load -v platform.bin -t bin -o 0x103FF000 --ser SN1",
+            "picotool save -r 0x103FF000 0x103ff030 platform.bin.readback -t bin --ser SN1"])
+        self.assertIn("each read back equal", r.stdout)
+
+    def test_bench_flash_on_the_pico_without_a_record_is_refused(self):
+        board = "rp2350-pico2w"
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={self.bench_set(board)}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"bench-flash: REFUSED. No whole factory record of {board} with probe SN1 in {self.records}/", r.stderr)
+        self.assertIn(RECORD_HINT.format(board=board, tool="picotool", records=self.records), r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_bench_flash_writes_the_nucleo_set_after_a_record(self):
+        # Without the record of the factory state nothing reaches the probe.
+        # With it, STM32CubeProgrammer writes and reads back each part at its
+        # own address, and is asked for no option byte and no erase.
+        board = "nucleo-h563zi"
+        path = self.bench_set(board)
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"bench-flash: REFUSED. No whole factory record of {board} with probe SN1 in {self.records}/", r.stderr)
+        self.assertIn(RECORD_HINT.format(board=board, tool="stm32cubeprog", records=self.records), r.stderr)
+        self.assertEqual(self.calls(), [])
+
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = len(self.calls())
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = [re.sub(r"\S*/(\w+\.bin)", r"\1", c) for c in self.calls()[before:]]
+        cli = "STM32_Programmer_CLI -c port=SWD sn=SN1"
+        self.assertEqual(calls, [
+            f"{cli} -d boot.bin 0x08000000 -v",
+            f"{cli} -u 0x08000000 64 boot.bin.readback",
+            f"{cli} -d app.bin 0x08008000 -v",
+            f"{cli} -u 0x08008000 80 app.bin.readback",
+            f"{cli} -d platform.bin 0x080FE000 -v",
+            f"{cli} -u 0x080FE000 48 platform.bin.readback"])
+        self.assertIn("each read back equal", r.stdout)
+
     def test_a_board_without_a_bench_set_is_refused(self):
         path = self.bench_set("frdm-mcxn947")
-        for board in ("rp2350-pico2w", "mps2-an505", "atmega2560"):
+        for board in ("nrf54l15-dk", "mps2-an505", "atmega2560"):
             with self.subTest(board=board):
                 r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn(f"bench-flash: BOARD={board} is not one of stm32h573i-dk frdm-mcxn947", r.stderr)
+                self.assertIn(f"bench-flash: BOARD={board} is not one of {' '.join(BENCH_BOARDS)}", r.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_a_gated_board_is_refused(self):
@@ -461,11 +541,19 @@ class TestRefusals(Bench):
                 r = self.flash(board, "CM_PROBE_SERIAL=SN1")
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(f"flash: REFUSED. No whole factory record of {board} with probe SN1", r.stderr)
+                hint = RECORD_HINT.format(board=board, tool=FLASH_TOOL[board], records=self.records)
+                self.assertIn(f"  {hint}\n", r.stderr)
                 self.assertEqual(self.calls(), [])
 
+    def test_the_record_hint_names_the_tool_of_the_run(self):
+        # A run with another tool than the board's own: the record it asks for is that tool's.
+        r = self.flash("stm32h573i-dk", "CM_PROBE_SERIAL=SN1", "CM_FLASH_TOOL=pyocd")
+        self.assertNotEqual(r.returncode, 0)
+        hint = RECORD_HINT.format(board="stm32h573i-dk", tool="pyocd", records=self.records)
+        self.assertIn(f"  {hint}\n", r.stderr)
+
     def test_boot_flash_without_record_is_refused(self):
-        # A HEX that fits the boot region, so the record alone stops the write;
-        # a board without a tfw-boot row is stopped before the record is read.
+        # A HEX that fits the boot region, so the record alone stops the write.
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 hexfile = os.path.join(self.tmp, "boot.hex")
@@ -474,9 +562,7 @@ class TestRefusals(Bench):
                 r = self.make("boot-flash", f"BOARD={board}", f"BOOT_FLASH_HEX={hexfile}", "CM_PROBE_SERIAL=SN1",
                               f"CM_RECORD_DIR={self.records}")
                 self.assertNotEqual(r.returncode, 0)
-                refusal = (NO_BOOT_ROW_TEXT.format(board=board) if board in NO_BOOT_ROW else
-                           f"boot-flash: REFUSED. No whole factory record of {board} with probe SN1")
-                self.assertIn(refusal, r.stderr)
+                self.assertIn(f"boot-flash: REFUSED. No whole factory record of {board} with probe SN1", r.stderr)
                 self.assertEqual(self.calls(), [])
 
     def test_write_without_serial_is_refused(self):
@@ -538,7 +624,7 @@ class TestRefusals(Bench):
 
 class TestSlotCheck(Bench):
     """flash depends on size-check, which holds the HEX to the board's
-    application slot (mk/firmware.mk, review #1659 round 12). A stand-in the
+    application slot (mk/firmware.mk). A stand-in the
     check refuses stops flash before any tool runs, so the refusal tests above
     pass only with a stand-in that is Intel HEX inside the slot, and a stand-in
     that is not can never hide a slot failure behind a refusal it expects."""
@@ -569,11 +655,11 @@ class TestSlotCheck(Bench):
                 self.assertEqual(self.calls(), [])
 
     def test_flash_writes_the_bytes_the_slot_check_held(self):
-        # Review #1659 round 14: the bytes programmed are fwhash.py's image
-        # of the HEX, as size-check and provenance-one take it: from the
-        # slot's base, a gap read as erased flash (0xFF). objcopy -O binary
-        # started at the first record and filled a gap with 0x00, so this
-        # image would have gone to the slot's base shifted by 16 bytes.
+        # The bytes programmed are fwhash.py's image of the HEX, as
+        # size-check and provenance-one take it: from the slot's base, a gap
+        # read as erased flash (0xFF). objcopy -O binary starts at the first
+        # record and fills a gap with 0x00, so its copy of this image would
+        # go to the slot's base shifted by 16 bytes.
         board = "stm32h573i-dk"
         base, _ = slot(board)
         data = bytes(range(1, 33))
@@ -589,7 +675,7 @@ class TestSlotCheck(Bench):
         self.assertEqual(written, b"\xff" * 16 + data[:16] + b"\xff" * 16 + data[16:])
 
     def test_flash_writes_an_image_file_of_its_own(self):
-        # Review #1682: the raw image is a file of this run's own, so a file
+        # The raw image is a file of this run's own, so a file
         # another flash of the image directory left at the fixed name (here
         # other bytes) is neither programmed nor replaced, and the run's own
         # image, read-back and command files are gone when it ends.
@@ -612,7 +698,7 @@ class TestSlotCheck(Bench):
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_flash_programs_the_image_size_check_held(self):
-        # Review #1685: another build of the image directory replaces the HEX
+        # Another build of the image directory replaces the HEX
         # after this make's size-check held it (here a sha256sum on PATH that
         # swaps it when the flash recipe's record guard checks a record, after
         # size-check); flash
@@ -661,12 +747,12 @@ class TestSlotCheck(Bench):
             return bytes.fromhex(json.load(f)[str(base)])
 
     def test_flash_never_reads_a_file_another_run_can_name(self):
-        # Review #1686: the held image was named for the make's process id,
-        # which a make in another PID namespace sharing the build directory
-        # can have too (here CM_MAKE_PID=4242, the name 1686's code chose);
-        # that make's size-check replaced the image this one checked. Flash's
-        # image now sits in a directory of its own run's (mktemp -d), so a
-        # file another run writes at any name in the image directory is
+        # A make in another PID namespace sharing the build directory can
+        # have this make's process id too (here CM_MAKE_PID=4242), so its
+        # size-check could replace an image named for that id after this one
+        # checked it. Flash's image sits in a directory of its own run's
+        # (mktemp -d), so a file another run writes at any name in the image
+        # directory is
         # never programmed.
         board = "stm32h573i-dk"
         base, _ = slot(board)
@@ -683,8 +769,8 @@ class TestSlotCheck(Bench):
         self.assertEqual(["trusted-firmware.flash.held-4242.bin"], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_a_flash_base_spelt_otherwise_flashes_the_checked_image(self):
-        # Review #1686: FWHASH_BASE=134250496 is stm32h573i-dk's 0x08008000;
-        # compared as a string it left flash to read the HEX again, after
+        # FWHASH_BASE=134250496 is stm32h573i-dk's 0x08008000. Compared as a
+        # string it would differ, and flash would read the HEX again, after
         # another build had replaced it. Compared as a number, flash programs
         # the image its check held.
         board = "stm32h573i-dk"
@@ -702,7 +788,7 @@ class TestSlotCheck(Bench):
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_a_flash_base_other_than_the_checked_one_is_refused(self):
-        # Review #1686: an image checked from one base and written at another
+        # An image checked from one base and written at another
         # is refused before any probe command, never written from the HEX.
         board = "stm32h573i-dk"
         self._record(board)
@@ -714,9 +800,9 @@ class TestSlotCheck(Bench):
         self.assertEqual(self.calls(), before)
 
     def test_a_failed_goal_before_flash_leaves_no_image(self):
-        # Review #1686: `make size-check coswid-ref flash` on a version 1
-        # build kept size-check's image for flash, and coswid-ref's refusal
-        # left it behind. No image outlives the flash recipe that checked it.
+        # `make size-check coswid-ref flash` on a version 1 build stops at
+        # coswid-ref's refusal, so an image size-check kept for flash would
+        # be left behind. No image outlives the flash recipe that checked it.
         board = "stm32h573i-dk"
         fw, hexfile = self.image(board)
         r = self.make("size-check", "coswid-ref", "flash", f"BOARD={board}", f"FW_DIR={fw}", "-o", hexfile,
@@ -726,7 +812,7 @@ class TestSlotCheck(Bench):
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_flash_checks_the_slot_itself(self):
-        # Review #1686: flash holds the HEX to the slot in its own recipe, so
+        # flash holds the HEX to the slot in its own recipe, so
         # a make that skips size-check (here with -o) still writes nothing
         # outside the slot.
         board = "stm32h573i-dk"
@@ -741,11 +827,11 @@ class TestSlotCheck(Bench):
         self.assertEqual(self.calls(), before)
 
     def test_a_hex_in_the_boot_trailer_stops_flash(self):
-        # Review #1659 round 14: the slot's last TFW_BOOT_TRAILER_LEN (128)
-        # bytes are the boot trailer, not the application's. Review #1682:
-        # the boundary is the board's slot as the test knows it (stm32h573i-dk:
-        # 128 KiB at 0x08008000, a tfw-boot row), not make's FW_SLOT_SIZE,
-        # the value under test: the last byte before the trailer flashes and
+        # The slot's last TFW_BOOT_TRAILER_LEN (128) bytes are the boot
+        # trailer, not the application's. The boundary is the board's slot as
+        # the test knows it (stm32h573i-dk: 128 KiB at 0x08008000, a tfw-boot
+        # row), not make's FW_SLOT_SIZE, the value under test: the last byte
+        # before the trailer flashes and
         # the trailer's first byte is refused.
         board = "stm32h573i-dk"
         base, end = 0x08008000, 0x08008000 + 128 * 1024 - 128
@@ -761,7 +847,7 @@ class TestSlotCheck(Bench):
         self.assertFalse(os.path.exists(self.env["FAKE_MEM"]), "a HEX in the trailer was programmed")
 
     def test_a_tfm_non_secure_image_fills_its_whole_slot(self):
-        # Review #1682: under TFM_NS=1 TF-M's BL2 boots the image, which
+        # Under TFM_NS=1 TF-M's BL2 boots the image, which
         # carries no tfw-boot trailer, so the slot an mps2-an505 non-secure
         # image may fill is all of FWHASH_SIZE (128 KiB); the trailer stays
         # out of it only where tfw-boot boots the image.
@@ -779,9 +865,9 @@ class TestSlotCheck(Bench):
             self.assertEqual(str(size), p.stdout.strip(), "TFM_NS=" + ns)
 
     def test_flash_reads_the_hex_once(self):
-        # Review #1688: flash ran size-check first and then its own check on
-        # a second read of the HEX, which another build could have replaced
-        # between the two. Its one check, on the one read it programs, is
+        # A size-check before flash's own check would be a second read of the
+        # HEX, which another build could replace between the two. Flash's one
+        # check, on the one read it programs, is
         # the whole size-check: the size line is printed once.
         board = "stm32h573i-dk"
         self._record(board)
@@ -790,7 +876,7 @@ class TestSlotCheck(Bench):
         self.assertEqual(1, len(re.findall(rf"^{board} +flash ", r.stdout, re.M)), r.stdout)
 
     def test_a_decimal_app_base_is_written_where_it_was_checked(self):
-        # Review #1688: APP_BASE=32768 equals nrf54l15-dk's 0x00008000 as a
+        # APP_BASE=32768 equals nrf54l15-dk's 0x00008000 as a
         # number, but J-Link Commander reads the bare digits as 0x32768. The
         # probe is given the one canonical 0x address the check compared.
         board = "nrf54l15-dk"
@@ -804,7 +890,7 @@ class TestSlotCheck(Bench):
         self.assertNotIn(str(0x32768), mem)
 
     def test_an_empty_tfm_ns_keeps_the_boot_trailer(self):
-        # Review #1688: TF-M is selected only by TFM_NS=1; an empty TFM_NS
+        # TF-M is selected only by TFM_NS=1; an empty TFM_NS
         # builds ordinary firmware, whose slot keeps the boot trailer out
         # (ATmega2560: 64 KiB less 128 bytes, as with TFM_NS=0).
         sizes = {}
@@ -818,9 +904,9 @@ class TestSlotCheck(Bench):
         self.assertEqual(sizes["0"], sizes[""])
 
     def test_a_tz_build_publishes_no_provenance(self):
-        # Review #1688: a TZ=1 build is a split secure and non-secure image
-        # with no one application slot, so provenance-one handed fwhash.py
-        # an empty FW_SLOT_SIZE. It is refused before anything is staged.
+        # A TZ=1 build is a split secure and non-secure image with no one
+        # application slot, so FW_SLOT_SIZE is empty and fwhash.py has no
+        # slot to read. It is refused before anything is staged.
         with tempfile.TemporaryDirectory() as d:
             rel = os.path.join(d, "rel")
             p = subprocess.run(["make", "-s", "--no-print-directory", "BUILD_DIR=" + os.path.join(d, "b"),

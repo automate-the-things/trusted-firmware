@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * A mutation test for OTA_ACTIVATE, src/core/ota_activate.c (#163).
  *

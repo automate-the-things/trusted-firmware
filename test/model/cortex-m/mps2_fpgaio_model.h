@@ -3,7 +3,7 @@
 /*
  * The MPS2 FPGA I/O block's LED register (FPGAIO +0x00, AN505 Table 4-5,
  * AN500 Table 3-6) as a host register file, for a suite that links
- * src/hal/cortex-m/mps2/hal_gpio.c with boot/hal/cortex-m/rp2350/test/cm_regs.h
+ * src/hal/cortex-m/mps2/hal_gpio.c with boot/hal/cortex-m/test/cm_regs.h
  * on its include path. The model holds that one register; an access to any
  * other address is counted as stray and lands in a scratch cell.
  */

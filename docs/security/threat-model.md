@@ -1,7 +1,7 @@
 # Threat model
 
 > **Status: NORMATIVE** · Scope: the firmware, its protocol and its device identity
-> · Last verified: 2026-12-27
+> · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 This document says what the device defends against, what it does not, and which

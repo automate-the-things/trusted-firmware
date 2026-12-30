@@ -13,7 +13,7 @@
  * A separate object so that the host test links its own key in its place.
  */
 #include "../boot_verify.h"
-#include "tfw/progmem.h"
+#include "p256_key.h"
 
 const uint8_t tfw_boot_p256_key[64] TFW_PROGMEM = {
     0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,

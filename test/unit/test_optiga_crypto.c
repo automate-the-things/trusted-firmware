@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The OPTIGA Trust M crypto tier (row optiga-trust-m): optiga_crypto.c on
  * the real command layer, optiga_cmd.c, with the transport faked here at the

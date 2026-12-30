@@ -17,7 +17,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 BOARD = "rp2350-pico2w"
-BOARDS = (BOARD, "stm32h573i-dk", "frdm-mcxn947")
+BOARDS = (BOARD, "stm32h573i-dk", "nucleo-h563zi", "frdm-mcxn947")
 
 # The Pico 2 W's map, by literal: its three parts, and the slot's length.
 BOOT, APP, PLATFORM = 0x10000000, 0x10008000, 0x103FF000
@@ -74,7 +74,7 @@ class BenchSet(unittest.TestCase):
         cls.top = tempfile.mkdtemp(prefix="dk-set-")
         cls.addClassCleanup(shutil.rmtree, cls.top)
         cls.made = {}
-        for board, base in zip(BOARDS, (BOOT, 0x08000000, 0x10000000)):
+        for board, base in zip(BOARDS, (BOOT, 0x08000000, 0x08000000, 0x10000000)):
             d = os.path.join(cls.top, board)
             os.makedirs(d)
             nm = "%08x R tfw_boot_p256_key\n%08x r uds_slot.lto_priv.0\n" % (base + KEY, base + UDS)
@@ -91,17 +91,17 @@ class BenchSet(unittest.TestCase):
              "BUILD_DIR=" + os.path.join(cls.top, "build"), "CM_DK_DIR=" + d, "ARCH_OBJCOPY=objcopy"],
             cwd=ROOT, capture_output=True, text=True, check=False)
 
-    def copy(self):
-        self.assertEqual(self.made[BOARD].returncode, 0, self.made[BOARD].stderr)
+    def copy(self, board=BOARD):
+        self.assertEqual(self.made[board].returncode, 0, self.made[board].stderr)
         d = tempfile.mkdtemp(prefix="copy-", dir=self.top)
-        shutil.copytree(os.path.join(self.top, BOARD), d, dirs_exist_ok=True)
+        shutil.copytree(os.path.join(self.top, board), d, dirs_exist_ok=True)
         return d
 
-    def refused(self, d, why, which="bench.hex"):
-        r = self.goal("cm-dk-verify", d)
+    def refused(self, d, why, which="bench.hex", board=BOARD):
+        r = self.goal("cm-dk-verify", d, board)
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn(why, r.stderr)
-        self.assertIn("cm-dk-verify: %s is not a set of %s this build made" % (which, BOARD), r.stderr)
+        self.assertIn("cm-dk-verify: %s is not a set of %s this build made" % (which, board), r.stderr)
 
     def test_each_board_s_set_is_made_and_verifies(self):
         for board in BOARDS:
@@ -109,6 +109,41 @@ class BenchSet(unittest.TestCase):
                 r = self.made[board]
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertIn("%s: bench.hex and bench-unprovisioned.hex are the build's" % board, r.stdout)
+
+    def test_the_nucleo_set_is_built_and_signed(self):
+        # The STM32H5's map with this board's id: a set of the STM32H573I-DK's
+        # differs in its trailer, so neither board's boot takes the other's.
+        board, app, platform = "nucleo-h563zi", 0x08008000, 0x080FE000
+        d = self.copy(board)
+        seen = {}
+
+        def look(at, data):
+            seen.update(zip(range(at, at + len(data)), data))
+            return data
+
+        rewrite(os.path.join(d, "bench.hex"), look)
+        self.assertEqual(bytes(seen[app + i] for i in range(len(APP_BIN))), APP_BIN)
+        self.assertEqual(seen[app + TRAILER + 6], 0x47)
+        self.assertEqual((min(seen), max(seen)), (0x08000000, platform + 191))
+        for what, addr, why in (
+                ("the application", app, "REFUSED: the application is not the build's"),
+                ("the board id", app + TRAILER + 6, "REFUSED: the trailer is not for this board"),
+                ("the signature", app + TRAILER + 48,
+                 "REFUSED: the application's signature does not verify under tfw-boot's key"),
+                ("the pinned hash", platform + 8, "REFUSED: tfw-boot does not read the platform block")):
+            with self.subTest(what=what):
+                d = self.copy(board)
+                change_byte(os.path.join(d, "bench.hex"), addr)
+                self.refused(d, why, board=board)
+
+    def test_a_missing_slot_names_the_symbol_listing(self):
+        d = self.copy()
+        nm = os.path.join(d, "tfw-boot.nm")
+        with open(nm, "w", encoding="ascii") as f:
+            f.write("%08x R tfw_boot_p256_key\n" % (BOOT + KEY))
+        r = self.goal("cm-dk-set", d)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("cm_image: %s has no slot uds_slot to provision" % nm, r.stderr)
 
     def test_an_unchanged_copy_verifies(self):
         r = self.goal("cm-dk-verify", self.copy())

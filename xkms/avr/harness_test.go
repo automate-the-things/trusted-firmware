@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -44,8 +34,8 @@ import (
 // linkTimeout bounds one command in a test whose link answers. It is wall
 // clock, started once the wire is held, so it must be one a loaded -race
 // runner cannot reach: a test process descheduled in the middle of an
-// exchange for longer than 50ms -- the old value -- failed tests that are not
-// about deadlines with "context deadline exceeded", the mutation tests most,
+// exchange for longer than the timeout fails tests that are not about
+// deadlines with "context deadline exceeded", the mutation tests most,
 // because each runs hundreds of exchanges. It costs a passing test nothing:
 // fakeLink answers EOF once its buffer is drained, so a link that has stopped
 // talking ends the call at once rather than at this deadline. A test that

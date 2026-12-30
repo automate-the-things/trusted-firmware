@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package peer
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -14,6 +18,34 @@ import (
 
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/simproc"
 )
+
+// processBound bounds an open that starts a real process or talks to a real
+// socket. None of these opens waits for it to pass, so it is long enough for
+// a loaded machine.
+const processBound = time.Minute
+
+// fakeClock puts the TCP reset deadline on a clock that only sleep and the
+// returned advance move, for the test's span. A reset command's own bound
+// stays on the wall clock.
+func fakeClock(t *testing.T) (advance func(time.Duration)) {
+	t.Helper()
+	savedNow, savedSleep := now, sleep
+	t.Cleanup(func() { now, sleep = savedNow, savedSleep })
+	var mu sync.Mutex
+	clock := time.Unix(0, 0)
+	advance = func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(d)
+	}
+	now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	sleep = advance
+	return advance
+}
 
 // stubOpenPort makes openPort hand back port (or err) for the test's span.
 func stubOpenPort(t *testing.T, port io.ReadWriteCloser, err error) {
@@ -27,6 +59,8 @@ func stubOpenPort(t *testing.T, port io.ReadWriteCloser, err error) {
 func resettingQMP(t *testing.T) string {
 	t.Helper()
 	return fakeQMP(t, func(c net.Conn, dec *json.Decoder) {
+		// As long as the open it serves is given.
+		_ = c.SetDeadline(time.Now().Add(processBound))
 		_, _ = c.Write([]byte(qmpGreeting))
 		expect(dec)
 		_, _ = c.Write([]byte(`{"return": {}}` + "\n"))
@@ -49,30 +83,30 @@ func TestOpenCmdAndOpenQMP(t *testing.T) {
 		{
 			name:    "cmd: the port does not open",
 			openErr: errors.New("no such port"),
-			open:    func(*testing.T) (io.ReadWriteCloser, error) { return OpenCmd(port, []string{"true"}, time.Second) },
+			open:    func(*testing.T) (io.ReadWriteCloser, error) { return OpenCmd(port, []string{"true"}, processBound) },
 			wantErr: "no such port",
 		},
 		{
 			name:    "cmd: the reset command fails",
-			open:    func(*testing.T) (io.ReadWriteCloser, error) { return OpenCmd(port, []string{"false"}, time.Second) },
+			open:    func(*testing.T) (io.ReadWriteCloser, error) { return OpenCmd(port, []string{"false"}, processBound) },
 			wantErr: "resetting the board",
 		},
 		{
 			name: "cmd: the board boots",
-			open: func(*testing.T) (io.ReadWriteCloser, error) { return OpenCmd(port, []string{"true"}, time.Second) },
+			open: func(*testing.T) (io.ReadWriteCloser, error) { return OpenCmd(port, []string{"true"}, processBound) },
 		},
 		{
 			name:    "qmp: the port does not open",
 			openErr: errors.New("no such port"),
 			open: func(t *testing.T) (io.ReadWriteCloser, error) {
-				return OpenQMP(port, absent(t), time.Second)
+				return OpenQMP(port, absent(t), processBound)
 			},
 			wantErr: "no such port",
 		},
 		{
 			name: "qmp: nothing listens on the socket",
 			open: func(t *testing.T) (io.ReadWriteCloser, error) {
-				return OpenQMP(port, absent(t), time.Second)
+				return OpenQMP(port, absent(t), processBound)
 			},
 			wantErr: ResetEnv,
 		},
@@ -80,14 +114,14 @@ func TestOpenCmdAndOpenQMP(t *testing.T) {
 			name:  "qmp: the purge fails",
 			purge: errors.New("purge refused"),
 			open: func(t *testing.T) (io.ReadWriteCloser, error) {
-				return OpenQMP(port, absent(t), time.Second)
+				return OpenQMP(port, absent(t), processBound)
 			},
 			wantErr: "purging the receive buffer",
 		},
 		{
 			name: "qmp: the board boots",
 			open: func(t *testing.T) (io.ReadWriteCloser, error) {
-				return OpenQMP(port, resettingQMP(t), time.Second)
+				return OpenQMP(port, resettingQMP(t), processBound)
 			},
 		},
 	}
@@ -178,7 +212,7 @@ func TestOpenCmdRedialsATCPBoardStillBooting(t *testing.T) {
 		}
 		return nopDeadline{a}, nil
 	}
-	c, err := OpenCmd(TCPPrefix+"board:21574", []string{"true"}, time.Second)
+	c, err := OpenCmd(TCPPrefix+"board:21574", []string{"true"}, processBound)
 	if err != nil {
 		t.Fatalf("OpenCmd: %v", err)
 	}
@@ -202,29 +236,25 @@ func (w lateWire) Close() error              { *w.closed = true; return nil }
 func TestOpenCmdTCPResetKeepsOneDeadline(t *testing.T) {
 	const bound = 400 * time.Millisecond
 	const slack = 150 * time.Millisecond
-	saved, pause := dialTCP, tcpRedialPause
-	savedNow, savedSleep := now, sleep
+	saved, pause, hook := dialTCP, tcpRedialPause, runHook
 	t.Cleanup(func() {
-		dialTCP, tcpRedialPause = saved, pause
-		now, sleep = savedNow, savedSleep
+		dialTCP, tcpRedialPause, runHook = saved, pause, hook
 	})
 	tcpRedialPause = time.Millisecond
 
-	// A fake clock: a dial or a pause advances it by its duration, so the
-	// deadline arithmetic is exact and nothing waits on the wall clock.
-	var mu sync.Mutex
-	clock := time.Unix(0, 0)
-	advance := func(d time.Duration) {
-		mu.Lock()
-		defer mu.Unlock()
-		clock = clock.Add(d)
+	// The hook, a dial or a pause advances the fake clock by its duration,
+	// so the deadline arithmetic is exact and nothing waits on the wall
+	// clock. The hook is a stub because a real one is bounded by the wall
+	// clock, which a loaded machine outruns.
+	const hookTakes = 40 * time.Millisecond
+	advance := fakeClock(t)
+	runHook = func(_ string, b time.Duration) error {
+		if b != bound {
+			t.Errorf("hook bound = %v, want %v", b, bound)
+		}
+		advance(hookTakes)
+		return nil
 	}
-	now = func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return clock
-	}
-	sleep = advance
 
 	t.Run("a late connection is refused", func(t *testing.T) {
 		var bounds []time.Duration
@@ -256,8 +286,8 @@ func TestOpenCmdTCPResetKeepsOneDeadline(t *testing.T) {
 			t.Fatalf("OpenCmd took %v, want within %v", elapsed, bound+slack)
 		}
 		for i, b := range bounds {
-			if b <= 0 || b > bound {
-				t.Fatalf("dial %d bound = %v, want in (0, %v]", i, b, bound)
+			if b <= 0 || b > bound-hookTakes {
+				t.Fatalf("dial %d bound = %v, want in (0, %v]", i, b, bound-hookTakes)
 			}
 		}
 		if last := bounds[len(bounds)-1]; last > bound-200*time.Millisecond {
@@ -294,25 +324,33 @@ func TestOpenCmdTCPResetKeepsOneDeadline(t *testing.T) {
 // A failed reset command, or a board that never answers, is reported with
 // the port; a failed reset dials nothing.
 func TestOpenCmdOnATCPPortReportsItsFailures(t *testing.T) {
-	saved, pause := dialTCP, tcpRedialPause
-	t.Cleanup(func() { dialTCP, tcpRedialPause = saved, pause })
-	tcpRedialPause = time.Millisecond
+	saved := dialTCP
+	t.Cleanup(func() { dialTCP = saved })
+	// Only the pauses between dials use up the bound, at no wall time.
+	fakeClock(t)
+	// A dial takes no time on that clock, so a pause that did not advance it
+	// would redial for ever: the stub ends the test past the dials that fit.
+	most := int(processBound / tcpRedialPause)
 	dials := 0
 	dialTCP = func(string, string, time.Duration) (io.ReadWriteCloser, error) {
 		dials++
-		return nil, errors.New("connection refused")
+		if dials > most {
+			t.Fatalf("dials = %d, want at most %d within %v", dials, most, processBound)
+		}
+		return nil, fmt.Errorf("dial %d: connection refused", dials)
 	}
 	const port = TCPPrefix + "board:21574"
-	if _, err := OpenCmd(port, []string{"false"}, time.Second); err == nil ||
+	if _, err := OpenCmd(port, []string{"false"}, processBound); err == nil ||
 		!strings.Contains(err.Error(), "resetting the board") || !strings.Contains(err.Error(), port) {
 		t.Fatalf("err = %v, want the failed reset on %s", err, port)
 	}
 	if dials != 0 {
 		t.Fatalf("a failed reset dialled %d times", dials)
 	}
-	if _, err := OpenCmd(port, []string{"true"}, 20*time.Millisecond); err == nil ||
-		!strings.Contains(err.Error(), "connection refused") || !strings.Contains(err.Error(), port) {
-		t.Fatalf("err = %v, want the last dial's refusal on %s", err, port)
+	_, err := OpenCmd(port, []string{"true"}, processBound)
+	if last := fmt.Sprintf("dial %d: connection refused", dials); dials < 2 || err == nil ||
+		!strings.Contains(err.Error(), last) || !strings.Contains(err.Error(), port) {
+		t.Fatalf("err = %v after %d dials, want the last dial's refusal on %s", err, dials, port)
 	}
 }
 

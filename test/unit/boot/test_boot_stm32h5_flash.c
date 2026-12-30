@@ -405,7 +405,7 @@ static void test_the_stores_run_masked_and_the_mask_is_put_back(void)
     TEST_ASSERT_EQUAL_UINT(0u, hw.unmasked_stores);
 }
 
-/* Codex P1 on #394: the model sees where the stores fall against the mask, so
+/* The model sees where the stores fall against the mask, so
  * a store before it, a mask lifted before the stores, or a quad-word split by
  * the restore each count. */
 static void test_the_model_counts_stores_outside_the_mask(void)

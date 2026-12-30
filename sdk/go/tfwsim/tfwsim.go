@@ -12,8 +12,10 @@
 //
 // # Two tiers
 //
-// [Start] runs the software tier. It has no asymmetric key, so ATTEST answers
-// "not provisioned" and ATTEST_CERT "unsupported".
+// [Start] runs the software tier. It is started with no device secret, so
+// ATTEST answers "not provisioned" ([tfw.StatusErrNotProvisioned]). Like the
+// soft image it stands for, it has no alias certificate, so ATTEST_CERT answers
+// "unknown command" ([tfw.StatusErrUnknownCmd]).
 //
 // [StartElement] runs the element tier: the real ATECC608A driver and provider
 // against the software model of the part (test/model/atecc608a.c) standing in

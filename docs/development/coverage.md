@@ -20,11 +20,13 @@ Measured, as the `--filter`s of the gcovr call in the `coverage` target of
 - **`boot/`:** `boot_image`, `boot_measure`, `boot_ota`, `boot_platform`,
   `boot_policy`, `boot_session`, `boot_request`, `boot_entry`, `boot_stage`,
   `boot_stage_none`, `boot_swap`, `boot_swap_none`, `boot_trial`, `boot_store`,
-  `boot_handoff`, `boot_cose` and `boot_prev`; `boot/recovery/recovery_ota.c`;
+  `boot_handoff`, `boot_cose` and `boot_prev`; `boot/boot_le.h`;
+  `boot/recovery/recovery_ota.c` and `session_none.c`;
   `boot/measure/measure_soft.c` and `measure_atecc608a.c`; `boot/tier/cdi_soft.c`
   and `cdi_atecc.c`; `boot/verify/verify_ed25519_donna.c`, `verify_atecc608a.c`,
-  `donna_shim.c`, `verify_p256_soft.c` and `p256_key_slot.c`.
-- **`src/crypto/`:** `sha256.c`, `sha256_small.c`, `deviceid_p256.c`; the soft
+  `donna_shim.c`, `verify_p256_soft.c`, `p256_key.h` and
+  `p256_key_slot.c`.
+- **`src/crypto/`:** `sha256.c`, `sha256_small.c`, `hsslms.c`, `deviceid_p256.c`; the soft
   provider with `soft/uds_flash.c`, `soft/id_p256.c`, `soft/id_hmac.c` and
   `soft/verify_p256.c`; the
   none, ATECC608A (`atecc608a/atecc.c`, `atecc608a/provider.c`) and auto

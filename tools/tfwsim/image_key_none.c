@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * No image-slot key: on every element variant's object list but
  * tfwsim-manifest's (see image_key.h), so --provision-element leaves the image

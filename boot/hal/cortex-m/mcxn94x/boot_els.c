@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* boot/hal/cortex-m/mcxn94x/boot_els.c -- tfw-boot DICE layer 0 on the
  * MCXN947's ELS, BOOT_TIER=enclave (#426 slice 5). See boot_els.h.
  *

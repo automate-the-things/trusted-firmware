@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Automate The Things, LLC
 //
 // This file is part of trusted-firmware.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -77,7 +80,7 @@ func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 // possessionKey is the key ATTEST_CSR signs with: the alias certificate's
 // subject key, whoever signed that certificate. On the one-key tiers (soft,
 // element) it is the DeviceID key. The TrustZone tier's DICE partition keeps a
-// per-boot alias key and signs its request with that (#608 slice 9g); the
+// per-boot alias key and signs its request with that; the
 // DeviceID key is there the certificate's issuer and signs no request.
 func possessionKey(att *Attestation) (*ecdsa.PublicKey, error) {
 	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
@@ -113,11 +116,13 @@ func (s *possessionSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOp
 		}
 	}
 
-	b.wire.Lock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), b.config.RequestTimeout)
 	raw, err := b.device.AttestCSR(ctx, s.nonce)
 	cancel()
-	b.wire.Unlock()
+	b.unlockWire()
 	if err != nil {
 		return nil, deviceError(err)
 	}

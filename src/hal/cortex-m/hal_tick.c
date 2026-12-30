@@ -20,10 +20,6 @@ _Static_assert(TICK_RELOAD <= TFW_CM_SYST_RVR_MAX,
                "SysTick's reload is 24 bits: TFW_CM_CPU_HZ / 1000 must fit");
 _Static_assert(CYCLES_PER_US >= 1u, "tfw_hal_delay_us counts whole cycles per microsecond");
 
-tfw_status_t tfw_hal_tick_init(void);
-void         SysTick_Handler(void);
-void         tfw_cm_tick_credit(tfw_ms_t ms);
-
 static volatile tfw_ms_t ticks;
 
 tfw_status_t tfw_hal_tick_init(void)
@@ -41,12 +37,7 @@ void SysTick_Handler(void)
     ticks++;
 }
 
-/* Milliseconds SysTick counted but the handler could not: expirations while
- * interrupts are masked collapse into the one interrupt pending at the
- * unmask, so a caller that masks across a longer operation (the RP2350's
- * flash EEPROM write) credits the rest from its own timer. Called with
- * interrupts masked, so the handler's increment cannot fall between this
- * load and store. */
+/* Called with interrupts masked (cm_cycles.h). */
 void tfw_cm_tick_credit(tfw_ms_t ms)
 {
     ticks += ms;

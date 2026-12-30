@@ -1,4 +1,4 @@
-"""Tests for mk/boot-bench.mk: the bench Mega's signing key (#7; rulings 188, 189).
+"""Tests for mk/boot-bench.mk: the bench Mega's signing key.
 
 DEVELOPMENT ONLY, as the key is. Each test runs the real make targets. Every
 key here is a throwaway, generated in a temporary directory that the test

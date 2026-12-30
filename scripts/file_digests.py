@@ -3,26 +3,26 @@
 # SPDX-License-Identifier: commercial
 """Print "SHA256  PATH" for each file objcopy reads through its command words.
 
-mk/firmware.mk's FILE_DIGESTS (the HEX stamp and the v3 tag-id's tools text,
-review #1659 rounds 12 and 13): the words are read as objcopy reads its
-command line, and a file is digested only where an option reads one
-(review #1659 round 14): --add-section and --update-section NAME=FILE (FILE
+mk/firmware.mk's FILE_DIGESTS (the HEX stamp and the v3 tag-id's tools text):
+the words are read as objcopy reads its
+command line, and a file is digested only where an option reads one:
+--add-section and --update-section NAME=FILE (FILE
 after the first "=", as objcopy splits it, so a FILE holding "=" is that
 file), --add-gnu-debuglink and the symbol-list options (--strip-symbols=FILE
 and its kin), each as --opt=VALUE or --opt VALUE, a long option abbreviated
 as getopt_long takes it. The words up to objcopy's own name (a launcher, its
 options and its "--") are the launcher's, and the argument of an option that
-reads no file is that option's, whatever it looks like (review #1682). Where
+reads no file is that option's, whatever it looks like. Where
 the program is not objcopy by name (ccache, a wrapper script), its own words
 cannot be told from objcopy's, so a file any of them could have objcopy read is
 digested as well when it exists: one too many builds the HEX again, one passed
-over would leave it stale (review #1705). A word
+over would leave it stale. A word
 that is no option (the program, a launcher, an operand), an option that
 writes a file (--dump-section) or one that takes no file is never digested,
 so an executable, an output or a word that only happens to name a file is no
 input. An @FILE's contents are further words,
-split as binutils splits them (libiberty's buildargv, review #1659 round
-13): white space separates words outside quotes, a single or double quote
+split as binutils splits them (libiberty's buildargv):
+white space separates words outside quotes, a single or double quote
 groups up to its partner, and a backslash takes the next character
 literally, inside quotes too. Their own @FILEs are read likewise, eight deep
 at most; an @FILE that names no file stays a word, as libiberty leaves it.

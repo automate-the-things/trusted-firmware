@@ -7,18 +7,22 @@
  * reason, as src/hal/avr/hal_reset_decode.h is.
  *
  *   the boot ROM's IMAGE_DEF block, which hal_soc.c places in the first 4 KiB
- *     of the image ([RP-DS], boot ROM chapter, "Blocks" and "IMAGE_DEF");
+ *     of the image ([RP-DS], boot ROM chapter, "Blocks" and "IMAGE_DEF"), and
+ *     its signed form, which no image links yet;
  *   the XOSC start-up delay;
  *   the PL011's baud-rate divisors;
  *   the tone's TIMER1 alarm step;
  *   a GPIO pad's value for a tfw pin mode;
  *   the I2C master's SCL counts and spike length;
+ *   the SPI master's bit-rate divisors;
  *   the PWM divider for 8-bit duty at 1 kHz.
  */
 #ifndef TFW_CM_RP2350_CALC_H
 #define TFW_CM_RP2350_CALC_H
 
 #include <stdint.h>
+
+#include "../cm_tone.h"
 
 /* ---- IMAGE_DEF
  *
@@ -58,6 +62,115 @@
     TFW_RP_ITEM_WORD(TFW_RP_ITEM_LAST, 1u, 0u), \
     0u, \
     TFW_RP_BLOCK_END }
+
+/* ---- The signed IMAGE_DEF
+ *
+ * The block a ROM with secure boot on takes: the same IMAGE_TYPE item, then
+ * LOAD_MAP, HASH_DEF, SIGNATURE and HASH_VALUE, in the order of [RP-DS]
+ * release 8 §5.10.2 figure 19. Still a loop of one block.
+ *
+ *   LOAD_MAP (§5.9.3.2 table 494): two entries, the image before the block and
+ *     the image after it, since a signature cannot cover itself. An entry is a
+ *     storage address relative to this item, a runtime address and a size; the
+ *     two addresses are the same place, so the ROM hashes and does not copy.
+ *   HASH_DEF (§5.9.2.2 table 489): SHA-256 over the load map's data and then
+ *     this block's first TFW_RP_IMAGE_DEF_HASHED_WORDS words, which end with
+ *     the SIGNATURE item's first word (§5.10.2).
+ *   SIGNATURE (§5.9.2.4 table 491): the secp256k1 public key, then the
+ *     signature, 16 words each.
+ *   HASH_VALUE (§5.9.2.3 table 490): all 8 words of the hash.
+ *
+ * Tables 490 and 491 put the lowest significant word first and name no byte
+ * order for the key and the signature, so the function takes words: turning a
+ * key's bytes into them is the signer's part.
+ */
+#define TFW_RP_ITEM_LOAD_MAP      0x06u
+#define TFW_RP_ITEM_SIGNATURE     0x09u
+#define TFW_RP_ITEM_HASH_DEF      0x47u
+#define TFW_RP_ITEM_HASH_VALUE    0x4Bu
+
+/* The last byte of an item's first word: what the item holds. */
+#define TFW_RP_LOAD_MAP_RELATIVE_2   0x0200u /* absolute: 0, num_entries: 2 */
+#define TFW_RP_HASH_SHA256           0x0100u
+#define TFW_RP_SIGNATURE_SECP256K1   0x0100u
+
+#define TFW_RP_HASH_WORDS         8u
+#define TFW_RP_KEY_WORDS          16u
+#define TFW_RP_SIG_WORDS          16u
+
+/* Each item's size in words, its first word included. */
+#define TFW_RP_LOAD_MAP_WORDS     7u
+#define TFW_RP_HASH_DEF_WORDS     2u
+#define TFW_RP_SIGNATURE_WORDS    (1u + TFW_RP_KEY_WORDS + TFW_RP_SIG_WORDS)
+#define TFW_RP_HASH_VALUE_WORDS   (1u + TFW_RP_HASH_WORDS)
+
+/* The LOAD_MAP item follows the header and the IMAGE_TYPE item. */
+#define TFW_RP_LOAD_MAP_AT        2u
+#define TFW_RP_IMAGE_DEF_HASHED_WORDS \
+    (TFW_RP_LOAD_MAP_AT + TFW_RP_LOAD_MAP_WORDS + TFW_RP_HASH_DEF_WORDS + 1u)
+#define TFW_RP_IMAGE_DEF_SIGNED_ITEMS \
+    (1u + TFW_RP_LOAD_MAP_WORDS + TFW_RP_HASH_DEF_WORDS + \
+     TFW_RP_SIGNATURE_WORDS + TFW_RP_HASH_VALUE_WORDS)
+/* The items, and the header, LAST, the link and the footer. */
+#define TFW_RP_IMAGE_DEF_SIGNED_WORDS (TFW_RP_IMAGE_DEF_SIGNED_ITEMS + 4u)
+
+/*
+ * Lays the signed block out in w for an image at [start, end) that holds the
+ * block at address `block`. Returns 1, or 0 with w untouched when an address
+ * is not word-aligned (§5.9.3.2; the ROM refuses the block from A4 on,
+ * RP2350-E25) or the image has nothing before the block or nothing after it.
+ */
+static inline uint8_t tfw_rp_image_def_signed(
+    uint32_t w[TFW_RP_IMAGE_DEF_SIGNED_WORDS],
+    uint32_t start, uint32_t end, uint32_t block,
+    const uint32_t hash[TFW_RP_HASH_WORDS],
+    const uint32_t key[TFW_RP_KEY_WORDS],
+    const uint32_t sig[TFW_RP_SIG_WORDS])
+{
+    const uint32_t bytes = 4u * TFW_RP_IMAGE_DEF_SIGNED_WORDS;
+    const uint32_t map = block + 4u * TFW_RP_LOAD_MAP_AT;
+    uint32_t n = 0u;
+    uint32_t i;
+
+    if (((start | end | block) & 3u) != 0u || block <= start || end <= block ||
+        end - block <= bytes) {
+        return 0u;
+    }
+    w[n++] = TFW_RP_BLOCK_START;
+    w[n++] = TFW_RP_ITEM_WORD(TFW_RP_ITEM_IMAGE_TYPE, 1u, TFW_RP_IMAGE_TYPE_FLAGS);
+
+    w[n++] = TFW_RP_ITEM_WORD(TFW_RP_ITEM_LOAD_MAP, TFW_RP_LOAD_MAP_WORDS,
+                              TFW_RP_LOAD_MAP_RELATIVE_2);
+    w[n++] = start - map;
+    w[n++] = start;
+    w[n++] = block - start;
+    w[n++] = block + bytes - map;
+    w[n++] = block + bytes;
+    w[n++] = end - (block + bytes);
+
+    w[n++] = TFW_RP_ITEM_WORD(TFW_RP_ITEM_HASH_DEF, TFW_RP_HASH_DEF_WORDS,
+                              TFW_RP_HASH_SHA256);
+    w[n++] = TFW_RP_IMAGE_DEF_HASHED_WORDS;
+
+    w[n++] = TFW_RP_ITEM_WORD(TFW_RP_ITEM_SIGNATURE, TFW_RP_SIGNATURE_WORDS,
+                              TFW_RP_SIGNATURE_SECP256K1);
+    for (i = 0u; i < TFW_RP_KEY_WORDS; i++) {
+        w[n++] = key[i];
+    }
+    for (i = 0u; i < TFW_RP_SIG_WORDS; i++) {
+        w[n++] = sig[i];
+    }
+
+    w[n++] = TFW_RP_ITEM_WORD(TFW_RP_ITEM_HASH_VALUE, TFW_RP_HASH_VALUE_WORDS, 0u);
+    for (i = 0u; i < TFW_RP_HASH_WORDS; i++) {
+        w[n++] = hash[i];
+    }
+
+    w[n++] = TFW_RP_ITEM_WORD(TFW_RP_ITEM_LAST, TFW_RP_IMAGE_DEF_SIGNED_ITEMS, 0u);
+    w[n++] = 0u;
+    w[n] = TFW_RP_BLOCK_END;
+    return 1u;
+}
 
 /* ---- XOSC
  *
@@ -131,16 +244,7 @@ static inline uint8_t tfw_rp_uart_divisors(uint32_t clk_hz, uint32_t baud,
 
 static inline uint32_t tfw_rp_tone_half_period(uint32_t tick_hz, uint32_t hz)
 {
-    uint32_t step;
-
-    if (hz == 0u) {
-        return 0u;
-    }
-    step = (tick_hz + hz) / (2u * hz);
-    if (step < TFW_RP_TONE_MIN_STEP) {
-        return 0u;
-    }
-    return step;
+    return tfw_cm_tone_half(tick_hz, hz, TFW_RP_TONE_MIN_STEP);
 }
 
 /* ---- GPIO pads
@@ -272,6 +376,40 @@ static inline uint8_t tfw_rp_i2c_timing(uint32_t clk_hz, uint32_t hz,
         return 0u;
     }
     return 1u;
+}
+
+/* ---- SPI bit-rate divisors
+ *
+ * SPI0's bit rate is clk_peri / (CPSDVSR * (1 + SCR)), CPSDVSR even from 2 to
+ * 254 and SCR from 0 to 255 ([RP-DS] release 8 §12.3.4.6.1, tables 1153 and
+ * 1157). The smallest prescale that reaches the rate is taken, and a rate the
+ * two cannot make becomes the next slower one that prescale makes, so the bus
+ * never runs faster than was asked. No rate, no clock, or a rate below clk /
+ * 65024 is refused: returns 0. */
+#define TFW_RP_SPI_CPSR_MAX 254u
+#define TFW_RP_SPI_SCR_MAX  255u
+
+static inline uint8_t tfw_rp_spi_divisors(uint32_t clk_hz, uint32_t hz,
+                                          uint32_t *cpsr, uint32_t *scr)
+{
+    uint32_t div;
+    uint32_t pre;
+
+    if (hz == 0u || clk_hz == 0u) {
+        return 0u;
+    }
+    div = clk_hz / hz + ((clk_hz % hz) != 0u ? 1u : 0u);
+    for (pre = 2u; pre <= TFW_RP_SPI_CPSR_MAX; pre += 2u) {
+        /* ceil(div / pre) - 1, for div of 1 and up */
+        uint32_t s = (div - 1u) / pre;
+
+        if (s <= TFW_RP_SPI_SCR_MAX) {
+            *cpsr = pre;
+            *scr  = s;
+            return 1u;
+        }
+    }
+    return 0u;
 }
 
 /* ---- PWM divider

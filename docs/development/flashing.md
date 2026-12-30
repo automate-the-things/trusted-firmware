@@ -1,12 +1,14 @@
 # Flashing
 
-> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk` · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `mk/arch/cortex-m-targets.mk` (`bench-flash`), `boards/*/profile.mk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Nothing here runs in CI. CI touches no hardware and no USB device at all.
 
-We write no flasher. `avrdude` is the tool; the Makefile calls it with the
-board's own settings from `boards/<board>/profile.mk`.
+We write no flasher. `avrdude` is the AVR boards' tool; the Makefile calls it
+with the board's own settings from `boards/<board>/profile.mk`. A Cortex-M
+board names its tool there too (`CM_FLASH_TOOL`):
+[its signed set](#writing-a-cortex-m-boards-signed-set) is written below.
 
 ```sh
 make BOARD=atmega328p firmware
@@ -162,6 +164,29 @@ No step here chip-erases except `boot-flash`, and that one only behind its
 `EESAVE` check ([../secure-boot/cli.md](../secure-boot/cli.md)). Never run a
 bare `avrdude -e`, or a flash write without `-D`, on a provisioned part: the
 erase takes the platform block, and with it the device's identity.
+
+## Writing a Cortex-M board's signed set
+
+`make flash` and `make boot-flash` write the plain images, and on a board with
+`tfw-boot` those do not start: the plain build pins no key and writes no
+platform block. The set that starts is `make cortex-m-dk-image`'s, and
+`make bench-flash` writes it, on `stm32h573i-dk`, `nucleo-h563zi`,
+`frdm-mcxn947` and `rp2350-pico2w`. On the Pico 2 W, held in BOOTSEL:
+
+```sh
+make board-record      BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>
+make cortex-m-dk-image BOARD=rp2350-pico2w
+make bench-flash       BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>
+```
+
+`bench-flash` refuses, before it writes, while `CM_RECORD_DIR` (default
+`build/records/`) has no whole record of that board and serial, and prints the
+`make board-record` command that takes one. It writes tfw-boot, the
+application and the platform block each at its own address, on the Pico 2 W
+with `picotool load -v`, and reads each back to compare. It sends nothing
+between them, so the user EEPROM stays as it was, and it writes no OTP, option
+byte, lock or fuse. The tool of each board and the checks in full are in
+[the Cortex-M page](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
 ## Putting a bench board back
 

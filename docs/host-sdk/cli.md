@@ -152,7 +152,10 @@ Only the three wire modes first print what the part is: `--dry-run`,
 `--verify` and `--commit` call `ProvInfo` and print the tier. A secure element
 answers with its revision, serial and zone locks, printed next. An eFuse-UDS
 part answers `UNSUPPORTED`, which selects its steps: no flag does.
-`--write-pubkey` sends no `ProvInfo`. The tiers side by side are in
+An element with older firmware answers `UNSUPPORTED` too, and the tier line
+names both. `--write-pubkey` sends `ProvInfo` only after the write is answered
+`UNSUPPORTED`, so that its error can say which part it is. The tiers side by
+side are in
 [the provisioning CLI](../device-provisioning/cli.md#the-two-tiers).
 
 ### Flags
@@ -181,7 +184,7 @@ part answers `UNSUPPORTED`, which selects its steps: no flag does.
 | `--dhcp` | `false` | `--bake-netblock` | sets flags bit 0; the address, mask and gateway are written as `0.0.0.0` for a `DHCP=1` build to lease |
 | `--out FILE` | `""` | the bake modes | the `.eep` file to write; required |
 | `--write-pubkey FILE` | `""` | its mode | `--slot` and one port. The file is the raw 64-byte X‖Y or one PEM `PUBLIC KEY` block holding a P-256 point; anything else is refused before the port opens. Refuses every flag but `--slot`, `--baud` and `--timeout` |
-| `--slot N` | `-1` (none) | `--write-pubkey` | the slot, 0–15; the public-key slots are `2` (image signing) and `15` (secure boot). Without `--write-pubkey`, refused |
+| `--slot N` | `-1` (none) | `--write-pubkey` | the slot, `2` (image signing) or `15` (secure boot); any other is refused before the port opens. Without `--write-pubkey`, refused |
 
 A bake flag given without its mode is refused, never ignored: `--serial`,
 `--pubkey-hash`, `--operator-pubkey` or `--out` beside `--dry-run`, `--verify`
@@ -242,8 +245,9 @@ tfwctl <pty-path> ping hi
 
 `make tfwsim-atecc608a` (or `make tfwsim CRYPTO=atecc608a`) builds
 `build/host/tfwsim-atecc608a`: the same firmware with the real ATECC608A driver
-and provider, and `test/model/atecc608a.c` as the I2C bus. It takes `--pty` and
-the identity options below. A start with no options is a blank, unprovisioned
+and provider, and `test/model/atecc608a.c` as the I2C bus. It takes `--pty`,
+`--eth`, `--netcfg-addr` and the identity options below. A start with no
+options is a blank, unprovisioned
 part. An unknown option, a malformed value or an unreadable file exits with
 status 2 and a message. The software `tfwsim` rejects `--eeprom`, `--eeprom-bin`,
 `--provision-element`, `--image-hash`, `--boot-tier` and `--no-element`; the

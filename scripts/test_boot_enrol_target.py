@@ -100,7 +100,7 @@ def recipe(tmp, publish, build=None, gate=None):
         os.mkfifo(gate)
         os.mkfifo(gate + ".reached")
         env["STUB_GATE"] = gate
-    # BOOT_ENROL_PORT is no setting (Codex round 2): a caller's value must
+    # BOOT_ENROL_PORT is no setting: a caller's value must
     # not reach either side.
     args = ["make", "--no-print-directory", "integration-test-boot-enrol",
             "MAKE=" + stub, "BUILD_DIR=" + (build or os.path.join(tmp, "build")),
@@ -131,7 +131,7 @@ class TestBootEnrolTarget(unittest.TestCase):
             args = enrol["args"]
             for empty in ("ACME_DIRECTORY=", "ACME_ROOTS=", "DEVICEID="):
                 self.assertIn(empty, args)
-            # The listener binds port 0 itself (Codex round 3): no port is
+            # The listener binds port 0 itself: no port is
             # picked, released and handed over before it listens.
             self.assertEqual(["DEVICE=127.0.0.1:0"], [a for a in args if a.startswith("DEVICE=")])
             # The port comes back through hw-enroll's own output (#1607): it
@@ -259,12 +259,35 @@ class TestP256StagesSettings(unittest.TestCase):
                                cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
 
+    def test_a_header_the_vectors_include_rebuilds_each_image(self):
+        """Each vector image is built with the AVR compiler; make then holds it
+        up to date, and out of date once src/crypto/p256_scalar.h is newer
+        (-W), so uecc-avr-vectors-exec never runs a stale image."""
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        with tempfile.TemporaryDirectory() as tmp:
+            build = os.path.join(tmp, "build")
+            for level in ("1", "2"):
+                with self.subTest(level=level):
+                    elf = os.path.join(build, "bench", "uecc-avr-vectors", "uecc_avr_vectors-%s.elf" % level)
+
+                    def make(*args):
+                        return subprocess.run(["make", "--no-print-directory", "BOARD=atmega2560",
+                                               "BUILD_DIR=" + build, *args, elf],
+                                              cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
+
+                    run = make()
+                    self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+                    q = make("-q")
+                    self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
+                    q = make("-q", "-W", "src/crypto/p256_scalar.h")
+                    self.assertEqual(1, q.returncode, "an image older than a header it includes is up to date: " + q.stdout + q.stderr)
+
 
 class TestBootHarnessLauncher(unittest.TestCase):
     def test_absolute_build_dir_runs_the_built_harness(self):
         """boot-harness-run and boot-release-image-run call the harness at
         $(BOOT_INT_DIR) as made: with an absolute BUILD_DIR a "./" prefix
-        names a path under the repository that was never built (Codex round 3)."""
+        names a path under the repository that was never built."""
         env = {k: v for k, v in os.environ.items() if k not in SCRUB}
         with tempfile.TemporaryDirectory() as tmp:
             build = os.path.join(tmp, "build")

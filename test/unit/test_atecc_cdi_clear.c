@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The element-root CDI is cleared once no longer needed (TCG DICE HW Req 6.4,
  * row dice-attestation, docs/dice-attestation/engineering.md).

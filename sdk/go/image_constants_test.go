@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package tfw
 
 import (
@@ -24,7 +27,7 @@ type imageConstant struct {
 }
 
 var imageConstants = []imageConstant{
-	{suitH, "TFW_SUIT_ENVELOPE_MAX", "ImageEnvelopeMax", ImageEnvelopeMax},
+	{suitH, "TFW_SUIT_ENVELOPE_LIMIT", "ImageEnvelopeMax", ImageEnvelopeMax},
 	{bootH, "TFW_BOOT_TRAILER_LEN", "ImageTrailerLen", ImageTrailerLen},
 	{bootH, "TFW_BOOT_TRAILER_VERSION", "ImageTrailerVersion", ImageTrailerVersion},
 	{bootH, "TFW_BOOT_TRAILER_MAGIC", "imageTrailerMagic", imageTrailerMagic},
@@ -41,7 +44,7 @@ func imageConstantDrift(header string, src []byte) ([]string, error) {
 			continue
 		}
 		// The one strict parser: a value that is not a whole literal (an
-		// expression such as `320u + 1u`) is an error, not its first number.
+		// expression such as `2176u + 1u`) is an error, not its first number.
 		v, ok := protoHeaderDefine(src, c.macro)
 		if !ok {
 			return nil, fmt.Errorf("%s defines no literal %s", header, c.macro)
@@ -68,18 +71,18 @@ func TestImageConstantsMatchTheFirmwareHeaders(t *testing.T) {
 func TestTheImageConstantsCheckSeesADrift(t *testing.T) {
 	src, err := os.ReadFile(suitH)
 	require.NoError(t, err)
-	re := regexp.MustCompile(`(?m)^(#define\s+TFW_SUIT_ENVELOPE_MAX\s+)320u\b`)
-	require.True(t, re.Match(src), "%s no longer defines TFW_SUIT_ENVELOPE_MAX as 320u", suitH)
-	changed := re.ReplaceAll(src, []byte("${1}321u"))
+	re := regexp.MustCompile(`(?m)^(#define\s+TFW_SUIT_ENVELOPE_LIMIT\s+)2176u\b`)
+	require.True(t, re.Match(src), "%s no longer defines TFW_SUIT_ENVELOPE_LIMIT as 2176u", suitH)
+	changed := re.ReplaceAll(src, []byte("${1}2177u"))
 	require.False(t, bytes.Equal(src, changed))
 
 	drift, err := imageConstantDrift(suitH, changed)
 	require.NoError(t, err)
 	require.Len(t, drift, 1)
-	assert.Contains(t, drift[0], fmt.Sprintf("TFW_SUIT_ENVELOPE_MAX is 321, ImageEnvelopeMax copies %d", ImageEnvelopeMax))
+	assert.Contains(t, drift[0], fmt.Sprintf("TFW_SUIT_ENVELOPE_LIMIT is 2177, ImageEnvelopeMax copies %d", ImageEnvelopeMax))
 
 	// An expression is not read as its first number.
-	expr := re.ReplaceAll(src, []byte("${1}320u + 1u"))
+	expr := re.ReplaceAll(src, []byte("${1}2176u + 1u"))
 	_, err = imageConstantDrift(suitH, expr)
 	require.Error(t, err)
 }

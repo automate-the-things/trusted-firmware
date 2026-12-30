@@ -1,17 +1,7 @@
 //go:build codec_json
 
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package e2e
 
@@ -43,7 +33,7 @@ import (
 	"github.com/jeremyhahn/go-xkms/pkg/types"
 )
 
-// The software tier's identity through device-attest-01 (#130 item 2): the
+// The software tier's identity through device-attest-01: the
 // CRYPTO=auto image with no element answering runs the soft root, whose P-256
 // DeviceID tfw-boot seeds from the UDS and hands over. That image enrols in
 // the same in-process go-xkms server TestHardwareEnrollment uses, over the
@@ -65,7 +55,7 @@ var softUDS = strings.Repeat("c3", 32)
 
 // evidenceAlgOffset and evidenceAlgES256Soft are the ATTEST frame's AlgID byte
 // and TFW_ALG_ECDSA_P256_SHA256_SOFT, per include/tfw/protocol.h: ES256 signed
-// by the soft root, which the element's 0x01 does not share (#130).
+// by the soft root, which the element's 0x01 does not share.
 const (
 	evidenceAlgOffset    = 73
 	evidenceAlgES256Soft = 0x11
@@ -147,9 +137,9 @@ const autoEEPROMSize = 4096
 
 // autoNetcfgAddr asks the auto image where its build reads the network block
 // (`tfwsim-auto --netcfg-addr`), as sdk/go/tfwsim does for the element image.
-// The firmware owns that address, and this module's pinned SDK may predate a
-// move of it (0x0C0 to 0x140, #125): a block written anywhere else is never
-// read and the image never dials.
+// The firmware owns that address, and this module's pinned SDK may assume
+// another: a block written anywhere else is never read and the image never
+// dials.
 func autoNetcfgAddr(t *testing.T) int {
 	t.Helper()
 	path := autoSimPath(t)
@@ -191,7 +181,7 @@ func startSoftEthernet(t *testing.T) *tfw.Device {
 	block, err := cfg.MarshalBinary()
 	require.NoError(t, err)
 	// The network block goes where the image reads it, past the platform
-	// block; the bootloader's span between the two (#125) is left erased.
+	// block; the bootloader's span between the two is left erased.
 	at := autoNetcfgAddr(t)
 	image := bytes.Repeat([]byte{0xFF}, at+len(block))
 	copy(image, platformBlock())
@@ -211,19 +201,20 @@ func startSoftEthernet(t *testing.T) *tfw.Device {
 // key crosses into the registry.
 func softFactoryDeviceID(t *testing.T) *ecdsa.PublicKey {
 	t.Helper()
-	return deviceIDFromAttestation(t, newDiceElementOn(t, startSoftSerial(t), softRootPermitted, nil))
+	return deviceIDFromAttestation(t, newDiceElementOn(t, startSoftSerial(t), notSecurePermitted, nil))
 }
 
-// softRootPermitted is the relying party's policy that accepts a software
-// root: the device reports notSecure truthfully, and the default refuses it.
-var softRootPermitted = dice.OperationalFlags{NotSecure: true}
+// notSecurePermitted is the relying party's policy that accepts a device
+// reporting notSecure, which the default refuses: a software root, and a TF-M
+// board's development evidence (a BL2 on test keys, no DICE layer 0 in ROM).
+var notSecurePermitted = dice.OperationalFlags{NotSecure: true}
 
 func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 	deviceID := softFactoryDeviceID(t)
 	require.False(t, deviceID.Equal(tfwsim.TestDeviceIDPublicKey()), "the soft root answered with the element's DeviceID")
 	spki, err := x509.MarshalPKIXPublicKey(deviceID)
 	require.NoError(t, err)
-	appReference := factoryApplicationReference(t, startSoftSerial, softRootPermitted, deviceID)
+	appReference := factoryApplicationReference(t, startSoftSerial, notSecurePermitted, deviceID)
 
 	for _, link := range []struct {
 		name  string
@@ -234,8 +225,8 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 	} {
 		t.Run(link.name, func(t *testing.T) {
 			device := link.start(t)
-			element := newDiceElementOver(t, device, link.name == "tcp", softRootPermitted, deviceID)
-			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, appReference), softRootPermitted)
+			element := newDiceElementOver(t, device, link.name == "tcp", notSecurePermitted, deviceID)
+			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, appReference), notSecurePermitted)
 
 			// (a) The enrolment completes and the production verifier accepted it.
 			cert, err := deviceAttest(local.client, element)
@@ -274,10 +265,10 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 			assert.EqualValues(t, evidenceAlgES256Soft, ev[evidenceAlgOffset], "the evidence AlgID")
 
 			// The alias certificate's DiceTcbInfo sets notSecure, and the chain
-			// enrolled only because this relying party permits it. Since #48 its
+			// enrolled only because this relying party permits it. Its
 			// vendorInfo declares the software root type, but go-xkms reads the
 			// root type only from a chain that verified to a trusted DICE root
-			// (the endorsed DeviceID path, CA m452); this raw-key record has
+			// (the endorsed DeviceID path); this raw-key record has
 			// none, so the verdict records RootTypeUnreported. The same certificate
 			// anchored at its DeviceID reports RootTypeSoftware
 			// (TestAliasCertificateRootTypeThroughDiceVerify, root_type_test.go).

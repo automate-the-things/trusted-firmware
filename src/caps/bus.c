@@ -45,33 +45,40 @@
  * the peripheral does not keep the host's. */
 static uint8_t g_spi;
 
+/* 1 from the first accepted I2C command until reset. */
+static uint8_t g_i2c;
+
 /*
- * Applies the boot default to I2C. SPI is off until its first use
- * (tfw_bus_spi_take): its pins are ordinary pins until then.
+ * Both buses are off until their first use (tfw_bus_i2c_take,
+ * tfw_bus_spi_take): their pins are ordinary pins until then.
  *
- * The call runs unconditionally here, rather than behind a TFW_FEATURE_I2C
- * check, because that macro cannot be tested with an
- * #if in this file -- see the header comment above and mk/firmware.mk's
- * BUS_SRCS, which links this translation unit as ONE unit with hal_bus.c
- * whenever any of I2C, SPI or 1-Wire is on. Only the ATtiny85 gates all three
- * off (see mk/firmware.mk's BUS_OFF). A board that lacks some of the three
- * (for example the FRDM-IMX95 M7, I2C without SPI or 1-Wire) keeps this file
- * whole, and its hal_bus.c gives the missing entry points stubs that answer
- * TFW_ERR_UNSUPPORTED.
+ * mk/firmware.mk's BUS_SRCS links this file whole, with hal_bus.c, whenever
+ * any of I2C, SPI or 1-Wire is on. Only the ATtiny85 gates all three off (see
+ * mk/firmware.mk's BUS_OFF). A board that lacks some of the three (for example
+ * the FRDM-IMX95 M7, I2C without SPI or 1-Wire) has stubs in its hal_bus.c
+ * that answer TFW_ERR_UNSUPPORTED.
  *
- * tfw_crypto_init() (main.c) runs AFTER this, not before: the ATECC608
- * provider calls tfw_hal_i2c_init() itself at its own required rate, and that
- * call must be the one left standing on an element build. Running this first
- * makes the generic default the one that loses a conflict rather than the one
- * that wins it.
- *
- * tfw_i2c_cmd_config (below) is the same conflict at RUNTIME rather than boot:
- * see its own comment for why an element build refuses it outright.
+ * An element's driver switches the I2C peripheral on for itself, at the rate it
+ * needs, and does not come through here. tfw_i2c_cmd_config (below) says why an
+ * element build lets no host change that rate.
  */
 void tfw_bus_init(void)
 {
     g_spi = 0u;
-    (void)tfw_hal_i2c_init(TFW_I2C_DEFAULT_HZ);
+    g_i2c = 0u;
+}
+
+/* 1 while a timed hold, PWM or a tone is on the pin, which a bus then leaves
+ * alone. 0 for 0xFF, the number config.h gives a bus pin the board has not. */
+static uint8_t pin_busy(tfw_pin_t pin)
+{
+    return (uint8_t)(pin < TFW_PIN_COUNT &&
+                     (tfw_sched_holds(pin) || tfw_pwm_holds(pin) || tfw_tone_holds(pin)));
+}
+
+uint8_t tfw_bus_i2c_holds(tfw_pin_t pin)
+{
+    return (uint8_t)(g_i2c && (pin == TFW_I2C_PIN_SDA || pin == TFW_I2C_PIN_SCL));
 }
 
 static uint8_t spi_pin(tfw_pin_t pin)
@@ -85,18 +92,36 @@ uint8_t tfw_bus_spi_holds(tfw_pin_t pin)
     return (uint8_t)(g_spi && spi_pin(pin));
 }
 
+/* Switches I2C on at this rate, or changes the rate once it is on. The first
+ * call takes SDA and SCL, unless something else holds one of them. */
+static tfw_status_t i2c_start(uint32_t hz)
+{
+    tfw_status_t st;
+
+    if (pin_busy(TFW_I2C_PIN_SDA) || pin_busy(TFW_I2C_PIN_SCL)) {
+        return TFW_ERR_BUSY;
+    }
+    st = tfw_hal_i2c_init(hz);
+    if (st == TFW_OK) {
+        g_i2c = 1u;
+    }
+    return st;
+}
+
+tfw_status_t tfw_bus_i2c_take(void)
+{
+    return g_i2c ? TFW_OK : i2c_start(TFW_I2C_DEFAULT_HZ);
+}
+
 /* Switches SPI on with these settings, or changes them once it is on. The first
  * call takes the three pins, unless something else holds one of them. */
 static tfw_status_t spi_start(uint8_t settings)
 {
-    tfw_pin_t    pin;
     tfw_status_t st;
 
-    for (pin = 0u; pin < TFW_PIN_COUNT; pin++) {
-        if (spi_pin(pin) &&
-            (tfw_sched_holds(pin) || tfw_pwm_holds(pin) || tfw_tone_holds(pin))) {
-            return TFW_ERR_BUSY;
-        }
+    if (pin_busy(TFW_SPI_PIN_MOSI) || pin_busy(TFW_SPI_PIN_SCK) ||
+        pin_busy(TFW_SPI_PIN_SS)) {
+        return TFW_ERR_BUSY;
     }
     st = tfw_hal_spi_init(settings & 0x03u, (settings >> 2) & 0x03u,
                           (settings >> 4) & 0x01u);
@@ -140,6 +165,10 @@ tfw_status_t tfw_i2c_cmd_xfer(tfw_reader_t *r, tfw_writer_t *w)
     if (wlen && !wr) {
         return TFW_ERR_BAD_ARGC;
     }
+    st = tfw_bus_i2c_take();
+    if (st != TFW_OK) {
+        return st;
+    }
     st = tfw_hal_i2c_xfer(addr, wr, wlen, rd, rlen);
     if (st != TFW_OK) {
         return st;
@@ -177,13 +206,13 @@ tfw_status_t tfw_i2c_cmd_config(tfw_reader_t *r, tfw_writer_t *w)
     if (hz < TFW_I2C_HZ_MIN || hz > TFW_I2C_HZ_MAX) {
         return TFW_ERR_RANGE;
     }
-    return tfw_hal_i2c_init(hz);
+    return i2c_start(hz);
 }
 
 /* Resolves a chip-select. One that is reserved -- a TPM's, or the UART's pins --
  * is refused for the same reason the element's I2C address is. So are the bus's
- * own data and clock lines. SS is a chip-select like any other: the hardware
- * only needs it to be an output. */
+ * own data and clock lines, and the two I2C keeps. SS is a chip-select like any
+ * other: the hardware only needs it to be an output. */
 static tfw_status_t cs_resolve(tfw_pin_t cs, tfw_pinref_t *ref)
 {
     tfw_status_t st = tfw_board_pin(cs, ref);
@@ -192,7 +221,7 @@ static tfw_status_t cs_resolve(tfw_pin_t cs, tfw_pinref_t *ref)
         return st;
     }
     if ((tfw_board_pin_flags(cs) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) ||
-        cs == TFW_SPI_PIN_MOSI || cs == TFW_SPI_PIN_SCK) {
+        cs == TFW_SPI_PIN_MOSI || cs == TFW_SPI_PIN_SCK || tfw_bus_i2c_holds(cs)) {
         return TFW_ERR_PROTECTED_REGION;
     }
     if (TFW_SPI_PIN_CS != 0xFFu && cs != TFW_SPI_PIN_CS) {

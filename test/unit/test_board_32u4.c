@@ -417,6 +417,13 @@ static void test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits(void)
     expect_pin(TFW_SPI_PIN_SS,   TFW_ADDR_PINB, TFW_SPI_BIT_SS);
 }
 
+/* The TWI has one place on the part: SDA is PD1 and SCL is PD0. */
+static void test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits(void)
+{
+    expect_pin(TFW_I2C_PIN_SDA, TFW_ADDR_PIND, 1u);
+    expect_pin(TFW_I2C_PIN_SCL, TFW_ADDR_PIND, 0u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -447,5 +454,6 @@ int main(void)
     RUN_TEST(test_the_board_reports_its_identity);
     RUN_TEST(test_the_element_image_carries_neither_alias_cert_nor_attest_csr);
     RUN_TEST(test_the_spi_pin_numbers_are_the_pins_of_the_spi_bits);
+    RUN_TEST(test_the_i2c_pin_numbers_are_the_pins_of_the_twi_bits);
     return UNITY_END();
 }

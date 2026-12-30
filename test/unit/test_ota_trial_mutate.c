@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Seeded mutation of the platform block the application's trial reads at
  * start-up (src/core/ota_trial.c, #77), on test_ota_trial's link: bit flips,

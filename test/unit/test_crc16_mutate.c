@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* CRC-16/CCITT-FALSE under mutation (issue #163): every one- and two-bit error
  * and every burst up to 16 bits in a frame-sized buffer is detected.
  *

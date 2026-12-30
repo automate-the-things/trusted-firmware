@@ -46,9 +46,9 @@ type template struct {
 // Not YAML. A YAML library is a dependency, and sdk/go's dependency list is
 // load-bearing -- it is imported by go-xkms at Layer 3 and go-trusted-platform
 // at Layer 5, so a module added here is a module added to both. The template
-// format is six keys; the cost of parsing it by hand is thirty lines and the
-// cost of not doing so is a third-party parser in the dependency graph of every
-// consumer.
+// format is five keys: name, config_lock_crc, data_lock_crc, block2 and block3.
+// The cost of parsing it by hand is one function, and the cost of not doing so
+// is a third-party parser in the dependency graph of every consumer.
 func loadTemplate(path string) (*template, error) {
 	f, err := os.Open(path) // #nosec G304 -- path is the operator's own --template argument; tfwprov runs as the operator and can open nothing they could not
 	if err != nil {

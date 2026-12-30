@@ -12,7 +12,10 @@
 Files are copied from that commit, byte for byte except the local changes below: `uECC.c`, `uECC.h`,
 `uECC_vli.h`, `types.h`, `curve-specific.inc`, `platform-specific.inc`,
 `asm_avr.inc`. The unrolled `asm_avr_mult_square.inc` (930 KB, only used at
-`uECC_OPTIMIZATION_LEVEL` 3) is not vendored.
+`uECC_OPTIMIZATION_LEVEL` 3) is not vendored. `asm_arm.inc` is not vendored
+either: `uECC.c` includes it when it detects an ARM compiler, so an ARM build
+must set `-DuECC_PLATFORM=uECC_arch_other`, as `mk/arch/cortex-m.mk` does
+(`ARCH_UECC_CFLAGS`), and gets the portable C.
 
 tfw-boot links it as `BOOT_SIG=p256-soft` (`boot/verify/verify_p256_soft.c`,
 issue #130): secp256r1 only, verify only, no compressed points. The
@@ -35,8 +38,8 @@ it.
   Upstream: open issues https://github.com/kmackay/micro-ecc/issues/141 and
   https://github.com/kmackay/micro-ecc/issues/196; no fix in its history up to
   541b3a7 (checked 2026-10-17).
-- `patches/0002-ladder-yield-hook.patch`, in `uECC.c` `EccPoint_mult`
-  (#584). A software P-256 sign takes about 26 s at 64 MHz and holds a
+- `patches/0002-ladder-yield-hook.patch`, in `uECC.c` `EccPoint_mult` and
+  `uECC.h` (#584). A software P-256 sign takes about 26 s at 64 MHz and holds a
   single-threaded main loop for all of it. The Montgomery ladder now calls a
   hook set by `uECC_set_yield` after every step; the call sits at the same
   place on every step whatever the scalar's bits, and NULL (the default, and
@@ -64,3 +67,8 @@ it.
   and subtract edges and RFC 6979 A.2.5's key and signature at both levels,
   and failed at its first check before the patch. Level 3's blocks and the
   other curves' reductions are not compiled here and are left as upstream.
+- `patches/0005-declare-sign-with-k.patch`, in `uECC.h` and in the comment of
+  `uECC.c` `uECC_sign_with_k`. Upstream defines that function, which signs with
+  the caller's k, and declares it nowhere. `src/crypto/deviceid_p256.c` signs
+  through it with the k that RFC 6979 derives, so `uECC.h` declares it. No code
+  changes.

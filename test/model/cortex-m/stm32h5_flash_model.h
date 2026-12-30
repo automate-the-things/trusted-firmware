@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* stm32h5_flash_model.h: the host stand-in for ee_flash_port.c's
  * tfw_h5_ee_flash, the flash interface src/hal/cortex-m/stm32h5/ee_flash.c
  * writes through. It hands the real ee_flash.c and h5_flash.c the test's

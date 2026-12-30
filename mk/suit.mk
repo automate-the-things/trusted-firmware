@@ -6,7 +6,7 @@
 SUIT_EMIT_BIN  := $(BUILD_DIR)/tools/suit-emit-$(BOARD)
 SUIT_EMIT_SRCS := tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c
 # The release files of this image (mk/release.mk's REL_NAME): a version 3 image's are its variant's
-# own, so two variants never sign one another's .bin (review #1645 round 7).
+# own, so two variants never sign one another's .bin.
 SUIT_OUT       := $(REL_DIR)/$(REL_NAME)
 
 $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
@@ -14,21 +14,23 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS)
+# The headers it read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(SUIT_EMIT_BIN).d
 
 # Under ALIAS_UCCS_V3=1, outside the image's lock, suit-tbs and image-tbs run again under it
 # (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
 # The release name's lock (mk/release.mk's provenance-one) is another lock: two builds with two
 # BUILD_DIRs but one REL_DIR hold two image locks, and one can publish its .bin between the
-# other's provenance-one and its signing step (review #1659). A version 1 or 2 build holds no
+# other's provenance-one and its signing step. A version 1 or 2 build holds no
 # image lock at all, so another build with other flags can replace the HEX itself in that
-# interval (review #1659 round 13): an image read again from the HEX would be the other
+# interval: an image read again from the HEX would be the other
 # build's. So each publication names the make that made it: provenance-one writes REL_MAKE_ID
 # (mk/release.mk, a random id this make drew) to its publisher file, kept in the image's build
-# directory and never in REL_DIR (review #1688), under the release name's lock with the digest
+# directory and never in REL_DIR, under the release name's lock with the digest
 # of the .bin it published, and a step takes that lock and
 # signs the published .bin only while the file names this make and that digest; one another build published since fails the step, which writes
 # nothing. The lock is held until the step's outputs are written, so no publication lands
-# between the check and them. Nothing is copied for a step (review #1686): no copy outlives
+# between the check and them. Nothing is copied for a step: no copy outlives
 # a step that failed, never ran, or whose prerequisite failed, and no step removes what
 # another step reads.
 SUIT_REL_BIN_LOCKED = set -e; \
@@ -37,7 +39,7 @@ SUIT_REL_BIN_LOCKED = set -e; \
   [ -n '$(REL_MAKE_ID)' ] && [ "$$pub" = "$(REL_MAKE_ID) $${sum%% *}" ] || \
     { echo "$@: $(SUIT_OUT).bin is not this build's image: another build published or wrote it after this make's provenance-one, or provenance-one did not run in this make; run make $@ again"; exit 1; }
 # Both signing steps asked for in one make run one after the other, in the order asked for, also
-# under -j (review #1688): each depends only on provenance-one and its tool, so in parallel the
+# under -j: each depends only on provenance-one and its tool, so in parallel the
 # step whose tool built first would sign first. Serial, make takes its goals in order and -k
 # still runs the second after the first failed.
 ifeq ($(ALIAS_V3_OUTER),)
@@ -86,6 +88,8 @@ $(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) tools/image-seal/seal.h boot/boot_image.h 
 	   -Iinclude -Iboot -Isrc/core -Isrc/crypto -Isrc/proto -Itools/image-seal -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_SEAL_STAGE_LEN=$(IMAGE_SEAL_STAGE) \
 	   -o $@ $(IMAGE_SEAL_SRCS)
+# The headers it read, written by mk/ccdeps.sh ($(HOST_CC)).
+-include $(IMAGE_SEAL_BIN).d
 
 image-seal-row:
 	@if [ -z "$(IMAGE_SEAL_ROW)" ]; then \
@@ -116,7 +120,7 @@ image-seal: image-seal-row $(IMAGE_SEAL_BIN)
 	  exit 1; \
 	fi
 	@if [ -n "$(IMAGE_SEAL_SUIT)" ] && [ ! -f "$(SUIT_OUT).suit" ]; then \
-	  echo "image-seal: $(BOARD) $(CRYPTO) checks the SUIT manifest at OTA_ACTIVATE (ruling 121),"; \
+	  echo "image-seal: $(BOARD) $(CRYPTO) checks the SUIT manifest at OTA_ACTIVATE,"; \
 	  echo "  and refuses a stream without one: make suit-tbs and suit-envelope first."; \
 	  exit 1; \
 	fi

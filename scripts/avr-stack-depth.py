@@ -28,7 +28,8 @@ saved in DUMP.txt, which is how the tests feed it small fixtures). From it:
   * the root is the reset vector's target; to its deepest path is added the
     deepest interrupt handler (the other vectors' targets), its return
     address and its own calls included. A handler that enables interrupts
-    (sei) could nest, which this model does not count: an error.
+    (sei), itself or in any function it can reach, could nest, which this
+    model does not count: an error.
 
 The stack is what the image leaves it: from __stack (the linker's symbol,
 mk/arch/avr.mk) down to the end of static data (the highest end of the
@@ -385,11 +386,25 @@ def measure(text: str, table=None):
         memo[f.start] = (f.frame + best, [(f, f.frame)] + best_path)
         return memo[f.start]
 
+    def reaches_sei(h: Function) -> bool:
+        """Whether h, or any function it can reach, enables interrupts. Called
+        after depth(h), which has resolved the indirect edges below h."""
+        seen, todo = set(), [h]
+        while todo:
+            f = todo.pop()
+            if f.start in seen:
+                continue
+            seen.add(f.start)
+            if f.sei:
+                return True
+            todo += [fn_at(t) for t, _ret, _how in f.edges]
+        return False
+
     main_d, main_p = depth(reset)
     isr = (0, [], None)
     for h in handlers:
         d, p = depth(h)
-        if any(isinstance(x[0], Function) and x[0].sei for x in p) or h.sei:
+        if reaches_sei(h):
             raise StackError(f"{h.name}: an interrupt handler enables interrupts (sei); nesting is not counted")
         d += img.ret_bytes
         if d > isr[0]:

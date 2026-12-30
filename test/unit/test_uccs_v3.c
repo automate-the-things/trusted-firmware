@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * The version-3 claims set (#1555), the layout of the claims-layout ADR
- * (owner ruling 2040): eat_nonce, ueid, oemid (PEN 29377, uint), hwmodel and
+ * The version-3 claims set (#1555), the layout of the claims-layout ADR:
+ * eat_nonce, ueid, oemid (PEN 29377, uint), hwmodel and
  * measurements (273) with one CoSWID and one file-entry per layer, and submods
  * (266) with the HSM's Detached Submodule Digest on an HSM image. Pins the
  * fw, fw+app and fw+app+HSM vectors byte for byte, and checks that versions 1 and 2, built

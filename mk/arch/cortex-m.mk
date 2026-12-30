@@ -88,7 +88,7 @@ ARCH_HAL_OPTIONAL  = $(ARCH_BUS_SRCS) $(BOARD_HAL_OPTIONAL)
 # Writing
 CM_PROBE_SERIAL ?=
 CM_PROBE_ARGS   ?=
-# Under the build directory, where mk/arch/avr.mk saves its EEPROM copy; the Makefile's `clean` keeps it.
+# Where mk/arch/avr.mk also saves its EEPROM copy and factory record; the Makefile's `clean` keeps it.
 CM_RECORD_DIR   ?= $(BUILD_DIR)/records
 
 # The tools.
@@ -158,12 +158,14 @@ CM_PROBE_CHECK = \
 CM_RECORD_PREFIX = $(CM_RECORD_DIR)/$(BOARD)-$(CM_PROBE_SERIAL)-
 cm_record_ok = [ -f "$(1)" ] && [ "$$(stat -c %s "$(1)")" -eq $(FLASH_TOTAL) ] && sha256sum -c --status "$(1).sha256"
 
+# $(call cm_record_cmd,TOOL): the record to take next, with the tool and into the directory this run reads.
+cm_record_cmd = make board-record BOARD=$(BOARD) CM_FLASH_TOOL=$(1) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL) CM_RECORD_DIR=$(CM_RECORD_DIR)
 CM_RECORD_GUARD = \
   rec=; for f in $(CM_RECORD_PREFIX)*.flash.bin; do \
     if $(call cm_record_ok,$$f); then rec=$$f; fi; done; \
   if [ -z "$$rec" ]; then \
     echo "$@: REFUSED. No whole factory record of $(BOARD) with probe $(CM_PROBE_SERIAL) in $(CM_RECORD_DIR)/. Take one first:" >&2; \
-    echo "  make board-record BOARD=$(BOARD) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+    echo "  $(call cm_record_cmd,$(CM_FLASH_TOOL))" >&2; exit 1; fi; \
   echo "$@: factory record $$rec"
 
 # Write a raw file at an address, read the same length back and compare.
@@ -233,7 +235,16 @@ ARCH_CM_NORESTORE = echo "$@: $(BOARD) $(CM_NORESTORE_WHY)" >&2; exit 1
 CM_FLASH_GATED_WHY ?=
 ARCH_CM_GATED      = echo "$@: REFUSED. $(BOARD) $(CM_FLASH_GATED_WHY)" >&2; exit 1
 ARCH_FLASH         = $(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if $(CM_FLASH_TOOL),$(call cm_write_image,$(APP_BASE),$(FW_SLOT_SIZE)),$(ARCH_CM_NOFLASH)))
-ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE),$(BOOT_SECTION)),$(ARCH_CM_NOFLASH))
+# tfw-boot starts no application without a pinned key and the platform block, and boot-flash writes the boot region alone: on a board with a signed set, the last line says what the
+# plain build lacks and names the set, so a silent board is no surprise. No comma in the text: it would end make's $(if) argument.
+cm_boot_flash_note = $(if $(filter $(BOARD),$(CM_DK_BOARDS)),; \
+  echo "$@: this wrote no platform block and the plain build's tfw-boot has no pinned key: it halts silently whatever make flash writes. The signed set that boots: make cortex-m-dk-image BOARD=$(BOARD)$(if \
+    $(filter $(BOARD),$(CM_BENCH_BOARDS)), (make bench-flash BOARD=$(BOARD) writes it))")
+ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE),$(BOOT_SECTION))$(cm_boot_flash_note),$(ARCH_CM_NOFLASH))
 ARCH_BOARD_RECORD  = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RECORD),$(ARCH_CM_NORESTORE))
 ARCH_BOARD_RESTORE = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RESTORE),$(ARCH_CM_NORESTORE))
-ARCH_LOCK_CHECK    = echo "$@: $(BOARD) $(if $(QEMU_MACHINE),is an emulated board: it has no lock bits,has no lock-bit check yet)" >&2; exit 1
+# CM_LOCK_NONE_WHY is why nothing here can show that the board's UDS is locked, so make lock-check and make boot-provision-uds are refused (mk/boot.mk's BOOT_ARCH_GATE). A board whose soft row is a development row sets its own in its profile.
+CM_LOCK_NONE_WHY       ?= $(if $(QEMU_MACHINE),is an emulated board: it has nothing to lock,has no lock check yet)
+ARCH_LOCK_CHECK_REFUSED = $(BOARD) $(CM_LOCK_NONE_WHY). See docs/security/fuses-and-lockbits.md
+ARCH_LOCK_OPEN_REFUSED  = $(ARCH_LOCK_CHECK_REFUSED)
+ARCH_LOCK_CHECK         = echo "$@: REFUSED. $(ARCH_LOCK_CHECK_REFUSED)" >&2; exit 1

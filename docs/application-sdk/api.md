@@ -90,14 +90,14 @@ evidence has changed since ([dice-attestation/api.md](../dice-attestation/api.md
 are opaque to the firmware: it places them in the measurements claim (273),
 where a verifier matches them against the reference registered for this
 application. They are signed under the DeviceID with the rest of the claims
-set. When the hook returns anything but `TFW_OK`, or no application runs, the
-claim carries the firmware hash `tfw-boot` measured, never zeros. A partial
-write of a refused call is discarded. With `ALIAS_UCCS_V3=1` (off by default)
-the claim has a layer for each instead: `fw` always carries the firmware hash,
-and an image that links an application adds `app`: the application's bytes, or
-32 zero bytes when it supplies none, which match no reference
+set. When the hook returns anything but `TFW_OK`, or no application runs, what
+the claim carries depends on the claims set. In versions 1 and 2 it is the
+firmware hash `tfw-boot` measured. Version 3 (`ALIAS_UCCS_V3=1`, off by
+default) has a layer for each: `fw` always carries the firmware hash, and an
+image that links an application adds `app`: the application's bytes, or 32 zero
+bytes when it supplies none, which match no reference
 (`src/caps/alias_tmpl_v3.c`). An image that links no application has no `app`
-layer.
+layer. A partial write of a refused call is discarded in every version.
 The layout is in
 [dice-attestation/api.md](../dice-attestation/api.md), and the host reads the
 bytes with `tfw.ApplicationEvidence(uccs)` after `tfw.AliasUCCS(der)`, or

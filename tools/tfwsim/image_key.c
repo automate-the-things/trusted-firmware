@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The image slot's TEST key, on tfwsim-manifest's object list alone (see
  * image_key.h): the key OTA_ACTIVATE's manifest gate verifies against, which

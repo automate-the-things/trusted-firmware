@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Seeded mutation of ATTEST_CSR's request (tfw_csr_cmd, src/caps/csr.c) on
  * test_csr's link: the software element as the I2C HAL, the ATECC provider as

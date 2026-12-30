@@ -24,8 +24,8 @@
  * so it needs no entropy; the part's RNG only blinds micro-ecc's arithmetic,
  * which changes no signature.
  *
- * The DS peripheral and its RSA DeviceID record are retired (design 2.1): the
- * wire and go-xkms's profile carry P-256 only. The `tfw_id` partition and its
+ * The DS peripheral is not used: the wire and go-xkms's profile carry P-256
+ * only (design 2.1). The `tfw_id` partition and its
  * subtype 0x41 stay reserved and are not read.
  */
 
@@ -34,8 +34,6 @@
 #include "esp_hmac.h"
 #include "esp_log.h"
 #include "esp_random.h"
-#include "bootloader_random.h"
-#include "esp_private/adc_share_hw_ctrl.h"
 #include "uECC.h"
 
 #include "tfw/crypto.h"
@@ -48,6 +46,7 @@
 #include "../../core/handoff.h"
 #include "../../core/secure_zero.h"
 #include "hal_esp32.h"
+#include "hal_uds.h"
 
 static const char *TAG = "tfw-id";
 
@@ -105,11 +104,11 @@ static void deviceid_init(void)
     uint8_t           fp[32];
     char              fp_hex[33];
 
-    if (!esp_efuse_find_purpose(ESP_EFUSE_KEY_PURPOSE_HMAC_UP, &block)) {
+    if (!tfw_esp_uds_find(&block)) {
         ESP_LOGW(TAG, "deviceid: no HMAC_UP key in eFuse: this part has no UDS");
         return;
     }
-    uds_key = (hmac_key_id_t)(block - EFUSE_BLK_KEY0);
+    uds_key = tfw_esp_uds_key_id(block);
     if (!deviceid_seed(seed)) {
         ESP_LOGE(TAG, "deviceid: HMAC peripheral refused key block %d", (int)block);
         tfw_secure_zero(seed, sizeof seed);
@@ -176,23 +175,12 @@ uint16_t tfw_crypto_algorithms(void)
                       (have_cdi ? TFW_ALGBIT_HMAC_SHA256 : 0u));
 }
 
-/* The operator nonce (#607). ESP-IDF v5.5.5 switches the SAR ADC noise
- * source off before the application and this board runs no radio, so
- * esp_fill_random alone is not fresh entropy here: the source goes on around
- * the draw, under the ADC unit lock it shares, and with the lock held
- * elsewhere the draw is refused (fail closed: auth_session refuses the
- * challenge). The same five steps as tfw_prov_uds_random in prov_uds.c,
- * duplicated rather than shared to keep this file free of a new header. */
+/* The operator nonce, from the noise source hal_uds.h turns on around the
+ * draw. With the ADC lock held elsewhere the draw is refused (fail closed:
+ * auth_session refuses the challenge). */
 tfw_status_t tfw_crypto_random(uint8_t *out, uint8_t len)
 {
-    if (adc_lock_try_acquire(ADC_UNIT_1) != ESP_OK) {
-        return TFW_ERR_BUSY;
-    }
-    bootloader_random_enable();
-    esp_fill_random(out, len);
-    bootloader_random_disable();
-    (void)adc_lock_release(ADC_UNIT_1);
-    return TFW_OK;
+    return tfw_esp_random_fill(out, len);
 }
 
 tfw_status_t tfw_crypto_sha256(const uint8_t *data, uint16_t len, uint8_t out[32])
@@ -264,8 +252,8 @@ tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[32],
     uint8_t      diff = 0u;
     tfw_status_t st   = TFW_ERR_CRYPTO;
 
-    /* The key is the operator's only if this part's UDS bound it (row #606,
-     * docs/esp32-p4/architecture.md 2.5): a key rewritten in flash
+    /* The key is the operator's only if this part's UDS bound it
+     * (docs/esp32-p4/architecture.md 2.5): a key rewritten in flash
      * without the peripheral has no tag that matches. The tag is checked
      * before any curve arithmetic, and compared in constant time. */
     if (!have_uds) {

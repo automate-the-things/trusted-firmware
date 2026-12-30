@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tfw-boot's swap-move journal and confirm request under hostile contents
  * (#77), on the 2560, whose geometry alone has the swap.

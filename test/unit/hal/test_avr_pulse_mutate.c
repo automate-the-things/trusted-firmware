@@ -4,8 +4,10 @@
  * src/hal/avr/hal_pulse.c, register-level (#163).
  *
  * The line is a waveform over a model clock: a start level and a list of edge
- * times in microseconds. _delay_us() advances the clock (util/delay.h's
- * stand-in), and each read of the pin's PINx through _SFR_MEM8 returns the
+ * times in microseconds. _delay_us() (util/delay.h's stand-in) marks one pass of
+ * the polling loop and advances the clock by the microsecond a pass takes at
+ * 16 MHz: 14 cycles of the loop's own and a delay for the other 2. Each read of
+ * the pin's PINx through _SFR_MEM8 returns the
  * line's level at that instant in the pin's bit, with every other bit of the
  * port the opposite level, so a read of the wrong bit sees the wrong line.
  * Nothing waits: a "timeout" of 70 000 us is 70 000 loop turns.
@@ -66,10 +68,10 @@ volatile uint16_t *tfw_avr_mem16(unsigned addr)
 
 void tfw_avr_delay_us(double us)
 {
-    if (us != 1.0) {
+    if (us != 2.0 / 16.0) {
         bad_delays++;
     }
-    now += (uint32_t)us;
+    now += 1u;
 }
 
 /* The line at `level0` from time 0, flipping at each of the edges given. */

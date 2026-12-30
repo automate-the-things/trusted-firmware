@@ -22,6 +22,8 @@ import subprocess
 import tempfile
 import unittest
 
+import test_cortex_m_flash
+import test_lock_check
 from test_bench_key import (BOARD, ROOT, ROW, SPKI_P256, ihex, make, make_var, public_der,
                             require_avr_gcc, sha256, symbol, throwaway_key)
 
@@ -494,7 +496,8 @@ class BootFlashUds(unittest.TestCase):
                 self.assert_refused(provision(f"BOARD={BOARD}", f"BOOT_LOCK_PROGRAMMED={bits}"), why)
         for bits in ([], ["BOOT_LOCK_PROGRAMMED=0:LB1 1:LB2"]):
             with self.subTest(board="stm32h573i-dk", bits=bits):
-                self.assert_refused(provision("BOARD=stm32h573i-dk", *bits), why)
+                self.assert_refused(provision("BOARD=stm32h573i-dk", *bits),
+                                    "stm32h573i-dk has no lock check yet")
         self.assertFalse((self.run_dir / "build").exists())
 
     def test_provision_uds_names_lock_check_as_the_last_step(self):
@@ -560,6 +563,31 @@ class BootFlashUds(unittest.TestCase):
                     self.assertEqual(len(self.writes()), 1)
                     for call in made:
                         self.assertEqual([a for a in call if a[:2] in ("-c", "-P")], checked)
+
+    def test_boot_flash_isp_is_taken_from_boot_provision_uds_alone(self):
+        # The call itself is test_provision_uds_writes_the_part_whose_lock_byte_it_read's.
+        # MAKELEVEL is set where it decides: this suite also runs under make scripts-test.
+        every = ("boot-flash", "boot-flash-uds", "boot-provision-uds")
+        for value, goals in (("avrdude -pm2560 -cusbasp -Pusb:other", every),
+                             ("", ("boot-flash",))):
+            var = f"BOOT_FLASH_ISP={value}"
+            env = {"BOOT_FLASH_ISP": value}
+            for where, args, more in (
+                    ("command line", [var], {}),
+                    ("command line, under another make", [var], {"MAKELEVEL": "1"}),
+                    ("command line, with the caller's name", [var],
+                     {"BOOT_FLASH_ISP_FROM": "boot-provision-uds", "MAKELEVEL": "0"}),
+                    ("environment", [], env),
+                    ("environment, make -e", ["-e"], env),
+                    ("app.mk", [self.app(f"BOOT_FLASH_ISP = {value}")], {}),
+                    ("app.mk, override", [self.app(f"override BOOT_FLASH_ISP = {value}")], {})):
+                for goal in goals:
+                    with self.subTest(value=value, where=where, goal=goal):
+                        r = make([*self.vars, f"BOOT_PUBKEY={public_pem(self.image_key)}", *args,
+                                  goal], dict(self.env, **more))
+                        self.assert_refused(
+                            r, f"{goal}: REFUSED. Only boot-provision-uds sets BOOT_FLASH_ISP")
+                        self.assert_part_untouched()
 
     def test_a_tmpdir_from_the_command_line_alone_is_used(self):
         env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
@@ -723,6 +751,59 @@ class BootFlashUds(unittest.TestCase):
             self.assertTrue(line.endswith("ISP_PROG=<isp-prog> ISP_PORT=<isp-port>"), line)
         # What the two names stand for, and how to choose, comes before the factory read.
         self.assertLess(guide.index("**Choose the programmer"), guide.index("avrdude -c <isp-prog>"))
+
+
+class BootFlashUdsCortexM(test_cortex_m_flash.Bench):
+    """`make boot-provision-uds` on a board that has no lock check.
+
+    It stops while make reads its files, so nothing is built and no key is
+    read: the names below stand for files that are not there.
+    """
+
+    def assert_provision_refused(self, why, *args):
+        build = pathlib.Path(self.tmp) / "build"
+        r = self.make("boot-provision-uds", f"BUILD_DIR={build}", "CM_PROBE_SERIAL=SN1",
+                      f"BENCH_KEY={self.tmp}/none.pem", f"BENCH_PUBKEY={self.tmp}/none.pub",
+                      f"BOOT_PUBKEY={self.tmp}/none.pub", *args)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        for words in ("boot-provision-uds: REFUSED.", *why):
+            self.assertIn(words, r.stderr)
+        self.assertNotIn("BOOT_LOCK_PROGRAMMED", r.stderr)
+        self.assertFalse(build.exists())
+        self.assertEqual(self.calls(), [])
+
+    def assert_each_refused(self, boards):
+        for board, reason in boards.items():
+            for extra in ([], ["BOOT_LOCK_PROGRAMMED=0:LB1 1:LB2"]):
+                with self.subTest(board=board, extra=extra):
+                    self.assert_provision_refused((f"{board} ", *reason), f"BOARD={board}", *extra)
+
+    def test_provision_uds_refuses_an_emulated_board_with_the_reason(self):
+        self.assert_each_refused(test_lock_check.EMULATED)
+
+    def test_provision_uds_refuses_a_development_row_with_the_reason(self):
+        self.assert_each_refused(test_lock_check.DEVELOPMENT)
+
+    def test_provision_uds_refuses_a_board_with_no_cited_protection(self):
+        self.assert_each_refused(test_lock_check.NO_CHECK_YET)
+
+    def test_provision_uds_refuses_an_esp32_board(self):
+        for board in ("esp32p4-poe", "esp32-qemu"):
+            with self.subTest(board=board):
+                self.assert_provision_refused((f"{board} has no soft-root row",), f"BOARD={board}")
+
+    def test_provision_uds_refuses_an_architecture_that_defines_no_refusal(self):
+        self.assert_provision_refused(
+            ("does not define ARCH_LOCK_OPEN_REFUSED",), f"BOARD={BOARD}",
+            test_lock_check.arch_file(self.tmp, "undefine ARCH_LOCK_OPEN_REFUSED"))
+
+    def test_provision_uds_takes_the_reason_from_no_caller(self):
+        self.env["ARCH_LOCK_OPEN_REFUSED"] = ""
+        for board in {**test_lock_check.EMULATED, **test_lock_check.DEVELOPMENT,
+                      **test_lock_check.NO_CHECK_YET}:
+            for extra in ("ARCH_LOCK_OPEN_REFUSED=", "-e"):
+                with self.subTest(board=board, extra=extra):
+                    self.assert_provision_refused(("mk/arch/cortex-m.mk",), f"BOARD={board}", extra)
 
 
 if __name__ == "__main__":

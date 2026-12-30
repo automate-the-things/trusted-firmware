@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for boot/measure/measure_soft.c (#163): the soft
  * measurement against the FIPS 180-4 SHA-256 vectors, through a reader that

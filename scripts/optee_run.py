@@ -41,7 +41,9 @@ ERROR = re.compile(rb"TFW-GUEST-ERROR=([a-z-]+)\r?\n")
 WINDOW = 8192
 
 # A failure of the run itself, not of the command: the guest never reached the
-# command, or never said how it ended.
+# command, or never said how it ended. A guest command can exit with any number
+# a process can, this one too, so stderr tells the two apart: "the guest command
+# exited 125" is the command's status, any other "optee-run:" line the run's.
 RUN_FAILED = 125
 
 
@@ -57,6 +59,15 @@ def guest_line(cmd, mount):
         f"elif ! cd {mount}; then {mark}GUEST-ERROR no-share; "
         f"else ( {cmd} ); {mark}GUEST-STATUS $?; fi\r"
     )
+
+
+def send(p, data):
+    """Type data on the console. A QEMU that has exited takes none of it; the
+    next read then finds the console's end, and run() reports the exit."""
+    try:
+        p.stdin.write(data)
+    except BrokenPipeError:
+        pass
 
 
 def run(qemu, cmd, mount, out):
@@ -79,10 +90,10 @@ def run(qemu, cmd, mount, out):
                 print("optee-run: the guest kernel panicked", file=sys.stderr)
                 return None
             if state == "login" and LOGIN in buf:
-                p.stdin.write(b"root\r")
+                send(p, b"root\r")
                 state, buf = "prompt", buf[buf.rindex(LOGIN) + len(LOGIN):]
             if state == "prompt" and PROMPT in buf:
-                p.stdin.write(guest_line(cmd, mount).encode())
+                send(p, guest_line(cmd, mount).encode())
                 state, buf = "status", b""
             if state == "status":
                 m = ERROR.search(buf)

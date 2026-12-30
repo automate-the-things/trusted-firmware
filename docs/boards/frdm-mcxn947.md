@@ -38,8 +38,8 @@ The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN
 | tfw-boot polled LPUART4 | done | `boot/hal/cortex-m/mcxn94x/boot_uart.c`, `mcxn_uart.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_uart.c`: `test_start_sets_the_unit_up_as_a_polled_lpuart` |
 | tfw-boot flash writer through the boot ROM driver | done | `boot/hal/cortex-m/mcxn94x/boot_flash.c`, `mcxn_flash.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c`: `test_a_platform_write_erases_and_programs_one_sector`, `test_the_rom_interface_is_pinned`; `test_mcxn_boot_flash.c`, over a fake ROM tree: `test_write_passes_tree_driver_span_and_caller_bytes`, `test_update_runs_masked_and_mask_given_back_after` |
 | tfw-boot fit in the 32 KB region | done for both rows (measured, "tfw-boot" below) | `mk/boot.mk` `boot-size-check` | `make bootloader` size line, no unit test |
-| DICE evidence, soft root | done (generic) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft enclave` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal` |
-| DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:60` `tfw_crypto_init`, `:125` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:37` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
+| DICE evidence, soft root | done (generic). A development row: `make lock-check` and `make boot-provision-uds` refuse the board, because its device secret moves to the EdgeLock secure subsystem (#426) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft enclave`, `CM_LOCK_NONE_WHY` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal`; the refusals: `scripts/test_lock_check.py`, `scripts/test_boot_flash_uds.py` |
+| DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:60` `tfw_crypto_init`, `:125` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:39` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
 | Enrollment through go-xkms into go-trusted-platform | not started on this board | the generic enrollment path only | none on this board: needs an image run on a board |
 | Writing the part over the MCU-Link (pyOCD), record first | partial: recipes written, never run | `boards/frdm-mcxn947/profile.mk` `CM_FLASH_TOOL`, `mk/arch/cortex-m.mk` | none: needs the board |
 | OTA_CONFIRM's request reaches flash | done, host-tested only: a read-modify-write of the platform sector through `tfw_mcxn_flash_update` (#626); a power loss mid-rewrite can lose the platform block ("EEPROM") | `src/hal/cortex-m/mcxn94x/hal_eeprom.c` | `test/unit/test_mcxn94x_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector` |
@@ -220,9 +220,9 @@ interrupts masked for the call:
 | Program unit | 512 bytes | `fsl_flash.h` line 198 |
 | Sector, page, size | 8192, 128, 2097152 bytes | `devices/MCXN947/MCXN947_cm33_core0_features.h` lines 947, 949, 951 |
 
-`mcxn_flash.c` reads each touched 8 KiB sector into one static buffer, merges
-the new bytes, and erases and programs the whole sector, which is both
-sector- and 512-byte-aligned. A sector already holding the bytes is left
+`mcxn_flash.c`, through `boot/hal/cortex-m/flash_overlay.h`, reads each
+touched 8 KiB sector into one static buffer, merges the new bytes, and erases
+and programs the whole sector, which is both sector- and 512-byte-aligned. A sector already holding the bytes is left
 alone. A span past the flash, an unaligned sector or a driver reporting
 another sector size is refused. A nonzero ROM status comes back as
 `TFW_ERR_INTERNAL`. The buffer is zeroed after every write. The driver's
@@ -391,7 +391,7 @@ ECSIGN; any ELS error deletes the slot (`provider_els.c`).
 
 **Not confirmed**: which slot holds the device unique key after reset, and
 whether the ROM loads it from the PUF; whether the PUF needs an activation
-code or enrollment first (the plan's Q4 bars a lane from enrolling it);
+code or enrollment first (the PUF is not enrolled on this board);
 `ELS_CFG` and the `ELS_CMDCFG0` fields beyond the option bits cited above.
 They are listed under the plan's Q1.
 

@@ -47,6 +47,15 @@ class StripCommentsTest(unittest.TestCase):
         text = "a /* one\ntwo */ b\nc // three\nd"
         self.assertEqual(bc.strip_c_comments(text), "a   b\nc \nd")
 
+    def test_a_line_comment_that_ends_in_a_backslash_takes_the_next_line(self):
+        for end in ("\\", "\\\\"):
+            with self.subTest(end=end):
+                text = "a // one " + end + "\ntwo " + end + "\nthree\nb"
+                self.assertEqual(bc.strip_c_comments(text), "a \nb")
+                self.assertEqual(bc.strip_c_comments(text, keep_lines=True), "a \n\n\nb")
+
+    def test_a_backslash_inside_a_line_comment_continues_nothing(self):
+        self.assertEqual(bc.strip_c_comments("a // C:\\x \nb"), "a \nb")
 
 class ReadDefinesTest(unittest.TestCase):
     def defines(self, header):

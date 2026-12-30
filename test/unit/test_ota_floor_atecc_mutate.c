@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The element tier's anti-rollback floor (src/core/ota_floor_atecc.c, #163)
  * alone, over this suite's own element driver: tfw_atecc_wake, tfw_atecc_exec

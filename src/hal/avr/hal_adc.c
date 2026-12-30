@@ -103,11 +103,11 @@ tfw_status_t tfw_hal_adc_read(uint8_t channel, uint16_t *out_raw)
     ADMUX = (uint8_t)(ref_bits | (channel & 0x07u));
     ADCSRA |= (uint8_t)_BV(ADSC);
     while (ADCSRA & _BV(ADSC)) {
-        /* ~112 us at 125 kHz. Polled rather than interrupt-driven: the whole
-         * conversion is shorter than one byte at 115200 baud, so an interrupt
-         * would add state for no latency anyone can observe. Interrupts stay
-         * ENABLED throughout, so the tick keeps counting and the UART keeps
-         * filling its ring while this spins. */
+        /* 13 ADC clocks, about 104 us at 125 kHz. Polled rather than
+         * interrupt-driven: an interrupt would add state and save nothing,
+         * because the command cannot answer before the result is there.
+         * Interrupts stay ENABLED throughout, so the tick keeps counting and
+         * the UART keeps filling its ring while this spins. */
     }
     /* ADCL must be read first: reading it latches ADCH, and reading ADCH first
      * returns a value from a different conversion. */

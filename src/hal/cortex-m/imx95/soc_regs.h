@@ -28,7 +28,7 @@
 #include "soc_calc.h"
 
 /* ---- LPUART7 */
-/* The M7 console (owner ruling 1243, #474). On the FRDM-IMX95-PRO port 2 is
+/* The M7 console (#474). On the FRDM-IMX95-PRO port 2 is
  * LPUART7 on GPIO_IO36/37 (PR #449 bench record section 14: the vendor M7
  * demo prints there; the third LPUART's pads do not reach it). Base from the board's
  * live device tree (A55 view): serial@42690000, the seventh LPUART. The

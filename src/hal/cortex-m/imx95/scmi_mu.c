@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/crc32.h"
 #include "cm_regs.h"
 #include "scmi_mu.h"
 
@@ -48,21 +49,12 @@ uint32_t tfw_scmi_token(struct tfw_scmi_chan *c)
     return t;
 }
 
-uint32_t tfw_scmi_crc32(uint32_t seed, const uint8_t *p, uint32_t n)
-{
-    uint32_t crc = ~seed, i, b;
-
-    for (i = 0u; i < n; i++) {
-        crc ^= p[i];
-        for (b = 0u; b < 8u; b++) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
-}
-
 /* The CRC imx-sm keeps at TFW_SCMI_SHM_CRC: over the header word and the
- * payload, as they lie in the area (little-endian). */
+ * payload, as they lie in the area (little-endian). It is the SM's own: imx-sm
+ * rel_imx_sm_2026q3 components/crc/sm_crc.c CRC_Crc32, which
+ * sm/rpc/smt/rpc_smt.c computes over the header and payload, `length` bytes.
+ * Host tests pin imx-sm's vectors (test_imx95_console_pins.c); a bench
+ * exchange is still unrecorded. */
 static uint32_t msg_crc(const struct tfw_scmi_msg *m)
 {
     uint8_t h[4];
@@ -71,7 +63,7 @@ static uint32_t msg_crc(const struct tfw_scmi_msg *m)
     h[1] = (uint8_t)(m->header >> 8);
     h[2] = (uint8_t)(m->header >> 16);
     h[3] = (uint8_t)(m->header >> 24);
-    return tfw_scmi_crc32(tfw_scmi_crc32(0u, h, 4u), m->payload, m->len);
+    return tfw_crc32(tfw_crc32(0u, h, 4u), m->payload, m->len);
 }
 
 int32_t tfw_scmi_xfer(const struct tfw_scmi_chan *c, const struct tfw_scmi_msg *cmd,

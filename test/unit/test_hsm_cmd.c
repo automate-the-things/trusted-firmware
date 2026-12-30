@@ -55,6 +55,21 @@ tfw_status_t tfw_hsm_port_act(uint8_t action)
     return (action == TFW_HSM_ACT_KEYS_WIPE) ? wipe_st : TFW_OK;
 }
 
+/* The notices, each as its code and the low byte of its sequence number. */
+static uint8_t noticed[16][2];
+static uint8_t n_noticed;
+
+tfw_status_t tfw_hsm_port_notice(const uint8_t *rec, uint8_t n)
+{
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_NOTICE_LEN, n);
+    if (n_noticed < sizeof noticed / sizeof noticed[0]) {
+        noticed[n_noticed][0] = rec[8];
+        noticed[n_noticed][1] = rec[12];
+    }
+    n_noticed++;
+    return TFW_ERR_UNSUPPORTED;
+}
+
 /* S3 is the engine's test's (test_hsm_engine.c); here nothing measures. */
 tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
 {
@@ -86,6 +101,7 @@ void setUp(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
     clock_ms = 0u;
     n_acted  = 0u;
+    n_noticed = 0u;
     wipe_st  = TFW_OK;
     tfw_hsm_cmd_reset();
     /* The test's own reset of the record; no command reaches this (O9). */
@@ -443,6 +459,36 @@ static void test_lockdown_is_latched_over_the_channel(void)
     NO_ACTS();
 }
 
+/* While lockdown is latched each heartbeat sends the latest code again, under
+ * the next number, and acts on nothing; before it, and for any other message,
+ * nothing is sent. A reset starts the sequence over. */
+static void test_a_heartbeat_while_latched_sends_the_notice_again(void)
+{
+    static const uint8_t want[4][2] = {
+        { TFW_HSM_NOTICE_TAMPER_ASSERTED, 1u }, { TFW_HSM_NOTICE_SHUTDOWN_IMMINENT, 2u },
+        { TFW_HSM_NOTICE_SHUTDOWN_IMMINENT, 3u }, { TFW_HSM_NOTICE_SHUTDOWN_IMMINENT, 4u },
+    };
+
+    for (uint8_t round = 0u; round < 2u; round++) {
+        n_noticed = 0u;
+        tfw_hsm_cmd_reset();
+        TEST_ASSERT_EQUAL(TFW_OK, call(tfw_hsm_cmd_heartbeat, NULL, 0u));
+        TEST_ASSERT_EQUAL_UINT8(0u, n_noticed);
+        TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_report, TFW_HSM_SIG_IMA_VIOLATION));
+        ACTS(LOCK);
+        TEST_ASSERT_EQUAL_UINT8(2u, n_noticed);
+        TEST_ASSERT_EQUAL(TFW_OK, call(tfw_hsm_cmd_heartbeat, NULL, 0u));
+        state_is(LOCKED, 0u, 0u);
+        TEST_ASSERT_EQUAL_UINT8(3u, n_noticed);
+        TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_verdict, TFW_HSM_VERDICT_CLEAR));
+        TEST_ASSERT_EQUAL_UINT8(3u, n_noticed);
+        TEST_ASSERT_EQUAL(TFW_OK, call(tfw_hsm_cmd_heartbeat, NULL, 0u));
+        TEST_ASSERT_EQUAL_UINT8(4u, n_noticed);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(want, noticed, sizeof want);
+        NO_ACTS();
+    }
+}
+
 /* A compromised verdict with no set held is taken, and the signal after it
  * locks down and never wipes (R1). */
 static void test_a_compromised_verdict_with_no_set_never_wipes(void)
@@ -764,6 +810,7 @@ int main(void)
     RUN_TEST(test_any_message_applies_the_time_first);
     RUN_TEST(test_reset_clears_the_engine_and_the_pending_envelope);
     RUN_TEST(test_lockdown_is_latched_over_the_channel);
+    RUN_TEST(test_a_heartbeat_while_latched_sends_the_notice_again);
     RUN_TEST(test_a_compromised_verdict_with_no_set_never_wipes);
     RUN_TEST(test_an_acknowledged_wipe_reports_wiped_in_the_state);
     RUN_TEST(test_a_refused_wipe_never_reports_wiped);

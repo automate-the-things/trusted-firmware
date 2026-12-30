@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* test_ota_mutate.c -- the OTA command handlers fed mutated requests and
  * requests out of order, through the dispatcher, with test_ota_stage's link.
  *

@@ -3,9 +3,10 @@
 /*
  * The RP2350's bus HAL (row rp2350): the I2C master on I2C0, a polled
  * Synopsys DW_apb_i2c, at GPIO4 (SDA) and GPIO5 (SCL), the pins pico-sdk
- * 2.1.1's pico2_w.h names PICO_DEFAULT_I2C. SPI and 1-Wire are refused with
- * TFW_ERR_UNSUPPORTED: src/caps/bus.c is one translation unit and links all
- * three. Registers and bits are soc_regs.h's, each cited to [RP-DS] release 8
+ * 2.1.1's pico2_w.h names PICO_DEFAULT_I2C. 1-Wire is refused with
+ * TFW_ERR_UNSUPPORTED, and so is SPI unless TFW_CM_SPI turns pl022.c's master
+ * on: src/caps/bus.c is one translation unit and links all three. Registers
+ * and bits are soc_regs.h's, each cited to [RP-DS] release 8
  * §12.2; the SCL arithmetic is soc_calc.h's, pinned by test_rp2350_soc.c.
  * test_rp2350_i2c.c runs this file over a register model. Init sets the SDA
  * hold after SCL falls to 300 ns (120 ns at fast-mode plus), UM10204's.
@@ -248,6 +249,7 @@ tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
     return st;
 }
 
+#ifndef TFW_CM_SPI
 tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
 {
     (void)mode;
@@ -265,6 +267,7 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
     (void)len;
     return TFW_ERR_UNSUPPORTED;
 }
+#endif
 
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
 {

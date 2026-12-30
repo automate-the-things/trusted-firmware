@@ -148,6 +148,12 @@ A call split across lines (`delay`, then any blank or comment-only lines, then
 `(10)`) is still a call, reported at the line of the name. Comment lines are skipped, and `_delay_us`, the bus-timing primitive behind
 `tfw_hal_delay_us`, stays allowed.
 
+`make lint-no-vtable`, also part of `make lint`, keeps the HAL substituted at
+link time. In the same directories it refuses a function pointer that carries a
+HAL function's name (`path:line: hal-pointer`) and a HAL function's address kept
+in a table or a variable (`path:line: hal-address`). A callback parameter, and a
+table of functions that are not the HAL's, stay allowed.
+
 ### Exemptions proposed, not granted
 
 In these places the elapsed time is what is under test, so the fixed interval
@@ -203,9 +209,10 @@ missing Arm toolchain fails the build of the images; nothing skips.
   different directories, and fails if the `.hex` differs. This is load-bearing: `FWHash` is signed evidence, so a
   verifier has to be able to recompute the measurement from source. Without
   that, a verdict is no better than trusting the hash the device reported.
-- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency. The projects
+- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency: any module of
+  the project's owner or organisation outside this repository. The projects
   above it in the stack import it, and a dependency pointing upward would make
-  it unimportable by them.
+  it unimportable by them. It also fails when `go list` does.
 - **`lint`** is cppcheck with the board configuration supplied rather than its
   complaints suppressed — told the configuration it can analyse the code,
   whereas a suppression would also hide the next genuinely unknown macro.
@@ -255,15 +262,17 @@ The one difference is the transport, chosen in `sdk/go/internal/peer`:
   board the way `HW_RESET` names (`TFW_HW_RESET`). Unset, it pulses DTR, as
   avrdude does: every AVR board. `cmd:<command>` runs a command that resets
   the board, and `qmp:<socket>` sends QMP `system_reset` to an emulated board;
-  any other value is refused. The `stm32h573i-dk` on a serial port defaults to a
-  `cmd:` reset through its probe, and `hw-test` then needs `CM_PROBE_SERIAL`.
+  any other value is refused. The `stm32h573i-dk` and the `nucleo-h563zi` on a
+  serial port default to a `cmd:` reset through their probe, and `hw-test` then
+  needs `CM_PROBE_SERIAL`.
   `PORT` may also be a board's wire over TCP: `tcp:<host>:<port>` dials a board
   that serves it (the ESP32 port), and `tcp-listen:<port>` waits for a board
   that dials out (the `stm32h573i-dk`'s `ETH_MAC=1` image). TCP has no DTR, so
   such a board is found running, and the BOOT-event row is skipped, unless
   `HW_RESET=cmd:` resets it; its bound is then 30 s (`peer.TCPResetBound`).
   The seam then waits for the board
-  to transmit, up to 5 s (`peer.StartBound`; 30 s on the `stm32h573i-dk`), and
+  to transmit, up to 5 s (`peer.StartBound`; 30 s on the `stm32h573i-dk` and
+  the `nucleo-h563zi`), and
   hands the first bytes, the BOOT event, to the suite unconsumed. Each test therefore gets a freshly reset board, as it would get a
   fresh `tfwsim` process.
 
@@ -301,7 +310,7 @@ The one bench-wiring exception is `TestFirmwareSPILoopback`, which runs only
 with `HW_SPI_LOOPBACK=1`, a jumper from MOSI to MISO.
 So which rows run is chosen by name. On a board with an entry in
 `boardImages` (`atmega328p`, `atmega2560`, `esp32p4-poe`, `stm32h573i-dk`,
-`frdm-mcxn947`) the
+`nucleo-h563zi`, `frdm-mcxn947`) the
 command runs the rows its default image serves, chosen from that entry and
 each row's needs in `firmwareRowNeeds`
 (`sdk/go/cmd/tfwctl/e2e_rows_test.go`). A row in no list fails the run, and so

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c -- tfw-boot's DICE
  * layer 0 on the MCXN947's ELS (boot_els.c, #426 slice 5) over the slice 3
  * register model of test/unit/test_mcxn94x_els.c: every ELS and clock

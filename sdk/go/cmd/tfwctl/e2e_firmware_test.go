@@ -577,7 +577,7 @@ func sysRow(t testing.TB, dev *tfw.Device, causes []tfw.ResetCause, resets bool)
 	}
 	// The counters are sticky: an image whose connect does not reset it (a
 	// TCP peer) still holds what an earlier row, such as
-	// TestFirmwarePingAfterAMalformedBurst, put there (Codex P1 on #565), so
+	// TestFirmwarePingAfterAMalformedBurst, put there, so
 	// clean traffic must leave them where they were.
 	var pong pingJSON
 	for i := 0; i < 20; i++ {
@@ -773,7 +773,7 @@ func TestFirmwareEEPROM(t *testing.T) {
 	cliRefused(t, dev, "eeprom-write", strconv.Itoa(tfw.EEPROMReservedEnd-1), "0102030405060708")
 
 	// And the user area still works. The bytes it overwrites go back when the
-	// test ends, so a run on a board leaves the board on its record (m655).
+	// test ends, so a run on a board leaves the board on its record.
 	var got, old struct {
 		Hex string `json:"hex"`
 	}

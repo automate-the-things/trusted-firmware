@@ -1,17 +1,25 @@
 """lwip_upstream_check.py against a local fake upstream: a match passes, one
-changed byte, a file upstream lacks, or a commit upstream lacks fails, and an
-unreachable upstream skips with its reason instead of passing."""
+changed byte, a file upstream lacks, a commit upstream lacks, an HTTP error
+status or a TLS error fails, and an unreachable upstream skips with its reason
+instead of passing."""
 import hashlib
+import http.server
 import io
 import os
 import shutil
+import socket
+import socketserver
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
+import urllib.error
 import zipfile
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lwip_upstream_check as luc  # noqa: E402
@@ -19,11 +27,55 @@ import lwip_upstream_check as luc  # noqa: E402
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
        "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=master"]
 
+# How long, in seconds, a loopback server waits on a silent client, and how
+# long a test waits for its server's thread to end. No passing test waits
+# either out, so both are long enough for a loaded machine.
+CLIENT_BOUND = 30
+STOP_BOUND = 60
+
 
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data)
+
+
+class StatusHandler(http.server.BaseHTTPRequestHandler):
+    """Answers a GET of /<status>/<name> with that status."""
+
+    def do_GET(self):
+        self.send_response(int(self.path.split("/")[1]))
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class PlainHandler(socketserver.StreamRequestHandler):
+    """Answers a TLS ClientHello with bytes that are not TLS."""
+
+    def handle(self):
+        # The whole record is read first: closing with a part of it unread
+        # could reset the connection before the client has read the answer.
+        header = self.rfile.read(5)
+        self.rfile.read(int.from_bytes(header[3:5], "big"))
+        self.wfile.write(b"this is not TLS\r\n")
+
+
+class LoopbackServer(http.server.HTTPServer):
+    """A server on a free loopback port, over TLS if tls is a context. No wait
+    on an accepted socket, the TLS handshake included, lasts past bound."""
+
+    def __init__(self, handler, tls, bound):
+        super().__init__(("127.0.0.1", 0), handler)
+        self.tls, self.bound = tls, bound
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        sock.settimeout(self.bound)
+        if self.tls:
+            sock = self.tls.wrap_socket(sock, server_side=True)
+        return sock, addr
 
 
 class LwipUpstreamCheckTest(unittest.TestCase):
@@ -163,6 +215,106 @@ class LwipUpstreamCheckTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("SKIP (no network:", out)
         self.assertNotIn("PASS", out)
+
+    def serve(self, cert=None, handler=StatusHandler, bound=CLIENT_BOUND):
+        """Starts a loopback server, over TLS with cert (a PEM file holding
+        the key too), and returns its host:port."""
+        tls = None
+        if cert:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert)
+        server = LoopbackServer(handler, tls, bound)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.stop, server, thread)
+        self.bypass_proxy()
+        return "127.0.0.1:%d" % server.server_port
+
+    def stop(self, server, thread):
+        """Ends server; fails if its thread outlives STOP_BOUND."""
+        # shutdown waits for the serving loop without a bound of its own, so
+        # it runs aside and the bounded join does the waiting.
+        threading.Thread(target=server.shutdown, daemon=True).start()
+        thread.join(STOP_BOUND)
+        server.server_close()
+        if thread.is_alive():
+            self.fail("the loopback server's thread still runs %d s after shutdown" % STOP_BOUND)
+
+    def bypass_proxy(self):
+        env = mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def self_signed(self):
+        """Returns a PEM file with a new key and its own certificate."""
+        cert = os.path.join(self.tmp, "self-signed.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                        "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                        "-subj", "/CN=127.0.0.1", "-keyout", cert, "-out", cert + ".crt"],
+                       check=True, capture_output=True)
+        with open(cert, "ab") as pem, open(cert + ".crt", "rb") as crt:
+            pem.write(crt.read())
+        return cert
+
+    def test_an_http_error_status_fails(self):
+        host = self.serve()
+        for status in (403, 404, 503):
+            with self.subTest(status=status):
+                url = "http://%s/%d/release.zip" % (host, status)
+                rc, out = self.check_archive(url, "0" * 64)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("FAIL: %s: HTTP Error %d" % (url, status), out)
+                self.assertNotIn("SKIP", out)
+
+    def test_a_refused_certificate_fails(self):
+        url = "https://%s/200/release.zip" % self.serve(self.self_signed())
+        rc, out = self.check_archive(url, "0" * 64)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL: %s: " % url, out)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", out)
+        self.assertNotIn("SKIP", out)
+
+    def test_an_answer_that_is_not_tls_fails(self):
+        url = "https://%s/release.zip" % self.serve(handler=PlainHandler)
+        rc, out = self.check_archive(url, "0" * 64)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL: %s: " % url, out)
+        self.assertIn("SSL", out)
+        self.assertNotIn("SKIP", out)
+
+    def test_a_refused_connection_skips_with_its_reason(self):
+        self.bypass_proxy()
+        # Bound but not listening: the port refuses, and nothing else takes it.
+        with socket.socket() as held:
+            held.bind(("127.0.0.1", 0))
+            url = "https://127.0.0.1:%d/release.zip" % held.getsockname()[1]
+            rc, out = self.check_archive(url, "0" * 64)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SKIP (no network: %s: " % url, out)
+        self.assertIn("refused", out)
+
+    def test_a_tls_error_fails_and_a_timeout_or_unresolved_name_skips(self):
+        late = "The handshake operation timed out"
+        for error, want in (
+                (ssl.SSLError(1, "bad record mac"), 1),
+                (urllib.error.URLError(ssl.SSLError(1, "bad record mac")), 1),
+                (ssl.SSLError(late), 0),
+                (urllib.error.URLError(ssl.SSLError(late)), 0),
+                (TimeoutError(late), 0),
+                (urllib.error.URLError(TimeoutError(late)), 0),
+                (urllib.error.URLError(socket.gaierror(-2, "Name or service not known")), 0)):
+            with self.subTest(error=repr(error)), \
+                    mock.patch.object(luc, "fetch_archive", side_effect=error):
+                rc, out = self.check_archive("https://example.invalid/release.zip", "0" * 64)
+                self.assertEqual(rc, want, out)
+                self.assertIn(" FAIL: " if want else " SKIP (no network: ", out)
+
+    def test_a_silent_client_does_not_hold_a_loopback_server(self):
+        for name, cert in (("plain", None), ("tls", self.self_signed())):
+            with self.subTest(name):
+                host, port = self.serve(cert, bound=0.1).split(":")
+                with socket.create_connection((host, int(port)), timeout=CLIENT_BOUND) as c:
+                    self.assertEqual(c.recv(1), b"", "the server kept the connection")
 
 
 if __name__ == "__main__":

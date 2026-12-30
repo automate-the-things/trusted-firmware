@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for src/crypto/atecc608a/atecc.c (#163), beside
  * test_atecc_mutate, whose bus fake is its own. test_atecc drives

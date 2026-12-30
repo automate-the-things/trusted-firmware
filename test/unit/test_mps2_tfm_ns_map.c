@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * mps2-an505's memory map under TF-M (#608 slice 9c, ruling 109).
  *

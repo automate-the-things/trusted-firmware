@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for boot/boot_cose.c (#163, #231): the OTA_ACTIVATE and
  * OTA_CONFIRM Sig_structures

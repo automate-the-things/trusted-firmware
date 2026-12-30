@@ -10,7 +10,7 @@
  * the SoC implements and a test's mock replaces at link time. Which builds
  * carry it is decided by the object list: the host tests and a firmware image
  * built with HSM := 1 on the soft tier (mk/firmware.mk HSM_SRCS) link
- * src/core/hsm_payload.c and src/core/hsm_engine.c.
+ * src/core/hsm_payload.c, src/core/hsm_engine.c and src/core/hsm_notice.c.
  *
  * No dynamic allocation: every bound below is fixed, and a set or script past
  * one is refused whole.
@@ -20,6 +20,7 @@
 
 #include <stdint.h>
 
+#include "hsm_notice.h"
 #include "suit.h"
 #include "tfw/status.h"
 
@@ -119,6 +120,7 @@ typedef struct {
     uint32_t         floor;
     uint8_t          floor_digest[TFW_SUIT_DIGEST_LEN];
     uint32_t         refused;   /* envelopes refused since reset (R7) */
+    tfw_hsm_notice_t notice;    /* what the A55 was last told */
 } tfw_hsm_t;
 
 /* Reset: no set, no script, the latch open, the floor at the minimum built
@@ -156,7 +158,9 @@ void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now);
 void tfw_hsm_report(tfw_hsm_t *h, uint8_t signal, uint32_t now);
 
 /* The detector's heartbeat, and the timer that turns its absence past the
- * set's period into S6. With no set there is no period, and no S6 by time. */
+ * set's period into S6. With no set there is no period, and no S6 by time.
+ * While lockdown is latched each heartbeat sends the latest notice again, for
+ * an A55 that missed it. */
 void tfw_hsm_heartbeat(tfw_hsm_t *h, uint32_t now);
 void tfw_hsm_tick(tfw_hsm_t *h, uint32_t now);
 

@@ -46,6 +46,7 @@ PROV_PATTERNS = ("src/caps/provision.c", "src/caps/provision_*.c", "src/hal/*/pr
 PROV_WIRE = "src/caps/provision.c"
 PROV_DEF = "TFW_FEATURE_PROVISION"
 PROV_DEF_ON = "-DTFW_FEATURE_PROVISION=1"
+JIG_ROW = "PROVISION=1"
 BOOT_MAIN = "boot/boot_main.c"
 APP_EXAMPLE = "test/app/example"
 
@@ -132,9 +133,11 @@ def plan(boards, matrix_rows, unprovisioned=frozenset()):
 
     boards maps a board to (tiers, eth_chip). matrix_rows are the words of each
     firmware-matrix-list line: "board tier [VAR=value ...]". A row that sets
-    its own variables keeps them and varies PROVISION only; a plain board and
-    tier is asked as the board defaults it and, where the board names a
-    controller, with ETH=0 and ETH=1 as well.
+    its own variables keeps them and varies PROVISION only; a row that is
+    itself a jig image (PROVISION=1) is asked as it stands, once: not as a
+    production image, and not again where its board's tier is asked as a jig
+    already. A plain board and tier is asked as the board defaults it and,
+    where the board names a controller, with ETH=0 and ETH=1 as well.
     The example application goes on each board's first tier.
     unprovisioned holds the (board, tier) pairs the build says have no
     provisioning backend (provision-backend prints "none"): their PROVISION=1
@@ -150,14 +153,19 @@ def plan(boards, matrix_rows, unprovisioned=frozenset()):
                 bases.append([f"BOARD={board}", f"CRYPTO={tier}"] + eth)
         if tiers:
             bases.append([f"BOARD={board}", f"CRYPTO={tiers[0]}", f"APP_DIR={APP_EXAMPLE}"])
+    jigs = []
     for row in matrix_rows:
         if len(row) > 2:
-            bases.append([f"BOARD={row[0]}", f"CRYPTO={row[1]}"] + row[2:])
+            words = [f"BOARD={row[0]}", f"CRYPTO={row[1]}"] + row[2:]
+            (jigs if JIG_ROW in row else bases).append(words)
     out = []
     for base in bases:
         pair = (base[0].split("=", 1)[1], base[1].split("=", 1)[1])
         for p in ((0,) if pair in unprovisioned else (0, 1)):
             out.append(base + [f"PROVISION={p}"])
+    for jig in jigs:
+        if jig not in out:
+            out.append(jig)
     return out
 
 
@@ -193,7 +201,7 @@ def ask(variables, root=ROOT):
     lines = out.split("\n")
     if len(lines) != 4 or lines[3] != "":
         raise RuntimeError(f"make {' '.join(variables)}: expected 3 lines, got {len(lines) - 1}")
-    provision = 1 if "PROVISION=1" in variables else 0
+    provision = 1 if JIG_ROW in variables else 0
     return (" ".join(variables), provision, lines[0].split(), lines[1].split(), lines[2].split())
 
 

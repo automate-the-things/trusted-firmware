@@ -83,8 +83,8 @@ board or missing from the registry; it is never fixed by editing the check.
 
 `make cortex-m-dk-image` builds and signs tfw-boot, the application and a
 platform block for each board of `CM_DK_BOARDS`
-(`mk/arch/cortex-m-targets.mk`): the STM32H573I-DK, the FRDM-MCXN947 and the
-Pico 2 W. It ends in `make cm-dk-verify`, which splits both packed HEX files as
+(`mk/arch/cortex-m-targets.mk`): the STM32H573I-DK, the NUCLEO-H563ZI, the
+FRDM-MCXN947 and the Pico 2 W. It ends in `make cm-dk-verify`, which splits both packed HEX files as
 `make bench-flash` does and fails when any of these is false:
 
 - tfw-boot is the build's, byte for byte, outside its key slot and its UDS
@@ -95,9 +95,8 @@ Pico 2 W. It ends in `make cm-dk-verify`, which splits both packed HEX files as
 - `addrs.env` gives the parts' addresses and the DeviceID of tfw-boot's UDS.
 
 A set is not a board write. `make bench-flash` takes the boards of
-`CM_BENCH_BOARDS` and refuses the Pico 2 W
-(`scripts/test_cortex_m_flash.py` holds that): writing its set is part of row
-`rp2350`'s first bench run.
+`CM_BENCH_BOARDS`, the same four, and refuses any other board and a board
+with no factory record (`scripts/test_cortex_m_flash.py` holds that).
 
 ## Row status
 

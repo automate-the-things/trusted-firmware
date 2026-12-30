@@ -11,6 +11,7 @@
 
 #include "unity.h"
 #include "imx95_model.h"
+#include "core/crc32.h"
 #include "console_pins.h"
 #include "scmi.h"
 #include "tfw/config.h"
@@ -37,7 +38,7 @@ static uint32_t sent_crc[2];     /* the CRC word of each reply */
  * the header: the covered bytes are the header word and the payload, as they
  * lie little-endian in the area. The SM's M7 channel (configs/mx95evk.cfg
  * SCMI_AGENT0, db=0) is check=crc32. Deliberately independent of the
- * production CRC (scmi_mu.c), which only the cross-check test calls. */
+ * production CRC (core/crc32.c), which only the cross-check test calls. */
 static uint32_t sm_crc32(const uint8_t *addr, uint32_t size)
 {
     static const uint32_t t[16] = {
@@ -149,7 +150,7 @@ static void test_tx_then_rx_are_muxed(void)
         TEST_ASSERT_EQUAL_HEX32(words_crc(&seen[k][3], 6u), seen[k][0]);
     }
     /* imx-sm's known answers (header word then payload, little-endian), see
-     * test_tfw_scmi_crc32_matches_imx_sm_vectors. */
+     * test_tfw_crc32_matches_imx_sm_vectors. */
     TEST_ASSERT_EQUAL_HEX32(0xFF9BEACFu, seen[0][0]);
     TEST_ASSERT_EQUAL_HEX32(0xC65D4289u, seen[1][0]);
     TEST_ASSERT_EQUAL_HEX32(0xDCB4BE18u, sent_crc[0]);
@@ -308,9 +309,9 @@ static void test_the_crc_is_ieee_crc32(void)
  * little-endian) and its CRC, computed with the transcribed CRC_Crc32 and,
  * independently, with zlib, e.g. the first:
  *   python3 -c 'import zlib,struct; print(hex(zlib.crc32(struct.pack("<6I",0x6406,18,0,4,192,1))))'
- * The production tfw_scmi_crc32 gives each, whole and chained as msg_crc
+ * The production tfw_crc32 gives each, whole and chained as msg_crc
  * computes it (the 4 header bytes, then the payload). */
-static void test_tfw_scmi_crc32_matches_imx_sm_vectors(void)
+static void test_tfw_crc32_matches_imx_sm_vectors(void)
 {
     static const struct {
         uint8_t  b[24];
@@ -333,12 +334,12 @@ static void test_tfw_scmi_crc32_matches_imx_sm_vectors(void)
     static const uint8_t s[9] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
     uint32_t i;
 
-    TEST_ASSERT_EQUAL_HEX32(0xCBF43926u, tfw_scmi_crc32(0u, s, 9u));
+    TEST_ASSERT_EQUAL_HEX32(0xCBF43926u, tfw_crc32(0u, s, 9u));
     for (i = 0u; i < sizeof v / sizeof v[0]; i++) {
         TEST_ASSERT_EQUAL_HEX32(v[i].crc, sm_crc32(v[i].b, v[i].n));
-        TEST_ASSERT_EQUAL_HEX32(v[i].crc, tfw_scmi_crc32(0u, v[i].b, v[i].n));
+        TEST_ASSERT_EQUAL_HEX32(v[i].crc, tfw_crc32(0u, v[i].b, v[i].n));
         TEST_ASSERT_EQUAL_HEX32(v[i].crc,
-                                tfw_scmi_crc32(tfw_scmi_crc32(0u, v[i].b, 4u), &v[i].b[4], v[i].n - 4u));
+                                tfw_crc32(tfw_crc32(0u, v[i].b, 4u), &v[i].b[4], v[i].n - 4u));
     }
 }
 
@@ -373,7 +374,7 @@ static void test_the_configs_maximum_fits_the_payload_and_one_more_is_refused(vo
 /* The board's own request, as the console sends it (console_pins.c's channel
  * and pads from board_profile.h): LPUART7 on GPIO_IO36 and GPIO_IO37, the SM's
  * pin ids 40 then 41, one config each, the mux (type 192) at ALT2, and each
- * message's CRC-32 at shm+0x0C (owner ruling 1243, #474). */
+ * message's CRC-32 at shm+0x0C (#474). */
 static void test_the_board_routes_gpio_io36_37_at_alt2(void)
 {
     uint32_t k;
@@ -413,7 +414,7 @@ int main(void)
     RUN_TEST(test_a_pad_configuration_of_1_is_sent_as_the_second_config);
     RUN_TEST(test_a_request_with_a_wrong_crc_is_refused_by_the_platform);
     RUN_TEST(test_the_crc_is_ieee_crc32);
-    RUN_TEST(test_tfw_scmi_crc32_matches_imx_sm_vectors);
+    RUN_TEST(test_tfw_crc32_matches_imx_sm_vectors);
     RUN_TEST(test_the_configs_maximum_fits_the_payload_and_one_more_is_refused);
     RUN_TEST(test_the_board_routes_gpio_io36_37_at_alt2);
     return UNITY_END();

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * test_boot_session_robust.c -- the recovery session's request handler and the
  * boot request, fed hostile input from a fixed seed (row secure-boot, #163).

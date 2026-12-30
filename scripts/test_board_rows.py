@@ -25,7 +25,13 @@ CALLER_ENV = SCRUB + ("ALIAS_UCCS_V3", "ARCH_BUS_SRCS", "ARCH_FW_SRCS", "ARCH_OT
 
 
 def make(*args):
+    return make_exporting({}, *args)
+
+
+def make_exporting(exported, *args):
+    """make in the caller's environment without CALLER_ENV, and with exported."""
     env = {k: v for k, v in os.environ.items() if k not in CALLER_ENV}
+    env.update(exported)
     return subprocess.run(["make", "-s", "--no-print-directory", "-C", ROOT] + list(args),
                           capture_output=True, text=True, check=False, env=env)
 
@@ -40,10 +46,19 @@ class NanoRowsTest(unittest.TestCase):
         got = make("firmware-matrix-list")
         self.assertEqual(0, got.returncode, got.stderr)
         nano = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega328p ")]
-        # The element tier, and the same with Ethernet on either shield (#55 Q1, owner rulings of 2026-10-17).
+        # The element tier, the same with Ethernet on either shield (#55 Q1, owner rulings of 2026-10-17),
+        # and its provisioning image (#1895).
         self.assertEqual([["atmega328p", "atecc608a"],
                           ["atmega328p", "atecc608a", "ETH=1"],
-                          ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"]], nano)
+                          ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"],
+                          ["atmega328p", "atecc608a", "PROVISION=1"]], nano)
+
+    def test_the_matrix_builds_no_ethernet_on_the_atmega32u4(self):
+        # ETH=1 links for this board, but its profile names no such row (docs/boards/atmega32u4.md).
+        got = make("firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        rows = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega32u4 ")]
+        self.assertEqual([["atmega32u4", "soft"], ["atmega32u4", "atecc608a"]], rows)
 
     def test_crypto_soft_on_the_nano_is_refused(self):
         got = make("board-tiers", "BOARD=atmega328p", "CRYPTO=soft")
@@ -59,6 +74,18 @@ class NanoRowsTest(unittest.TestCase):
         got = make("board-tiers", "BOARD=atmega2560", "CRYPTO=soft")
         self.assertEqual(0, got.returncode, got.stderr)
         self.assertEqual(["soft", "atecc608a", "auto"], got.stdout.split())
+
+
+class ProvisioningRowsTest(unittest.TestCase):
+    # Issue #1895: firmware-matrix size-checks every row it lists, so a row is
+    # what holds a board's provisioning image to its budget.
+    def test_the_two_element_boards_build_their_provisioning_image(self):
+        got = make("firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        jigs = sorted(line.split() for line in got.stdout.splitlines()
+                      if "PROVISION=1" in line.split())
+        self.assertEqual([["atmega2560", "atecc608a", "PROVISION=1"],
+                          ["atmega328p", "atecc608a", "PROVISION=1"]], jigs)
 
 
 class MeasureSoftCSRTest(unittest.TestCase):
@@ -190,6 +217,54 @@ class NetworkSourcesTest(unittest.TestCase):
                     got = make(*row)
                 self.assertEqual(0, got.returncode, got.stderr)
                 self.assertEqual(want.stdout, got.stdout)
+
+    def test_an_exported_board_fact_is_refused(self):
+        # Unlike the switches beside them in CALLER_ENV, these five are only a
+        # board's or its architecture's, on rows where neither sets the name.
+        added = "src/net/w5500.c"
+        for name, value, board, tier in (
+                ("BOARD_REFUSED_TIERS", "auto", "atmega2560", "soft"),
+                ("ARCH_OTA_SRCS", added, "atmega2560", "soft"),
+                ("BOARD_OTA_GATE_SRCS", added, "atmega2560", "atecc608a"),
+                ("OTA_MANIFEST", "0", "atmega328p", "atecc608a"),
+                # The part's flash size, which mk/arch/avr.mk's own check lets through.
+                ("BOOT_SECTION", "8192", "attiny85", "none")):
+            for flags in ((), ("-e",)):
+                with self.subTest(name=name, flags=flags):
+                    got = make_exporting({name: value}, "firmware-srcs", "BOARD=" + board,
+                                         "CRYPTO=" + tier, *flags)
+                    self.assertNotEqual(0, got.returncode, got.stdout)
+                    self.assertIn("firmware-srcs: REFUSED. %s came from the environment" % name,
+                                  got.stderr)
+
+    def test_a_board_fact_the_profile_sets_is_not_refused(self):
+        row = ("firmware-srcs", "BOARD=atmega2560", "CRYPTO=atecc608a", "OTA_STAGE=1")
+        want = make(*row)
+        got = make_exporting({"OTA_MANIFEST": "0"}, *row)
+        self.assertEqual(0, got.returncode, got.stderr)
+        self.assertEqual(want.stdout, got.stdout)
+        self.assertIn("src/core/ota_manifest.c", got.stdout.split())
+
+    def test_an_exported_board_fact_drops_no_row_of_the_matrix(self):
+        # The default board sets BOOT_SECTION; the sub-makes ask boards that do not.
+        want = make("firmware-matrix-list")
+        got = make_exporting({"BOOT_SECTION": "1"}, "firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        self.assertEqual("", got.stderr)
+        self.assertEqual(want.stdout, got.stdout)
+
+    def test_the_command_line_still_sets_the_manifest_switch(self):
+        row = ("BOARD=atmega2560", "CRYPTO=atecc608a", "OTA_STAGE=1")
+        # Asked directly, and of a sub-make, where the value arrives in MAKEFLAGS.
+        sub = "--eval=sub-srcs: ; @$(MAKE) -s --no-print-directory firmware-srcs"
+        for goal in (("firmware-srcs",), (sub, "sub-srcs")):
+            for value, linked in (("1", "src/core/ota_manifest.c"),
+                                  ("0", "src/core/ota_manifest_none.c")):
+                with self.subTest(goal=goal[-1], value=value):
+                    got = make(*goal, *row, "OTA_MANIFEST=" + value)
+                    self.assertEqual(0, got.returncode, got.stderr)
+                    self.assertEqual([linked], [src for src in got.stdout.split()
+                                                if src.startswith("src/core/ota_manifest")])
 
     def test_an_added_source_fails_the_comparison(self):
         want = eth_net("w5100", False)

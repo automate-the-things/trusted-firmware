@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for src/core/ota_trial_block.c, tfw_ota_trial_on on its own:
  * the one read of the platform block, the parse and the TRIAL compare. Each

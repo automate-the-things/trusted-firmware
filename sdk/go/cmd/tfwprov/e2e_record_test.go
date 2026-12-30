@@ -22,10 +22,12 @@ import (
 )
 
 // The evidence frame's fields (include/tfw/protocol.h): the 16-byte DeviceID,
-// which is the serial the platform block carries; the algorithm byte, before
-// which everything is signed; and the raw r||s signature.
+// which is the serial the platform block carries; the 32-byte FWHash; the
+// algorithm byte, before which everything is signed; and the raw r||s
+// signature.
 const (
 	offDevice = 17
+	offFWHash = 33
 	offAlg    = 73
 	offSig    = 74
 )
@@ -131,6 +133,16 @@ func TestE2ERecordJoinsTheBakedSerialToTheElementsPoint(t *testing.T) {
 	}
 	if !signedBy(xy, ev) {
 		t.Fatal("the evidence does not verify under the record's cnf.jwk")
+	}
+	// tfw-boot hands its block over at every boot, so the measurement is there
+	// after the RESET too, and the cause is that boot's own.
+	if got := ev[offFWHash : offFWHash+sha256.Size]; !bytes.Equal(got, tfwsim.TestFWHash[:]) {
+		t.Fatalf("the evidence after a RESET has FWHash %x, tfw-boot measured %x", got, tfwsim.TestFWHash)
+	}
+	if si, err := dev.SysInfo(ctx); err != nil {
+		t.Fatal(err)
+	} else if si.ResetCause != tfw.ResetWatchdog {
+		t.Fatalf("SYS_INFO after a RESET: cause %s, want %s", si.ResetCause, tfw.ResetWatchdog)
 	}
 
 	// --verify says it cannot read the locked config blocks back, finds the

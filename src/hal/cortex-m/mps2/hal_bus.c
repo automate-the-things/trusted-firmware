@@ -327,8 +327,8 @@ static void spi_release(void)
 
 tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
 {
-    /* Deselected first, as on AVR: this runs at boot (tfw_bus_init) and must
-     * not select the shield device with no transfer under way. Then the port
+    /* Deselected first, as on AVR: this runs before any transfer and must
+     * not select the shield device with none under way. Then the port
      * is stopped while its frame is set -- MS may change only with SSE 0 --
      * and started: master, Motorola SPI, 8-bit frames, mode bit 1 the clock
      * polarity and bit 0 its phase (the AVR SPCR's CPOL:CPHA). */

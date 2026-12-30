@@ -547,16 +547,17 @@ func TestWritePubKeyOnAUDSPartNamesTheTier(t *testing.T) {
 	}
 	p.wantSent(tfw.CmdProvWritePubKey, tfw.CmdProvInfo)
 
-	// Every other answer keeps its text.
+	// No other answer names the tier.
 	e := &element{refuseCmd: tfw.CmdProvWritePubKey, refuseNth: 1, refuseStatus: tfw.StatusErrBadState}
 	err = writePubKey(context.Background(), startElement(t, e), tfw.SlotSecureBootKey, key)
-	if want := "write public key into slot 15: " + tfw.StatusErrBadState.String(); err == nil || err.Error() != want {
+	if want := "write public key into slot 15: " + halfNotWritten + ": " + tfw.StatusErrBadState.String(); err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
 
-// udsTierLine is how a wire mode names this tier.
-const udsTierLine = "tier      eFuse UDS, no secure element\n"
+// udsTierLine is how a wire mode names a part that answers PROV_INFO with
+// UNSUPPORTED.
+const udsTierLine = "tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED\n"
 
 // provisionPart runs one wire mode with no --config and returns what it
 // printed.
@@ -733,5 +734,39 @@ func TestProvisionConfigFollowsTheTier(t *testing.T) {
 			}
 			p.wantSent(tfw.CmdProvInfo)
 		})
+	}
+}
+
+// Older firmware passes an element's execution error through PROV_INFO, so
+// UNSUPPORTED there does not prove an eFuse UDS: the text names both parts.
+func TestProvisionNamesBothPartsThatAnswerUnsupported(t *testing.T) {
+	for _, mode := range []string{"--dry-run", "--verify", "--commit"} {
+		for name, tmpl := range map[string]*template{"no --config": nil, "--config": testTemplate()} {
+			t.Run(mode+" with "+name, func(t *testing.T) {
+				e := &element{pub: mustHex(t, p256GeneratorHex), infoStatus: tfw.StatusErrUnsupported}
+				dev := startElement(t, e)
+				var err error
+				out := udsOutput(t, func() { err = provision(context.Background(), dev, tmpl, mode, "") })
+				texts := []string{out}
+				if tmpl != nil {
+					if err == nil {
+						t.Fatal("--config was taken")
+					}
+					texts = append(texts, err.Error())
+				}
+				for _, text := range texts {
+					for _, w := range []string{"eFuse", "a secure element whose older firmware"} {
+						if !strings.Contains(text, w) {
+							t.Errorf("%q does not name %q", text, w)
+						}
+					}
+				}
+				for _, c := range e.commands() {
+					if c != tfw.CmdProvInfo && c != tfw.CmdProvPubKey {
+						t.Errorf("sent %v to a part that is not NOT_PROVISIONED", c)
+					}
+				}
+			})
+		}
 	}
 }

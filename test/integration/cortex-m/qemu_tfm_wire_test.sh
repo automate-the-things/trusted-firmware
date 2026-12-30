@@ -129,22 +129,13 @@ echo "qemu_tfm_wire_test: DEVICEID $deviceid (from $expected)"
 echo "qemu_tfm_wire_test: CRI_DIGEST $cri (from $expected)"
 echo "qemu_tfm_wire_test: APP_REFERENCE $appref (from $expected)"
 
-# The sockets in a short directory of their own (a Unix socket's path is
-# limited to about a hundred bytes); the logs beside the non-secure image.
-sockdir=$(mktemp -d)
+# $sockdir, $pid and stop; the logs go beside the non-secure image.
+# shellcheck source=test/integration/cortex-m/qemu_common.sh
+. "$here/qemu_common.sh"
 outdir=$(dirname "${3%@*}")
 qmp=$sockdir/tfm.sock
 pidfile=$outdir/wire-tfm.pid
 log=$outdir/wire-tfm.qemu.log
-pid=
-stop() {
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        timeout 10 tail --pid="$pid" -f /dev/null || true
-    fi
-    pid=
-}
-trap 'stop; rm -rf "$sockdir"' EXIT
 
 rm -f "$pidfile" "$log"
 "$qemu" -M "$machine" -display none -monitor none \

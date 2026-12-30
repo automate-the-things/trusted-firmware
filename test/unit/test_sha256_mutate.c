@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* SHA-256 under mutation (issue #163): every length 0..300, every split point,
  * every one-bit flip.
  *

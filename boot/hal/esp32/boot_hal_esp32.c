@@ -36,9 +36,6 @@
 #include "boot_hal.h"
 #include "flash_span.h"
 #include "l0_gate.h"
-#if TFW_L0_FUSE_FLOOR /* l0_floor.h, through l0_gate.h: off by default */
-#include "esp_efuse.h"
-#endif
 #include "tfw/boot.h"
 
 #define FLASH_PAGE 4096u
@@ -268,15 +265,6 @@ tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN
     }
     return TFW_OK;
 }
-
-#if TFW_L0_FUSE_FLOOR
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
-{
-    /* Read only: layer 0 never burns the fuse; ESP-IDF's anti-rollback does. */
-    *out = esp_efuse_read_secure_version();
-    return TFW_OK;
-}
-#endif
 
 tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
 {

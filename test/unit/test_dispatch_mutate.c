@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* Seeded mutation test for the command dispatcher's payload decoding.
  *
  * tfw_dispatch is the first parser past the frame decoder: every handler in

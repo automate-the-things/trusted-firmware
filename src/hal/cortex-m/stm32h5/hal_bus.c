@@ -27,8 +27,13 @@
 #include <stdint.h>
 
 #include "tfw/hal.h"
+#include "tfw/config.h"
 #include "soc_regs.h"
 #include "h5_calc.h"
+
+/* soc_regs.h's two TIMINGR values are for an I2C kernel clock of 64 MHz. */
+_Static_assert(TFW_CM_CPU_HZ == 64000000uL,
+               "the STM32H5 I2C timing values are for a 64 MHz clock");
 
 /* A flag not seen in this many microseconds is a stuck bus, not clock
  * stretching: 25 ms is more than 250 bit times at 100 kHz. */

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package tfw
 
 import (
@@ -60,8 +63,8 @@ func TestParseImageSplitsAGoodStream(t *testing.T) {
 		{"one byte before the trailer", sealedStream(1, 127, nil), 127, nil},
 		{"envelope fills to the trailer", sealedStream(1, 128-2-len(envelope), envelope),
 			uint32(128 - 2 - len(envelope)), envelope},
-		{"envelope at TFW_SUIT_ENVELOPE_MAX", sealedStream(4, 300, bytes.Repeat([]byte{0xA5}, 320)),
-			300, bytes.Repeat([]byte{0xA5}, 320)},
+		{"envelope at TFW_SUIT_ENVELOPE_LIMIT", sealedStream(11, 300, bytes.Repeat([]byte{0xA5}, 2176)),
+			300, bytes.Repeat([]byte{0xA5}, 2176)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -86,6 +89,32 @@ func TestParseImageSplitsAGoodStream(t *testing.T) {
 				t.Errorf("Envelope % x, want % x", img.Envelope, c.env)
 			}
 		})
+	}
+}
+
+// TestParseImageSplitsAHybridEnvelope: an envelope with a second, post-quantum
+// signature is past a classical board's 320 bytes. ParseImage holds no key and
+// knows no board's signature class, so it splits the envelope off whole and
+// leaves the refusal to the device.
+func TestParseImageSplitsAHybridEnvelope(t *testing.T) {
+	// The head of an envelope of 2014 bytes, one ES256 and one HSS/LMS block
+	// without key ids; every byte after it is its place in the envelope.
+	hybrid := make([]byte, 2014)
+	for i := range hybrid {
+		hybrid[i] = byte(i ^ i>>8)
+	}
+	copy(hybrid, []byte{0xD8, 0x6B, 0xA2, 0x02})
+
+	stream := sealedStream(10, 300, hybrid)
+	img, err := ParseImage(stream)
+	if err != nil {
+		t.Fatalf("ParseImage: %v", err)
+	}
+	if img.Len != 300 {
+		t.Errorf("Len %d, want 300", img.Len)
+	}
+	if !bytes.Equal(img.Envelope, hybrid) {
+		t.Errorf("Envelope of %d bytes is not the %d sealed", len(img.Envelope), len(hybrid))
 	}
 }
 
@@ -194,9 +223,9 @@ func TestParseImageRefusesEachStructuralFault(t *testing.T) {
 			b[300], b[301] = 83, 0x00 // 84 bytes of room hold 82 after the length
 			return b
 		}, ErrImageEnvelope},
-		// 1024 bytes leave 596 of room: only the device's bound refuses 321.
-		{"envelope past TFW_SUIT_ENVELOPE_MAX", func() []byte {
-			return sealedStream(4, 300, make([]byte, 321))
+		// 2816 bytes leave 2388 of room: only the devices' bound refuses 2177.
+		{"envelope past TFW_SUIT_ENVELOPE_LIMIT", func() []byte {
+			return sealedStream(11, 300, make([]byte, 2177))
 		}, ErrImageEnvelope},
 	}
 	for _, c := range cases {

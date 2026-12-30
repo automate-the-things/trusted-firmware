@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OPTIGA Trust M as the crypto tier (row optiga-trust-m): the tfw_crypto
  * interface on the read-only command layer, optiga_cmd.c.

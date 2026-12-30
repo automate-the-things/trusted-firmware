@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * An application on an ESP32 image (#461, Codex round 3): the runner linked as
  * mk/arch/esp32.mk links it, with update_request_arch.c (RESET(1) refused, no

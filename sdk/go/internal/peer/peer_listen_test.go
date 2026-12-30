@@ -137,8 +137,8 @@ func TestOpenCmdResetsThenAcceptsTheRebootedBoardsDial(t *testing.T) {
 // TestOpenCmdDropsTheBoardsPreResetConnection: on a tcp-listen: port the
 // listener is up before the reset, so the board's pre-reset socket can be
 // queued on it. OpenCmd closes every connection that arrived before the
-// reset returned and takes the rebooted board's fresh dial (#584, Codex
-// round 7).
+// reset returned and takes the rebooted board's
+// fresh dial.
 func TestOpenCmdDropsTheBoardsPreResetConnection(t *testing.T) {
 	addr := freeAddr(t)
 	fresh := make(chan net.Conn, 1)

@@ -24,6 +24,7 @@ REQUIRED = (
     "Wire protocol: command ids",
     "Wire protocol: status codes",
     "Go SDK exported API",
+    "xkms adapter exported API",
     "`tfwctl` verbs, flags and output",
     "Image trailer",
     "Signed manifest subset an image carries (SUIT)",

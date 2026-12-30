@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tfw-boot's flash write on the FRDM-MCXN947, boot/hal/cortex-m/mcxn94x/
  * boot_flash.c, compiled unchanged over a recorder in place of

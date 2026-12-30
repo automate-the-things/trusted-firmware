@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
@@ -242,6 +244,118 @@ func TestWriteRecordReportsWhereItCannotWrite(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
 		t.Fatalf("left behind: %v", left)
+	}
+}
+
+// replaceSync puts fn in place of syncFile for one test.
+func replaceSync(t *testing.T, fn func(*os.File) error) {
+	t.Helper()
+	old := syncFile
+	syncFile = fn
+	t.Cleanup(func() { syncFile = old })
+}
+
+// syncsDirectory: whether writeRecord syncs the record's directory here.
+// Windows flushes no directory (syncdir_windows.go).
+const syncsDirectory = runtime.GOOS != "windows"
+
+// TestWriteRecordSyncsTheFileThenTheDirectory: the whole record is synced
+// while path still holds the old one, then, where the system can sync a
+// directory, the directory once it holds the new one.
+func TestWriteRecordSyncsTheFileThenTheDirectory(t *testing.T) {
+	path := recordPath(t)
+	writeFile(t, path, "old")
+	r := &provRecord{UEID: ueidOf(testSerial(t, testSerialHex))}
+	const want = "{\n  \"ueid\": \"AQABAgMEBQYHCAkKCwwNDg8\"\n}\n"
+	var steps []string
+	replaceSync(t, func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.IsDir() {
+			if f.Name() != filepath.Dir(path) {
+				t.Errorf("synced directory %s, want %s", f.Name(), filepath.Dir(path))
+			}
+			if got := readFile(t, path); got != want {
+				t.Errorf("the record at the directory's sync is %q, want %q", got, want)
+			}
+			steps = append(steps, "directory")
+			return f.Sync()
+		}
+		if got := readFile(t, f.Name()); got != want {
+			t.Errorf("synced file holds %q, want %q", got, want)
+		}
+		if got := readFile(t, path); got != "old" {
+			t.Errorf("the record was replaced before its sync: %q", got)
+		}
+		steps = append(steps, "file")
+		return f.Sync()
+	})
+	if err := writeRecord(path, r); err != nil {
+		t.Fatal(err)
+	}
+	wantSteps, wantMode := "file, directory", fs.FileMode(0o600)
+	if !syncsDirectory {
+		wantSteps = "file"
+	}
+	if runtime.GOOS == "windows" {
+		wantMode = 0o666 // Go reports only the read-only attribute there
+	}
+	if got := strings.Join(steps, ", "); got != wantSteps {
+		t.Fatalf("synced %q, want %q", got, wantSteps)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != wantMode {
+		t.Fatalf("record mode %o, want %o", got, wantMode)
+	}
+}
+
+// TestWriteRecordReportsAFailedSync: a sync that fails is an error, and only a
+// directory on a file system that cannot sync one is let pass. Where no
+// directory is synced, there is no such sync to fail.
+func TestWriteRecordReportsAFailedSync(t *testing.T) {
+	r := &provRecord{UEID: ueidOf(testSerial(t, testSerialHex))}
+	for _, tc := range []struct {
+		name     string
+		dir      bool // the sync that fails is the directory's
+		fail     error
+		wantErr  bool
+		replaced bool
+	}{
+		{"the file's", false, syscall.EIO, true, false},
+		{"the file's, EINVAL", false, syscall.EINVAL, true, false},
+		{"the directory's", true, syscall.EIO, syncsDirectory, true},
+		{"the directory's, EINVAL", true, syscall.EINVAL, false, true},
+		{"the directory's, unsupported", true, errors.ErrUnsupported, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := recordPath(t)
+			writeFile(t, path, "old")
+			replaceSync(t, func(f *os.File) error {
+				st, err := f.Stat()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.IsDir() == tc.dir {
+					return tc.fail
+				}
+				return nil
+			})
+			err := writeRecord(path, r)
+			if tc.wantErr != errors.Is(err, tc.fail) || (!tc.wantErr && err != nil) {
+				t.Fatalf("writeRecord: %v, want an error: %v", err, tc.wantErr)
+			}
+			if replaced := readFile(t, path) != "old"; replaced != tc.replaced {
+				t.Errorf("record replaced: %v, want %v", replaced, tc.replaced)
+			}
+			if left, _ := os.ReadDir(filepath.Dir(path)); len(left) != 1 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
 	}
 }
 

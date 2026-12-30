@@ -1,0 +1,127 @@
+package avr
+Algorithm type string
+AlgorithmECDSAP256SHA256 const Algorithm = "ecdsa-p256-sha256"
+AlgorithmEd25519 const Algorithm = "ed25519"
+AlgorithmHMACSHA256 const Algorithm = "hmac-sha256"
+Algorithms type struct, with unexported fields
+Algorithms.Can method Algorithms func(alg Algorithm) bool
+Algorithms.Empty method Algorithms func() bool
+Algorithms.Named method Algorithms func() []Algorithm
+Algorithms.Set method Algorithms func() github.com/jeremyhahn/trusted-firmware/sdk/go.AlgorithmSet
+Algorithms.String method Algorithms func() string
+Algorithms.Unnamed method Algorithms func() github.com/jeremyhahn/trusted-firmware/sdk/go.AlgorithmSet
+Attestation type struct
+Attestation.Format field 0 string
+Attestation.Certificate field 1 *crypto/x509.Certificate
+Attestation.CertificateDER field 2 []byte
+Attestation.Chain field 3 [][]byte
+Attestation.Claims field 4 *github.com/jeremyhahn/go-xkms/pkg/attestation/dice.ClaimsSet
+Attestation.ApplicationEvidence field 5 [32]byte
+Attestation.Ueid field 6 []byte
+Attestation.Nonce field 7 []byte
+Attestation.AttestLevel field 8 github.com/jeremyhahn/go-xkms/pkg/types.AttestLevel
+Attestation.CryptoTier field 9 github.com/jeremyhahn/trusted-firmware/sdk/go.CryptoTier
+Attestation.Anchored field 10 bool
+Attestation.SecurityEvents field 11 *SecurityEventRecord
+AttestationConfig type struct
+AttestationConfig.TrustStore field 0 *github.com/jeremyhahn/go-xkms/pkg/attestation/truststore.Config "yaml:\"trust_store\" json:\"trust_store\""
+AttestationConfig.Intermediates field 1 [][]byte "yaml:\"intermediates\" json:\"intermediates\""
+AttestationConfig.DeviceIDKey field 2 []byte "yaml:\"device_id_key\" json:\"device_id_key\""
+AttestationConfig.PermittedFlags field 3 github.com/jeremyhahn/go-xkms/pkg/attestation/dice.OperationalFlags "yaml:\"permitted_flags\" json:\"permitted_flags\""
+AttestationConfig.NetworkLink field 4 bool "yaml:\"network_link\" json:\"network_link\""
+AttestationConfig.CertificateOnly field 5 bool "yaml:\"certificate_only\" json:\"certificate_only\""
+Backend type struct, with unexported fields
+Backend.Algorithms method *Backend func() Algorithms
+Backend.AttestKey method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes, nonce []byte) (interface{}, error)
+Backend.AttestLevel method *Backend func() (github.com/jeremyhahn/go-xkms/pkg/types.AttestLevel, error)
+Backend.Capabilities method *Backend func() github.com/jeremyhahn/go-xkms/pkg/types.Capabilities
+Backend.Caps method *Backend func() github.com/jeremyhahn/trusted-firmware/sdk/go.Caps
+Backend.Close method *Backend func() error
+Backend.Decrypter method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes) (crypto.Decrypter, error)
+Backend.DeleteKey method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes) error
+Backend.GenerateKey method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes) (crypto.PrivateKey, error)
+Backend.GetKey method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes) (crypto.PrivateKey, error)
+Backend.Health method *Backend func(ctx context.Context) (*Health, error)
+Backend.Identity method *Backend func(ctx context.Context) (*Identity, error)
+Backend.ListKeys method *Backend func(ctx context.Context) ([]*github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes, error)
+Backend.PossessionSigner method *Backend func(att *Attestation) (crypto.Signer, error)
+Backend.RotateKey method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes) error
+Backend.Signer method *Backend func(ctx context.Context, attrs *github.com/jeremyhahn/go-xkms/pkg/types.KeyAttributes) (crypto.Signer, error)
+Backend.Type method *Backend func() github.com/jeremyhahn/go-xkms/pkg/types.BackendType
+BackendType const github.com/jeremyhahn/go-xkms/pkg/types.BackendType = "tfw"
+Config type struct
+Config.KeyCN field 0 string "yaml:\"key_cn\" json:\"key_cn\""
+Config.Slot field 1 uint8 "yaml:\"slot\" json:\"slot\""
+Config.RequestTimeout field 2 time.Duration "yaml:\"request_timeout\" json:\"request_timeout\""
+Config.Attestation field 3 *AttestationConfig "yaml:\"attestation\" json:\"attestation\""
+Config.Logger field 4 *log/slog.Logger "yaml:\"-\" json:\"-\""
+Config.Validate method *Config func() error
+ConfigKeyConfig const untyped string = "config"
+ConfigKeyDevice const untyped string = "device"
+DefaultConfig func() *Config
+DefaultKeyCN const untyped string = "avr-device-id"
+DefaultRequestTimeout const time.Duration = 30000000000
+DeviceKey type struct, with unexported fields
+DeviceKey.CN method *DeviceKey func() string
+DeviceKey.Equal method *DeviceKey func(other crypto.PrivateKey) bool
+DeviceKey.Public method *DeviceKey func() crypto.PublicKey
+DeviceKey.Slot method *DeviceKey func() uint8
+ErrAuthRequired var error
+ErrBackendClosed var error
+ErrCommandUnavailable var error
+ErrDecryptionUnsupported var error
+ErrDeletionUnsupported var error
+ErrDeviceBusy var error
+ErrDeviceCrypto var error
+ErrDeviceIDKeyMismatch var error
+ErrDeviceInternal var error
+ErrDeviceProtocol var error
+ErrDeviceRefused var error
+ErrDeviceUnreachable var error
+ErrElementUnreachable var error
+ErrGenerationUnsupported var error
+ErrInvalidArgument var error
+ErrInvalidAttestation var error
+ErrInvalidDevicePoint var error
+ErrInvalidFactoryConfig var error
+ErrInvalidKeyAttributes var error
+ErrInvalidNonce var error
+ErrInvalidSlot var error
+ErrMalformedCertificate var error
+ErrMissingKeyCN var error
+ErrNilConfig var error
+ErrNilDevice var error
+ErrNoDeviceKey var error
+ErrNotProvisioned var error
+ErrPossessionMismatch var error
+ErrProtectedRegion var error
+ErrProtocolVersion var error
+ErrRotationUnsupported var error
+ErrSecurityEventMismatch var error
+ErrSecurityEventsUnavailable var error
+ErrSigningUnsupported var error
+ErrTrustStoreInit var error
+ErrUnknownCryptoTier var error
+ErrUnknownKey var error
+ErrUnsupportedByDevice var error
+FormatDICE const untyped string = "dice"
+Health type struct
+Health.Uptime field 0 time.Duration
+Health.FreeRAM field 1 uint32
+Health.ResetCause field 2 github.com/jeremyhahn/trusted-firmware/sdk/go.ResetCause
+Identity type struct
+Identity.Serial field 0 string
+Identity.SerialBytes field 1 []byte
+Identity.Revision field 2 []byte
+Identity.ConfigLocked field 3 bool
+Identity.DataLocked field 4 bool
+Identity.Provisioned method Identity func() bool
+Identity.String method Identity func() string
+NewBackend func(ctx context.Context, config *Config, device *github.com/jeremyhahn/trusted-firmware/sdk/go.Device) (*Backend, error)
+NewKeyProvider func(config map[string]interface{}) (github.com/jeremyhahn/go-xkms/pkg/types.KeyProvider, error)
+SecurityEventRecord type struct
+SecurityEventRecord.Entries field 0 []github.com/jeremyhahn/go-xkms/pkg/attestation/securityevent.Entry
+SecurityEventRecord.Count field 1 uint8
+SecurityEventRecord.Dropped field 2 uint16
+SecurityEventRecord.ClaimsSet field 3 []byte
+SecurityEventRecord.Digest field 4 []byte

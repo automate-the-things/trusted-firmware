@@ -3,10 +3,10 @@
  * The version-2 claims set (#283): the version-1 UCCS grown by eat_profile
  * (RFC 9711 section 4.3.2, key 265), whose URI ends in the version, and
  * submods (section 4.2.18, key 266) carrying the A6 record's Detached
- * Submodule Digest (section 4.2.18.2) under the name "a6". Owner, Tenant Agent
- * 20:40Z, item 388 c: "issue 283: take the digest at each attestation
- * certificate request, and the template may grow as long as it carries a
- * version." Built with -DTFW_FEATURE_HSM=1, beside version 1 in the same
+ * Submodule Digest (section 4.2.18.2) under the name "a6". The digest is
+ * taken at each attestation certificate request, and the template may grow
+ * as long as it carries a version.
+ * Built with -DTFW_FEATURE_HSM=1, beside version 1 in the same
  * build, which must stay the 151 bytes TFWV_UCCS pins.
  */
 #include <string.h>

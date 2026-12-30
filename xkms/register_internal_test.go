@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Automate The Things, LLC
 //
 // This file is part of trusted-firmware.
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package xkms
 
@@ -29,12 +32,6 @@ func TestARefusedRegistrationPanics(t *testing.T) {
 	}()
 	mustRegister(refused)
 	t.Fatal("mustRegister returned on a refused registration")
-}
-
-// init holds "avr" as well; a second claim is refused like "tfw"'s.
-func TestTheLegacyNameIsHeldAgainstASecondClaim(t *testing.T) {
-	assert.ErrorIs(t, RegisterAVRLegacyBackend(), types.ErrBackendTypeRegistered)
-	assert.Equal(t, types.BackendType("avr"), AVRLegacyBackendType)
 }
 
 func TestAVRConfigKeysAreTheFactoryKeys(t *testing.T) {

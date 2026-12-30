@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Mutation tests for boot/tier/cdi_atecc.c (#163). test_boot_cdi_atecc drives
  * the tier through the real driver and the software element, which answers

@@ -3,7 +3,8 @@
 /*
  * The console USART, the byte link on the board's ST-LINK Virtual COM port,
  * as board data: which USART, its clock enable, its interrupt and its pins.
- * hal_uart.c reads only these TFW_H5_CON_* names. Include after tfw/config.h,
+ * hal_uart.c and tfw-boot's boot_uart.c (boot/hal/cortex-m/stm32h5/) read only
+ * these TFW_H5_CON_* names. Include after tfw/config.h,
  * which brings the board's board_profile.h, and after soc_regs.h, whose names
  * the STM32H573I-DK's values and the register macros expand to. It includes
  * neither, so a board's host test reads the USART3 values with no part
@@ -53,7 +54,7 @@
 
 #define TFW_H5_CON_ENR         TFW_CM_REG(TFW_H5_RCC_BASE + TFW_H5_CON_ENR_OFF)
 
-/* The six registers hal_uart.c drives, at the console's base; the bits are
+/* The six registers the UART drivers use, at the console's base; the bits are
  * soc_regs.h's TFW_H5_USART_*, the same on every USART. */
 #define TFW_H5_CON_CR1         TFW_CM_REG(TFW_H5_CON_BASE + 0x00u)
 #define TFW_H5_CON_BRR         TFW_CM_REG(TFW_H5_CON_BASE + 0x0Cu)

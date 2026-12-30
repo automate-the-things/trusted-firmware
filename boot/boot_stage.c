@@ -14,6 +14,7 @@
 #include "tfw/boot.h"
 #include "boot_hal.h"
 #include "boot_image.h"
+#include "boot_le.h"
 #include "boot_measure.h"
 #include "boot_slots.h"     /* TFW_OTA_STAGE_DEST on an A/B board */
 #include "boot_stage.h"
@@ -38,12 +39,6 @@
 /* One page of the application region on its way in, and before that the
  * installed trailer compared against the staged one. */
 static uint8_t page[TFW_OTA_PAGE_MAX];
-
-static uint32_t rd32(const uint8_t *b)
-{
-    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
-           ((uint32_t)b[3] << 24);
-}
 
 /* A part that is not mid-write: status reads only, the one command a busy part
  * takes. */
@@ -210,8 +205,8 @@ static tfw_status_t take(tfw_boot_platform_t *p, uint32_t floor)
     if (st != TFW_OK) {
         return st;
     }
-    total = rd32(&mark[TFW_STAGE_MARK_O_LEN]);
-    if (rd32(mark) != TFW_STAGE_MARK_MAGIC) {
+    total = tfw_boot_rd_u32(&mark[TFW_STAGE_MARK_O_LEN]);
+    if (tfw_boot_rd_u32(mark) != TFW_STAGE_MARK_MAGIC) {
         return TFW_ERR_BAD_STATE;
     }
     if (total <= TFW_BOOT_TRAILER_LEN || total > (uint32_t)TFW_OTA_STORE_STAGE_LEN ||

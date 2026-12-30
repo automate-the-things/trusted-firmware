@@ -444,23 +444,16 @@ func otaCheck(ctx context.Context, d *tfw.Device, file string, want int) {
 	}
 
 	for slot := byte(0); slot < 2; slot++ {
-		f, err := l.do(ctx, tfw.CmdOTAInfo, []byte{slot})
+		si, err := l.info(ctx, slot)
 		if err != nil {
 			l.fail("ota info", err)
+			return // fail exits; the return is for a reader who cannot see that
 		}
-		p := f.Payload
-		if len(p) < tfw.OTAInfoLen {
-			l.fail("ota info", &tfw.ShortReplyError{Cmd: tfw.CmdOTAInfo, Got: len(p), Need: tfw.OTAInfoLen})
-		}
-		// tfw.SlotInfo's layout: [slots:1][active:1][flags:1][floor:4]
-		// [state:1][image_version:4][measurement:32].
-		flags, floor, slotState := p[2], binary.LittleEndian.Uint32(p[3:7]), p[7]
-		version, measurement := binary.LittleEndian.Uint32(p[8:12]), p[12:44]
-		if want < 0 && slot == 1 && slotState != byte(tfw.OTAComplete) {
-			l.fail("ota info", fmt.Errorf("slot 1 state %d, want %d", slotState, tfw.OTAComplete))
+		if want < 0 && slot == 1 && si.State != byte(tfw.OTAComplete) {
+			l.fail("ota info", fmt.Errorf("slot 1 state %d, want %d", si.State, tfw.OTAComplete))
 		}
 		fmt.Printf("ota: slot %d state %d version %d floor %d flags 0x%02x measurement %x\n",
-			slot, slotState, version, floor, flags, measurement)
+			slot, si.State, si.ImageVersion, si.Floor, si.Flags, si.Measurement)
 	}
 
 	// With no OTA_AUTH just before it, OTA_ACTIVATE is refused whatever the
@@ -683,8 +676,7 @@ func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode, want int
 	}
 	fmt.Printf("wirecheck: ota activate mode %d taken after OTA_AUTH, version %d measurement %x\n",
 		m, s.version, s.measurement)
-	// While it is pending (docs/ota/api.md, m1117 (1)): the same exchange
-	// again, no OTA_AUTH since, is a retry and gets the same success; after a
+	// While it is pending (docs/ota/api.md): the same exchange again, no OTA_AUTH since, is a retry and gets the same success; after a
 	// new OTA_AUTH, even one carrying the same signature, it is a new attempt
 	// and gets BAD_STATE. Mode 1 has reset by now.
 	if m == tfw.OTAActivateAtReset {
@@ -750,8 +742,15 @@ func appCheck(ctx context.Context, d *tfw.Device, name string) {
 // layersCheck asks ATTEST_CERT for a certificate over a fresh nonce and holds
 // the claims set in it to the image's reference CoSWID in file.
 func layersCheck(ctx context.Context, d *tfw.Device, file string, app bool) {
-	ref, err := os.ReadFile(file)
+	dir, err := os.OpenRoot(filepath.Dir(file))
 	if err != nil {
+		fail("layers", err)
+	}
+	ref, err := dir.ReadFile(filepath.Base(file))
+	if err != nil {
+		fail("layers", err)
+	}
+	if err := dir.Close(); err != nil {
 		fail("layers", err)
 	}
 	nonce := make([]byte, tfw.AliasNonceLen)
@@ -821,8 +820,13 @@ func layersMatch(uccs, ref []byte, want []string) ([]tfw.Layer, error) {
 		return nil, fmt.Errorf("the claims set does not carry the reference's tag-id %x: it is another build's", tag[3:])
 	}
 	for _, l := range set.Layers {
-		// The file-entry's end: the digest, then fs-name (24).
-		entry := append(bytes.Clone(l.Measurement[:]), 0x18, 0x18, 0x60|byte(len(l.Name)))
+		// The file-entry's end: the digest, then fs-name (24), whose length
+		// fits the head's own five bits up to 23.
+		n := len(l.Name)
+		if n > 23 {
+			return nil, fmt.Errorf("layer name %q is longer than the 23 bytes a one-byte head holds", l.Name)
+		}
+		entry := append(bytes.Clone(l.Measurement[:]), 0x18, 0x18, 0x60|byte(n))
 		if !bytes.Contains(ref, append(entry, l.Name...)) {
 			return nil, fmt.Errorf("layer %q is %x, which is not the reference's", l.Name, l.Measurement)
 		}
@@ -877,12 +881,39 @@ type otaLog struct {
 func (l *otaLog) do(ctx context.Context, cmd tfw.Cmd, payload []byte) (tfw.Frame, error) {
 	start := time.Now()
 	f, err := l.d.Do(ctx, cmd, payload)
-	l.sent++
-	r := reply{n: l.sent, cmd: cmd, status: f.Status, length: len(f.Payload), elapsed: time.Since(start)}
+	r := reply{cmd: cmd, status: f.Status, length: len(f.Payload), elapsed: time.Since(start)}
 	var st tfw.Status
 	if err != nil && !errors.As(err, &st) {
 		r.err = err
 	}
+	l.keep(r)
+	return f, err
+}
+
+// info is do for OTA_INFO, whose reply the SDK parses. The SDK hands back the
+// fields and not the frame, so the reply's length is the parsed layout's, or
+// what a short reply's error says; a refusal's is recorded as 0.
+func (l *otaLog) info(ctx context.Context, slot byte) (*tfw.SlotInfo, error) {
+	start := time.Now()
+	si, err := l.d.OTAInfo(ctx, slot)
+	r := reply{cmd: tfw.CmdOTAInfo, elapsed: time.Since(start)}
+	var short *tfw.ShortReplyError
+	switch {
+	case err == nil:
+		r.length = tfw.OTAInfoLen
+	case errors.As(err, &short):
+		r.length = short.Got
+	case !errors.As(err, &r.status):
+		r.err = err
+	}
+	l.keep(r)
+	return si, err
+}
+
+// keep counts a reply and holds it if it is one of the first or the last.
+func (l *otaLog) keep(r reply) {
+	l.sent++
+	r.n = l.sent
 	if len(l.first) < otaKeep {
 		l.first = append(l.first, r)
 	}
@@ -892,7 +923,6 @@ func (l *otaLog) do(ctx context.Context, cmd tfw.Cmd, payload []byte) (tfw.Frame
 	} else {
 		l.last = append(l.last, r)
 	}
-	return f, err
 }
 
 // fail reports the replies, then fails check. The failing reply is the latest

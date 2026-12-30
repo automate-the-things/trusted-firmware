@@ -202,7 +202,7 @@ void tearDown(void)
     }
 }
 
-/* Codex P1 on #394: an erase in the bank the code runs from stalls every
+/* An erase in the bank the code runs from stalls every
  * fetch, so SysTick's ticks of the stall are lost. The user sector is bank 2's
  * last, the bank the image never runs from (bank 1 holds tfw-boot, the slot
  * and the platform block), so the erase is read-while-write. */
@@ -601,7 +601,7 @@ static void test_a_rewrite_that_does_not_read_back_is_internal(void)
     TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
 }
 
-/* Codex P1 on #394: the rewrite restores the whole sector, so a quad-word kept
+/* The rewrite restores the whole sector, so a quad-word kept
  * for another value that does not take is an error, not just the written one. */
 static void test_a_rewrite_that_loses_another_value_is_internal(void)
 {
@@ -669,7 +669,7 @@ static void test_the_stores_run_masked_and_the_mask_is_put_back(void)
     TEST_ASSERT_EQUAL_UINT(0u, hw.unmasked_stores);
 }
 
-/* Codex P1 on #394: the model sees where the stores fall against the mask, so
+/* The model sees where the stores fall against the mask, so
  * a store before it, a mask lifted before the stores, or a quad-word split by
  * the restore each count. */
 static void test_the_model_counts_stores_outside_the_mask(void)

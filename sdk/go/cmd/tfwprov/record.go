@@ -19,8 +19,8 @@ import (
 
 // The provisioning record --record writes: the device's UEID joined to its
 // DeviceID public key, for go-trusted-platform's device registry to ingest
-// instead of hand-copied stdout (follow-up 6 of
-// docs/dice-attestation/adr-possession-at-acme-finalize.md).
+// instead of hand-copied stdout
+// (docs/dice-attestation/adr-possession-at-acme-finalize.md).
 //
 // No member is ours. The record is a JSON claims set of two registered
 // claims:
@@ -151,8 +151,16 @@ func pointOf(k *ecJWK) ([]byte, error) {
 	return append(x, y...), nil
 }
 
+// syncFile flushes a file, or a directory's entries, to the disk. Only a test
+// replaces it.
+var syncFile = (*os.File).Sync
+
 // writeRecord replaces path whole, through a rename in its own directory, so
-// a crash leaves the old record or the new one and never half of either.
+// a crash leaves the old record or the new one and never half of either. The
+// file is synced before the rename and the directory after it, so a record
+// reported as written is still there after a power loss, where the system can
+// sync a directory (syncDir). The file is os.CreateTemp's, mode 0600: the
+// record names a device.
 func writeRecord(path string, r *provRecord) error {
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
@@ -163,15 +171,20 @@ func writeRecord(path string, r *provRecord) error {
 		return fmt.Errorf("--record: %w", err)
 	}
 	tmp := f.Name()
-	_, werr := f.Write(append(raw, '\n'))
-	cerr := f.Close()
-	if err := errors.Join(werr, cerr); err != nil {
+	_, err = f.Write(append(raw, '\n'))
+	if err == nil {
+		err = syncFile(f)
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("--record: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("--record: %w", err)
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("--record: %s is written but may not survive a power loss: %w", path, err)
 	}
 	return nil
 }

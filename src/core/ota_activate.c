@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_ACTIVATE (OTA ADR decision 8, issue #77): the control plane's call to
  * take the staged image. Every stager links this file, a single-slot board

@@ -305,6 +305,18 @@
 #ifndef TFW_SUIT_SCRIPT_CLASS_ID
 #define TFW_SUIT_SCRIPT_CLASS_ID  { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
 #endif
+/* The second signature of the board's SUIT manifest: its COSE algorithm, -46
+ * for HSS/LMS, or 0 on a classical board, whose manifest carries ES256 alone.
+ * Board data, beside the choice of src/core/suit_sig_hybrid.c over
+ * suit_sig_classical.c, which alone reads it. */
+#ifndef TFW_SUIT_PQ_ALG
+#define TFW_SUIT_PQ_ALG  0
+#endif
+/* The longest second signature read: HSS/LMS with one tree of height 20 and
+ * w = 8. */
+#ifndef TFW_SUIT_PQ_SIG_MAX
+#define TFW_SUIT_PQ_SIG_MAX  1776u
+#endif
 #ifndef TFW_PIN_COUNT
 #define TFW_PIN_COUNT  0u
 #endif
@@ -571,6 +583,13 @@
 #endif
 #ifndef TFW_SPI_PIN_SS
 #define TFW_SPI_PIN_SS   0xFFu
+#endif
+/* The two I2C keeps from its first command until reset, on the same terms. */
+#ifndef TFW_I2C_PIN_SDA
+#define TFW_I2C_PIN_SDA  0xFFu
+#endif
+#ifndef TFW_I2C_PIN_SCL
+#define TFW_I2C_PIN_SCL  0xFFu
 #endif
 /* The one pin SPI_XFER takes as chip select, on a board that routes a single
  * select to the bus. 0xFF: any pin the board does not reserve. */

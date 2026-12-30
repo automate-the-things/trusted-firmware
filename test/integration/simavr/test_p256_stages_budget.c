@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The p256 stage probe's budget covers a healthy run at every micro-ecc level
- * (Codex round 3 on #1599: one 120 s cap stopped the level-0 build inside its
- * first 264.4 s multiplication). Host-only: the harness itself needs simavr.
+ * The p256 stage probe's budget covers a healthy run at every micro-ecc level:
+ * one 120 s cap would stop the level-0 build inside its first 264.4 s
+ * multiplication. Host-only: the harness itself needs simavr.
  */
 #include "unity.h"
 #include "p256_stages_budget.h"

@@ -31,7 +31,7 @@ has reason to trust: the stager to the network peer, and the network block to
 the serial host.
 
 No standard covers either. The SUIT manifest draft pinned in
-[`docs/reference/`](../reference/draft-ietf-suit-manifest-37.txt) requires a
+[`docs/reference/`](../reference/draft-ietf-suit-manifest-38.txt) requires a
 manifest to be authenticated before its contents are used (REQ.SEC.AUTHENTIC,
 line 3895 there). The image trailer and `OTA_AUTH` meet that before anything
 runs (below). Neither SUIT nor RFC 9019 says who may write the staging area
@@ -69,7 +69,7 @@ the HAL links at link time, and preprocessor conditionals stay in
   (`src/proto/link_eth.c:76`). That is why a new block takes effect with no
   reset.
 - **The auth session is linked per image, not per tier**
-  (`mk/firmware.mk:211-299`).
+  (`mk/firmware.mk:210-308`).
   - `CRYPTO=atecc608a` and `optiga` link `src/core/auth_session.c`, unless the
     board's profile turns the session off. The ATmega328P's does
     (`TFW_FEATURE_AUTH_SESSION` 0, `boards/atmega328p/board_profile.h:79`).
@@ -91,8 +91,8 @@ the HAL links at link time, and preprocessor conditionals stay in
   without the session
   ([engineering.md](engineering.md#matrix)).
 - **`OTA_BEGIN` erases.** `tfw_stage_cmd_begin`
-  (`src/core/ota_stage.c:145-192`) bounds the length, probes the store, erases
-  the MARK sector (`:183`) and calls `tfw_ota_prev_backup` (`:185`). In an
+  (`src/core/ota_stage.c:132-179`) bounds the length, probes the store, erases
+  the MARK sector (`:170`) and calls `tfw_ota_prev_backup` (`:172`). In an
   image that links `src/core/ota_prev.c`, that erases and rewrites an
   application-sized region of the store (`src/core/ota_prev.c:21-35`); the
   2560 (`BOOT_AB=1`) and the 328P (`OTA_NO_PREV=1`) link
@@ -101,21 +101,21 @@ the HAL links at link time, and preprocessor conditionals stay in
   `TFW_ERR_BAD_STATE` (19) answers
   ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). Without
   decision 1, `tfw_stage_cmd_begin` checks no state before it erases;
-  decision 1 adds the checks ahead of the erase (`:155-167`).
-- **An Ethernet image with a store stages by default** (`mk/firmware.mk:339`).
+  decision 1 adds the checks ahead of the erase (`:142-154`).
+- **An Ethernet image with a store stages by default** (`mk/firmware.mk:348`).
   The 2560, the 328P and the 32U4 each name `OTA_STORE := spi_nor`.
 
 ### What tfw-boot still checks on a staged image
 
 Nothing the network peer sends can run unless all of the following pass.
-`take` (`boot/boot_stage.c:196-277`) needs the MARK, which only `OTA_ACTIVATE`
+`take` (`boot/boot_stage.c:191-272`) needs the MARK, which only `OTA_ACTIVATE`
 writes. On every tier and link `OTA_ACTIVATE` needs a held `OTA_AUTH`
 signature, and on an image with the session a session as well
-(`src/core/ota_activate.c:49-57`); over Ethernet the `OTA_AUTH` must come from
+(`src/core/ota_activate.c:51-59`); over Ethernet the `OTA_AUTH` must come from
 the same connection. A session opens on serial only (`0x61` and `0x62` are not
 on the Ethernet list), so on such an image `OTA_ACTIVATE` over W5x00 TCP answers
 `TFW_ERR_AUTH_REQUIRED`; on the ATmega328P the held `OTA_AUTH` is enough. Before a byte of the running image is replaced, `take`
-checks (`:239-262`):
+checks (`:234-257`):
 
 - the trailer parses;
 - the board binding;
@@ -123,7 +123,7 @@ checks (`:239-262`):
 - the image length;
 - the measurement, against both the trailer and the MARK's hash;
 - the row key's COSE activation signature over that hash and version
-  (`authorized`, `:170-194`). A refused signature answers
+  (`authorized`, `:165-189`). A refused signature answers
   `TFW_ERR_AUTH_REQUIRED`.
 
 So the network peer cannot make the device run an image. It can only affect
@@ -312,8 +312,8 @@ cases, and an older host already decodes both. No existing vector moves.
 7. #233: the ATmega328P's element image has no session, so B does not gate its
    network block. Decided: accepted, for the reason of question 5: whoever
    holds the serial port of that board can already drive its pins and reset it.
-   The board has the flash for a session and not the RAM (1 016 of 1 024 bytes
-   of static data with Ethernet, `docs/plans/55.md`). A redirected device gives
+   The board has the flash for a session and not the RAM (1 024 of 1 024 bytes
+   of static data with Ethernet, [engineering.md](engineering.md#flash-and-ram)). A redirected device gives
    its new peer nothing reusable: the evidence carries the verifier's nonce,
    and an image still needs `OTA_AUTH` and its signature. E, the lock bit,
    costs no RAM and stays available for every board without a session.

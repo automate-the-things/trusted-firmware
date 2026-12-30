@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The element tier's image-slot key (#52), selected at link time as
  * mk/firmware.mk selects the OTA manifest gate: tools/tfwsim/image_key.c, on

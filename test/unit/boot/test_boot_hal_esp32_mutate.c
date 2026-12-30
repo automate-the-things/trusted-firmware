@@ -700,7 +700,7 @@ static void test_a_failed_auth_read_is_internal(void)
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_auth_read(rec));
 }
 
-/* ---- OTA_CONFIRM's request and the trial settle (owner q316 b) ---------- */
+/* ---- OTA_CONFIRM's request and the trial settle ------------------------- */
 
 static void test_confirm_read_takes_its_record_after_the_activate_one(void)
 {
@@ -1363,8 +1363,8 @@ static void test_reset_resets(void)
 
 #if TFW_L0_FUSE_FLOOR
 /* Layer 0's fuse floor (tfw_l0_fuse_floor_read, unchanged) over the host
- * eFuse simulation tier (test/mock/esp32/efuse_sim.c, #618 slice 11, owner
- * ruling 1881): no fuse on any board is burned to prove it. */
+ * eFuse simulation tier (test/mock/esp32/efuse_sim.c, #618 slice 11):
+ * no fuse on any board is burned to prove it. */
 static void test_the_fuse_floor_is_the_simulated_secure_version(void)
 {
     uint32_t fuse = 99u;

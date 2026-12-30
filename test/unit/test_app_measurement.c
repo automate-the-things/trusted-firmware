@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Claim 273 through the real runner: tfw_attest_measurement(), which the
  * alias mint and ATTEST_CSR take claim 273 from, is the running application's

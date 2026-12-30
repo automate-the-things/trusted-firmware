@@ -12,13 +12,8 @@
  * standard treats as an observable side effect the compiler must not remove,
  * regardless of whether anything reads the memory afterward.
  *
- * One definition, referenced by every CDI-copy site (src/core/handoff.c,
- * boot/boot_main.c, each crypto provider under src/crypto/ (none,
- * soft, atecc608a, optiga), and the element driver's response buffer in
- * src/crypto/atecc608a/atecc.c,
- * which the element-root CDI passes through) rather than a volatile loop written out again at each one --
- * the same reasoning this project applies to the CRC and the reset-cause
- * decoder.
+ * The rule: code that clears a CDI copy calls this one definition, and does
+ * not write a volatile loop of its own.
  */
 #ifndef TFW_CORE_SECURE_ZERO_H
 #define TFW_CORE_SECURE_ZERO_H

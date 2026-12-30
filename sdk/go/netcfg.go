@@ -34,7 +34,7 @@ const (
 	// offset 0: the first byte above the network block, on every image,
 	// Ethernet or not. Config an out-of-tree application stored at 0x140
 	// must be re-provisioned here.
-	AppConfigBase = NetConfigAddr + NetConfigLen // 0x160: application config, every image (#640, owner ruling 1234)
+	AppConfigBase = NetConfigAddr + NetConfigLen // 0x160: application config, every image
 
 	netcfgVersion = 1
 

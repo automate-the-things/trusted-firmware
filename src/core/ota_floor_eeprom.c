@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * OTA_INFO's floor on a tier with no element: the platform block's copy, which
  * is the one tfw-boot enforces there. See ota_floor.h.

@@ -93,8 +93,8 @@ class ReleaseAlpha(unittest.TestCase):
         self.assertEqual(rc, 0)
         head = git(self.repo, "rev-parse", "HEAD")
         self.assertIn(f"would cut v0.4.2-alpha sdk/go/v0.4.2-alpha on {head}", out)
-        self.assertIn("consumer-check github.com/jeremyhahn/trusted-firmware/sdk/go "
-                      "sdk/go/v0.4.2-alpha", out)
+        self.assertIn("\nrun next: consumer-check github.com/jeremyhahn/trusted-firmware/sdk/go "
+                      "sdk/go/v0.4.2-alpha\n", out)
         self.assertNotIn("xkms/", out)
         self.assertEqual(self.tags(self.repo), before)
         self.assertEqual(self.tags(self.dev), dev_before)

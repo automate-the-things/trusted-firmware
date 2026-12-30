@@ -13,6 +13,7 @@
 #include "gpio.h"
 #include "pwm.h"
 #include "sched.h"
+#include "tone.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
 #include "tfw/hal.h"

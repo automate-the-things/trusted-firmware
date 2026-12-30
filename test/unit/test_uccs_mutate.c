@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * Seeded mutation of the claims set encoder (tfw_uccs_encode, src/caps/uccs.c)
  * on test_uccs's link. Its inputs are claim values, not wire bytes: every

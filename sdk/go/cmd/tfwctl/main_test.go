@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package main
 
 import (
@@ -21,7 +24,7 @@ import (
 
 // mainEnv set to 1 makes the test binary run main() with the arguments after
 // "--" instead of the tests: the only way to observe main's exit codes, which
-// it reaches through os.Exit (main.go:117 usage, main.go:422 fail).
+// it reaches through os.Exit (usage and fail).
 const mainEnv = "TFWCTL_TEST_RUN_MAIN"
 
 func TestMain(m *testing.M) {
@@ -418,6 +421,33 @@ func TestResetSendsTheModeItNames(t *testing.T) {
 		}
 		if !bytes.Equal(got[0], []byte{byte(tc.want)}) {
 			t.Errorf("%q: RESET payload %x, want %x", tc.args, got[0], []byte{byte(tc.want)})
+		}
+	}
+}
+
+// TestResetJSONNamesTheModeSent: reset -json names the mode the RESET frame
+// carried, soft when no word is given.
+func TestResetJSONNamesTheModeSent(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"reset"}, "soft"},
+		{[]string{"reset", "soft"}, "soft"},
+		{[]string{"reset", "boot"}, "boot"},
+	} {
+		c := &countingDevice{reply: func(f tfw.Frame, st tfw.Status, p []byte) (tfw.Status, []byte) {
+			if f.Cmd() == tfw.CmdReset {
+				return tfw.StatusOK, nil
+			}
+			return st, p
+		}}
+		out, err := runCounted(t, c, true, tc.args...)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.args, err)
+		}
+		if want := "{\n  \"mode\": \"" + tc.want + "\",\n  \"reset\": true\n}\n"; out != want {
+			t.Errorf("%q: printed %q, want %q", tc.args, out, want)
 		}
 	}
 }

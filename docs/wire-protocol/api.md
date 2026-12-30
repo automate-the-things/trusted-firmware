@@ -1,6 +1,6 @@
 # Wire protocol — API reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-29
 > Conflicts with this document are defects. Fix them here first.
 
 Every frame and every command, on every transport. Source of truth:
@@ -143,7 +143,7 @@ request has two forms (mint vs. page) both are listed.
 | 0x14 | `TIMER_SET` | `TFW_FEATURE_SCHED` | `[pin:1][level:1][ms:4]` | `[slot:1]` |
 | 0x15 | `TIMER_CANCEL` | `TFW_FEATURE_SCHED` | `[pin:1][apply_final:1]` | none |
 | 0x16 | `TIMER_QUERY` | `TFW_FEATURE_SCHED` | `[pin:1]` | `[active:1][held_level:1][remaining_ms:4]` |
-| 0x20 | `ANALOG_READ` | `TFW_FEATURE_ANALOG` | `[pin:1]` | `[raw:2]` (0..1023, uncalibrated) |
+| 0x20 | `ANALOG_READ` | `TFW_FEATURE_ANALOG` | `[pin:1]` | `[raw:2]` (uncalibrated; the range is the converter's: 0..1023 on the AVR parts, 0..4095 on the Cortex-M and ESP32 ports) |
 | 0x21 | `ADC_REF` | `TFW_FEATURE_ANALOG` | `[ref:1]` (0 VCC, 1 external, 2 internal) | none |
 | 0x22 | `PWM_WRITE` | `TFW_FEATURE_PWM` | `[pin:1][duty:1]` | none |
 | 0x23 | `TONE` | `TFW_FEATURE_TONE` | `[pin:1][hz:2]` | none |
@@ -166,7 +166,7 @@ request has two forms (mint vs. page) both are listed.
 | 0x61 | `AUTH_CHALLENGE` | `TFW_FEATURE_AUTH_SESSION` (see below) | `[]` | `[nonce:16]`, single-use |
 | 0x62 | `AUTH_RESPONSE` | `TFW_FEATURE_AUTH_SESSION` (see below) | `[sig:64]` — P-256 over `domain\|\|device_serial\|\|nonce` under the operator public key | none; grants a session lasting until reset |
 | 0x63 | `ATTEST_CERT` | `TFW_FEATURE_ALIAS_CERT` | `[nonce:32]` (mint) or `[page:1]` | `[page:1][total:2 LE][bytes:0..60]` — DER cert, 504-507 bytes with version 1 claims and larger with later versions (read `total`), paged |
-| 0x64 | `ATTEST_CSR` | `TFW_FEATURE_ATTEST_CSR` (beside `ATTEST_CERT`, see below) | `[b:32]` | `[sig:64]` r‖s — the DeviceID key's P-256 signature over the CertificationRequestInfo (365 bytes with version 1 claims, 470 with version 2) the device builds and the host rebuilds; nothing paged, nothing kept. Any other length is `TFW_ERR_BAD_ARGC` |
+| 0x64 | `ATTEST_CSR` | `TFW_FEATURE_ATTEST_CSR` (beside `ATTEST_CERT`, see below) | `[b:32]` | `[sig:64]` r‖s — the DeviceID key's P-256 signature over the CertificationRequestInfo (365 bytes with version 1 claims, 470 with version 2, computed by the build with version 3) the device builds and the host rebuilds; nothing paged, nothing kept. Any other length is `TFW_ERR_BAD_ARGC` |
 | 0x68 | `OTA_BEGIN` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[total_len:4]` | none; the stager erases the store's `MARK` and opens a session into its `STAGE` area ([ota/api.md](../ota/api.md#wire)) |
 | 0x69 | `OTA_DATA` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[offset:4]bytes[1..]`, 5 to `MaxPayload` bytes in all | none; `offset` must be the received count |
 | 0x6A | `OTA_END` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[]` | none; the stager checks the trailer and the image's SHA-256, not the signature or the floor (tfw-boot does, at the next reset) |
@@ -189,8 +189,8 @@ request has two forms (mint vs. page) both are listed.
 | 0x7B | `PROV_WRITE_PUBKEY` | `TFW_FEATURE_PROVISION` (jig only) | `[slot:1][half:1][coordinate:32]`, 34 bytes, sent once for X (half 0) and once for Y (half 1); slot 2 or 15 | `bytes[64]`, the slot's X‖Y as read back. Any other slot or half is `TFW_ERR_RANGE`; a config zone not yet locked is `TFW_ERR_BAD_STATE`; a slot-locked slot is `TFW_ERR_PROTECTED_REGION`; the UDS backend answers `TFW_ERR_UNSUPPORTED` |
 | 0x7C | `HSM_RECORD_READ` | `TFW_FEATURE_HSM` | `[index:1]`, exactly one byte; any other length is `TFW_ERR_BAD_ARGC` | `[count:1][dropped:2][at:4][kind:1][what:1][result:1]`, 10 bytes, `dropped` and `at` little-endian: `count` the entries the A6 record holds (at most 32), `dropped` the entries refused since it was full (capped at 0xFFFF), then entry `index`, 0 the oldest. `kind` is 1 a signal, 2 the verdict V decided on, 3 an action; `what` is the signal, the verdict or the action; `at` is the engine's clock; `result` is an action's status and `TFW_OK` for the other kinds. An `index` at or past `count`, so any index of an empty record, is `TFW_ERR_RANGE`. Reading changes nothing, and no command erases the record |
 
-Every peripheral the HAL exports an init for is initialised at boot with a
-sane default — `TFW_I2C_DEFAULT_HZ` (100 kHz), `TFW_SPI_DEFAULT_MODE`/`CLKDIV`/
+I2C and SPI are off after boot, and the first command of each switches it on
+with a default — `TFW_I2C_DEFAULT_HZ` (100 kHz), `TFW_SPI_DEFAULT_MODE`/`CLKDIV`/
 `LSB_FIRST` (mode 0, slowest, MSB-first) — so `I2C_XFER` and `SPI_XFER` work
 before a host ever sends `I2C_CONFIG` or `SPI_CONFIG`. Those two exist to let
 a host ask for something else once it knows what is on the bus, not to make
@@ -244,17 +244,19 @@ available software-tier verify primitive does not fit this device family
 (`docs/security/threat-model.md`).
 
 `ATTEST_CSR` (issue #30) is built only beside `ATTEST_CERT`, so never on the
-ATtiny85 or the ATmega32U4; the 32U4's profile also turns it off by name (#6).
+ATtiny85, the ATmega32U4 or the i.MX 95 M7 board, and never in an `optiga` image;
+the 32U4's profile also turns it off by name (#6).
 Every image with `ATTEST_CERT` carries it unless its board turns it off: the
 ATmega328P's `atecc608a` image, the ATmega2560's `atecc608a` and `auto` images,
-an architecture tier, and any `TFM_NS=1` image. Elsewhere 0x64 answers
+an architecture tier, the `mps2-an505`'s `soft` image, and any `TFM_NS=1` image.
+Elsewhere 0x64 answers
 `TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is clear. The host sends 32 bytes and
 nothing else; the device fills a fixed PKCS#10 CertificationRequestInfo from its
 own key, UEID and measurement, puts `b` in the evidence extension's nonce, and
 signs it. It names itself by the lowercase hex of its full UEID (type byte +
 DeviceID, 34 digits, go-xkms#1441). The host never sends a digest and never sees
 the CRI: it rebuilds the same bytes (365 with version 1 claims, 470 with version
-2) from the alias certificate and `b`, and wraps them with the signature. The
+2, and with version 3 a length that follows its claims set) from the alias certificate and `b`, and wraps them with the signature. The
 template and the host's rebuild recipe are in
 [../dice-attestation/api.md](../dice-attestation/api.md); the bytes are pinned
 as `TFWV_CSR_CRI` in `testdata/vectors.h`. CAPS reports it as feature bit 15.

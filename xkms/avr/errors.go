@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -152,11 +142,7 @@ var (
 	//
 	// dice.Verify enforces device residency (ECDSA P-256 subject key,
 	// ECDSA-SHA256 signature), matches the nonce in constant time and anchors
-	// the chain. This package used to declare its own sentinel for each,
-	// because dice.Verify demanded a DiceTcbInfo extension the AVR alias
-	// profile did not then carry and could not be called at all. That was fixed in
-	// dice -- r23 section 6.1.4 permits UCCS "in place of" DiceTcbInfo -- so
-	// the checks have one implementation and one vocabulary:
+	// the chain, so the checks have one implementation and one vocabulary:
 	//
 	//	dice.ErrUnsupportedKeyType             subject key is not P-256
 	//	dice.ErrUnsupportedSignatureAlgorithm  not signed ECDSA-SHA256

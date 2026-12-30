@@ -10,8 +10,10 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -55,7 +57,7 @@ type rowTier uint8
 
 // noneTier is an image's only: CRYPTO=none, no provider at all. cryptoTier
 // is a row's only: either tier the row holds facts for, software or element,
-// so an image on none does not run it (Codex P1 on #558).
+// so an image on none does not run it.
 const (
 	anyTier rowTier = iota
 	softTier
@@ -128,9 +130,9 @@ func tonePinHeld(hardware bool, board string) bool {
 
 // attestRefusal is what ATTEST answers on a device with no identity: a
 // CRYPTO=none image has no provider to attest with, so UNSUPPORTED; a tier
-// that could hold one and does not, NOT_PROVISIONED (Codex P1 on #567). It
+// that could hold one and does not, NOT_PROVISIONED. It
 // lives in this untagged file so the row-selection tests compile without
-// tfwsim (Codex P1 on #567 at c75c203c).
+// tfwsim.
 func attestRefusal(tier tfw.CryptoTier) tfw.Status {
 	if tier == tfw.CryptoNone {
 		return tfw.StatusErrUnsupported
@@ -204,6 +206,19 @@ var boardImages = map[string]boardImage{
 		// peer gets the Ethernet allow-list only.
 		tcpParts: partTCP | partEthAllowList,
 	},
+	// The default image this checkout builds (boards/nucleo-h563zi/
+	// board_profile.h, mk/firmware.mk): the three LEDs, CAPS gpio sched
+	// attest, the soft tier, no stager, no provisioned identity. Every other
+	// family is off, so its refusal row runs.
+	"nucleo-h563zi": {
+		caps: tfw.FeatureGPIO | tfw.FeatureSched | tfw.FeatureAttest,
+		tier: softTier,
+		// Held as on the STM32H573I-DK: the bench set's boot carries a UDS.
+		drop: map[string]string{"TestFirmwareAttestRefusedUnprovisioned": "#570"},
+		// The STM32H573I-DK's bound: the same software P-256 on the same core
+		// at the same 64 MHz. Not measured on this board.
+		attestTimeout: 45 * time.Second,
+	},
 	// The default image this checkout builds for the FRDM-MCXN947
 	// (boards/frdm-mcxn947/board_profile.h and profile.mk, mk/firmware.mk's
 	// CRYPTO ?= soft): CAPS gpio sched analog pwm tone pulse eeprom attest,
@@ -234,6 +249,22 @@ var ethAllowListRows = map[string]bool{
 	"TestFirmwareAppIsAnUnknownCommandWithoutAnApplication": true,
 	"TestFirmwareRefusesAttestCSRItsCapsLacks":              true,
 	"TestFirmwareAttestRefusedUnprovisioned":                true,
+
+	// The identity rows make hw-test HW_TFM=1 selects (mk/go.mk): CAPS,
+	// ATTEST, ATTEST_CERT and ATTEST_CSR, and no other command. The DK's own
+	// image serves none of them, so its run without HW_TFM=1 is unchanged.
+	"TestFirmwareCapsNamesAttestCSROnADeviceThatOffersIt":         true,
+	"TestFirmwareAttestEvidenceFrame":                             true,
+	"TestFirmwareEvidenceFrameRejectsTamperingAndOtherKeys":       true,
+	"TestFirmwareEvidenceAndCertificateShareOneKey":               true,
+	"TestFirmwareAttestCertIsDICEEvidenceBoundToTheCallersNonce":  true,
+	"TestFirmwareAttestCertSignatureVerifiesUnderTheDeviceIDKey":  true,
+	"TestFirmwareAttestCertSignatureRejectsTamperingAndOtherKeys": true,
+	"TestFirmwareAttestCertDiffersWithTheNonce":                   true,
+	"TestFirmwareAttestCSRPrintsTheSignatureAsHex":                true,
+	"TestFirmwareAttestCSRRefusesBWithNoCertificateMintedForIt":   true,
+	"TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest":    true,
+	"TestFirmwareAttestCSRSignatureIsOverTheNonce":                true,
 }
 
 // runImage is the board's image as a run on port sees it: a tcp: port adds
@@ -542,6 +573,49 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 	}
 }
 
+// make hw-test BOARD=nucleo-h563zi runs exactly these rows: the image has
+// GPIO, the scheduler and attest, and refuses every other family. The Pin,
+// Write and Timer rows take the board's LEDs from peerBoards.
+func TestTheNucleoRunsItsRowList(t *testing.T) {
+	const board = "nucleo-h563zi"
+	rows, err := firmwareRows(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := boardRun(t, board, false)
+	var got []string
+	for _, r := range rows {
+		if run.MatchString(r) {
+			got = append(got, r)
+		}
+	}
+	want := []string{
+		"TestFirmwareAppIsAnUnknownCommandWithoutAnApplication",
+		"TestFirmwareAttestCSRReportsADeviceThatCannotIssueOne",
+		"TestFirmwareCaps",
+		"TestFirmwareElementWithoutTheCapsBitIsRefusedAsUnsupported",
+		"TestFirmwarePin", "TestFirmwarePing", "TestFirmwarePingAfterAMalformedBurst",
+		"TestFirmwarePingDeliversTheBootEventWithNoBootWait",
+		"TestFirmwareRefusesAnalogItsCapsLacks", "TestFirmwareRefusesAttestCSRItsCapsLacks",
+		"TestFirmwareRefusesEEPROMItsCapsLacks", "TestFirmwareRefusesI2CItsCapsLacks",
+		"TestFirmwareRefusesOneWireItsCapsLacks", "TestFirmwareRefusesPWMItsCapsLacks",
+		"TestFirmwareRefusesPulseItsCapsLacks", "TestFirmwareRefusesSPIItsCapsLacks",
+		"TestFirmwareRefusesTheAuthSessionItsCapsLacks",
+		"TestFirmwareSoftwareTierStillCannotIssueACertificate",
+		"TestFirmwareSys", "TestFirmwareTimer", "TestFirmwareWrite",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s runs\n%s\nwant\n%s", board, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	b, ok := peerBoards[board]
+	if !ok {
+		t.Fatalf("%s has no pin facts in peerBoards", board)
+	}
+	if b.ledPin != 0 || b.ledPort != 0 || b.ledBit != 0 || b.timerPin != 1 || b.txPin >= 0 || b.spiSelect >= 0 {
+		t.Errorf("%s: pin facts %+v, want LD1 on PB0, the timer on LD2, no UART pin and no SPI select", board, b)
+	}
+}
+
 // A held row is one its board's image serves, named in firmwareRowNeeds: a
 // hold on a row the list would not run anyway, or on a renamed row, holds
 // nothing.
@@ -562,7 +636,7 @@ func TestEachHeldRowIsOneItsImageServes(t *testing.T) {
 	}
 }
 
-// The ESP32-P4's bench image is CRYPTO=none (Codex P1 on #558, #559): the
+// The ESP32-P4's bench image is CRYPTO=none: the
 // rows with no tier in them are in its run, Caps, I2CConfig and EEPROM among
 // them now that they hold none-tier facts (#576), and the AVR boards, on a
 // tier, still run all three.
@@ -600,7 +674,7 @@ func sysCountersStartAtZero(board string) bool {
 	return !ok || img.parts&partTCP == 0
 }
 
-// The P4's connect resets nothing (Codex P1 on #565): Sys there would compare
+// The P4's connect resets nothing: Sys there would compare
 // its counters before and after clean traffic, not against zero, while a board
 // whose connect resets it, and the simulator, still assert zero. The P4 run
 // selects Sys and the malformed-burst row
@@ -661,7 +735,7 @@ func TestBoardRunRunsTheMeddlerRowOnATCPBoard(t *testing.T) {
 // #583: the BOOT-event row decides for itself whether the board can be made
 // to send BOOT (a serial board by DTR, a TCP board through its reset hook or
 // reset port (#550), skipped with none), and the Sys row checks the framer
-// counters' delta, not zero (#550, Codex P1 on #558), so every board's run
+// counters' delta where the connect resets nothing, so every board's run
 // lists both.
 func TestEveryBoardRunsTheBootEventRow(t *testing.T) {
 	for _, row := range []string{"TestFirmwarePingDeliversTheBootEventWithNoBootWait", "TestFirmwarePingAfterAMalformedBurst", "TestFirmwareSys"} {
@@ -732,6 +806,66 @@ func TestTheDKOverTCPSelectsOnlyItsAllowListRows(t *testing.T) {
 	}
 }
 
+// hwTFMRows is the rows make hw-test HW_TFM=1 names for board on port, read
+// from make's own dry run so that no copy of mk/go.mk's lists can drift.
+func hwTFMRows(t *testing.T, board, port string, vars ...string) []string {
+	t.Helper()
+	args := append([]string{"-n", "--no-print-directory", "hw-test", "HW_TFM=1", "BOARD=" + board, "PORT=" + port}, vars...)
+	cmd := exec.CommandContext(t.Context(), "make", args...)
+	cmd.Dir = filepath.Join("..", "..", "..", "..")
+	// make sdk-test runs this test: its flags and a caller's HW_TEST_RUN are
+	// not this run's.
+	for _, kv := range os.Environ() {
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "MAKEFLAGS", "GNUMAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "HW_TEST_RUN", "CRI_DIGEST":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	m := regexp.MustCompile(`-run '\^TestFirmware\(([^)']+)\)\$' \./cmd/tfwctl`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("make %s names no TestFirmware rows for ./cmd/tfwctl:\n%s", strings.Join(args, " "), out)
+	}
+	rows := strings.Split(string(m[1]), "|")
+	for i, r := range rows {
+		rows[i] = "TestFirmware" + r
+	}
+	return rows
+}
+
+// make hw-test HW_TFM=1 names its rows itself (mk/go.mk hw-tfm-rows), so
+// selectBoardRows never filters them. Over tcp-listen: each must still be a
+// row the link serves: on the allow-list, which also keeps out the row that
+// waits for BOOT, since it sends PING.
+func TestTheTFMRowsOverTCPListenAreRowsTheLinkServes(t *testing.T) {
+	const board = "stm32h573i-dk"
+	const port = peer.TCPListenPrefix + "21574"
+	defined, err := firmwareRows(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := runImage(boardImages[board], port)
+	plain := hwTFMRows(t, board, port)
+	// CRI_DIGEST adds the digest rows, so this run names every row.
+	all := hwTFMRows(t, board, port, "CRI_DIGEST=00")
+	if len(all) <= len(plain) {
+		t.Errorf("CRI_DIGEST adds no row: %d with it, %d without", len(all), len(plain))
+	}
+	for _, row := range all {
+		if i := sort.SearchStrings(defined, row); i == len(defined) || defined[i] != row {
+			t.Errorf("HW_TFM=1 names %s, which no file defines", row)
+			continue
+		}
+		if reason := skipReason(img, row); reason != "" {
+			t.Errorf("HW_TFM=1 over %s selects %s: %s", port, row, reason)
+		}
+	}
+}
+
 func TestBoardRunAddsTheEthernetRowsWithAnAddress(t *testing.T) {
 	if !boardRun(t, "atmega2560", true).MatchString("TestEthernetStagesAnImage") {
 		t.Fatal("an Ethernet run left out the Ethernet rows")
@@ -777,6 +911,7 @@ func TestSelectBoardRowsDoesNothingUnasked(t *testing.T) {
 func TestAttestTimeoutIsPerBoard(t *testing.T) {
 	for board, want := range map[string]time.Duration{
 		"stm32h573i-dk": 45 * time.Second, // the measured 27.7 s, with margin (#570)
+		"nucleo-h563zi": 45 * time.Second, // the STM32H573I-DK's
 		"atmega2560":    suiteTimeout,
 		"no-such-board": suiteTimeout,
 		"":              suiteTimeout, // tfwsim

@@ -1,22 +1,31 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The DICE core's crypto provider (#608 slice 1, ADR #15: "Our own SHA-256
- * and P-256 code is not linked into an M33 secure image; TF-M's is").
+ * The DICE core's crypto provider.
  *
  * Every hash, MAC and P-256 step the core takes is one of these entry points.
  * The provider holds the two keys: the core hands it the secret a key comes
  * from (the UDS, the CDI) and a label, and from then on names the key by its
- * slot. The MAC step, HMAC-SHA256(secret, label), is inside derive, so the
- * seed a key grows from never leaves the provider; a PSA Crypto provider makes
- * the key by PSA key derivation in the same place.
+ * slot. The step from the secret to the key is inside derive, so the seed a
+ * key grows from never leaves the provider.
  *
  * Every entry answers TFW_OK, or any other status for a refusal; the core
  * maps every refusal to TFW_ERR_CRYPTO and clears. Nothing is written to an
  * output unless the entry answers TFW_OK.
  *
- * Providers: tfw_dice_crypto_soft (dice_crypto_soft.c, src/crypto/ on host and
- * on boards without TF-M), and from slice 3 the PSA Crypto one.
+ * Providers, and what links each:
+ *   tfw_dice_crypto_soft  dice_crypto_soft.c, over src/crypto/. The one
+ *                         dice_service.c names. The host tests; no board
+ *                         image links it.
+ *   tfw_dice_crypto_psa   tfm/dice_crypto_psa.c, over PSA Crypto. The TF-M
+ *                         partition (tfm/CMakeLists.txt), so the secure image
+ *                         carries TF-M's SHA-256 and P-256 and not ours; the
+ *                         host tests over a PSA fake.
+ *   tfw_dice_crypto_els   src/crypto/mcxn94x/dice_crypto_els.c, over the
+ *                         MCXN947's EdgeLock ELS, which derives each key in
+ *                         its own key slots, so its keys are not the other
+ *                         two's. The host tests over an ELS fake; no board
+ *                         image links it.
  */
 #ifndef TFW_TZ_DICE_CRYPTO_H
 #define TFW_TZ_DICE_CRYPTO_H

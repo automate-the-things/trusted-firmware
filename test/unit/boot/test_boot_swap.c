@@ -589,7 +589,7 @@ static void test_a_torn_settle_settles_at_the_next_boot(void)
     assert_slots(img_b, img_a);
 }
 
-/* Codex review 5268 P2: an idle write that fails its readback settles nothing.
+/* An idle write that fails its readback settles nothing.
  * main() advances the floor and stores GOOD only on SETTLE, so the block stays
  * CONFIRMED at the old floor, and the next reset settles it -- PH_DONE with
  * GOOD, which would swap back below the new floor, is never stored. */
@@ -1112,7 +1112,7 @@ static int st_reset_keeps_mark(tfw_boot_reset_action_t want)
     return m[0] != 0u || m[1] != 0u || m[2] != 0u || m[3] != 0u;
 }
 
-/* Item 56 on the store row: the trial failed and the fallback boots A, and the
+/* On the store row: the trial failed and the fallback boots A, and the
  * MARK of the image that failed is still forgotten. */
 static void test_a_failed_trial_that_falls_back_forgets_its_mark(void)
 {

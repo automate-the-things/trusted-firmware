@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * tools/tfwsim/boot_none.c -- a simulator with no bootloader (sim_boot.h).
  *

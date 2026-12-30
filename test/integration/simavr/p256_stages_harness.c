@@ -14,15 +14,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
-#include <simavr/sim_avr.h>
-#include <simavr/sim_elf.h>
-#include <simavr/sim_io.h>
-
-/* GPIOR0's data-space address on the ATmega640/1280/2560. */
-#define GPIOR0_ADDR 0x3Eu
-
+#include "sim_common.h"
 #include "p256_stages_budget.h"
 
 /* The budget of the level the image was built at (mk/boot.mk passes it). */
@@ -45,7 +38,7 @@ static const char *const stage_name[] = {
 
 static avr_cycle_count_t stamp[256];
 static uint8_t last = 0u;
-static int done = 0;
+static uint8_t done = 0u;
 
 /* The last RING instructions' word addresses and stack pointers, printed when
  * the image crashes. */
@@ -61,14 +54,19 @@ static void on_marker(avr_t *avr, avr_io_addr_t addr, uint8_t v, void *param)
     stamp[v] = avr->cycle;
     last = v;
     if (v >= 0xFEu) {
-        stamp[0xFF] = avr->cycle;
-        done = 1;
+        done = 1u;
     }
+}
+
+static void ring_record(const avr_t *avr)
+{
+    ring_pc[ring_at % RING] = avr->pc;
+    ring_sp[ring_at % RING] = (uint16_t)(avr->data[0x5D] | (avr->data[0x5E] << 8));
+    ring_at++;
 }
 
 int main(int argc, char **argv)
 {
-    elf_firmware_t fw;
     avr_t *avr;
     unsigned long long cap;
     double hz;
@@ -85,35 +83,17 @@ int main(int argc, char **argv)
     if (cap == 0ull || cap > CYCLE_CAP) {
         cap = CYCLE_CAP;
     }
-    memset(&fw, 0, sizeof fw);
-    if (elf_read_firmware(argv[1], &fw) != 0) {
-        fprintf(stderr, "p256-stages: cannot read %s\n", argv[1]);
-        return 2;
-    }
-    fw.frequency = 16000000u;
-    avr = avr_make_mcu_by_name("atmega2560");
+    avr = sim_load("p256-stages", argv[1], on_marker);
     if (avr == NULL) {
         return 2;
     }
-    avr_init(avr);
-    avr_load_firmware(avr, &fw);
-    avr_register_io_write(avr, GPIOR0_ADDR, on_marker, NULL);
 
-    st = cpu_Running;
-    while (!done) {
-        ring_pc[ring_at % RING] = avr->pc;
-        ring_sp[ring_at % RING] = (uint16_t)(avr->data[0x5D] | (avr->data[0x5E] << 8));
-        ring_at++;
-        st = avr_run(avr);
-        if (st == cpu_Done || st == cpu_Crashed) {
-            break;
-        }
-        if (avr->cycle >= cap) {
-            fprintf(stderr, "p256-stages: no end marker within %llu cycles (%.1f s at 16 MHz), "
-                            "last stage %u\n",
-                    cap, (double)cap / 16e6, last);
-            return 1;
-        }
+    st = sim_run(avr, &done, cap, ring_record);
+    if (st != cpu_Done && st != cpu_Crashed && avr->cycle >= cap) {
+        fprintf(stderr, "p256-stages: no end marker within %llu cycles (%.1f s at 16 MHz), "
+                        "last stage %u\n",
+                cap, (double)cap / 16e6, last);
+        return 1;
     }
     if (!done) {
         fprintf(stderr, "p256-stages: the image stopped (state %d, pc 0x%05X, cycle %llu) after stage %u\n",
@@ -126,7 +106,7 @@ int main(int argc, char **argv)
     }
     ok = last == 0xFFu;
 
-    hz = (double)fw.frequency;
+    hz = (double)SIM_F_CPU_HZ;
     for (i = 1u; i <= 8u; i++) {
         avr_cycle_count_t end = stamp[i + 1u];
         avr_cycle_count_t n = end - stamp[i];

@@ -34,7 +34,7 @@
  *                                              (boot/tier/cdi_soft.c)
  *   no element fitted        --no-element       the model NACKs every transfer,
  *                                              as an empty bus does
- *                                              (tfwsim-auto, #130)
+ *                                              (tfwsim-auto)
  *
  * Element provisioning is seeded directly rather than driven over the wire:
  * the provisioning commands exist only in a jig image (TFW_FEATURE_PROVISION),
@@ -55,6 +55,8 @@
 #include <string.h>
 
 #include "tier.h"
+#include "sim_file.h"
+#include "sim_hex.h"
 #include "atecc.h"
 #include "atecc608a_model.h"
 #include "boot_measure.h"
@@ -80,63 +82,6 @@ static int fail(const char *what, const char *detail)
 {
     fprintf(stderr, "tfwsim-atecc608a: %s: %s\n", what, detail);
     return -1;
-}
-
-static int hex_nibble(char c)
-{
-    if (c >= '0' && c <= '9') { return c - '0'; }
-    if (c >= 'a' && c <= 'f') { return c - 'a' + 10; }
-    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
-    return -1;
-}
-
-/* Decodes exactly n bytes of hex from s[0..len); -1 on any other shape. */
-static int hex_bytes(const char *s, size_t len, uint8_t *out, size_t n)
-{
-    size_t i;
-
-    if (len != n * 2u) { return -1; }
-    for (i = 0; i < n; i++) {
-        int hi = hex_nibble(s[2u * i]);
-        int lo = hex_nibble(s[2u * i + 1u]);
-
-        if (hi < 0 || lo < 0) { return -1; }
-        out[i] = (uint8_t)((hi << 4) | lo);
-    }
-    return 0;
-}
-
-/* The whole file, or NULL with a message. */
-static uint8_t *slurp(const char *path, size_t *len)
-{
-    FILE    *f = fopen(path, "rb");
-    uint8_t *buf;
-    size_t   cap = 4096u, n = 0u, got;
-
-    if (!f) {
-        fprintf(stderr, "tfwsim-atecc608a: cannot open %s\n", path);
-        return NULL;
-    }
-    buf = malloc(cap);
-    while (buf && (got = fread(buf + n, 1u, cap - n, f)) > 0u) {
-        n += got;
-        if (n == cap) {
-            uint8_t *bigger;
-
-            cap *= 2u;
-            bigger = realloc(buf, cap);
-            if (!bigger) { free(buf); buf = NULL; }
-            else         { buf = bigger; }
-        }
-    }
-    if (buf && ferror(f)) { free(buf); buf = NULL; }
-    (void)fclose(f);
-    if (!buf) {
-        fprintf(stderr, "tfwsim-atecc608a: cannot read %s\n", path);
-        return NULL;
-    }
-    *len = n;
-    return buf;
 }
 
 /*
@@ -186,7 +131,7 @@ static int ihex_load(const char *text, size_t n, uint8_t *img, size_t cap)
 static int load_eeprom(const char *path, int is_hex)
 {
     size_t   n = 0u;
-    uint8_t *file = slurp(path, &n);
+    uint8_t *file = sim_read_file("tfwsim-atecc608a", path, SIZE_MAX, &n);
     size_t   cap = tfw_mock_eeprom_size();
 
     if (!file) { return -1; }
@@ -220,14 +165,14 @@ int tfwsim_tier_option(int argc, char **argv)
         provision_element = 1u;
         return 1;
     }
-    /* tfwsim-auto (issue #130): a board with no element fitted. The model
+    /* tfwsim-auto: a board with no element fitted. The model
      * NACKs every transfer, as an empty bus does, so CRYPTO=auto's probe
      * finds nothing and the image runs the soft root. */
     if (strcmp(argv[0], "--no-element") == 0) {
         no_element = 1u;
         return 1;
     }
-    /* tfwsim-auto (issue #130): the CDI a soft tfw-boot hands off, derived
+    /* tfwsim-auto: the CDI a soft tfw-boot hands off, derived
      * from its UDS in boot-section flash, so a board with no element carries
      * the soft root's identity. */
     if (strcmp(argv[0], "--boot-tier") == 0) {
@@ -243,7 +188,7 @@ int tfwsim_tier_option(int argc, char **argv)
     }
     /* tfwsim-auto: what tfw-boot hands a board with no element. On a device
      * the soft root's DeviceID seed comes only from tfw-boot's handoff, and
-     * the application never sees the UDS (#173), so a host build of that
+     * the application never sees the UDS, so a host build of that
      * board needs a stand-in for tfw-boot that holds one. */
     if (strcmp(argv[0], "--uds") == 0) {
         if (argc < 2) { return fail(argv[0], "needs a value"); }
@@ -294,6 +239,31 @@ static void test_cdi(uint8_t cdi[TFW_BOOT_MEASURE_LEN])
     tfw_sha256(in, (uint16_t)sizeof in, cdi);
 }
 
+void tfwsim_tier_handoff(tfw_reset_cause_t cause)
+{
+    if (have_uds) {
+        /* What boot/tier/cdi_soft.c and boot/boot_main.c leave for this UDS:
+         * CDI = HMAC-SHA256(UDS, measurement), device_seed =
+         * HMAC-SHA256(UDS, TFW_DEVICEID_LABEL), in a handoff naming the soft
+         * tier. The measurement is --image-hash, or zero without one. */
+        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
+        uint8_t seed[TFW_BOOT_SEED_LEN];
+
+        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, image_hash, TFW_BOOT_MEASURE_LEN, cdi);
+        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, (const uint8_t *)TFW_DEVICEID_LABEL,
+                        TFW_DEVICEID_LABEL_LEN, seed);
+        tfw_boot_handoff_build(tfw_mock_handoff(), (uint8_t)TFW_CRYPTO_SOFTWARE,
+                              cdi, image_hash, 1u, cause);
+        tfw_boot_handoff_set_seed(tfw_mock_handoff(), seed);
+    } else if (have_image_hash) {
+        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
+
+        test_cdi(cdi);
+        tfw_boot_handoff_build(tfw_mock_handoff(), boot_tier,
+                              cdi, image_hash, 1u, cause);
+    }
+}
+
 void tfwsim_tier_seed(void)
 {
     tfw_model_reset();
@@ -307,25 +277,5 @@ void tfwsim_tier_seed(void)
     if (eeprom_image) {
         memcpy(tfw_mock_eeprom(), eeprom_image, eeprom_len);
     }
-    if (have_uds) {
-        /* What boot/tier/cdi_soft.c and boot/boot_main.c leave for this UDS:
-         * CDI = HMAC-SHA256(UDS, measurement), device_seed =
-         * HMAC-SHA256(UDS, TFW_DEVICEID_LABEL), in a handoff naming the soft
-         * tier. The measurement is --image-hash, or zero without one. */
-        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
-        uint8_t seed[TFW_BOOT_SEED_LEN];
-
-        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, image_hash, TFW_BOOT_MEASURE_LEN, cdi);
-        tfw_hmac_sha256(uds, (uint8_t)sizeof uds, (const uint8_t *)TFW_DEVICEID_LABEL,
-                        TFW_DEVICEID_LABEL_LEN, seed);
-        tfw_boot_handoff_build(tfw_mock_handoff(), (uint8_t)TFW_CRYPTO_SOFTWARE,
-                              cdi, image_hash, 1u, TFW_RESET_POWER_ON);
-        tfw_boot_handoff_set_seed(tfw_mock_handoff(), seed);
-    } else if (have_image_hash) {
-        uint8_t cdi[TFW_BOOT_MEASURE_LEN];
-
-        test_cdi(cdi);
-        tfw_boot_handoff_build(tfw_mock_handoff(), boot_tier,
-                              cdi, image_hash, 1u, TFW_RESET_POWER_ON);
-    }
+    tfwsim_tier_handoff(TFW_RESET_POWER_ON);
 }

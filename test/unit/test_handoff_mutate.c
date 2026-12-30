@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* The DICE handoff record (src/core/handoff.c over boot/boot_handoff.c's
  * parser) under mutation (issue #163).
  *

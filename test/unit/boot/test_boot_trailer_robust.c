@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * test_boot_trailer_robust.c -- the image trailer gate, the anti-rollback floor
  * and the handoff record, fed hostile input from a fixed seed (row secure-boot,

@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -169,14 +159,17 @@ func TestAttachLineVersionsKeepEachFieldInItsPlace(t *testing.T) {
 
 // -------------------------------------------------------------- what it reports
 
-// A backend built by NewBackend reports "tfw"; the "avr" name is the legacy
-// factory's (NewLegacyKeyProvider). That both names round-trip through the
-// store parser once registered is pinned in xkms/registration.
+// A backend and the key it lists carry the one registered name. That the name
+// round-trips through the store parser is pinned in xkms/registration.
 func TestTypeIsTFW(t *testing.T) {
 	b := newTestBackend(t, secureElementLink())
-
 	assert.Equal(t, types.BackendType("tfw"), b.Type())
-	assert.NotEqual(t, types.BackendType("avr"), b.Type())
+
+	keys, err := b.ListKeys(context.Background())
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	assert.Equal(t, "tfw", keys[0].Backend)
+	assert.Equal(t, types.StoreType("tfw"), keys[0].StoreType)
 }
 
 // The attestation level comes from the device's crypto tier and from nothing

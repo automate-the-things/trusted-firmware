@@ -83,7 +83,7 @@ static tfw_status_t i2c_up(void)
             return TFW_ERR_UNSUPPORTED;
         }
         /* The bus init takes SDA and SCL open-drain, so they are no longer
-         * MODE outputs a capture loops back (#48, Codex P1). A refused bus
+         * MODE outputs a capture loops back. A refused bus
          * takes no pad and releases nothing. */
         tfw_esp_gpio_release(TFW_ESP_I2C_SDA_GPIO);
         tfw_esp_gpio_release(TFW_ESP_I2C_SCL_GPIO);
@@ -175,7 +175,7 @@ static tfw_status_t spi_up(void)
             return TFW_ERR_UNSUPPORTED;
         }
         /* The bus init takes the MISO pad for the SPI input, so it is no
-         * longer a MODE output a capture loops back (#48, Codex P1). The bus
+         * longer a MODE output a capture loops back. The bus
          * is never torn down, so this runs once. */
         tfw_esp_gpio_release(TFW_ESP_SPI_MISO_GPIO);
         spi_bus_up = 1u;
@@ -211,16 +211,11 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
     /* CS is made an output here, as the AVR transfer does: gpio_set_level
      * does nothing on a pad whose output is off. The output enable takes the
      * pad off LEDC, so the pin is no longer the tone's or PWM-driven, as
-     * MODE does (#48); a refused CS keeps its routing and both. */
+     * MODE does; a refused CS keeps its routing and both. */
     if (gpio_set_direction((gpio_num_t)cs->gpio, GPIO_MODE_INPUT_OUTPUT) != ESP_OK) {
         return TFW_ERR_BAD_PIN;
     }
-#if TFW_FEATURE_TONE
-    tfw_esp_tone_release((int)cs->gpio);
-#endif
-#if TFW_FEATURE_PWM
-    tfw_esp_pwm_release((int)cs->gpio);
-#endif
+    tfw_esp_pad_release((int)cs->gpio);
     t.length    = (size_t)len * 8u;
     t.tx_buffer = wr;
     t.rx_buffer = rd;
@@ -244,19 +239,14 @@ static void ow_release(gpio_num_t n)
 }
 
 /* The open-drain output enable takes the pad off LEDC, so the pin is no
- * longer the tone's or PWM-driven, as MODE and the SPI CS do (#48). It
+ * longer the tone's or PWM-driven, as MODE and the SPI CS do. It
  * also ends MODE's output record there: the bus owns the pad now, so a
  * later capture on it is input-only and never drives the open-drain bus.
  * The pad is made open-drain first; a pin the driver refuses is BAD_PIN and
  * keeps its routing, its tone and its PWM. */
 static void ow_take(gpio_num_t n)
 {
-#if TFW_FEATURE_TONE
-    tfw_esp_tone_release((int)n);
-#endif
-#if TFW_FEATURE_PWM
-    tfw_esp_pwm_release((int)n);
-#endif
+    tfw_esp_pad_release((int)n);
     tfw_esp_gpio_release((int)n);
 }
 

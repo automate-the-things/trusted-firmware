@@ -3,7 +3,7 @@
 """Unit tests for the ATmega2560 soft tier shedding OTA (make scripts-test; #618).
 
 On the soft tier the 2560's OTA and store rows do not fit, and they shed OTA
-and the store, never the verifier (OTA requirement 37, CA m467): the one soft
+and the store, never the verifier (OTA requirement 37): the one soft
 row is atmega2560:soft:soft:p256-soft:0:0, and a row naming OTA or the store
 is refused at parse time. These tests read what make decides, without
 building: the dry run keeps make from remaking the ELF (-o), runs true for

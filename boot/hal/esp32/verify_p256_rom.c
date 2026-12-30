@@ -25,11 +25,8 @@
 #include "boot_measure.h"
 #include "boot_verify.h"
 #include "tfw/crypto.h"
-#include "tfw/progmem.h"
+#include "../../verify/p256_key.h"
 #include "rom/ecdsa.h"
-
-/* p256_key_slot.c, or the host test's own key: X || Y, big-endian. */
-extern const uint8_t tfw_boot_p256_key[64] TFW_PROGMEM;
 
 /* Each 32-byte half of a 64-byte pair, byte-reversed into out. */
 static void halves_le(uint8_t out[64], const uint8_t in[64])
@@ -62,16 +59,9 @@ tfw_status_t tfw_crypto_verify_image(const uint8_t digest[TFW_SHA256_LEN],
     uint8_t key_le[64];
     uint8_t sig_le[64];
     uint8_t verified[ETS_DIGEST_SHA256_LEN];
-    uint8_t erased = 0xFFu;
-    uint8_t i;
     int     ok;
 
-    for (i = 0u; i < 64u; i++) {
-        key[i]  = (uint8_t)tfw_pgm_far_u8(tfw_boot_p256_key, &tfw_boot_p256_key[i]);
-        erased &= key[i];
-    }
-    /* No key provisioned is a refusal, never a pass. */
-    if (erased == 0xFFu) {
+    if (tfw_boot_p256_key_load(key) != TFW_OK) {
         return TFW_ERR_CRYPTO;
     }
 

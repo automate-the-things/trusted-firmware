@@ -34,8 +34,8 @@ RAM_BASE       := $(TFM_NS_DATA_START)
 RAM_END        := $(shell printf '0x%X' $$(( $(TFM_NS_DATA_START) + $(TFM_NS_DATA_SIZE) - 1 )))
 endif
 
-# The core clock, TFW_CM_CPU_HZ in board_profile.h.
-F_CPU          := 64000000
+# The core clock, TFW_CM_CPU_HZ in board_profile.h: the HSI, or under TF-M the clock its BL2 leaves.
+F_CPU          := $(if $(filter 1,$(TFM_NS)),240000000,64000000)
 
 # The region tfw-boot measures (mk/release.mk's provenance): the application slot, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h, which boot/hal/cortex-m reads by address.
 FWHASH_BASE    := $(APP_BASE)

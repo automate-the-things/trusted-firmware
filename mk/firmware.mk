@@ -33,6 +33,15 @@ SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "secti
 
 include mk/arch/$(ARCH).mk
 
+# These choose what an image links and where, and the board's profile.mk or its architecture sets them. One that neither sets would be taken from the caller's environment with no message, so it is refused here, after both and before the first use below. A file's own value has the origin "file", and a command-line one (OTA_MANIFEST=0) keeps "command line" in a sub-make: neither is refused.
+BOARD_FACTS     := ARCH_OTA_SRCS BOARD_OTA_GATE_SRCS BOARD_REFUSED_TIERS BOOT_SECTION OTA_MANIFEST
+BOARD_FACTS_ENV := $(strip $(foreach v,$(BOARD_FACTS),$(if $(filter environment,$(origin $(v))),$(v))))
+ifneq ($(BOARD_FACTS_ENV),)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. $(BOARD_FACTS_ENV) came from the environment, and boards/$(BOARD)/profile.mk or mk/arch/$(ARCH).mk sets what a board links; unset it)
+endif
+# make exports a name it found in the environment with the value a file gave it, so this board's would reach the sub-make of another (firmware-matrix-list), which would refuse it and drop that board's rows. A command-line value still goes down, in MAKEFLAGS.
+unexport $(BOARD_FACTS)
+
 # Where this architecture's register-level code lives.
 HAL_DIR := src/hal/$(ARCH)
 # What an application gets of it: the architecture's hal_types.h and no other header.
@@ -155,7 +164,8 @@ HAL_OPTIONAL := $(foreach d,$(HAL_DIR) $(HAL_SOC_DIR),$(d)/hal_tone.c $(d)/hal_p
                   $(d)/hal_bus.c $(d)/hal_uart.c $(d)/hal_uart_soft.c $(d)/hsm_port.c \
                   $(d)/hsm_intake.c $(d)/hal_eeprom.c $(d)/hal_eth_netif.c \
                   $(d)/hal_eth_wire.c $(d)/hal_eth_wire_tcp.c \
-                  $(d)/hal_eth_sign_yield.c) $(ARCH_HAL_OPTIONAL) \
+                  $(d)/hal_eth_sign_yield.c \
+                  $(d)/hal_clock.c $(d)/hal_clock_tfm.c) $(ARCH_HAL_OPTIONAL) \
                 $(SOC_EEPROM_SRCS_$(SOC))
 
 # Provisioning commands are a JIG image, never a production one.
@@ -175,7 +185,7 @@ CRYPTO ?= soft
 
 # A tier a board's profile refuses (BOARD_REFUSED_TIERS) is not built, not even on request: the ATmega328P is supported only with a secure element, so CRYPTO=soft there, or CRYPTO=auto with the soft root linked beside the element, is an image nobody supports.
 ifneq ($(filter $(CRYPTO),$(BOARD_REFUSED_TIERS)),)
-$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with its $(BOARD_TIERS) tier (owner ruling 2026-10-17, m522))
+$(error CRYPTO=$(CRYPTO) is refused on $(BOARD) -- the board is supported only with a secure element, its $(BOARD_TIERS) tier)
 endif
 
 # MEASURE_SOFT_CSR=1 (the soft tier, below) measures the one soft AVR row left, the ATmega2560's.
@@ -183,7 +193,7 @@ MEASURE_SOFT_CSR       ?= 0
 MEASURE_SOFT_CSR_BOARD := atmega2560
 ifeq ($(MEASURE_SOFT_CSR),1)
 ifneq ($(BOARD),$(MEASURE_SOFT_CSR_BOARD))
-$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures the $(MEASURE_SOFT_CSR_BOARD) soft row only (owner ruling 2026-10-17, m522))
+$(error MEASURE_SOFT_CSR=1 is refused on $(BOARD) -- it measures what ATTEST_CSR costs a soft image on the $(MEASURE_SOFT_CSR_BOARD)'s budget only)
 endif
 ifneq ($(CRYPTO),soft)
 $(error MEASURE_SOFT_CSR=1 measures CRYPTO=soft, not CRYPTO=$(CRYPTO))
@@ -322,15 +332,17 @@ TFM_NS_SRCS :=
 TFM_NS_LIBS :=
 FW_SLOT_TFW_BOOT  = $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 endif
+# The SoC's core clock, on a SoC that has it apart (stm32h5): set by this image, or under TF-M left as its BL2 set it.
+CLOCK_SRCS := $(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/$(if $(filter 1,$(TFM_NS)),hal_clock_tfm.c,hal_clock.c)))
 
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
 ifeq ($(OTA_MANIFEST),1)
-$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the manifest check stays off the ATmega328P and ATmega32U4 (owner queue 176, option (a)); the image is left to tfw-boot's signature. See docs/ota/engineering.md)
+$(error OTA_MANIFEST=1 is refused on $(BOARD) -- the ATmega328P and ATmega32U4 link no manifest reader: tfw-boot checks the signature in the image's trailer at every boot. See docs/ota/engineering.md)
 endif
 endif
 ifneq ($(filter $(CRYPTO)$(OTA_MANIFEST),atecc608a1 auto1),)
-MANIFEST_SRCS := src/core/suit.c
+MANIFEST_SRCS := src/core/suit.c src/core/suit_sig_classical.c
 else
 MANIFEST_SRCS :=
 endif
@@ -490,8 +502,9 @@ endif
 endif
 # The tamper-response engine, by file selection: a board whose profile.mk says HSM := 1 links the engine, its SUIT reader, the channel's commands (HSM_* in commands.def) and the loop main.c polls, behind the SoC's hsm_port.c (in HAL_SOC_DIR, HAL_OPTIONAL so it is linked here and nowhere else).
 ifeq ($(HSM)$(CRYPTO),1soft)
-HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_payload.c \
+HSM_SRCS := src/core/suit.c src/core/suit_sig_classical.c src/core/suit_integrated.c src/core/hsm_payload.c \
             src/core/hsm_engine.c src/core/hsm_cmd.c src/core/hsm_loop.c \
+            src/core/hsm_notice.c src/core/crc32.c \
             src/core/hsm_record.c src/core/hsm_store_ram.c \
             src/crypto/soft/verify_p256.c src/third_party/micro-ecc/uECC.c \
             $(wildcard $(HAL_SOC_DIR)/hsm_port.c) $(wildcard $(HAL_SOC_DIR)/hsm_intake.c)
@@ -739,7 +752,8 @@ else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
 
-# Sorted, not wildcard-ordered.
+# Sorted, not wildcard-ordered. An SoC whose SCMI channel checks a CRC-32
+# (scmi_mu.c) links crc32.c, with the tamper-response engine or without it.
 FW_SRCS := $(sort \
   src/main.c \
   src/proto/crc16.c src/proto/frame.c src/proto/transport.c $(LINK_SRCS) \
@@ -750,7 +764,8 @@ FW_SRCS := $(sort \
   src/caps/analog.c $(STORAGE_SRCS) $(EEPROM_HAL_SRCS) src/caps/attest.c \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
   $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
-  $(BOARD_DIR)/board.c $(UART_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(BOARD_DIR)/board.c $(UART_SRCS) $(CLOCK_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(if $(HAL_SOC_DIR),$(if $(wildcard $(HAL_SOC_DIR)/scmi_mu.c),src/core/crc32.c)) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))

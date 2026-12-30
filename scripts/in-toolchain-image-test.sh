@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/in-toolchain-image.sh's CPU bound: the stage's --cpus, GOMAXPROCS and GOFLAGS=-p all take the computed bound, capped at the daemon's NCPU when `docker info` reports a positive integer below it; empty, 0, malformed or failed output leaves the bound as it was. It also covers the IN_IMAGE_UID guard: 0 and a zero-padded 00 are refused.
+# Tests for scripts/in-toolchain-image.sh's CPU bound: the stage's --cpus, GOMAXPROCS and GOFLAGS=-p all take the computed bound, capped at the daemon's NCPU when `docker info` reports a positive integer below it; empty, 0, malformed or failed output leaves the bound as it was. The cap of IN_IMAGE_CPUS_MAX (default 8) is raised for those cases and has its own. It also covers the IN_IMAGE_UID guard: 0 and a zero-padded 00 are refused.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,21 +52,23 @@ cpus_are() {
   fi
 }
 
-cpus_are "host 128, daemon 80" 80 IN_IMAGE_CPUS=128 STUB_NCPU=80
+cpus_are "host 128, daemon 80" 80 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=80
 cpus_are "requested 4, daemon 80" 4 IN_IMAGE_CPUS=4 STUB_NCPU=80
-cpus_are "daemon equal to the bound" 16 IN_IMAGE_CPUS=16 STUB_NCPU=16
-cpus_are "daemon output empty" 128 IN_IMAGE_CPUS=128 STUB_NCPU=
-cpus_are "daemon output 0" 128 IN_IMAGE_CPUS=128 STUB_NCPU=0
-cpus_are "daemon output malformed" 128 IN_IMAGE_CPUS=128 STUB_NCPU=abc
-cpus_are "docker info fails with no output" 128 IN_IMAGE_CPUS=128 STUB_NCPU= STUB_NCPU_RC=1
+cpus_are "daemon equal to the bound" 16 IN_IMAGE_CPUS=16 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=16
+cpus_are "daemon output empty" 128 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=
+cpus_are "daemon output 0" 128 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=0
+cpus_are "daemon output malformed" 128 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=abc
+cpus_are "docker info fails with no output" 128 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU= STUB_NCPU_RC=1
 # An unreachable daemon: the CLI still renders the template (NCPU 0) and exits 1.
-cpus_are "docker info fails printing 0" 128 IN_IMAGE_CPUS=128 STUB_NCPU=0 STUB_NCPU_RC=1
+cpus_are "docker info fails printing 0" 128 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=0 STUB_NCPU_RC=1
 # A failed lookup that still prints a positive count must not cap: only a zero exit counts.
-cpus_are "docker info fails printing 80" 128 IN_IMAGE_CPUS=128 STUB_NCPU=80 STUB_NCPU_RC=1
+cpus_are "docker info fails printing 80" 128 IN_IMAGE_CPUS=128 IN_IMAGE_CPUS_MAX=999 STUB_NCPU=80 STUB_NCPU_RC=1
+cpus_are "host 128, no cap set" 8 IN_IMAGE_CPUS=128 STUB_NCPU=80
+cpus_are "daemon below the cap" 4 IN_IMAGE_CPUS=128 STUB_NCPU=4
 
 # A bad IN_IMAGE_CPUS is refused before the daemon is asked.
 run IN_IMAGE_CPUS=abc STUB_NCPU=80
-if [ "$rc" = 2 ] && grep -q 'IN_IMAGE_CPUS must be a positive integer: abc' "$D/out" && [ ! -s "$D/state/calls" ]; then
+if [ "$rc" = 2 ] && grep -q 'IN_IMAGE_CPUS must be a positive integer from 1 to 999999: abc' "$D/out" && [ ! -s "$D/state/calls" ]; then
   ok "a bad IN_IMAGE_CPUS is refused with no docker call"
 else bad "a bad IN_IMAGE_CPUS is refused with no docker call (rc=$rc)"; cat "$D/out"; fi
 
@@ -82,7 +84,7 @@ if [ "$rc" = 2 ] && grep -q 'IN_IMAGE_UID must be a non-root numeric uid: 0' "$D
 else bad "IN_IMAGE_UID=0 is refused with no docker call (rc=$rc)"; cat "$D/out"; fi
 
 run IN_IMAGE_CPUS=00 STUB_NCPU=80
-if [ "$rc" = 2 ] && grep -q 'IN_IMAGE_CPUS must be a positive integer: 00' "$D/out" && [ ! -s "$D/state/calls" ]; then
+if [ "$rc" = 2 ] && grep -q 'IN_IMAGE_CPUS must be a positive integer from 1 to 999999: 00' "$D/out" && [ ! -s "$D/state/calls" ]; then
   ok "a zero-padded IN_IMAGE_CPUS is refused with no docker call"
 else bad "a zero-padded IN_IMAGE_CPUS is refused with no docker call (rc=$rc)"; cat "$D/out"; fi
 

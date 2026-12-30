@@ -15,7 +15,7 @@
 # socket, so internal/peer resets the guest with QMP system_reset where it
 # pulses DTR on a real board. The suite itself is unchanged.
 #
-# Two boots, each a QEMU of its own:
+# The boots, each a QEMU of its own:
 #
 #   boot.bin, the image cm_image provisions with a UDS, runs the suite's
 #   soft-tier rows (e2e_firmware_test.go) and the dice and attestcsr rows
@@ -68,7 +68,7 @@
 #
 # is the board's store row instead (mk/arch/cortex-m-targets.mk
 # cortex-m-qemu-store-wire): tfw-boot built with BOOT_STORE=1 and app.bin the
-# application with the stager (OTA_STAGE=1). Two boots again:
+# application with the stager (OTA_STAGE=1). Two boots:
 #
 #   staging runs the firmware, OTA and app rows on it. The image stages, so
 #   the OTA gate row runs its stager legs, OTA_CONFIRM refused as unknown;
@@ -147,6 +147,17 @@
 # TestQEMUPulseTimeout (sdk/go/cmd/tfwctl/pulse_qemu_test.go): PULSE_IN and
 # PULSE_CAPTURE on a pin QEMU does not drive, so each times out.
 #
+#   qemu_wire_test.sh <dir> <machine> <board> v3
+#
+# is mps2-an505's version-3 row (cortex-m-qemu-v3-wire): the base row's
+# tfw-boot and the application built with ALIAS_UCCS_V3=1. Two boots: v3-record
+# runs TestFirmwareAliasCarriesTheRecordDigest, which compares the
+# certificate's record digest with the record HSM_RECORD_READ answers, before
+# and after a reported signal; v3-layers runs
+# TestQEMUVersion3NamesTheRunningFirmware
+# (sdk/go/cmd/tfwctl/device_layers_qemu_test.go): the claims set is version 3
+# and its one layer is the running image's measurement.
+#
 # A failed row leaves its guest's registers at the end of the boot's QEMU log
 # (regs below), so a guest that stopped answering says where it stopped.
 #
@@ -155,8 +166,8 @@
 # in the suite is bounded, and the trap kills QEMU on every exit.
 set -eu
 
-usage() { echo "usage: qemu_wire_test.sh <dir> <machine> <board> [store|ab|spi|i2c|tone|onewire|pulse|pwm]" >&2; exit 2; }
-case $#:${4:-} in 3: | 4:store | 4:ab | 4:spi | 4:i2c | 4:tone | 4:onewire | 4:pulse | 4:pwm) ;; *) usage ;; esac
+usage() { echo "usage: qemu_wire_test.sh <dir> <machine> <board> [store|ab|spi|i2c|tone|onewire|pulse|pwm|v3]" >&2; exit 2; }
+case $#:${4:-} in 3: | 4:store | 4:ab | 4:spi | 4:i2c | 4:tone | 4:onewire | 4:pulse | 4:pwm | 4:v3) ;; *) usage ;; esac
 dir=$1
 machine=$2
 board=$3
@@ -169,19 +180,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$dir/addrs.env"
 
-# The sockets in a short directory of their own: a Unix socket's path is
-# limited to about a hundred bytes, which a CI checkout's build path can pass.
-sockdir=$(mktemp -d)
-pid=
-
-stop() {
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        timeout 10 tail --pid="$pid" -f /dev/null || true
-    fi
-    pid=
-}
-trap 'stop; rm -rf "$sockdir"' EXIT
+# $sockdir, $pid and stop.
+# shellcheck source=test/integration/cortex-m/qemu_common.sh
+. "$here/qemu_common.sh"
 
 # boot <name> <boot image>: boot <boot image> under QEMU, and name its pty
 # and QMP socket in $pty and $qmp.
@@ -258,7 +259,7 @@ wire() {
     alive
 }
 
-# cycle <name> <test>: boot boot.bin under QEMU, run the one OTA test <test>
+# cycle <name> <test>: boot boot.bin under QEMU, run the one test <test>
 # against it, and stop QEMU.
 cycle() {
     boot "$1" boot.bin
@@ -306,6 +307,9 @@ elif [ "$row" = onewire ]; then
     cycle onewire TestQEMUOneWire
 elif [ "$row" = pulse ]; then
     cycle pulse TestQEMUPulseTimeout
+elif [ "$row" = v3 ]; then
+    wire v3-record boot.bin '^TestFirmware(AliasCarriesTheRecordDigest)$'
+    cycle v3-layers TestQEMUVersion3NamesTheRunningFirmware
 else
     wire provisioned boot.bin "^TestFirmware($firmware|$refuse|$dice|$csr|$app)\$"
     wire unprovisioned boot-unprovisioned.bin "^TestFirmware($unprovisioned)\$"

@@ -125,6 +125,26 @@ static void test_a_write_across_a_sector_boundary_writes_both(void)
     TEST_ASSERT_EQUAL_MEMORY(page, &flash[addr - TFW_RP_XIP_BASE], sizeof page);
 }
 
+/* A span over the end of one sector, the whole of the next and the start of a
+ * third: every byte of the flash outside it is as setUp left it. */
+static void test_a_write_changes_no_byte_outside_its_span(void)
+{
+    static uint8_t data[TFW_RP_FLASH_SECTOR + 300u];
+    const uint32_t start = 2u * TFW_RP_FLASH_SECTOR - 100u;
+    uint32_t i;
+
+    memset(data, 0x5A, sizeof data);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_rp_flash_update(TFW_RP_XIP_BASE + start, data,
+                                                      sizeof data, FLASH_END));
+    TEST_ASSERT_EQUAL_MEMORY(data, &flash[start], sizeof data);
+    for (i = 0u; i < FLASH_LEN; i++) {
+        if (i - start >= sizeof data && flash[i] != (uint8_t)(i * 13u + 5u)) {
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_HEX32(FLASH_LEN, i);       /* else the first byte changed */
+}
+
 /* The last byte of the flash is writable; one past it is not. */
 static void test_the_last_sector_is_writable(void)
 {
@@ -267,6 +287,7 @@ int main(void)
     RUN_TEST(test_a_platform_write_changes_its_bytes_and_no_others);
     RUN_TEST(test_an_unchanged_write_erases_nothing);
     RUN_TEST(test_a_write_across_a_sector_boundary_writes_both);
+    RUN_TEST(test_a_write_changes_no_byte_outside_its_span);
     RUN_TEST(test_the_last_sector_is_writable);
     RUN_TEST(test_an_address_outside_the_flash_is_refused);
     RUN_TEST(test_the_boot_entry_writes_the_last_byte_of_the_part);

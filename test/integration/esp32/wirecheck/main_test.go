@@ -6,7 +6,6 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"regexp"
@@ -45,33 +44,8 @@ func TestConfirmMessageIsTheConfirmPayload(t *testing.T) {
 	}
 }
 
-// image builds an ESP-IDF image with one segment, its appended SHA-256 and a
-// trailer v1 carrying version, as l0_seal.py lays it out.
-func image(version uint32, measurement []byte) []byte {
-	img := make([]byte, espHeaderLen)
-	img[0], img[1], img[espHashAppended] = espMagic, 1, 1
-	img = binary.LittleEndian.AppendUint32(img, 0x3C000000) // load address
-	img = binary.LittleEndian.AppendUint32(img, 37)         // length
-	img = append(img, make([]byte, 37)...)
-	for len(img)%16 != 15 {
-		img = append(img, 0)
-	}
-	img = append(img, 0xEF) // the checksum byte
-	digest := sha256.Sum256(img)
-	img = append(img, digest[:]...)
-	tr := make([]byte, trailerLen)
-	binary.LittleEndian.PutUint32(tr, trailerMagic)
-	binary.LittleEndian.PutUint16(tr[trVersion:], trailerVersion)
-	binary.LittleEndian.PutUint32(tr[trImageVersion:], version)
-	if measurement == nil {
-		measurement = digest[:]
-	}
-	copy(tr[trMeasurement:], measurement)
-	return append(img, tr...)
-}
-
 func TestTrailerOfFindsTheTrailerAfterTheDigest(t *testing.T) {
-	img := image(2, nil)
+	img := imageOf([]int{37}, 2)
 	version, m, err := trailerOf(img)
 	if err != nil {
 		t.Fatal(err)
@@ -83,19 +57,19 @@ func TestTrailerOfFindsTheTrailerAfterTheDigest(t *testing.T) {
 }
 
 func TestTrailerOfRefuses(t *testing.T) {
-	short := image(1, nil)
-	noHash := image(1, nil)
+	short := imageOf([]int{37}, 1)
+	noHash := imageOf([]int{37}, 1)
 	noHash[espHashAppended] = 0
-	notESP := image(1, nil)
+	notESP := imageOf([]int{37}, 1)
 	notESP[0] = 0
-	noMagic := image(1, nil)
+	noMagic := imageOf([]int{37}, 1)
 	noMagic[len(noMagic)-trailerLen] ^= 1
 	for name, img := range map[string][]byte{
 		"not an ESP-IDF image": notESP,
 		"no appended SHA-256":  noHash,
 		"ends before trailer":  short[:len(short)-1],
 		"no trailer magic":     noMagic,
-		"measurement differs":  image(1, make([]byte, 32)),
+		"measurement differs":  imageOf([]int{37}, 1, make([]byte, 32)...),
 	} {
 		if _, _, err := trailerOf(img); err == nil {
 			t.Errorf("%s: no error", name)

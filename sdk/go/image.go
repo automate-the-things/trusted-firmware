@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
 package tfw
 
 import (
@@ -19,9 +22,10 @@ const (
 	ImageTrailerLen = 128
 	// ImageTrailerVersion is TFW_BOOT_TRAILER_VERSION, the one layout read.
 	ImageTrailerVersion = 1
-	// ImageEnvelopeMax is TFW_SUIT_ENVELOPE_MAX (src/core/suit.h), the longest
-	// manifest envelope the device reads.
-	ImageEnvelopeMax = 320
+	// ImageEnvelopeMax is TFW_SUIT_ENVELOPE_LIMIT (src/core/suit.h), the
+	// longest manifest envelope any board reads. A board with one signature
+	// reads at most 320 bytes and refuses a longer one itself.
+	ImageEnvelopeMax = 2176
 	// imageTrailerMagic is TFW_BOOT_TRAILER_MAGIC, 'T','F','I','M' little-endian.
 	imageTrailerMagic = 0x4D494654
 	// imageNoEnvelope is the length erased padding reads as.

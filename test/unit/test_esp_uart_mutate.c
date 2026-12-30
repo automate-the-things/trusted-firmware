@@ -108,7 +108,7 @@ tfw_status_t tfw_esp_eth_start(void)
 
 /* The operator session (src/core/auth_session.c on the P4) is not this
  * suite's: what it holds is that every host the wire lets go ends it, once,
- * and a host refused at the door ends nothing (#607, Codex round 2). */
+ * and a host refused at the door ends nothing (#607). */
 static unsigned session_ends;
 
 void tfw_auth_session_init(void)

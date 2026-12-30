@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The no-boot stand-ins (#130): what a build without tfw-boot links in place
  * of the handoff, the platform block, the stager and PREV. What they answer is
@@ -76,9 +78,18 @@ static void test_platform_operator_pubkey_is_all_zero_and_no_wider(void)
 
 static void test_stage_init_is_safe_to_call_twice(void)
 {
-    tfw_stage_init();
-    tfw_stage_init();
-    TEST_PASS();
+    uint8_t  hash[TFW_BOOT_MEASURE_LEN];
+    uint32_t version = 0xA5A5A5A5u;
+    unsigned i;
+
+    memset(hash, 0xA5, sizeof hash);
+    for (i = 0u; i < 2u; i++) {
+        tfw_stage_init();
+        TEST_ASSERT_EQUAL_UINT8(0u, tfw_stage_install_pending());
+        TEST_ASSERT_EQUAL_INT(TFW_ERR_BAD_STATE, tfw_stage_marked(hash, &version, 1u));
+    }
+    TEST_ASSERT_EACH_EQUAL_UINT8(0xA5u, hash, sizeof hash);
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, version);
 }
 
 /* No stager: no reset of this image installs, and RESET stops the application

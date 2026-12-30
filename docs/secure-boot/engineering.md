@@ -56,7 +56,8 @@ void tfw_boot_hand_over(const tfw_boot_verdict_t *v);
 // Same loop, entered by the application's request, bounded: returns when any of
 // idle_polls / idle_bytes (restarted by accepted OTA frames) or max_polls /
 // max_bytes (never restarted) is spent, or on the first OTA_END that does not
-// verify. 0 disables a bound. recovery_halt.c (BOOT_OTA=0) returns at once.
+// verify. 0 disables a bound. boot/recovery/session_none.c (BOOT_OTA=0) returns
+// at once.
 typedef struct { uint32_t idle_polls, idle_bytes, max_polls, max_bytes; }
     tfw_boot_session_limits_t;
 void tfw_boot_session_open(tfw_boot_platform_t *plat,
@@ -293,7 +294,7 @@ Selected in `mk/boot.mk`, each resolving to exactly one linked file set:
 | `BOOT_TIER` | `soft`, `atecc608a`, `enclave` | `atecc608a` on a 4096-byte section, else `soft` | `boot/tier/cdi_{soft,atecc}.c`; `enclave` links `boot/hal/cortex-m/mcxn94x/boot_els.c` |
 | `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER` (`soft` for `enclave`) | `boot/measure/measure_{soft,atecc608a}.c` |
 | `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | `ed25519-donna` for the `bootloader-budget` and `boot-core-size` goals, else `atecc608a` when `BOOT_TIER=atecc608a`, else `p256-soft` | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
-| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` (+ `frame.c` on Cortex-M) |
+| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` + `boot/recovery/session_none.c` (+ `frame.c` on Cortex-M) |
 | `BOOT_STORE` | `0`, `1` | `0` | `boot_stage.c`, `boot_cose.c`, `boot_ota_store_$(ARCH).c`, or `boot_stage_none.c` |
 | `BOOT_AB` | `0`, `1` | the board profile: `1` on the 2560, `0` on the MPS2 boards (`BOOT_AB_OPTIONAL=1`) | with `BOOT_OTA=1` or `BOOT_STORE=1`, `boot_swap.c` + `boot_cose.c` |
 | `BOOT_PREV` | `0`, `1` | `1` (`0` in the 328P profile) | `boot_prev.c` when `BOOT_STORE=1` and `BOOT_AB` is not `1` |
@@ -325,6 +326,7 @@ mps2-an500:soft:soft:p256-soft:0:0
 mps2-an500:soft:soft:p256-soft:0:1
 mps2-an500:soft:soft:p256-soft:0:1:ab
 stm32h573i-dk:soft:soft:p256-soft:0:0
+nucleo-h563zi:soft:soft:p256-soft:0:0
 rp2350-pico2w:soft:soft:p256-soft:0:0
 nrf54l15-dk:soft:soft:p256-soft:0:0
 frdm-mcxn947:soft:soft:p256-soft:0:0
@@ -360,6 +362,13 @@ that use it:
   valid and tampered.
 - `test_boot_ota.c` covers the state machine's failure cases: a truncated
   transfer, a failing page write, an out-of-order offset.
+- `test/unit/test_rp2350_soc.c` (`make host-test`) pins the two IMAGE_DEF
+  blocks of `src/hal/cortex-m/rp2350/soc_calc.h` to literal words. The RP2350's
+  boot ROM reads one of them before it starts `tfw-boot`. The build links the
+  unsigned block; `test_signed_image_def_equals_its_vector` pins the signed
+  one, which no image links. Its key and signature are published P-256 values
+  (RFC 6979 A.2.5) that fill the fields: the ROM takes secp256k1, so the vector
+  proves the layout and not a signature.
 - `test_boot_policy.c` includes `test_a_relabelled_version_is_refused` — a
   genuine old image relabelled with a high version, refused because the
   version sits inside the signed span.

@@ -23,7 +23,8 @@
 #endif
 
 #if TFW_L0_FUSE_FLOOR
-/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
+/* The fuse-backed floor, read only: l0_floor_fuse.c, which layer 0 and the
+ * application both link. Only a flag-on build calls it. */
 tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
 #endif
 
@@ -74,9 +75,9 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
  * software floor, which holds image_version alone. TFW_ERR_PROTECTED_REGION
  * when it is above the trailer's image_version: the eFuse would then rise past
  * what the signed trailer names. Flag on, also when it is below the fuse
- * floor, read by the board HAL's read-only tfw_l0_fuse_floor_read, declared
- * above and defined in boot_hal_esp32.c over esp_efuse_read_secure_version; a
- * failed fuse read is returned (fail closed: the caller boots nothing).
+ * floor, read by the read-only tfw_l0_fuse_floor_read above; a failed fuse
+ * read is returned (fail closed: layer 0 boots nothing, the application
+ * activates nothing).
  */
 tfw_status_t tfw_l0_secure_version_check(uint32_t secure_version, uint32_t image_version);
 

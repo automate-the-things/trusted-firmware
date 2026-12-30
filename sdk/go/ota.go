@@ -28,7 +28,7 @@ const (
 // by every image that stages into the store; OTA_INFO and OTA_CONFIRM only by
 // one whose tfw-boot runs the trial. An image without them answers
 // StatusErrUnknownCmd. OTA_INFO is serial only; the other three are on the
-// Ethernet allow-list too (owner ruling 1881 TF-1), and an OTA_AUTH authorizes
+// Ethernet allow-list too, and an OTA_AUTH authorizes
 // only on the connection that sent it.
 const (
 	CmdOTAInfo     Cmd = 0x6C // [slot:1] -> 44 bytes, see SlotInfo

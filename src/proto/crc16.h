@@ -27,11 +27,6 @@
  *     the same link-time substitution the rest of the HAL uses: the object list picks
  *     the definition, not a conditional inside this file.
  *
- * This used to be one function with a comment promising exactly this split
- * "if the cycle budget ever shows this mattering" -- #12 measured 102.5
- * cycles/byte against the fourteen-instruction alternative, which is the
- * measurement that comment was waiting for.
- *
  * Note the name of the avr-libc routine is misleading: that function is the
  * generic MSB-first 0x1021 update, and it is the INITIAL VALUE that picks the
  * variant -- 0x0000 yields XMODEM, 0xFFFF yields CCITT-FALSE, which is what
@@ -47,7 +42,8 @@
 /* The published check value: the CRC of the nine ASCII bytes "123456789".
  * Pinned in the test suite so a change to this file that alters the wire is a
  * test failure rather than a field incident. Both definitions of
- * tfw_crc16_update above must produce it. */
+ * tfw_crc16_update, src/proto/crc16_update.c and src/hal/avr/hal_crc16.c, must
+ * produce it. */
 #define TFW_CRC16_CHECK 0x29B1u
 
 /* Folds one byte into a running CRC. Exactly one of src/proto/crc16_update.c

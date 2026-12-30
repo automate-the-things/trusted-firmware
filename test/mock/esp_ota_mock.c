@@ -19,8 +19,8 @@
 mock_esp_t mock_esp;
 
 static const esp_partition_t slots[2] = {
-    { NULL, 0, 0x10, 0x20000u, MOCK_ESP_SLOT_LEN, 4096u, "ota_0", false, false },
-    { NULL, 0, 0x11, 0x20000u + MOCK_ESP_SLOT_LEN, MOCK_ESP_SLOT_LEN, 4096u, "ota_1", false, false },
+    { NULL, 0, 0x10, 0x20000u, MOCK_ESP_SLOT_LEN, MOCK_ESP_SECTOR, "ota_0", false, false },
+    { NULL, 0, 0x11, 0x20000u + MOCK_ESP_SLOT_LEN, MOCK_ESP_SLOT_LEN, MOCK_ESP_SECTOR, "ota_1", false, false },
 };
 
 static uint8_t  target;   /* the slot the open handle writes */
@@ -57,6 +57,25 @@ void mock_esp_image(uint8_t *buf, uint32_t len, uint32_t secure_version)
     put32(&buf[0x20], ESP_APP_DESC_MAGIC_WORD);
     put32(&buf[0x24], secure_version);
     digest(buf, len - 32u, &buf[len - 32u]);
+}
+
+uint32_t mock_esp_sealed_len(uint32_t at, uint16_t env_len)
+{
+    const uint32_t sectors = (at + 2u + env_len + MOCK_ESP_SECTOR - 1u) / MOCK_ESP_SECTOR;
+
+    return (sectors + 1u) * MOCK_ESP_SECTOR;
+}
+
+void mock_esp_seal(uint8_t *buf, uint32_t at, uint16_t env_len)
+{
+    const uint32_t env = at + 2u;
+    const uint32_t sig = mock_esp_sealed_len(at, env_len) - MOCK_ESP_SECTOR;
+
+    buf[at]      = (uint8_t)env_len;
+    buf[at + 1u] = (uint8_t)(env_len >> 8);
+    memset(&buf[env], 0x5C, env_len);
+    memset(&buf[env + env_len], 0xFF, sig - env - env_len);
+    memset(&buf[sig], 0xE7, MOCK_ESP_SECTOR);
 }
 
 void mock_esp_reset(void)
@@ -147,6 +166,7 @@ esp_err_t esp_ota_begin(const esp_partition_t *partition, size_t image_size,
 esp_err_t esp_ota_write(esp_ota_handle_t handle, const void *data, size_t size)
 {
     const uint8_t *p = data;
+    uint32_t       at;
 
     mock_esp.writes++;
     if (!held(handle)) {
@@ -160,6 +180,10 @@ esp_err_t esp_ota_write(esp_ota_handle_t handle, const void *data, size_t size)
     }
     if (size > MOCK_ESP_SLOT_LEN - wrote) {
         return ESP_ERR_INVALID_SIZE;
+    }
+    for (at = (wrote + MOCK_ESP_SECTOR - 1u) / MOCK_ESP_SECTOR * MOCK_ESP_SECTOR;
+         at < wrote + size; at += MOCK_ESP_SECTOR) {
+        memset(&mock_esp.flash[target][at], 0xFF, MOCK_ESP_SECTOR);
     }
     memcpy(&mock_esp.flash[target][wrote], p, size);
     wrote += (uint32_t)size;
@@ -184,14 +208,14 @@ esp_err_t esp_ota_end(esp_ota_handle_t handle)
         return ESP_ERR_OTA_VALIDATE_FAILED;
     }
     n = image_end(target);
-    if (n <= 32u || n > wrote) {
+    if (n <= 32u || n > MOCK_ESP_SLOT_LEN) {
         return ESP_ERR_OTA_VALIDATE_FAILED;
     }
     digest(mock_esp.flash[target], n - 32u, want);
     if (memcmp(want, &mock_esp.flash[target][n - 32u], 32u) != 0) {
         return ESP_ERR_OTA_VALIDATE_FAILED;
     }
-    mock_esp.len[target] = wrote;
+    mock_esp.len[target] = n > wrote ? n : wrote;
     return ESP_OK;
 }
 
@@ -255,6 +279,7 @@ esp_err_t esp_ota_get_partition_description(const esp_partition_t *partition,
 {
     int i = slot_of(partition);
 
+    mock_esp.desc_reads++;
     if (i < 0 || app_desc == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -272,6 +297,7 @@ esp_err_t esp_partition_get_sha256(const esp_partition_t *partition, uint8_t *sh
 {
     int i = slot_of(partition);
 
+    mock_esp.sha_reads++;
     if (i < 0 || sha_256 == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -290,7 +316,10 @@ esp_err_t esp_partition_read(const esp_partition_t *partition, size_t src_offset
         return ESP_ERR_INVALID_ARG;
     }
     if (mock_esp.read_err != ESP_OK) {
-        return mock_esp.read_err;
+        if (mock_esp.read_skip == 0u) {
+            return mock_esp.read_err;
+        }
+        mock_esp.read_skip--;
     }
     memcpy(dst, &mock_esp.flash[i][src_offset], size);
     return ESP_OK;

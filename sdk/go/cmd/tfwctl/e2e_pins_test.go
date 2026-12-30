@@ -116,6 +116,17 @@ var peerBoards = map[string]peerBoard{
 		spiSelect: -1,
 		pwmHz:     1000, // TFW_H5_PWM_HZ
 	},
+	// boards/nucleo-h563zi/board.c: three pins, the user LEDs LD1 (PB0), LD2
+	// (PF4) and LD3 (PG4). No ADC, no PWM, and USART3 is outside the pin
+	// table. The reset cause is the STM32H573I-DK's. The PWM, analog, tone and
+	// pulse rows are not in this board's list, so their pin fields are never
+	// read.
+	"nucleo-h563zi": {
+		resetCause: tfw.ResetUnknown,
+		ledPort:    0, ledBit: 0, ledPWM: tfw.PWMNone, // LD1, PB0
+		ledPin: 0, txPin: -1, timerPin: 1, tickPin: -1, // LD2
+		spiSelect: -1, // board_profile.h builds TFW_FEATURE_SPI 0
+	},
 	// The MPS2 boards QEMU models (boards/mps2-an505/board.c and
 	// boards/mps2-an500/board.c, the same table): three pins, user LEDs 0 and
 	// 1 on the FPGA I/O block's port 0, outputs only, and pin 2 the shield 0
@@ -193,13 +204,14 @@ var peerBoards = map[string]peerBoard{
 }
 
 // The Pin and PWM rows take their PWM pin from the board's facts (#547):
-// every board whose row list runs either row has facts, and its PWM pin is
-// none of the pins those rows expect to refuse a duty or to be an ADC input.
+// every board whose row list runs either row has facts, and where its image
+// has PWM, its PWM pin is none of the pins those rows expect to refuse a duty
+// or to be an ADC input.
 // The AVR boards keep pin 9; the ESP32-P4's pin 9 is an ADC input, so its
 // row drives LEDC0; the STM32H573I-DK's pin 9 is analog only, so D6 on TIM5.
 func TestPinAndPWMRowsUseTheBoardsPWMPin(t *testing.T) {
 	want := map[string]uint8{"atmega328p": 9, "atmega2560": 9, "esp32p4-poe": 0, "stm32h573i-dk": 4, "frdm-mcxn947": 0}
-	for board := range boardImages {
+	for board, img := range boardImages {
 		run := boardRun(t, board, false)
 		if !run.MatchString("TestFirmwarePWM") && !run.MatchString("TestFirmwarePin") {
 			continue
@@ -208,6 +220,9 @@ func TestPinAndPWMRowsUseTheBoardsPWMPin(t *testing.T) {
 		if !ok {
 			t.Errorf("%s runs the Pin or PWM row and has no pin facts in peerBoards", board)
 			continue
+		}
+		if img.caps&tfw.FeaturePWM == 0 {
+			continue // the Pin row asks for a PWM pin only of an image with PWM
 		}
 		if pin, ok := want[board]; !ok {
 			t.Errorf("%s: no expected PWM pin in this test", board)
@@ -225,7 +240,7 @@ func TestPinAndPWMRowsUseTheBoardsPWMPin(t *testing.T) {
 
 // ledPinFlags is what the Pin row expects of the board's ledPin: digital and
 // LED on a board with an LED; on one without (noLED), digital and not LED,
-// the pin's own flags in board.c (Codex P1 on #567).
+// the pin's own flags in board.c.
 func ledPinFlags(b peerBoard) (want, absent tfw.PinFlags) {
 	if b.noLED {
 		return tfw.PinDigital, tfw.PinLED
@@ -258,7 +273,7 @@ func TestPinRowExpectsAnLEDOnlyWhereTheBoardHasOne(t *testing.T) {
 // TestFirmwareSys hands sysRow. Start resets a simulator or a serial board,
 // so the cause is the board's resetCause; a TCP wire finds the board running
 // after whatever restart it last had, a software one among them, so there
-// the row takes the board's heldCauses (Codex P1 and P2 on #568).
+// the row takes the board's heldCauses.
 func TestSysRowCausesFollowTheTargetsReset(t *testing.T) {
 	p4 := peerBoards["esp32p4-poe"]
 	tcp := peer.Target{Board: "esp32p4-poe", Port: peer.TCPPrefix + "<board>:21574"}

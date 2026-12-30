@@ -97,9 +97,8 @@ What it checks, in order:
      the trial, OTA_INFO says TRIAL with release 2's measurement, and nothing
      confirms it. At the trial deadline the app resets by itself and ESP-IDF
      rolls back to ota_0; the floor is where it was.
- 11. Release 2 activated and confirmed (OTA_CONFIRM, ES256 signed, owner
-     q316 b): the app writes the request and stays on trial; at the reset
-     after it layer 0 verifies the request with the image key and writes the
+ 11. Release 2 activated and confirmed (OTA_CONFIRM, ES256 signed): the app
+     writes the request and stays on trial; at the reset after it layer 0 verifies the request with the image key and writes the
      entry VALID, and OTA_INFO gives it good, unflagged, with image version 2
      and floor 2, the record layer 0 wrote in tfw_floor at the verified
      confirm (#52) -- and on the esp32c3 the eFuse raised to 2 by
@@ -200,7 +199,8 @@ OTA_TIMEOUT = 120              # one command's fixed part; ota() adds the image'
 OTA_FLOOR_BPS = 4096
 TRIAL_TIMEOUT = 60             # TFW_OTA_TRIAL_TIMEOUT_S, boards/esp32-qemu/board_profile.h
 # OTA_INFO, docs/ota/api.md
-STATE_GOOD, STATE_TRIAL = 2, 3
+STATE_GOOD, STATE_TRIAL = 2, 3     # slot 0: the running image's boot_state
+OTA_COMPLETE, OTA_FAILED = 2, 3    # slot 1: the session's ota_state
 FLAG_FELL_BACK, FLAG_REFUSED, FLAG_TRIAL = 0x01, 0x02, 0x04
 # esp_app_desc_t, at the start of an app's first segment: ESP-IDF's
 # components/esp_app_format/include/esp_app_desc.h
@@ -233,7 +233,7 @@ class Failure(Exception):
     pass
 
 
-# The machines' runs share the job's output and rounds 8-10 run side by
+# The machines' runs share the job's output and rounds 9-11b run side by
 # side, so a line is written whole and names its machine.
 LOG_LOCK = threading.Lock()
 
@@ -728,17 +728,30 @@ INFO = re.compile(r'^ota: slot (\d) state (\d+) version (\d+) floor (\d+) flags 
                   r'measurement ([0-9a-f]{64})$', re.M)
 
 
+def ota_slots(path):
+    """The OTA_INFO lines wirecheck printed into the log at path, in order:
+    (slot, state, version, floor, flags, measurement)."""
+    return [(int(slot), int(st), int(version), int(floor), int(flags, 16), m)
+            for slot, st, version, floor, flags, m in INFO.findall(path.read_text(errors='replace'))]
+
+
+def verified(path):
+    """The apps layer 0 verified in the boot log at path, in boot order:
+    (address in hex, measurement)."""
+    return re.findall(r'tfw-l0: app at 0x([0-9a-f]+) verified, measurement ([0-9a-f]{64})',
+                      path.read_text(errors='replace'))
+
+
 def ota_info(wc, port, logpath, *extra, logs=()):
     """wirecheck `extra` then OTA_INFO, into a log of its own: the running
     slot's (state, version, floor, flags, measurement)."""
     if wirecheck(wc, port, logpath, '-timeout', f'{OTA_TIMEOUT}s', *extra, '-info') != 0:
         raise Failure('\n'.join([f'wirecheck {" ".join(map(str, extra))} -info failed']
                                 + [tail(p) for p in (logpath,) + tuple(logs)]))
-    running = [m for m in INFO.findall(logpath.read_text(errors='replace')) if m[0] == '0']
+    running = [info for slot, *info in ota_slots(logpath) if slot == 0]
     if not running:
         raise Failure('\n'.join(['no OTA_INFO line for the running slot', tail(logpath)]))
-    _, st, version, floor, flags, m = running[-1]
-    return int(st), int(version), int(floor), int(flags, 16), m
+    return tuple(running[-1])
 
 
 def copy(src, dst):
@@ -791,10 +804,6 @@ def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, i
     floor, v2, v3 = 2, 2, 3
     rel3 = release(unsealed, None, 3, image_key, sign_key, suit_emit, work / 'app-release-3.bin')
     m3 = LoadFirmwareImage(machine, str(rel3)).stored_digest.hex()
-
-    def verified(path):
-        return re.findall(r'tfw-l0: app at 0x([0-9a-f]+) verified, measurement ([0-9a-f]{64})',
-                          path.read_text(errors='replace'))
 
     def staged_below():
         name = 'floor-stage'
@@ -978,13 +987,15 @@ def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, b
     ]
 
     def gate_refuses(name, image, status, what):
+        fuses = copy(efuse, work / f'efuse-{name}.bin')
         text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name),
-                           copy(efuse, work / f'efuse-{name}.bin'), wc, wlog,
+                           fuses, wc, wlog,
                            work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
         expect(ok and f'refused by the trailer gate (status {status})' in text
                and not SB_REFUSED.search(text),
                f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
                'no measurement, no wire')
+        return fuses
 
     for name, board, version, key, tamper, tamper_envelope, status, what in cases:
         image = work / f'app-{name}.bin'
@@ -993,9 +1004,14 @@ def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, b
         gate_refuses(name, image, status, what)
     if anti_rollback:
         # The build refuses the pair (ESP_SECURE_VERSION); so does boot_l0.c.
-        gate_refuses('secure-version', release(unsealed, 2, 1, image_key, sign_key, suit_emit,
-                                               work / 'app-secure-version.bin'),
-                     ERR_PROTECTED_REGION, 'an image of secure_version 2 sealed with trailer version 1')
+        before = fused_secure_version(efuse)
+        fuses = gate_refuses('secure-version', release(unsealed, 2, 1, image_key, sign_key, suit_emit,
+                                                       work / 'app-secure-version.bin'),
+                             ERR_PROTECTED_REGION, 'an image of secure_version 2 sealed with trailer version 1')
+        after = fused_secure_version(fuses)
+        expect(after == before,
+               f'the refused secure_version 2 burned nothing: the emulated eFuse holds {after}, '
+               f'from {before}', logs=(work / 'boot-secure-version.log',))
 
     # 7: the example application's image, before any OTA round raises the
     # eFuse floor past its secure_version. A flash of its own, so ota_0 of
@@ -1156,10 +1172,9 @@ def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measur
                logs=(olog, q.logpath))
     finally:
         q.stop()
-    info = re.findall(r'^ota: slot (\d) state (\d+) version \d+ floor \d+ flags 0x([0-9a-f]{2}) '
-                      r'measurement ([0-9a-f]{64})$', olog.read_text(errors='replace'), re.M)
-    running = ('0', '2', '00', measurement.hex())        # GOOD, no flags
-    expect(info == [running, ('1', '3', '00', '00' * 32), running, ('1', '2', '00', measurement.hex())],
+    info = [(slot, st, flags, m) for slot, st, _, _, flags, m in ota_slots(olog)]
+    running = (0, STATE_GOOD, 0, measurement.hex())
+    expect(info == [running, (1, OTA_FAILED, 0, '00' * 32), running, (1, OTA_COMPLETE, 0, measurement.hex())],
            'OTA_INFO: the running slot good, unflagged and unchanged; the inactive slot failed '
            'after the tampered app, then complete with the app\'s SHA-256')
     after = (work / 'flash.bin').read_bytes()
@@ -1173,9 +1188,7 @@ def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measur
                'boot 5 (cold): the wire, and the EEPROM mark kept')
     finally:
         q.stop()
-    text = (work / 'boot-5.log').read_text(errors='replace')
-    expect(re.findall(r'tfw-l0: app at 0x([0-9a-f]+) verified, measurement ([0-9a-f]{64})', text)
-           == [(f'{o0:x}', measurement.hex())],
+    expect(verified(work / 'boot-5.log') == [(f'{o0:x}', measurement.hex())],
            f'boot 5: still ota_0 at 0x{o0:x}, measurement unchanged: nothing activated')
 
 
@@ -1223,10 +1236,6 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
     stage = (*attest, *ota(rel2), '-activate', '0', '-reset')
     on_trial = r'tfw-l0: app at 0x[0-9a-f]+ on trial'
     authorized = r'tfw-l0: app at 0x[0-9a-f]+ on trial, activate authorized'
-
-    def verified(path):
-        return re.findall(r'tfw-l0: app at 0x([0-9a-f]+) verified, measurement ([0-9a-f]{64})',
-                          path.read_text(errors='replace'))
 
     # 9: an activate the image key did not sign.
     def unauthorized():

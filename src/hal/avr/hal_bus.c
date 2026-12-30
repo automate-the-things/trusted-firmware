@@ -5,11 +5,7 @@
 #include <util/delay.h>
 #include "tfw/hal.h"
 #include "tfw/config.h"
-
-#define PIN_REG(port)  _SFR_MEM8(port)
-#define DDR_REG(port)  _SFR_MEM8((port) + 1u)
-#define PORT_REG(port) _SFR_MEM8((port) + 2u)
-#define PIN_MASK(p) ((uint8_t)(1u << (p)->bit))
+#include "hal_pin.h"
 
 /* Drive a line low: the latch first, so an input never drives high on the
  * way. */
@@ -22,31 +18,31 @@ static void line_low(const tfw_pinref_t *p)
     DDR_REG(port) |= mask;
 }
 
-/* ------------------------------------------------------------------- I2C */
+/* How many polls one TWI or SPI step gets before it is given up. At 100 kHz a
+ * TWI byte takes about 90 us, so this is generous by orders of magnitude: it
+ * is a bound, not a timing parameter. */
+#define SPIN_LIMIT 60000u
 
-/* How long to wait for one TWI state transition before giving up. At 100 kHz a
- * byte takes about 90 us, so this is generous by orders of magnitude -- it is a
- * bound, not a timing parameter. */
-#define TWI_SPIN_LIMIT 60000u
-
-static uint8_t twi_wait(void)
-{
-    /* BOUNDED, and that is the whole point. A bus held low by a stuck slave
-     * never raises TWINT, and an unbounded wait here would hang the entire
-     * device on one bad peripheral -- the failure mode where a five-dollar
-     * sensor takes the controller down with it and the symptom is a board that
-     * stopped answering for no visible reason.
-     *
-     * Written as an explicit limit rather than relying on a uint16_t wrapping
-     * to zero: the wrap works, and nobody reading it a year from now would be
-     * sure it was deliberate. */
-    for (uint16_t spin = 0u; spin < TWI_SPIN_LIMIT; spin++) {
-        if (TWCR & _BV(TWINT)) {
-            return 1u;
-        }
+/* Define name(): 1 once `bit` reads set in `reg`, 0 if it never does. The
+ * bound is what keeps one bad peripheral from hanging the device: a bus held
+ * low by a stuck slave never raises TWINT, and SPIF never rises on a shorted
+ * clock line or with SPE clear. A macro, because `reg` has to be named at each
+ * poll. */
+#define SPIN_UNTIL(name, reg, bit)                               \
+    static uint8_t name(void)                                    \
+    {                                                            \
+        for (uint16_t spin = 0u; spin < SPIN_LIMIT; spin++) {    \
+            if ((reg) & _BV(bit)) {                              \
+                return 1u;                                       \
+            }                                                    \
+        }                                                        \
+        return 0u;                                               \
     }
-    return 0u;
-}
+
+SPIN_UNTIL(twi_done, TWCR, TWINT)
+SPIN_UNTIL(spi_done, SPSR, SPIF)
+
+/* ------------------------------------------------------------------- I2C */
 
 tfw_status_t tfw_hal_i2c_init(uint32_t hz)
 {
@@ -63,21 +59,16 @@ tfw_status_t tfw_hal_i2c_init(uint32_t hz)
      * board cannot hit is not the same request as the nearest one it can:
      * silently substituting one would configure a DIFFERENT rate than the one
      * asked for, and on the low end that difference is not small. At 16 MHz,
-     * asking for 1 kHz -- inside the generic interval -- computes a divisor
-     * of 7992, which does not fit a byte; truncating it (as this function did
-     * before this check existed) silently produced roughly 125 kHz, 125 times
-     * the requested rate, with no error and nothing to show for it until a
-     * sensor timed on that clock behaved as though its datasheet were wrong.
+     * 1 kHz -- inside the generic interval -- needs a divisor of 7992, which
+     * does not fit a byte; truncated, it would run the bus at roughly 125 kHz.
      *
      * divisor is the CEILING of (F_CPU/hz - 16) / 2, computed by
      * cross-multiplying rather than dividing F_CPU by hz first. A caller's hz
      * rarely divides F_CPU evenly, and rounding that first division before
      * subtracting 16 and halving can round the FINAL clock UP past what was
-     * asked for -- 350 kHz at 16 MHz used to compute TWBR=14, which is
-     * actually 363 636 Hz, faster than requested and past what a peripheral
-     * rated for exactly 350 kHz is specified to tolerate. The ceiling always
-     * chooses the larger TWBR of the two candidates, which is the SLOWER
-     * actual clock, so the real rate never exceeds the one asked for. */
+     * asked for: 350 kHz at 16 MHz would give TWBR=14, which is 363 636 Hz.
+     * The ceiling chooses the larger TWBR of the two candidates, which is the
+     * SLOWER clock, so the real rate never exceeds the one asked for. */
     if (hz == 0uL) {
         return TFW_ERR_RANGE;
     }
@@ -101,7 +92,7 @@ tfw_status_t tfw_hal_i2c_init(uint32_t hz)
 static tfw_status_t twi_step(uint8_t ctl)
 {
     TWCR = (uint8_t)(_BV(TWINT) | _BV(TWEN) | ctl);
-    return twi_wait() ? TFW_OK : TFW_ERR_TIMEOUT;
+    return twi_done() ? TFW_OK : TFW_ERR_TIMEOUT;
 }
 
 static void twi_stop(void)
@@ -163,36 +154,12 @@ tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
 
 /* ------------------------------------------------------------------- SPI */
 
-/* Mirrors TWI_SPIN_LIMIT above, for the same reason: generous by orders of
- * magnitude against a real transfer, so it is a BOUND rather than a timing
- * parameter, and it is what turns a clock that never toggles -- a shorted
- * line, a slave holding MISO, SPE cleared because nothing ever called
- * tfw_hal_spi_init() -- into TFW_ERR_TIMEOUT instead of a device that never
- * answers another command again. */
-#define SPI_SPIN_LIMIT 60000u
-
-static uint8_t spi_wait(void)
-{
-    for (uint16_t spin = 0u; spin < SPI_SPIN_LIMIT; spin++) {
-        if (SPSR & _BV(SPIF)) {
-            return 1u;
-        }
-    }
-    return 0u;
-}
-
 tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
 {
     /*
-     * MOSI, SCK and SS as outputs -- and the bits come from the board, not from
-     * three literals. They were 3, 5 and 2 here, which is a 328P fact: on an
-     * ATmega32U4 the SPI pins are PB2, PB1 and PB0, so the literal set the
-     * direction of three unrelated pins and left the real SPI lines as inputs.
-     * That compiles, links and runs; the symptom is SPI that does not work,
-     * with nothing pointing at this line. The same defect had already been
-     * found once in the tone path and fixed there, and this call site was
-     * missed -- which is the argument for the board owning every pin fact
-     * rather than most of them.
+     * MOSI, SCK and SS as outputs. The bits come from the board, because they
+     * differ by part: PB3, PB5 and PB2 on an ATmega328P, PB2, PB1 and PB0 on an
+     * ATmega32U4.
      *
      * SS must be an output even when unused: leaving it an input and letting it
      * go low takes the SPI hardware out of master mode mid-transfer.
@@ -217,12 +184,6 @@ tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
     return TFW_OK;
 }
 
-/*
- * A KNOWN GAP, NOT ADDRESSED HERE: nothing reserves I2C's SDA and SCL, so
- * PIN_MODE and DIGITAL_WRITE reach them as ordinary GPIO while the TWI
- * peripheral is on. SPI's pins are held from its first use (src/caps/bus.c).
- */
-
 tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
                             uint8_t *rd, uint8_t len)
 {
@@ -233,7 +194,7 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
 
     for (i = 0u; i < len; i++) {
         SPDR = wr[i];
-        if (!spi_wait()) {
+        if (!spi_done()) {
             st = TFW_ERR_TIMEOUT;
             break;
         }
@@ -265,11 +226,6 @@ static void ow_release(const tfw_pinref_t *p)
     DDR_REG(port) = (uint8_t)(DDR_REG(port) & (uint8_t)~mask);
 }
 
-static uint8_t ow_level(const tfw_pinref_t *p)
-{
-    return (uint8_t)((PIN_REG(p->port) & PIN_MASK(p)) != 0u);
-}
-
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
 {
     line_low(p);
@@ -278,7 +234,7 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
     _delay_us(70);
     /* A device answers by pulling the line low; the line reading HIGH here
      * means nobody is there. */
-    *out_presence = (uint8_t)(ow_level(p) == 0u);
+    *out_presence = (uint8_t)(pin_level(p) == 0u);
     _delay_us(410);
     return TFW_OK;
 }
@@ -298,7 +254,7 @@ static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v, uint8_t read)
         _delay_us(6);
         ow_release(p);
         _delay_us(9);
-        if (read && ow_level(p)) { v |= 0x80u; }
+        if (read && pin_level(p)) { v |= 0x80u; }
         if (bit) { _delay_us(54); }
         _delay_us(1);
     }

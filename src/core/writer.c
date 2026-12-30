@@ -29,7 +29,8 @@ uint8_t tfw_writer_remaining(const tfw_writer_t *w)
 /* Reserves n bytes and returns where to put them, or NULL if they do not fit.
  * The single place the bound is tested. The comparison avoids overflowing
  * pos + n, which on a uint8_t cursor is a real case rather than a theoretical
- * one: cap can be 128 and n can be 200. */
+ * one: cap can be 128 and n can be 200. writer16.c has the same check at 16
+ * bits: a change to one goes into both. */
 static uint8_t *give(tfw_writer_t *w, uint8_t n)
 {
     uint8_t *p;

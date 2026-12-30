@@ -109,8 +109,8 @@ class ShardLists(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rc2, parts = make("--eval", "boot-parts:\n\t@echo $(BOOT_INT_PARTS)\n", "boot-parts")
         self.assertEqual(rc2, 0, parts)
-        self.assertEqual(parts.split(), ["1", "2", "3"])
-        self.assertIn("for p in 1 2 3; do echo --no-print-directory integration-test-boot-$p "
+        self.assertEqual(parts.split(), ["1", "2", "3", "4"])
+        self.assertIn("for p in 1 2 3 4; do echo --no-print-directory integration-test-boot-$p "
                       "|| exit 1; done", out)
 
     def test_a_gate_in_two_shards_is_named_with_its_fix(self):

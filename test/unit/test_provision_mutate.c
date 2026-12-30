@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /* test_provision_mutate.c -- the provisioning handlers fed mutated requests
  * and requests out of order, against the ATECC608A model, with
  * test_provision's link.
