@@ -116,7 +116,9 @@ class TestValues(unittest.TestCase):
         self.pins = pins()
 
     def test_base_digest(self):
-        self.assertRegex(self.pins.get("BASE_DIGEST", ""), r"^sha256:[0-9a-f]{64}$")
+        for name in ("BASE_DIGEST", "ESP_BASE_DIGEST"):
+            with self.subTest(name):
+                self.assertRegex(self.pins.get(name, ""), r"^sha256:[0-9a-f]{64}$")
 
     def test_go_image_names_go_version(self):
         go = self.pins.get("GO_VERSION", "")

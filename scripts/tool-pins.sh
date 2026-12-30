@@ -11,6 +11,14 @@
 BASE_IMAGE=debian:trixie-slim
 BASE_DIGEST=sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
+# --- the esp32 image's base --------------------------------------------------
+# The Ubuntu release the ESP-IDF image is built on: the IDF Python environment
+# copied out of that image is made with this release's python3, so the tag moves
+# only with ESP_IDF_VERSION. Pinned by the digest of the multi-architecture
+# index, as BASE_DIGEST is.
+ESP_BASE_IMAGE=ubuntu:24.04
+ESP_BASE_DIGEST=sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+
 # Go, for sdk/go, xkms/ and test/integration/esp32. At least 1.27.1 because
 # xkms/ requires go-xkms, whose go.mod says `go 1.27.1`; 1.27.3 because
 # crypto/x509 before it is GO-2026-6809, which govulncheck finds in xkms/;
