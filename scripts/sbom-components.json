@@ -247,6 +247,12 @@
     "scope": "excluded"
   },
   {
+    "name": "esp-base-image",
+    "pin_file": "scripts/tool-pins.sh",
+    "version_key": "ESP_BASE_DIGEST",
+    "scope": "excluded"
+  },
+  {
     "name": "go-image",
     "pin_file": "scripts/tool-pins.sh",
     "version_key": "GO_IMAGE",

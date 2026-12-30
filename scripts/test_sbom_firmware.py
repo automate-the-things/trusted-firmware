@@ -441,8 +441,8 @@ class Table(unittest.TestCase):
     def test_every_pin_and_package_has_an_entry(self):
         known = {(e["pin_file"], e[key]) for e in self.table if "pin_file" in e
                  for key in ("version_key", "commit_key") if key in e}
-        # mk/arch/esp32.mk pins the same ESP-IDF, and BASE_DIGEST is what the BASE_IMAGE tag named.
-        known |= {("scripts/tool-pins.sh", "ESP_IDF_VERSION"), ("scripts/tool-pins.sh", "BASE_IMAGE")}
+        # mk/arch/esp32.mk pins the same ESP-IDF, and each base's digest is what its tag named.
+        known |= {("scripts/tool-pins.sh", key) for key in ("ESP_IDF_VERSION", "BASE_IMAGE", "ESP_BASE_IMAGE")}
         pins = {(path, key) for path in ("scripts/tool-pins.sh", "scripts/tfm-pins.sh",
                                          "mk/optee.mk", "mk/arch/esp32.mk")
                 for key in re.findall(r"(?m)^([A-Z]\w*_(?:VERSION|IMAGE|DIGEST|TAG|RELEASE|COMMIT|PIN)) *:?=", read(path))}

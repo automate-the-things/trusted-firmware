@@ -41,7 +41,7 @@ import urllib.request
 PINS = "scripts/tool-pins.sh"
 # The Dockerfiles that repeat a pin as an ARG default, and which pins.
 DOCKERFILE_PINS = [
-    ("build/docker/devcontainer/Dockerfile", ["BASE_IMAGE", "BASE_DIGEST"]),
+    ("build/docker/devcontainer/Dockerfile", ["BASE_IMAGE", "BASE_DIGEST", "ESP_BASE_IMAGE", "ESP_BASE_DIGEST"]),
 ]
 TIMEOUT = 60
 # A Go module release younger than this is reported, not failed.
@@ -235,6 +235,18 @@ def toolchain():
         rep.check("go", numbers(pins["GO_VERSION"]), tuple(int(g) for g in m.groups() if g is not None),
                   held("GO"))
 
+    def same_digest(image_key, digest_key):
+        """The tag pins[image_key] must still name the digest pins[digest_key]."""
+        image, pinned = pins[image_key], pins[digest_key]
+        current = base_digest(image)
+        if current == pinned:
+            print(f"  ok      {image}@{current}")
+        elif held(digest_key):
+            print(f"  held    {image}@{pinned} (tag now {current}): {held(digest_key)}")
+        else:
+            print(f"  BEHIND  {image}@{pinned}: the tag now names {current}")
+            rep.behind += 1
+
     def base():
         image = pins["BASE_IMAGE"]
         codename = image.split(":", 1)[1].split("-", 1)[0]
@@ -248,14 +260,11 @@ def toolchain():
             tag = "held   " if reason else "BEHIND "
             print(f"  {tag} {image}: Debian stable is {stable}{': ' + reason if reason else ''}")
             rep.behind += 0 if reason else 1
-        current = base_digest(image)
-        if current == pins["BASE_DIGEST"]:
-            print(f"  ok      {image}@{current}")
-        elif held("BASE_DIGEST"):
-            print(f"  held    {image}@{pins['BASE_DIGEST']} (tag now {current}): {held('BASE_DIGEST')}")
-        else:
-            print(f"  BEHIND  {image}@{pins['BASE_DIGEST']}: the tag now names {current}")
-            rep.behind += 1
+        same_digest("BASE_IMAGE", "BASE_DIGEST")
+
+    # Only the digest: the release follows the ESP-IDF image, not the newest Ubuntu.
+    def esp_base():
+        same_digest("ESP_BASE_IMAGE", "ESP_BASE_DIGEST")
 
     # The AVR toolchain is what the image installed, read back from dpkg.
     def avr_gcc():
@@ -295,8 +304,8 @@ def toolchain():
         print(f"  ok      the Dockerfiles' ARG defaults match {PINS}")
 
     print("toolchain pins (scripts/tool-pins.sh):")
-    for name, fn in [("dockerfile pins", drift), ("go", go), ("base image", base), ("avr-gcc", avr_gcc),
-                     ("avr-libc", avr_libc), ("simavr", simavr), ("esp-idf", esp_idf),
+    for name, fn in [("dockerfile pins", drift), ("go", go), ("base image", base),
+                     ("esp base image", esp_base), ("avr-gcc", avr_gcc), ("avr-libc", avr_libc), ("simavr", simavr), ("esp-idf", esp_idf),
                      ("gosec", ci_tool("gosec", "GOSEC", "https://github.com/securego/gosec")),
                      ("govulncheck", ci_tool("govulncheck", "GOVULNCHECK", "https://go.googlesource.com/vuln")),
                      ("actionlint", ci_tool("actionlint", "ACTIONLINT", "https://github.com/rhysd/actionlint")),
