@@ -4400,20 +4400,29 @@ jobs:
           make docker-build-esp32 ${bp:+"$bp"} IMAGE_KEEP_BUILD=1 MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
           rm -f "${RUNNER_TEMP:?}/gomodauth.env"
 
-      # The build is read once, under the name only this job has; from there
-      # on its id is what `save` checks (no private address in its history)
-      # and writes, so a run that moves the shared tag changes nothing. The
-      # file carries no tag. docker load reads gzip as it is. On a pool host
-      # the record keeps the image for the run's jobs there; hosted there is
-      # none, and the command says no.
+      # The build has a name only this job has, and `save` checks (no private
+      # address in its history) and writes the image of that name, so a run
+      # that moves the shared tag changes nothing. On a pool host `save` takes
+      # a name only when the run, or the job, has a record of it: the build is
+      # recorded under its own name first. Under the shared name it is recorded
+      # after the check, for the run's other jobs there. Hosted there is no
+      # record, and the command says no. The jobs take the image by its id;
+      # docker load reads gzip as it is.
       - name: Hand the esp32 image to the run's jobs
         id: save
         run: |
           d="${RUNNER_TEMP:?}/handoff-esp32"
           mkdir -p "$d"
-          id=$(docker image inspect -f '{{.Id}}' "$(make -s esp32-image)-${IMAGE_BUILD_ID:?}")
-          id=$(ESP32_IMAGE="$id" scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
-          scripts/ci-image-once.sh record "$(make -s esp32-image)" "$id" || true
+          image=$(make -s esp32-image)
+          build="$image-${IMAGE_BUILD_ID:?}"
+          id=$(docker image inspect -f '{{.Id}}' "$build")
+          scripts/ci-image-once.sh record "$build" "$id" || true
+          saved=$(ESP32_IMAGE="$build" scripts/ci-image-cache.sh save esp32 "$d/esp32.tar")
+          if [ "$saved" != "$id" ]; then
+            echo "::error::the file holds $saved, not this job's build $id"
+            exit 1
+          fi
+          scripts/ci-image-once.sh record "$image" "$id" || true
           gz=gzip
           if command -v pigz >/dev/null 2>&1; then gz=pigz; fi
           "$gz" -1 -f "$d/esp32.tar" </dev/null
