@@ -11,14 +11,14 @@ module github.com/jeremyhahn/trusted-firmware/xkms
 
 go 1.27.5
 
-// The versions below are the module graph go-xkms v0.70.187-alpha resolved, with
-// go-qrdb and go-qrdb/sdk/go v0.59.154-alpha and go-quicraft v1.0.53-alpha named. They
+// The versions below are the module graph go-xkms v0.70.193-alpha resolved, with
+// go-qrdb and go-qrdb/sdk/go v0.59.164-alpha and go-quicraft v1.0.53-alpha named. They
 // are listed here so the graph is pruned (every module's go.mod is not needed
 // to build), which is what lets this module build from a populated module cache
 // with GOPROXY=off.
 require (
 	github.com/gorilla/mux v1.8.1
-	github.com/jeremyhahn/go-xkms v0.70.187-alpha
+	github.com/jeremyhahn/go-xkms v0.70.193-alpha
 	github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.2-alpha
 	github.com/stretchr/testify v1.12.1
 )
@@ -138,11 +138,11 @@ require (
 	github.com/jeremyhahn/go-enclave v0.13.24-alpha // indirect
 	github.com/jeremyhahn/go-frost v0.3.1-alpha // indirect
 	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
-	github.com/jeremyhahn/go-qrdb v0.59.154-alpha // indirect
-	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.154-alpha // indirect
-	github.com/jeremyhahn/go-quicraft v1.0.53-alpha // indirect; held: v1.0.54-alpha adds RelocateNode to logdb.LogDB, and go-qrdb's MultiplexLogDB lacks it up to v0.59.158-alpha (its latest), so go-qrdb/pkg/database does not compile; it moves when go-qrdb does
+	github.com/jeremyhahn/go-qrdb v0.59.164-alpha // indirect
+	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.164-alpha // indirect
+	github.com/jeremyhahn/go-quicraft v1.0.53-alpha // indirect; held: v1.0.54-alpha adds RelocateNode to logdb.LogDB, and go-qrdb's MultiplexLogDB lacks it up to v0.59.164-alpha (its latest), so go-qrdb/pkg/database does not compile; it moves when go-qrdb does
 	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
-	github.com/jeremyhahn/go-xkms/sdk/go v0.70.187-alpha // indirect
+	github.com/jeremyhahn/go-xkms/sdk/go v0.70.193-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.1 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
