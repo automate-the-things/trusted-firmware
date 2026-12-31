@@ -140,7 +140,7 @@ require (
 	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
 	github.com/jeremyhahn/go-qrdb v0.59.154-alpha // indirect
 	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.154-alpha // indirect
-	github.com/jeremyhahn/go-quicraft v1.0.53-alpha // indirect; held: v1.0.54-alpha adds RelocateNode to logdb.LogDB, and go-qrdb's MultiplexLogDB lacks it up to v0.59.154-alpha (its latest), so go-qrdb/pkg/database does not compile; it moves when go-qrdb does
+	github.com/jeremyhahn/go-quicraft v1.0.53-alpha // indirect; held: v1.0.54-alpha adds RelocateNode to logdb.LogDB, and go-qrdb's MultiplexLogDB lacks it up to v0.59.158-alpha (its latest), so go-qrdb/pkg/database does not compile; it moves when go-qrdb does
 	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
 	github.com/jeremyhahn/go-xkms/sdk/go v0.70.187-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.1 // indirect
