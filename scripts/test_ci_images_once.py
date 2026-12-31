@@ -23,8 +23,10 @@ Standard library only. Run: python3 scripts/test_ci_images_once.py
 
 import glob
 import gzip
+import hashlib
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -253,10 +255,15 @@ case "$1 $2" in
     id=$(id_of "${*: -1}") || exit 1
     case "$*" in *'{{.Id}}'*) echo "$id" ;; *) echo '{}' ;; esac ;;
   "image rm") for n in "${@:3}"; do echo "$n" >> "$STUB/removed"; done ;;
-  "history "*) echo "history of $(id_of "${*: -1}")" >> "$STUB/checked"; echo 'RUN true' ;;
+  "history "*) echo "history of $(id_of "${*: -1}")" >> "$STUB/checked"; echo "RUN ${STUB_LAYER:-true}" ;;
   "save -o") echo "$(id_of "$4")" > "$3" ;;
   "load -q") echo "loaded $(gzip -dc "$4" 2>/dev/null || cat "$4")" >> "$STUB/images" ;;
   "tag "*) echo "$3 $(id_of "$2")" >> "$STUB/images" ;;
+  "create --pull")
+    [ "$4" = --name ] && ! grep -q "^$5 " "$STUB/containers" || exit 1
+    echo "$5 $(id_of "${*: -2:1}")" >> "$STUB/containers" ;;
+  "inspect -f") [ "$3" = '{{.Image}}' ] && sed -n "s/^$4 //p" "$STUB/containers" | grep . ;;
+  "ps -aq") ;;
   "build "* | "buildx build")
     name=
     while [ $# -gt 0 ]; do
@@ -301,7 +308,7 @@ class Steps(unittest.TestCase):
         return os.path.join(self.dir, name)
 
     def clear(self):
-        for name in ("calls", "removed", "checked", "secret", "mode", "output", "env", "images"):
+        for name in ("calls", "removed", "checked", "secret", "mode", "output", "env", "images", "containers"):
             with open(self.path(name), "w", encoding="utf-8"):
                 pass
 
@@ -344,6 +351,50 @@ class Steps(unittest.TestCase):
                 self.assertIn(self.tag + "-7-1-esp32-image", self.read("removed").splitlines())
                 self.assertNotIn(self.tag, self.read("removed").splitlines())
                 self.assertFalse(os.path.exists(self.path("handoff-esp32")))
+
+    def record(self, image):
+        """The name of this run's record of the image on a pool host."""
+        return "r-ci-built-7-1-" + hashlib.sha256(image.encode()).hexdigest()[:16]
+
+    def on_a_pool_host(self, trust, **env):
+        """ci.yml's build and handover there; another run moves the tag between."""
+        env = dict(env, RUNNER_ENVIRONMENT="self-hosted", CI_CACHE_CLASS=trust)
+        build, save, _ = self.builder("ci.yml")
+        r = self.run_step(build, **env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.another_run_moves_the_tag()
+        return self.run_step(save, **env)
+
+    def test_the_builder_hands_its_own_build_over_on_a_pool_host(self):
+        for trust in ("pr", "mq", "main"):
+            with self.subTest(trust=trust):
+                self.clear()
+                shutil.rmtree(self.path("ci-image-once-7-1"), ignore_errors=True)
+                r = self.on_a_pool_host(trust)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("id=%s\n" % IMAGE_ID, self.read("output"))
+                self.assertEqual(set(self.read("checked").splitlines()), {"history of " + IMAGE_ID})
+                with gzip.open(self.path("handoff-esp32/esp32.tar.gz"), "rt") as f:
+                    self.assertEqual(f.read(), IMAGE_ID + "\n")
+                # A pull request run's other jobs there find it; a main or
+                # merge_group job reads no record, so it leaves none.
+                self.assertEqual("%s %s" % (self.record(self.tag), IMAGE_ID) in self.read("containers").splitlines(),
+                                 trust == "pr")
+
+    def test_an_image_that_fails_the_check_is_not_recorded_for_the_run(self):
+        r = self.on_a_pool_host("pr", STUB_LAYER="curl http://10.0.0.5/x")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("refusing to save it", r.stderr)
+        self.assertNotIn(self.record(self.tag) + " ", self.read("containers"))
+        self.assertEqual(self.read("output"), "")
+
+    def test_the_builder_refuses_a_file_that_is_not_its_build(self):
+        with open(self.path("containers"), "w", encoding="utf-8") as f:
+            f.write("%s %s\n" % (self.record(self.tag + "-7-1-esp32-image"), OTHER_ID))
+        r = self.on_a_pool_host("pr")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("the file holds %s, not this job's build %s" % (OTHER_ID, IMAGE_ID), r.stdout)
+        self.assertEqual(self.read("output"), "")
 
     def test_the_builder_passes_the_module_credentials_as_a_secret_and_removes_them(self):
         module = {"GOPRIVATE": "forge.example/*", "GIT_CONFIG_COUNT": "1",
