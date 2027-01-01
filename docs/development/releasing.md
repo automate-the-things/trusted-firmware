@@ -35,6 +35,13 @@ An internal alpha is cut by the project agent whenever CI is green on `main`.
 6. prints the post-tag step. Run next:
    `consumer-check github.com/jeremyhahn/trusted-firmware/sdk/go sdk/go/vX.Y.Z-alpha`.
 
+No tag of any series (`v…`, `sdk/go/v…`, `xkms/v…`) is cut from a commit that states two
+licences: `LICENSE`, the headers of the project's files and the project's own entries in
+`scripts/sbom-components.json` name the same identifier. From the merge of #2062 until #2061 is
+on `main` they do not, so no tag is cut in that time. **Planned** (#2061): `make release-alpha`
+runs `make licence-check` before it cuts a tag and refuses the commit when it fails; for a tag
+cut by hand, run it first.
+
 The parent and `sdk/go` move in lockstep: `vX.Y.Z-alpha` and
 `sdk/go/vX.Y.Z-alpha` carry the same version. The `xkms/` module keeps its own `xkms/v…` series
 and is tagged by hand. `VERSION` is not read or written: the handbook keeps it
