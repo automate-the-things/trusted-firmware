@@ -173,4 +173,4 @@ make help           # every target
 
 ## License
 
-AGPL-3.0-or-later, or a commercial licence. See [LICENSE](LICENSE).
+GNU Affero General Public License version 3 only (`AGPL-3.0-only`), or a commercial licence. See [LICENSE](LICENSE).

@@ -322,7 +322,7 @@ own secure world (ADR #15 (a)) is not offered for this board.
    Manager is not taken. The question was: the access kit
    X-CUBE-SEC-M-H5 is export-controlled. May the project take it, and do its
    non-secure interface libraries pass the field-of-use check against
-   AGPL-3.0-or-later (ADR #15 open question 2)?
+   AGPL-3.0-only (ADR #15 open question 2)?
 6. **Restore and product state.** May a lane ever restore the factory image, or
    does only the owner? Is any product state transition, including the one SFI
    needs, allowed on this board, and on whose decision?
