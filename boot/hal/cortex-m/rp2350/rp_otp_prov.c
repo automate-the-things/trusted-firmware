@@ -39,6 +39,18 @@ static tfw_status_t write_lock(rp_otp_access_fn otp_access, uint32_t lock)
     return row == want ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
+/* The last lock of a whole page. Its row works from the next reset (§13.5.1);
+ * once it is proven, the register makes the page read-only now. */
+static tfw_status_t finish_lock(rp_otp_access_fn otp_access)
+{
+    tfw_status_t st = write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
+
+    if (st == TFW_OK) {
+        TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_LOCK_S(TFW_RP_OTP_READ_ONLY);
+    }
+    return st;
+}
+
 /* The raw row otp_access makes of the secret's 16-bit value i: a blank row is
  * never written inverted (§13.6.1). */
 static uint32_t uds_row(const uint32_t uds[UDS_WORDS], uint32_t i)
@@ -92,7 +104,7 @@ static tfw_status_t write_page(rp_otp_access_fn otp_access)
     if (st == TFW_OK) {
         st = write_secret(otp_access, uds);
         if (st == TFW_OK) {
-            st = write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
+            st = finish_lock(otp_access);
         } else if (rp_otp_page_state(PAGE) != RP_OTP_PAGE_BLANK) {
             /* Torn, or not readable: never used. A page every row of which
              * reads zero is left for the next run, which reads back the whole
@@ -136,5 +148,5 @@ tfw_status_t rp_otp_provision(void)
         return TFW_ERR_BAD_STATE;
     }
     return (missing & (missing - 1u)) == 0u ? TFW_ERR_PROTECTED_REGION
-                                            : write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
+                                            : finish_lock(otp_access);
 }

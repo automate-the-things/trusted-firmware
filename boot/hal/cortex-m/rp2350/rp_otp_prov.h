@@ -15,7 +15,8 @@
  * Draws 32 bytes from the part's generator, closes the page to the Non-secure
  * and bootloader states, writes the secret and its complement, reads them back
  * and makes the page read-only to the Secure state. The page's lock word works
- * from the next reset. The secret does not leave the function.
+ * from the next reset; the live lock holds the Non-secure and Secure states to
+ * the same until then. The secret does not leave the function.
  *
  * After a power loss at any point the page is blank, whole or refused, and in
  * the last two cases closed to the Non-secure and bootloader states. The next
