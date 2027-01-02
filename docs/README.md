@@ -51,7 +51,6 @@ Cross-cutting material that belongs to no single feature:
 | [`device-onboarding/architecture.md`](device-onboarding/architecture.md) | first power-on to enrolled: each step, its owning repository, what this repo provides at the seam, and the requirements on the others (#53); with [`api.md`](device-onboarding/api.md), [`user.md`](device-onboarding/user.md) and [`engineering.md`](device-onboarding/engineering.md) |
 | [`security/threat-model.md`](security/threat-model.md) | attacker classes, what each profile defends against, the named residual gaps |
 | [`security/fuses-and-lockbits.md`](security/fuses-and-lockbits.md) | the fuse and lock-bit reference the provisioning procedure applies |
-| [`attestation/cryptoauthlib-evaluation.md`](attestation/cryptoauthlib-evaluation.md) | why not Microchip's own library, with the licence clause and the measured size |
 | [`boards/`](boards/adding-a-board.md) | what a board is, the [board-id registry](boards/board-id-registry.md), the dev-complete [`atmega2560.md`](boards/atmega2560.md) and [`atmega328p.md`](boards/atmega328p.md), [`atmega32u4.md`](boards/atmega32u4.md), what that board does not carry, and [`attiny85.md`](boards/attiny85.md), the part that breaks the assumptions the mega boards share; the Cortex-M boards, built on the Cortex-M port: [`stm32h573i-dk.md`](boards/stm32h573i-dk.md), [`nucleo-h563zi.md`](boards/nucleo-h563zi.md), [`rp2350-pico2w.md`](boards/rp2350-pico2w.md), [`nrf54l15-dk.md`](boards/nrf54l15-dk.md), [`frdm-mcxn947.md`](boards/frdm-mcxn947.md) and [`frdm-imx95-m7.md`](boards/frdm-imx95-m7.md), and the QEMU boards [`mps2-an505.md`](boards/mps2-an505.md) and [`mps2-an500.md`](boards/mps2-an500.md); the ESP32 row, whose ESP-IDF image build and QEMU test run in their own CI jobs, not in `make ci`, while its host unit tests run in `make test`: [`esp32-qemu.md`](boards/esp32-qemu.md), the emulated test target, and [`esp32p4-poe.md`](boards/esp32p4-poe.md), the PoE board on the bench, and its [provisioning procedure](boards/esp32p4-provisioning.md) |
 | [`reference/`](reference/README.md) | the pinned standards and vendor documents the code cites |
 | [`third_party/lwip/README.tfw.md`](../third_party/lwip/README.tfw.md) | the vendored lwIP: its pin, the check that it is upstream's bytes, CVE tracking and the upgrade rule |
@@ -61,7 +60,7 @@ Cross-cutting material that belongs to no single feature:
 
 Each decision sits beside the thing it constrains.
 
-- [Why not Microchip's own ATECC608A library](attestation/cryptoauthlib-evaluation.md)
+- [Why not Microchip's own ATECC608A library](dice-attestation/adr-atecc608-driver.md)
 - [Why this is not "TCG DICE compliant"](dice-attestation/architecture.md)
 - [Why the nonce travels in `tcg-dice-UCCS-evidence`](dice-attestation/architecture.md)
 - [How the DeviceID key proves possession at ACME finalize](dice-attestation/adr-possession-at-acme-finalize.md)
