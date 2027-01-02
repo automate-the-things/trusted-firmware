@@ -7,6 +7,9 @@
  *       the manifest for this board and image, and the bytes go-xkms signs
  *   suit-emit envelope <manifest> <sig.bin> <envelope.out> [<sig-pq.bin>]
  *       the envelope, around go-xkms's 64-byte r||s signature over the TBS
+ *   suit-emit class
+ *       this board's signature class, `classical` or `hybrid`: the name of the
+ *       reader's file, src/core/suit_sig_<class>.c, for mk/suit.mk
  *
  * Built per board: the vendor and class ids are this build's
  * TFW_SUIT_VENDOR_ID and TFW_SUIT_CLASS_ID (include/tfw/config.h and the
@@ -175,7 +178,11 @@ int main(int argc, char **argv)
     if ((argc == 5 || argc == 6) && strcmp(argv[1], "envelope") == 0) {
         return cmd_envelope(argv, argc == 6 ? argv[5] : NULL);
     }
+    if (argc == 2 && strcmp(argv[1], "class") == 0) {
+        return puts(HYBRID ? "hybrid" : "classical") < 0;
+    }
     fprintf(stderr, "usage: suit-emit tbs <image.bin> <seq> <manifest.out> <tbs.out> [<tbs-pq.out>]\n"
-                    "       suit-emit envelope <manifest> <sig.bin> <envelope.out> [<sig-pq.bin>]\n");
+                    "       suit-emit envelope <manifest> <sig.bin> <envelope.out> [<sig-pq.bin>]\n"
+                    "       suit-emit class\n");
     return 2;
 }
