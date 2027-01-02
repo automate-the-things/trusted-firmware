@@ -28,7 +28,8 @@ STUB = """#!/bin/sh
 echo "$*" >> "$STUB_LOG"
 while [ $# -gt 0 ]; do
   case "$1" in
-    -d) cp "$2" "$STUB_MEM/$3"
+    -d) echo "STUB WRITE $3"
+        cp "$2" "$STUB_MEM/$3"
         if [ -n "${STUB_SWAP:-}" ]; then
           printf OTHER > "$STUB_SWAP/s.bin"
           (cd "$STUB_SWAP" && sha256sum bl2.bin s.bin ns.bin layout.env > images.sha256)
@@ -302,7 +303,7 @@ class TfmFlashTest(unittest.TestCase):
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(out.count(DEV_BL2), int(dev), out)
                 if dev:
-                    self.assertLess(out.index(DEV_BL2), out.index("bl2.bin at"))
+                    self.assertLess(out.index(DEV_BL2), out.index("STUB WRITE"))
 
     def test_layout_compares_the_expected_value(self):
         # The board's profile.mk states what its build answers for BL2_SETS_OB (0): equal passes, different fails, the
