@@ -33,8 +33,8 @@
 #define OUT_MAX   512u
 
 #define HYBRID    (TFW_SUIT_PQ_ALG != 0)
-/* The envelope: what a hybrid board's reader takes. A classical board's has
- * always been held to OUT_MAX here, and to its own bound by the sealer. */
+/* The envelope: what a hybrid board's reader takes. A classical board's is
+ * held to OUT_MAX here, and to its reader's bound by the sealer. */
 #define ENV_MAX   (HYBRID ? TFW_SUIT_ENVELOPE_MAX : OUT_MAX)
 
 static size_t slurp(const char *path, uint8_t *buf, size_t cap)
