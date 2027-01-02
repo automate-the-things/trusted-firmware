@@ -9,10 +9,13 @@ is pinned and which file shows its licence. A tree the table does not know, a
 pin that cannot be read and a missing .d file are errors: no SBOM is printed.
 
 With --build the image is one ESP-IDF, TF-M or OP-TEE links, and the components
-are what the map of that link (GNU ld's -Map) names. The entry of an object or
+are what the map of that link (GNU ld's -Map) places. The entry of an object or
 an archive is the one whose "link_<build>" pattern matches it; --own is a
-pattern of this repository's own code, whose vendored trees --source gives. An
-input no pattern matches is an error, and so is a map that records no link.
+pattern of this repository's own code. An input no pattern matches is an error,
+and so is a map that records no link. An ESP-IDF image compiles vendored trees
+into our own archive: --ninja is its build directory, whose record of the files
+each object read names those trees. An object of ours without one is an error.
+The other builds have no such record, and their own code is not looked into.
 
 With --all the components are every entry of the table (make licence-check),
 those with scope "excluded" being used only to build or test. An entry with
@@ -58,17 +61,29 @@ def vendored_tree(source):
     return match and match[0]
 
 
+# A word, and the quotes around it.
+WORD = r"""(["']?)([^\s,"'\\]+)\1"""
+
+
 def pin(entry, key):
     """The one value the entry's pin file gives for key: "    <key>  <value>"
     or "## <key> <value>" in a manifest, "<key> <value>," in a VERSION line,
     "<key>=<value>" in a shell script, "<key> := <value>" in a makefile. Quotes
-    around it are not part of it, and "<key> += <value>" gives only a part."""
+    around it are not part of it. A value of several words, or of none, is no
+    version, and neither is one that "<key> += <value>" adds to."""
     text = read(entry["pin_file"])
     if "pin_section" in entry:
         text = "".join(section for section in re.split(r"(?m)^(?=## )", text)
                        if section.startswith(f"## {entry['pin_section']} "))
+    name = re.escape(key)
+    # After the value in a list: a comma, or a remark in parentheses.
     values = [value for _, value in re.findall(
-        rf"""(?m)(?:^|^    |^## |, ){re.escape(key)}(?: *(?::*|\?)=[ \t]*| +(?![+!]=))(["']?)([^\s,"']+)\1(?=[\s,]|$)""", text)]
+        rf"(?m)(?:^|^    |^## |, ){name} +(?![+!?:]*=){WORD}(?=,|[ \t]*(?:\(.*)?$)", text)]
+    assigned = [(how, re.fullmatch(rf"(?!#){WORD}(?:[ \t]+#.*|[ \t]*)", value)) for how, value in re.findall(
+        rf"(?m)^[ \t]*{name}[ \t]*(\+|!|\?|:*)=[ \t]*(.*)$", text)]
+    values += [value[2] for _, value in assigned if value]
+    if any(how in ("+", "!") or not value for how, value in assigned):
+        values = []
     if len(values) != 1:
         raise Refused(f"{entry['pin_file']} gives {len(values)} values of "
                       f"{key!r} for {entry['name']}, not one")
@@ -86,7 +101,7 @@ def pinned(entry):
 
 
 def output(*command):
-    """The one line a command prints."""
+    """What a command prints, which is not nothing."""
     try:
         run = subprocess.run(command, capture_output=True, text=True, check=False)
     except OSError as e:
@@ -167,11 +182,15 @@ def libc(table, name, cc, dpkg_query):
 
 
 def inputs(map_file):
-    """What GNU ld's map places: the objects, and each "<archive>(<member>)"."""
-    text = read(map_file)
+    """What GNU ld's map places: the objects, and each "<archive>(<member>)".
+    What it discarded stands before the memory map."""
+    placed = read(map_file).partition("Linker script and memory map\n")[2]
     # " <section>  <address>  <size> <input>", the section on a line of its own where it is long.
-    found = set(re.findall(r"(?m) 0x[0-9a-f]+ +0x[0-9a-f]+ (\S.*\.o(?:bj)?\)?)$", text))
-    if not found or "Linker script and memory map\n" not in text:
+    # The linker writes its padding, its stubs and the data of its script in the same form.
+    found = {path for section, path in re.findall(
+                 r"(?m)^ (\S.*?)\n? +0x[0-9a-f]+ +0x[0-9a-f]+ (\S.*)$", placed)
+             if section != "*fill*" and not re.fullmatch(r"linker stubs|(BYTE|SHORT|LONG|S?QUAD) 0x.*", path)}
+    if not found:
         raise Refused(f"{map_file} is no record of a link")
     return sorted(found)
 
@@ -181,23 +200,48 @@ def matches(path, pattern):
     return fnmatch.fnmatchcase("/" + path, "*/" + pattern + ("(*)" if pattern.endswith(".a") else ""))
 
 
-def recorded(table, args):
-    """The components of what the map names, but our own code."""
+def owned(table, args):
+    """The entry of each input the map places, which is None for our own code."""
     owners = {p: e for e in table for p in e.get("link_" + args.build, "").split()}
     owners.update(dict.fromkeys(args.own))
-    found, unknown = {}, []
+    entries, unknown = {}, []
     for path in inputs(args.map):
         # A member's own pattern goes before its archive's, a longer one before a shorter.
         best = max((p for p in owners if matches(path, p)), key=lambda p: ("(" in p, len(p)), default=None)
         if best is None:
             unknown.append(path)
-        elif owners[best]:
-            entry = owners[best]
-            found.setdefault(entry["name"], (entry, set()))[1].add(path.partition("(")[0])
+        else:
+            entries[path] = owners[best]
     if unknown:
         raise Refused(f"{TABLE} has no link_{args.build} for {', '.join(unknown)}")
+    return entries
+
+
+def compiled(build, paths):
+    """The files read to compile paths, each an "<archive>(<member>)" of build,
+    the directory of a ninja build, relative to the repository."""
+    build = os.path.join(ROOT, build)
+    # "<object>: #deps <n>, deps mtime <t> (VALID)", a line for each file, and an empty line.
+    records = [r.split("\n") for r in output("ninja", "-C", build, "-t", "deps").split("\n\n")]
+    for path in paths:
+        archive, _, member = path.rstrip(")").partition("(")
+        directory = os.path.relpath(os.path.join(build, os.path.dirname(archive)), build)
+        # The map gives no directory of a member, so each object of its name counts.
+        found = [r for r in records if fnmatch.fnmatchcase(
+            r[0], f"{glob.escape(directory)}/*/{glob.escape(member)}: #deps *")]
+        if not found or not all(r[0].endswith(" (VALID)") for r in found):
+            raise Refused(f"ninja has no valid record of what {path} was compiled from")
+        yield from (os.path.relpath(os.path.join(build, f.strip()), ROOT) for r in found for f in r[1:])
+
+
+def recorded(entries, dpkg_query):
+    """The components of what the map places, but our own code."""
+    found = {}
+    for path, entry in entries.items():
+        if entry:
+            found.setdefault(entry["name"], (entry, set()))[1].add(path.partition("(")[0])
     for entry, paths in found.values():
-        yield from ([packaged(entry, p, args.dpkg_query) for p in sorted(paths)][:1] if "package" in entry
+        yield from ([packaged(entry, p, dpkg_query) for p in sorted(paths)][:1] if "package" in entry
                     else [component(entry, pinned(entry))])
 
 
@@ -216,8 +260,13 @@ def image(table, args):
     compiler = {"type": "application", "name": os.path.basename(cc[-1]),
                 "version": output(*cc, "-dumpversion")}
     files = [s for d in args.d_files for s in sources(d)]
-    files += [os.path.relpath(os.path.join(ROOT, s), ROOT) for s in args.source]
-    rest = recorded(table, args) if args.build else [libc(table, args.libc, cc, args.dpkg_query)]
+    if args.build:
+        entries = owned(table, args)
+        if args.ninja:
+            files += compiled(args.ninja, [path for path, entry in entries.items() if entry is None])
+        rest = recorded(entries, args.dpkg_query)
+    else:
+        rest = [libc(table, args.libc, cc, args.dpkg_query)]
     return [*linked(table, files), compiler, *rest]
 
 
@@ -229,16 +278,17 @@ def main():
     parser.add_argument("--build", choices=("esp_idf", "tfm", "optee"))
     parser.add_argument("--map")
     parser.add_argument("--own", action="append", default=[], metavar="PATTERN")
-    parser.add_argument("--source", action="append", default=[], metavar="FILE")
+    parser.add_argument("--ninja", metavar="DIR")
     parser.add_argument("--cc")
     parser.add_argument("--libc")
     parser.add_argument("d_files", nargs="*", metavar="FILE.d")
     args = parser.parse_args()
-    given = {o for o in ("all", "build", "map", "own", "source", "cc", "libc", "d_files") if getattr(args, o)}
-    if given - {"own", "source"} not in ({"all"}, {"build", "map", "cc"}, {"cc", "libc", "d_files"}) \
-            or given & {"own", "source"} and not args.build:
+    given = {o for o in ("all", "build", "map", "own", "ninja", "cc", "libc", "d_files") if getattr(args, o)}
+    if given - {"own", "ninja"} not in ({"all"}, {"build", "map", "cc"}, {"cc", "libc", "d_files"}) \
+            or args.own and not args.build or bool(args.ninja) != (args.build == "esp_idf"):
         parser.error("give --all, or --cc with --libc and the .d files of an image, "
-                     "or --cc with --build, --map and any --own and --source")
+                     "or --cc with --build, --map and any --own, and --ninja where "
+                     "the build is esp_idf")
     try:
         if not args.version or not args.source_commit:
             raise Refused("the image has no VERSION or no SOURCE_COMMIT")

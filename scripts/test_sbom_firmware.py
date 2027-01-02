@@ -251,12 +251,26 @@ class Entry(unittest.TestCase):
 
     def test_a_version_is_the_whole_value_and_nothing_else(self):
         for line in ("KEY=1.2", 'KEY="1.2"', "KEY='1.2' # why", "KEY := 1.2", "KEY = 1.2",
-                     "KEY ?= 1.2", "KEY ::= 1.2", "    KEY   1.2", "part 1, KEY 1.2, more"):
+                     "KEY ?= 1.2", "KEY ::= 1.2", "    KEY   1.2", "part 1, KEY 1.2, more",
+                     "## KEY 1.2 (part)", "    KEY 1.2  (why)", "KEY 1.2, more"):
             with self.subTest(line):
                 self.assertEqual(sbom_firmware.pin(self.entry(line.encode() + b"\n"), "KEY"), "1.2")
-        for line in ("KEY += 1.2", "KEY != echo 1.2", 'KEY="1.2', 'KEY="1.2 rc"', "KEY=", "OTHER_KEY=1.2"):
+        for line in ("KEY += 1.2", "KEY != echo 1.2", 'KEY="1.2', 'KEY="1.2 rc"', "KEY=", "OTHER_KEY=1.2",
+                     "KEY :=", "KEY ?=", "KEY := #why", "KEY := 1.2 rc", "KEY := 1.2,3", "KEY := 1.2 \\\n  rc",
+                     "KEY := 1.2\\\nrc", "    KEY 1.2 rc", "part 1, KEY :="):
             with self.subTest(line), self.assertRaisesRegex(sbom_firmware.Refused, "PINS gives 0 values"):
                 sbom_firmware.pin(self.entry(line.encode() + b"\n"), "KEY")
+
+    def test_a_version_that_another_line_changes_is_refused(self):
+        for line in ("KEY += x", "KEY+=x", "  KEY += x", "KEY +=", "KEY != echo x", "KEY :="):
+            with self.subTest(line), self.assertRaisesRegex(sbom_firmware.Refused, "PINS gives 0 values"):
+                sbom_firmware.pin(self.entry(f"KEY := 1.2\n{line}\n".encode()), "KEY")
+        for line in ("KEY := 1.3", "  KEY = 1.2"):
+            with self.subTest(line), self.assertRaisesRegex(sbom_firmware.Refused, "PINS gives 2 values"):
+                sbom_firmware.pin(self.entry(f"KEY := 1.2\n{line}\n".encode()), "KEY")
+        # Another name that holds this one changes nothing.
+        found = sbom_firmware.pin(self.entry(b"KEY := 1.2\nKEY_B += x\nA_KEY += x\n# KEY += x\n"), "KEY")
+        self.assertEqual(found, "1.2")
 
     def test_the_digest_is_of_the_bytes_of_the_pin_file(self):
         pins = b"KEY=1.2\r\n"
@@ -279,6 +293,8 @@ class OtherImages(unittest.TestCase):
 for last; do :; done
 if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "installed 9.9-$last"; fi
 """ % os.path.realpath(self.tmp))
+        self._tool("ninja", """#!/bin/sh
+[ "$*" = "-C %s -t deps" ] && cat "%s/deps.txt"\n""" % (self.tmp, self.tmp))
 
     def _tool(self, name, body):
         path = os.path.join(self.tmp, name)
@@ -287,23 +303,39 @@ if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "ins
         os.chmod(path, 0o755)
         return path
 
-    def link(self, *inputs):
-        """The map of a link of inputs, in the two forms GNU ld gives a section."""
+    def link(self, *inputs, discarded=(), lines=""):
+        """The map of a link that places inputs, in the two forms GNU ld gives a
+        section, and lines; of the first input, and of discarded, it drops a section."""
         with open(self.map, "w", encoding="ascii") as f:
             f.write("Archive member included to satisfy reference by file (symbol)\n\n"
-                    "Discarded input sections\n\n"
-                    f" .bss           0x00000000        0x0 {inputs[0]}\n\n"
-                    "Linker script and memory map\n\nLOAD linker stubs\n"
+                    "Discarded input sections\n\n")
+            f.writelines(f" .bss           0x00000000       0x10 {i}\n" for i in (*inputs[:1], *discarded))
+            f.write("\nLinker script and memory map\n\nLOAD linker stubs\n"
                     ".text           0x08000000      0x100 load address 0x20000000\n")
             f.writelines(f" .text          0x08000000       0x10 {i}\n" if n % 2 else
                          f" .text.a_name_longer_than_its_column\n                0x08000000       0x10 {i}\n"
                          for n, i in enumerate(inputs))
+            f.write(lines)
+
+    def compiled(self, *objects, status="VALID"):
+        """What ninja keeps of each object of libmain.a: (<name>, <file it read>...)."""
+        with open(os.path.join(self.tmp, "deps.txt"), "w", encoding="ascii") as f:
+            for name, *files in objects:
+                f.write(f"esp-idf/main/CMakeFiles/__idf_main.dir/src/{name}: "
+                        f"#deps {len(files)}, deps mtime 17 ({status})\n")
+                f.writelines(f"    {path}\n" for path in files)
+                f.write("\n")
 
     def run_sbom(self, build, *args):
+        if build == "esp_idf":
+            args = ("--ninja", self.tmp, *args)
+        return self.run_script("--build", build, *args)
+
+    def run_script(self, *args):
         return subprocess.run(
             ["python3", "-B", os.path.join(_HERE, "sbom_firmware.py"), "--name", "image", "--version", "1",
-             "--source-commit", "0", "--dpkg-query", self.dpkg_query, "--cc", self.cc, "--build", build,
-             "--map", self.map, *args], capture_output=True, text=True, check=False)
+             "--source-commit", "0", "--dpkg-query", self.dpkg_query, "--cc", self.cc, "--map", self.map, *args],
+            capture_output=True, text=True, check=False, env={**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}"})
 
     def versions(self, build, *args):
         run = self.run_sbom(build, *args)
@@ -324,15 +356,50 @@ if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "ins
                   "esp-idf/mbedtls/mbedtls/library/libmbedcrypto.a(aes.c.obj)",
                   "/tools/xtensa-esp-elf/lib/libc.a(libc_a-memcpy.o)",
                   "CMakeFiles/trusted-firmware.elf.dir/project_elf_src_esp32.c.obj")
+        self.compiled(("main.c.obj", os.path.join(_ROOT, "src/main.c")),
+                      ("uECC.c.obj", os.path.join(_ROOT, UECC, "uECC.c")))
         idf = re.search(r"^ESP_IDF_VERSION *:= (\S+)", read("mk/arch/esp32.mk"), re.M)[1]
-        found = self.versions("esp_idf", "--own", "libmain.a", "--source", "src/main.c",
-                              "--source", os.path.join(_ROOT, UECC, "uECC.c"))
+        found = self.versions("esp_idf", "--own", "libmain.a")
         self.assertRegex(found.pop("micro-ecc"), r"^v")
         self.assertEqual(found, dict.fromkeys(
             ("ESP-IDF", "esp-idf/tlsf", "esp-idf/freertos", "esp-idf/mbedtls", "esp-idf/newlib"), idf))
-        # A vendored tree of ours is in libmain.a, so its sources are what names it.
-        self.assertIn("third_party/other", self.refused(
-            "esp_idf", "--own", "libmain.a", "--source", "src/third_party/other/x.c"))
+
+    def test_a_vendored_tree_of_ours_is_listed_when_a_placed_object_read_it(self):
+        main = "esp-idf/main/libmain.a(main.c.obj)"
+        ecc = ("uECC.c.obj", os.path.join(_ROOT, UECC, "uECC.c"))
+        source = os.path.join(_ROOT, "src/main.c")
+        # Compiled into libmain.a, and not taken by the link.
+        self.compiled(("main.c.obj", source), ecc)
+        self.link(main, discarded=["esp-idf/main/libmain.a(uECC.c.obj)"])
+        self.assertEqual(self.versions("esp_idf", "--own", "libmain.a"), {})
+        # By a header alone, named from the build directory.
+        header = os.path.relpath(os.path.join(_ROOT, LWIP, "src/include/lwip/def.h"), os.path.realpath(self.tmp))
+        self.compiled(("main.c.obj", source, header), ecc)
+        self.assertEqual(set(self.versions("esp_idf", "--own", "libmain.a")), {"lwIP"})
+        # Two objects of one name: the map does not say which, so both count.
+        self.compiled(("main.c.obj", source, header), ("other/main.c.obj", ecc[1]))
+        self.assertEqual(set(self.versions("esp_idf", "--own", "libmain.a")), {"lwIP", "micro-ecc"})
+        self.compiled(("main.c.obj", source, os.path.join(_ROOT, "src/third_party/other/x.h")))
+        self.assertIn("src/third_party/other", self.refused("esp_idf", "--own", "libmain.a"))
+
+    def test_an_object_of_ours_without_its_record_is_refused(self):
+        main = "esp-idf/main/libmain.a(main.c.obj)"
+        self.link(main)
+        self.assertIn("ninja", self.refused("esp_idf", "--own", "libmain.a"))  # it fails: there is no deps.txt
+        read_main = ("main.c.obj", os.path.join(_ROOT, "src/main.c"))
+        self.compiled(("another.c.obj", read_main[1]))
+        self.assertIn(main, self.refused("esp_idf", "--own", "libmain.a"))
+        self.compiled(read_main, status="STALE")
+        self.assertIn(main, self.refused("esp_idf", "--own", "libmain.a"))
+        # An object of another archive's directory is not the one the link took.
+        self.compiled(read_main)
+        self.link("esp-idf/other/libmain.a(main.c.obj)")
+        self.assertIn("esp-idf/other/libmain.a", self.refused("esp_idf", "--own", "libmain.a"))
+        # An ESP-IDF image says where its record is, and no other image has one.
+        for args in (("esp_idf",), ("optee", "--ninja", self.tmp)):
+            with self.subTest(args):
+                run = self.run_script("--build", *args)
+                self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
 
     def test_the_tfm_secure_image_lists_the_components_it_links(self):
         newlib, gcc = "libnewlib-arm-none-eabi", "gcc-arm-none-eabi"
@@ -356,6 +423,21 @@ if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "ins
         self.link(f"{self.tmp}/another-libc/libc_nano.a(libc_a-memcpy.o)")
         self.assertIn("is of the package another-libc", self.refused("tfm"))
 
+    def test_a_driver_of_the_vendor_is_named_in_each_archive_and_passes_in_no_other(self):
+        with open(_TABLE, encoding="utf-8") as f:
+            patterns = [p for e in json.load(f) if "package" not in e for p in e.get("link_tfm", "").split()]
+        archives = [p.replace("*", "crypto") for p in patterns if p.endswith(".a")]
+        self.assertIn("libplatform_s.a", archives)
+        tag = re.search(r"^TFM_TAG=(\S+)", read("scripts/tfm-pins.sh"), re.M)[1]
+        for archive in (*archives, "libtfm_app_rot_partition_tfw_dice.a"):
+            with self.subTest(archive):
+                self.link(f"lib/{archive}(stm32h5xx_hal_hash.o)")
+                self.assertEqual(self.versions("tfm", "--own", "libtfm_app_rot_partition_tfw_dice.a"),
+                                 {"tf-m/stm32h5-hal": tag})
+        other = "lib/libother.a(stm32h5xx_hal_hash.o)"
+        self.link("platform/libplatform_s.a(uart_stdout.o)", other)
+        self.assertIn(other, self.refused("tfm"))
+
     def test_a_trusted_application_lists_its_kit(self):
         self.link("/out/ta/tfw_ta.o", "/out/ta/user_ta_header.o", "/kit/lib/libutee.a(tee_api.o)",
                   "/kit/lib/libutils.a(memcpy.o)", "/tools/lib/gcc/libgcc.a(lse-init.o)",
@@ -371,6 +453,51 @@ if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "ins
             with self.subTest(build):
                 self.link(linked)
                 self.assertIn(linked, self.refused(build, "--own", "libmain.a"))
+
+    def test_what_the_link_discarded_is_no_component(self):
+        self.link("/out/ta/user_ta_header.o", discarded=["/kit/lib/libmbedtls.a(bignum.o)", "/kit/lib/libother.a(x.o)"])
+        self.assertEqual(set(self.versions("optee")), {"OP-TEE"})
+        # A link that stopped after it discarded something placed nothing.
+        self.link(discarded=["/out/ta/user_ta_header.o"])
+        self.assertIn("no record of a link", self.refused("optee"))
+
+    def test_an_input_counts_whatever_its_suffix(self):
+        for member in ("bignum.lo", "bignum"):
+            with self.subTest(member):
+                self.link("/out/ta/user_ta_header.o", f"/kit/lib/libmbedtls.a({member})")
+                self.assertEqual(set(self.versions("optee")), {"OP-TEE", "op-tee/mbedtls"})
+        for linked in ("/kit/lib/libv.a(driver.lo)", "/kit/lib/libv.a(driver)", "/out/ta/blob.bin", "/out/a b/blob"):
+            for inputs in ((linked, "/out/ta/user_ta_header.o"), ("/out/ta/user_ta_header.o", linked)):
+                with self.subTest(inputs):
+                    self.link(*inputs)
+                    self.assertIn(linked, self.refused("optee"))
+
+    def test_the_linkers_own_lines_are_no_inputs(self):
+        self.link("/out/ta/user_ta_header.o", lines="""\
+                0x08000010                _start
+                0x08000020                . = ALIGN (0x10)
+ *fill*         0x08000010       0x10
+ *fill*         0x08000020       0x10 ffff
+ *(.a_pattern*)
+                0x08000030        0x4 LONG 0x5
+ *(.a_pattern*)
+                0x08000034        0x8 QUAD 0x5 (symbol + 0x5)
+ .text.stub     0x08000040       0x20 linker stubs
+ .gnu.sgstubs_of_a_long_name
+                0x08000060       0x20 linker stubs
+                0x10000000                PROVIDE (_limit = 0x10000000)
+                                         0x2b (size before relaxing)
+
+.an_output_section_of_a_long_name
+                0x08000080       0x20 load address 0x20000080
+
+.bss            0x20000000        0x0
+ *(.bss*)
+                0x00000010                symbol = 0x10
+LOAD /kit/lib/libother.a
+OUTPUT(ta.elf elf32-littlearm)
+""")
+        self.assertEqual(set(self.versions("optee")), {"OP-TEE"})
 
     def test_a_build_without_its_link_record_fails(self):
         self.assertIn("image.map", self.refused("optee"))
