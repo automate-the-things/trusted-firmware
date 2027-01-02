@@ -35,9 +35,9 @@ $(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR ESP_IMAGE_VERSION ESP_SECURE_VERSION L
 # before any $(shell) or export could expand it. VERSION from the environment is replaced by the
 # file's, as before. VERSION is checked below, on every build; mk/firmware.mk checks
 # APP_EVIDENCE_REF (64 hex digits) under ALIAS_UCCS_V3=1. A value from the command line outranks
-# a plain assignment, so it is pinned with override (review #1655): without it the recursive value
+# a plain assignment, so it is pinned with override: without it the recursive value
 # would stay and a $(shell ...) in it would expand. An environment value is pinned with a plain
-# assignment (review #1661): it keeps make's normal precedence, so the application's app.mk, read
+# assignment: it keeps make's normal precedence, so the application's app.mk, read
 # later, still sets the digest its firmware reports. Only under make -e, where the environment
 # outranks that assignment (it leaves the value recursive; GNU make 4.4 still names the origin
 # "environment"), is it pinned with override.
@@ -56,7 +56,7 @@ override VERSION := $(value VERSION)
 override VERSION := $(shell cat VERSION)
 endif
 # Every build's VERSION, from the command line or the VERSION file, is checked here, while make
-# parses and before any recipe sees it (review #1645 round 3: `make version` echoes it and
+# parses and before any recipe sees it (`make version` echoes it and
 # mk/boot.mk names a file with it on the default build): letters, digits and . + _ - only, and
 # not empty, so a quote, "*/", "$(", a space or a newline is refused. The check reads the raw
 # text ($(value)), so a "$(" is not expanded away. ALIAS_UCCS_V3=1's limits on its length are

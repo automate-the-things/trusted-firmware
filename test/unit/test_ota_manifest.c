@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * OTA_ACTIVATE's manifest check on AVR (owner ruling 121): the stager, the
+ * OTA_ACTIVATE's manifest check on AVR: the stager, the
  * SUIT reader and OTA_ACTIVATE linked as a 2560 element image links them, under
  * the 2560's profile, whose class id testdata/suit_vectors.h carries. The
  * stream is the image, the envelope after it ([u16 LE length][envelope]), the

@@ -370,7 +370,7 @@ static void test_a_reported_s4_with_a_verdict_sends_no_key_delete(void)
 
 /* R3: S1, which the M7 observes itself (the System Manager's notification,
  * taken on the superloop's pass), with V inside W starts the wipe. The board
- * names no key store until go-xkms does (ruling 1873), so A4 is recorded
+ * names no key store until go-xkms does, so A4 is recorded
  * unsupported, no session is opened, and lockdown follows. */
 static void test_an_observed_s1_with_a_verdict_records_a4_unsupported_and_locks_down(void)
 {

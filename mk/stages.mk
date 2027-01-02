@@ -24,7 +24,7 @@ endef
 # in step.
 # app-firmware-check builds for the ATmega2560 and one Cortex-M board, QEMU's
 # mps2-an505, whatever BOARD is: the example application does not fit the 328P,
-# element-only since owner ruling 2026-10-17 (m522), and applications target
+# supported only with a secure element, and applications target
 # boards with room. Its ESP32 run (BOARD=esp32-qemu) needs ESP-IDF, which the CI
 # image does not carry (mk/arch/esp32-targets.mk), so it is not here. For the
 # same reason as the 328P the
@@ -53,7 +53,7 @@ build-tools:
 # host-test, boot-test or board-sweep could be building into it under `make -j`.
 # Serial here, so `make -j8 ci` and `make ci` run the same thing; each sub-make
 # still uses -j. test-asan is here as test-asan-boot and test-asan-host's
-# two halves (#1560), so CI can run them in different shards (ruling 218(9)).
+# two halves (#1560), so CI can run them in different shards.
 TEST_GATES := host-test boot-test board-sweep coverage test-asan-host-1 test-asan-host-2 test-asan-boot verify-vectors xkms-coverage sdk-coverage scripts-test
 
 ## test-asan-host-N: test-asan-host in two halves (TEST_GATES, two CI Unit shards)
@@ -204,8 +204,8 @@ integration-test-tools:
 #      (go-mod-verify, sdk/go included), and sdk/go's Layer 0 invariant (sdk-verify).
 #   Both: trivy fs --scanners secret over the tree (secrets-scan).
 #
-# security is security-novuln and vuln (ci-template v1.42, owner ruling 742
-# (1)). security-novuln is every gate that reads only the tree, and is what
+# security is security-novuln and vuln.
+# security-novuln is every gate that reads only the tree, and is what
 # ci.yml's Security job runs on a pull request and on main. vuln is
 # govulncheck for GO_MODULES and xkms/: it reads the vulnerability database,
 # whose answer changes with no change to the tree, so it runs in scans.yml
@@ -225,7 +225,7 @@ integration-test-tools:
 security: security-novuln vuln
 	@echo "stage security: green"
 
-## security-novuln: the tree-only security gates, the CI Gate's Security job (ruling 742 (1))
+## security-novuln: the tree-only security gates, the CI Gate's Security job
 security-novuln: security-tools lint lint-arch-leak-selftest lint-grep-selftest go-tags-selftest esp32-overlay-selftest verify-vendor releasability releasability-test \
           sdk-lint sdk-verify go-vet go-mod-verify go-gosec go-golangci xkms-security secrets-scan
 	@echo "stage security-novuln: green"

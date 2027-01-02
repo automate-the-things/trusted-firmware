@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: commercial
 """The ATmega328P's rows, as mk/firmware.mk reads them (make scripts-test). No network.
 
-Owner ruling 2026-10-17 (m522, item 79): the ATmega328P is supported only with a
+The ATmega328P is supported only with a
 secure element. These ask the build itself -- board-tiers, firmware-matrix-list
 and a refused CRYPTO=soft -- so a profile that brings a soft 328P row back fails
 here, without the AVR toolchain, before firmware-matrix ever builds it.
@@ -46,7 +46,7 @@ class NanoRowsTest(unittest.TestCase):
         got = make("firmware-matrix-list")
         self.assertEqual(0, got.returncode, got.stderr)
         nano = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega328p ")]
-        # The element tier, the same with Ethernet on either shield (#55 Q1, owner rulings of 2026-10-17),
+        # The element tier, the same with Ethernet on either shield (#55),
         # and its provisioning image (#1895).
         self.assertEqual([["atmega328p", "atecc608a"],
                           ["atmega328p", "atecc608a", "ETH=1"],

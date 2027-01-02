@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The application runner on an image that links the Ethernet network block
- * (#640, owner ruling 1234). The network block (include/tfw/eth.h,
+ * (#640). The network block (include/tfw/eth.h,
  * [TFW_NETCFG_ADDR, TFW_NETCFG_ADDR + TFW_NETCFG_LEN) = [0x140, 0x160)) is
  * reserved on every image, and the application's configuration
  * (include/tfw/app.h, TFW_APP_CONFIG_BASE) starts at 0x160 above it. So on an
