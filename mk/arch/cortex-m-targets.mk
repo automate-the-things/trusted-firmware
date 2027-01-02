@@ -480,7 +480,10 @@ tfm-secure-dev:
 TFM_API_NS          ?= $(TFM_WORK)/build/api_ns
 TFM_NS_OUT          ?= $(TFM_WORK)/tfw-ns
 TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_tz_psa_ns_api.c \
-                       $(TFM_API_NS)/interface/src/os_wrapper/tfm_ns_interface_bare_metal.c
+                       $(TFM_API_NS)/interface/src/os_wrapper/tfm_ns_interface_bare_metal.c \
+                       $(TFM_API_NS)/interface/src/tfm_crypto_api.c
+# tfm_crypto_api.c includes psa/crypto.h; the flags reach the recipe's compiles of these files, and not the image's.
+tfm-ns-bin: ARCH_MACH_CFLAGS += $(TFM_NS_CRYPTO_CFLAGS)
 TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
 TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
 
