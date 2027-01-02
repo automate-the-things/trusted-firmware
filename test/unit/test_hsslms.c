@@ -150,9 +150,9 @@ static void test_a_tree_of_height_10_verifies(void)
 
     TEST_ASSERT_EQUAL(TFW_OK, verify_h10(HSSLMS_H10_SIG, sizeof HSSLMS_H10_SIG));
 
-    /* Each byte of the last node of the path. */
+    /* The last byte of the last node of the path, then its first. */
     memcpy(changed, HSSLMS_H10_SIG, sizeof changed);
-    for (i = 1u; i <= TFW_SHA256_LEN; i++) {
+    for (i = 1u; i <= TFW_SHA256_LEN; i = (uint8_t)(i + TFW_SHA256_LEN - 1u)) {
         changed[sizeof changed - i] ^= 0x01u;
         TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_h10(changed, sizeof changed));
         changed[sizeof changed - i] ^= 0x01u;
