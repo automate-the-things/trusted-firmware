@@ -157,7 +157,7 @@ static const tfw_pinref_t ow = { 0x26u, 2u };     /* PINC, PC2 */
 
 static uint32_t ow_start[64], ow_len[64], ow_reads[64];
 static unsigned ow_n, ow_nreads;
-static int      ow_low_now, ow_present, ow_reading;
+static int      ow_low_now, ow_present, ow_reading, ow_held, ow_no_pullup;
 static uint32_t ow_since;
 static uint8_t  ow_bits[32];
 static uint8_t  pin_byte;
@@ -180,8 +180,20 @@ static void ow_sample(void)
  * read slot a 0 bit held low for 30 us from the slot's falling edge. */
 static int ow_device_low(void)
 {
-    if (ow_present && now >= 480u + 30u && now < 480u + 150u) {
+    if (ow_held) {
         return 1;
+    }
+    /* No pull-up on the board: only the part's own, on while the pin is an
+     * input with its latch high, takes the line up. */
+    if (ow_no_pullup && !(mem[OW_PORT] & (1u << ow.bit))) {
+        return 1;
+    }
+    if (ow_present && ow_n > 0u) {
+        uint32_t released = ow_start[0] + ow_len[0];
+
+        if (now >= released + 30u && now < released + 150u) {
+            return 1;
+        }
     }
     if (ow_reading) {
         unsigned slot = ow_low_now ? ow_n : ow_n - 1u;
@@ -288,7 +300,7 @@ static void fill(void)
     spi_phase = spi_started = spi_clocked = 0;
 
     ow_n = ow_nreads = 0u;
-    ow_low_now = ow_present = ow_reading = 0;
+    ow_low_now = ow_present = ow_reading = ow_held = ow_no_pullup = 0;
 }
 
 static void only_changed(unsigned a, unsigned b)
@@ -596,11 +608,39 @@ static void test_ow_reset_presence(void)
         ow_sample();
         TEST_ASSERT_EQUAL_UINT8(present, got);
         TEST_ASSERT_EQUAL_UINT(1u, ow_n);
-        TEST_ASSERT_EQUAL_UINT32(0u, ow_start[0]);
+        TEST_ASSERT_EQUAL_UINT32(9u, ow_start[0]);
         TEST_ASSERT_EQUAL_UINT32(480u, ow_len[0]);
-        TEST_ASSERT_EQUAL_UINT(1u, ow_nreads);
-        TEST_ASSERT_EQUAL_UINT32(550u, ow_reads[0]);
-        TEST_ASSERT_EQUAL_UINT32(960u, now);
+        TEST_ASSERT_EQUAL_UINT(2u, ow_nreads);
+        TEST_ASSERT_EQUAL_UINT32(9u, ow_reads[0]);      /* idle, before the pulse */
+        TEST_ASSERT_EQUAL_UINT32(9u + 550u, ow_reads[1]);
+        TEST_ASSERT_EQUAL_UINT32(9u + 960u, now);
+        TEST_ASSERT_EQUAL_HEX8(0x91u, mem[OW_DDR]);     /* released */
+        TEST_ASSERT_EQUAL_HEX8(0x68u, mem[OW_PORT]);    /* latch low, others kept */
+        only_changed(OW_DDR, OW_PORT);
+    }
+}
+
+/* A line already low, shorted to ground or with no pull-up, carries no
+ * presence pulse: nobody is there, and no reset pulse is sent. The pin may
+ * come to the reset as an output or with its latch high. */
+static void test_ow_reset_line_held_low_is_no_presence(void)
+{
+    static const struct { int held, no_pullup; uint8_t ddr; } k[] = {
+        { 1, 0, 0x91u }, { 1, 0, 0x95u }, { 0, 1, 0x91u }, { 0, 1, 0x95u },
+    };
+    unsigned i;
+
+    for (i = 0u; i < sizeof k / sizeof k[0]; i++) {
+        uint8_t got = 0xEEu;
+
+        ow_fill();
+        ow_held      = k[i].held;
+        ow_no_pullup = k[i].no_pullup;
+        mem[OW_DDR]  = k[i].ddr;
+        TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_ow_reset(&ow, &got));
+        ow_sample();
+        TEST_ASSERT_EQUAL_UINT8(0u, got);
+        TEST_ASSERT_EQUAL_UINT(0u, ow_n);
         TEST_ASSERT_EQUAL_HEX8(0x91u, mem[OW_DDR]);     /* released */
         TEST_ASSERT_EQUAL_HEX8(0x68u, mem[OW_PORT]);    /* latch low, others kept */
         only_changed(OW_DDR, OW_PORT);
@@ -688,6 +728,7 @@ int main(void)
     RUN_TEST(test_spi_xfer_stall_releases_select);
     RUN_TEST(test_spi_last_poll_still_counts);
     RUN_TEST(test_ow_reset_presence);
+    RUN_TEST(test_ow_reset_line_held_low_is_no_presence);
     RUN_TEST(test_ow_write_lsb_first_slots);
     RUN_TEST(test_ow_read_samples_each_slot);
     RUN_TEST(test_ow_empty_buffers_do_nothing);
