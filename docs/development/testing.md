@@ -465,9 +465,10 @@ The key is one tree of height 5 with `w` = 8, and the leaf follows from the
 message, so leaves repeat. That would break a key whose seed is secret. The
 script takes no key and no seed, so it cannot sign with a release key.
 
-`make bench-sign` runs it when `.suit-tbs-pq` stands beside the image's `.tbs`,
-and writes `.suit-sig-pq`. On a classical board there is no such file, and
-`bench-sign` writes the ES256 signature alone. `scripts/test_dev_hsslms.py`
+`make bench-sign` signs each file that is there and refuses when none is: the
+manifest's `.suit-tbs` and the trailer's `.tbs` with the bench key (ES256), to
+`.suit-sig` and `.sig`, and `.suit-tbs-pq`, which only a hybrid board has, with
+this script, to `.suit-sig-pq`. `scripts/test_dev_hsslms.py`
 checks the signer against the device's own verifier, `src/crypto/hsslms.c`,
 built for the host.
 
