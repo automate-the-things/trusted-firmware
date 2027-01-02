@@ -11,6 +11,7 @@ an identifier that does not exist, except where it is marked proposed.
 Design: [architecture.md](architecture.md); O1 to O11 are its §8, "Questions
 of the i.MX 95 port". Policy format and check:
 [adr-response-policy-format.md](adr-response-policy-format.md) ("ADR").
+Commands: [api.md](api.md). Running it: [user.md](user.md).
 
 ## Surface reused
 
