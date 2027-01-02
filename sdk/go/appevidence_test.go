@@ -766,6 +766,32 @@ func TestDeviceLayersReadsTheVersion3Certificates(t *testing.T) {
 	}
 }
 
+// TestDeviceLayersReadsTheSecureSide: under TF-M the secure image is a layer of
+// its own, last in the set, and its measurement is its own hash and not the
+// non-secure image's.
+func TestDeviceLayersReadsTheSecureSide(t *testing.T) {
+	fw := Layer{Name: "fw", Measurement: [ApplicationEvidenceLen]byte(uccsVector(t, "TFWV_UCCS_FWHASH"))}
+	app := Layer{Name: "app", Measurement: [ApplicationEvidenceLen]byte(uccsVector(t, "TFWV_UCCS_APPHASH"))}
+	secure := Layer{Name: "s", Measurement: [ApplicationEvidenceLen]byte(uccsVector(t, "TFWV_UCCS_SHASH"))}
+	for _, tc := range []struct {
+		vector string
+		want   []Layer
+	}{
+		{"TFWV_UCCS_V3_FW_S", []Layer{fw, secure}},
+		{"TFWV_UCCS_V3_FW_APP_S", []Layer{fw, app, secure}},
+	} {
+		t.Run(tc.vector, func(t *testing.T) {
+			got, err := DeviceLayers(uccsVector(t, tc.vector))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Layers)
+		})
+	}
+
+	uccs, err := AliasUCCS(uccsVector(t, "TFWV_ALIAS_V3_FW_S_CERT"))
+	require.NoError(t, err)
+	require.Equal(t, uccsVector(t, "TFWV_UCCS_V3_FW_S"), uccs)
+}
+
 func TestDeviceLayersRefusesVersions1And2(t *testing.T) {
 	for i, v := range [][]byte{[]byte(vectors.AppEvWithUccs), []byte(vectors.AppEvWithoutUccs), uccsV2} {
 		_, err := DeviceLayers(v)
