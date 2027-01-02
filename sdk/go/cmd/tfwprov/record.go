@@ -160,7 +160,8 @@ var syncFile = (*os.File).Sync
 // file is synced before the rename and the directory after it, so a record
 // reported as written is still there after a power loss, where the system can
 // sync a directory (syncDir). The file is os.CreateTemp's, mode 0600: the
-// record names a device.
+// record names a device. On Windows the mode sets no access: the record has
+// only the access list it inherits from its directory.
 func writeRecord(path string, r *provRecord) error {
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {

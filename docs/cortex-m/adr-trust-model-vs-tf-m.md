@@ -403,7 +403,7 @@ the secure image is rejected below.
   DICE chain whose alias subject key differs from the DeviceID key. It must also
   accept the crypto tier values `TFW_CRYPTO_TRUSTZONE` (4) and
   `TFW_CRYPTO_SOC_ENCLAVE` (5) (question 5).
-- **Licence.** All the code is ours, under AGPL-3.0-or-later and commercial. A
+- **Licence.** All the code is ours, under AGPL-3.0-only and commercial. A
   crypto library we link instead of writing (L2) brings its own licence. The
   candidates are TF-PSA-Crypto (Apache-2.0 OR GPL-2.0-or-later) and the
   vendor's PKA driver.
@@ -490,7 +490,7 @@ There are two shapes, and only one of them keeps the signing rule.
   token or EAT verifier is added
   ([`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md)).
 - **Licence.** Every component is permissive, so all of them are compatible
-  with AGPL-3.0-or-later and with our commercial licence:
+  with AGPL-3.0-only and with our commercial licence:
   - TF-M and tf-m-extras: BSD-3-Clause (`contributing/lic.html`).
   - MCUboot: Apache-2.0 (<https://docs.mcuboot.com/>).
   - TF-PSA-Crypto: Apache-2.0 OR GPL-2.0-or-later.
@@ -742,7 +742,7 @@ others stay open:
 2. **Vendor secure worlds.** On the STM32H573I-DK (ST Secure Manager) and the
    nRF54L15-DK (Nordic's TF-M), does our partition sit on the vendor's secure
    world or on upstream TF-M? This needs a licence check of each vendor's
-   non-secure interface library against AGPL-3.0-or-later, as for CryptoAuthLib.
+   non-secure interface library against AGPL-3.0-only, as for CryptoAuthLib.
 3. **The PSA interfaces.** On every board with a PSA RoT, are PSA Attestation
    2.0, PSA Crypto 1.5 (inside our partition only) and PSA Firmware Update 1.0
    the interfaces, with our OTA commands carried onto FWU's untrusted-client

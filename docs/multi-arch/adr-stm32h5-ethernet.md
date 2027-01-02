@@ -136,7 +136,7 @@ both BSD-3-Clause, pinned from ST's GitHub repositories.
   boundary and `lint-arch-leak` would need an exception.
 - Larger: the HAL ETH driver and its dependencies (RCC, GPIO, cortex HAL
   files) add flash beside lwIP's.
-- The licence is compatible with AGPL-3.0-or-later; the field-of-use and
+- The licence is compatible with AGPL-3.0-only; the field-of-use and
   notice terms of each file are **to confirm** when pinned.
 
 ### (c) NetX Duo, from X-CUBE-AZRTOS-H5 or the Eclipse ThreadX project
@@ -170,7 +170,7 @@ MAC, DMA-descriptor and PHY driver behind the Cortex-M HAL.** Reasons:
    `src/hal/cortex-m/stm32h5/`, the shape the UART, the watchdog and tfw-boot's
    flash driver already have. Option (b) would link ST's HAL into the port,
    which the Cortex-M ownership boundary does not allow today.
-3. **Licence.** lwIP is BSD-3-Clause, which combines with AGPL-3.0-or-later
+3. **Licence.** lwIP is BSD-3-Clause, which combines with AGPL-3.0-only
    with its notice kept.
 4. **Flash and RAM.** `NO_SYS` with the raw API is lwIP's smallest
    configuration and needs no RTOS, unlike (c). Whether it fits the 128 KiB

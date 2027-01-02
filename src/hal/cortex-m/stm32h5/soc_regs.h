@@ -10,7 +10,8 @@
  * Every address, offset and bit is ST's CMSIS device header for the part,
  * STMicroelectronics/cmsis-device-h5 Include/stm32h573xx.h at 884b8dc7
  * (docs/boards/stm32h573i-dk.md cites each), not RM0481, which could not be
- * retrieved. The register names are the header's.
+ * retrieved. The register names are the header's. What tfw-boot's way out
+ * uses, the last block here, is RM0481 Rev 6's as well, cited there.
  *
  *   RCC     reset and clock control: the HSI divider, the bus clock enables
  *   FLASH   the flash interface's access control (wait states), and its
@@ -19,6 +20,8 @@
  *   USART1  the byte link (the board's ST-LINK Virtual COM port)
  *   IWDG    the independent watchdog, clocked by the LSI
  *   TIM5    the PWM's timer (hal_pwm.c)
+ *   SBS     the hide level, and ST's service that raises it; with one region
+ *           of the core's MPU, tfw-boot's way out (boot_hide.c)
  */
 #ifndef TFW_CM_STM32H5_REGS_H
 #define TFW_CM_STM32H5_REGS_H
@@ -337,5 +340,39 @@
 #define TFW_H5_TONE_PIN          5u
 #define TFW_H5_TONE_AF           2u                 /* GPIO_AF2_TIM3 */
 #define TFW_H5_GPIO_AFR(b, n)    TFW_CM_REG((b) + 0x20u + 4u * (uint32_t)(n))   /* AFR[n] */
+
+/* ---- SBS, APB3PERIPH_BASE_NS + 0x0400: the hide level (HDPL), which
+ * tfw-boot reads before it leaves (boot_hide.c). SBS_HDPLSR is at 0x14 (RM0481
+ * Rev 6, 14.5.2; SBS_TypeDef in the header). A system reset clears the level,
+ * and the part's own boot has raised it to 1 when tfw-boot starts. The values
+ * are RM0481's Table 137. */
+#define TFW_H5_SBS_BASE          0x44000400u
+#define TFW_H5_SBS_HDPLSR        TFW_CM_REG(TFW_H5_SBS_BASE + 0x14u)
+#define TFW_H5_SBS_HDPLSR_HDPL   0xFFu
+#define TFW_H5_HDPL_1            0x51u
+#define TFW_H5_RCC_APB3ENR_SBSEN (0x1u << 1)
+
+/* NSSLIB, ST's services in system flash for a part with TrustZone disabled
+ * (RM0481 Rev 6, 7.7.1 and Table 82). NSSLIB_PFUNC is the address of a table of
+ * function addresses (Table 83), and JumpHDPLvl2 is its first (Table 86; the
+ * header's NSSLIB_pFunc_TypeDef). It takes the address of a vector table and
+ * the number of an MPU region, and returns only when it refuses them. */
+#define TFW_H5_NSSLIB_JUMP_HDPL2 TFW_CM_REG(0x0BF9FB6Cu)
+typedef uint32_t (*tfw_h5_nsslib_jump_t)(uint32_t vector_table, uint32_t mpu_region);
+
+/* The core's MPU, the Armv8-M one: a region is a base and a limit. cm_regs.h
+ * has the M7's, whose region is a base and a size, with other bits at the same
+ * addresses. Offsets and bits: Arm's CMSIS_5 5.9.0 core_cm33.h (MPU_Type,
+ * MPU_RBAR_*, MPU_RLAR_*), the attribute mpu_armv8.h's. */
+#define TFW_H5_MPU_CTRL          TFW_CM_REG(0xE000ED94u)
+#define TFW_H5_MPU_RNR           TFW_CM_REG(0xE000ED98u)
+#define TFW_H5_MPU_RBAR          TFW_CM_REG(0xE000ED9Cu)
+#define TFW_H5_MPU_RLAR          TFW_CM_REG(0xE000EDA0u)
+#define TFW_H5_MPU_MAIR0         TFW_CM_REG(0xE000EDC0u)
+#define TFW_H5_MPU_CTRL_ENABLE     (0x1u << 0)
+#define TFW_H5_MPU_CTRL_PRIVDEFENA (0x1u << 2)   /* the default map outside the regions */
+#define TFW_H5_MPU_GRAIN         32u             /* BASE and LIMIT are bits 31:5 */
+#define TFW_H5_MPU_RBAR_AP_RO    (0x3u << 1)     /* read-only, at either privilege; XN, bit 0, clear */
+#define TFW_H5_MPU_MAIR0_NORMAL  0xAAu           /* attribute 0: normal memory, write-through, read-allocate */
 
 #endif /* TFW_CM_STM32H5_REGS_H */

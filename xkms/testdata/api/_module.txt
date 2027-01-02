@@ -26,6 +26,7 @@ ErrAVRDecryptionUnsupported var error
 ErrAVRDeletionUnsupported var error
 ErrAVRDeviceBusy var error
 ErrAVRDeviceCrypto var error
+ErrAVRDeviceIDKeyMismatch var error
 ErrAVRDeviceInternal var error
 ErrAVRDeviceProtocol var error
 ErrAVRDeviceRefused var error
@@ -50,6 +51,7 @@ ErrAVRProtectedRegion var error
 ErrAVRProtocolVersion var error
 ErrAVRRotationUnsupported var error
 ErrAVRSecurityEventMismatch var error
+ErrAVRSecurityEventsUnavailable var error
 ErrAVRSigningUnsupported var error
 ErrAVRTrustStoreInit var error
 ErrAVRUnknownCryptoTier var error

@@ -765,8 +765,9 @@ static void test_an_unsupported_command_in_the_shared_sequence_is_refused(void)
     }
 }
 
-/* Beside the four the profile has, and its label in place of the size's,
- * before the size's value. */
+/* Beside the four the profile has; then in place of the size, so that the map
+ * keeps its four entries: its label before the size's value, and its label
+ * with its own value. */
 static void test_an_unsupported_parameter_in_the_shared_sequence_is_refused(void)
 {
     uint8_t i, soft;
@@ -774,6 +775,7 @@ static void test_an_unsupported_parameter_in_the_shared_sequence_is_refused(void
     for (i = 0u; i < COUNT(parameters); i++) {
         const item_t *p     = &parameters[i];
         bytes_t       label = { { 0u }, 0u };
+        bytes_t       pair  = { { 0u }, 0u };
 
         for (soft = 0u; soft < 2u; soft++) {
             bytes_t seq = { { 0u }, 0u };
@@ -791,6 +793,13 @@ static void test_an_unsupported_parameter_in_the_shared_sequence_is_refused(void
         put(&label, p->b, p->label);
         put(&label, &SUIT_MANIFEST[PARAM_SIZE + 1u], PARAM_SIZE_LEN - 1u);
         assert_unsupported(p->what, build_env(&label, 0u, NULL));
+
+        put1(&pair, 0x82u);
+        put1(&pair, 0x14u);
+        put1(&pair, 0xA4u);
+        put(&pair, &SUIT_MANIFEST[PARAM_IDS], PARAM_IDS_LEN);
+        put(&pair, p->b, p->n);
+        assert_unsupported(p->what, build_env(&pair, 0u, NULL));
     }
 }
 

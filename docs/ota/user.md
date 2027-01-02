@@ -56,6 +56,24 @@ On the `atecc608a` and `auto` tiers the board sets `OTA_MANIFEST := 1`
 and `suit-tbs` takes the same `IMAGE_VERSION`: the manifest's sequence number
 must equal it, or the device refuses the image.
 
+On a hybrid board, whose profile names a post-quantum algorithm
+(`TFW_SUIT_PQ_ALG`), the manifest takes two signatures and the steps become:
+
+```sh
+make suit-tbs BOARD=<board> CRYPTO=<tier> IMAGE_VERSION=<n>
+# .suit-tbs     go-xkms signs it with ES256, r||s
+# .suit-tbs-pq  go-xkms signs it with the board's algorithm
+make suit-envelope BOARD=<board> CRYPTO=<tier> \
+     SUIT_SIG=<r||s file> SUIT_SIG_PQ=<signature file>
+```
+
+`SUIT_SIG_PQ` is the raw signature, at most the board's `TFW_SUIT_PQ_SIG_MAX`
+bytes: 1776 for HSS/LMS. `suit-envelope` stops and names the one that is
+missing. Any other board takes one signature: `suit-tbs` removes a
+`.suit-tbs-pq` that an earlier hybrid build left beside the image, and
+`suit-envelope` refuses a `SUIT_SIG_PQ`. No board in this repository is hybrid
+yet.
+
 `image-tbs` and `image-seal` refuse what tfw-boot would refuse: an empty image or one that reaches the
 trailer, version 0, a flag trailer v1 does not define, a board with no
 tfw-boot row, and a span for another image. The signature is not checked

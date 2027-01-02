@@ -424,16 +424,17 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
 
 # The same reader with the class file of a hybrid board, whose second signature
 # is HSS/LMS (COSE -46). No board states it yet, so the class is this rule's,
-# and the suite gives the tfw_crypto_verify_image_pq a provider will.
+# and the suite gives the tfw_crypto_verify_image_pq a provider will. The
+# emitter is linked for the envelope the build writes to be read here.
 $(HOST_DIR)/test_suit_hybrid: test/unit/test_suit_hybrid.c $(ELEMENT_MODEL) \
-                       src/core/suit.c src/core/suit_sig_hybrid.c src/crypto/hsslms.c \
+                       src/core/suit.c src/core/suit_sig_hybrid.c src/crypto/hsslms.c tools/suit-emit/emit.c \
                        boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 -Itools/suit-emit $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The i.MX 95 M7's install-time OTA gate (#1440 slice 11), the same link plus
@@ -558,11 +559,16 @@ $(HOST_DIR)/test_suit_emit_mutate: test/unit/test_suit_emit_mutate.c tools/suit-
 # redefine them.
 SUIT_UNBOUND_CFLAGS := $(filter-out -DTFW_FEATURE_%,$(subst -Iboards/$(HOST_BOARD) ,-Iboards/attiny85 ,$(HOST_CFLAGS)))
 # The emitter's command line (tools/suit-emit/main.c), included by the test
-# with its main() renamed, killing its mutants (#163). Built twice: for the
-# 2560, which states a class id, and for the ATtiny85, which states none.
+# with its main() renamed, killing its mutants (#163). Built three times: for
+# the 2560, which states a class id, for the 2560 as a hybrid board, which no
+# board is yet, and for the ATtiny85, which states no class id.
 $(HOST_DIR)/test_suit_emit_main_mutate: test/unit/test_suit_emit_main_mutate.c tools/suit-emit/main.c \
                                         tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ \
+	   test/unit/test_suit_emit_main_mutate.c tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_suit_emit_main_hybrid: test/unit/test_suit_emit_main_mutate.c tools/suit-emit/main.c \
+                                        tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ \
 	   test/unit/test_suit_emit_main_mutate.c tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_suit_emit_main_unbound: test/unit/test_suit_emit_main_mutate.c tools/suit-emit/main.c \
                                          tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2223,6 +2229,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_tier_atecc608a_mutate $(HOST_DIR)/test_image_key \
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
+                    $(HOST_DIR)/test_suit_emit_main_hybrid $(HOST_DIR)/test_image_seal_cli_hybrid \
                     $(HOST_DIR)/test_app_none $(HOST_DIR)/test_app_example \
                     $(HOST_DIR)/test_app_cmd_none $(HOST_DIR)/test_app_cmd_gate \
                     $(HOST_DIR)/test_w5100 $(HOST_DIR)/test_w5500 \
@@ -3060,17 +3067,20 @@ lint-no-delay:
 #                pointer in the contract headers themselves;
 #   hal-address  a HAL function's name that is not a call, outside parentheses
 #                or inside ones that only group a value, which follow "=", ","
-#                or "{" or a unary "&", open a macro body or sit directly in
-#                such a pair: its address kept in a table or a variable. An "&"
-#                after ")" is taken for unary, as a cast may come before it.
+#                or "{", a unary "&", a return or a cast, open a macro body or sit
+#                directly in such a pair: its address kept in a table or a
+#                variable, or returned. An "&" after ")" is taken for unary, as
+#                a cast may come before it.
 # A parameter is neither, so a callback parameter of any name, and a HAL
 # function passed as an argument, stay legal, and so does a table of anything
 # else: the ROM entry points and the DICE core's crypto provider are not the
 # HAL. A one-word name (reset, init) counts only with its prefix. The body of a
 # #define is read as code of its own, so a macro may call a HAL function and may
-# not stand for one; no other preprocessor line is read. Parentheses after
-# anything else, a cast or a return among them, are taken for a call's. A
-# finding names the line of the identifier. The gate fails closed, as
+# not stand for one; no other preprocessor line is read. A cast is a pair that
+# holds only names, with "*" after them, or that ends in a (*)(...) declarator;
+# so (any)(x), a call through a parenthesised name, reads as one too, unless the
+# name is a HAL function's. Parentheses after anything else are taken for a
+# call's. A finding names the line of the identifier. The gate fails closed, as
 # lint-no-delay does, and on a contract that declares no function.
 #
 # In the awk, `plain` counts the outermost open parentheses that only group: a
@@ -3078,11 +3088,13 @@ lint-no-delay:
 # is held until they close, as (name)(x) is a call, and so is one with only "*"
 # before it (`lead`), as (*name)(x) is. `decl` marks a group that follows "," or
 # opens a macro body: a (*name)(x) there may declare a pointer, so it is
-# refused. `addr` is set on the token after a unary "&".
+# refused. `addr` is set on the token after a unary "&". `cast` follows a pair
+# that may be a cast: 1 opened, 2 names read, 3 "*" read, 4 closed, which only
+# the token after it sees. `fnp` is the depth inside a pair that holds "(*)".
 LINT_HAL_CONTRACT := include/tfw/hal.h boot/boot_hal.h
 LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	function fresh() { depth = 0; plain = 0; level = 0; group = 0; name = ""; kept = ""; alone = 0; prev = ""; \
-	  lead = 0; decl = 0; addr = 0 } \
+	  lead = 0; decl = 0; addr = 0; cast = 0; fnp = 0 } \
 	function start() { fresh(); macro = 0; \
 	  contract = (index(" " contracts " ", " " FILENAME " ") > 0) } \
 	function token(t, at) { \
@@ -3098,12 +3110,18 @@ LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	  else if (t == ")" && group == 3) group = 5; \
 	  else group = 0; \
 	  if (t ~ /^tfw_/ && (t in hal) && plain == depth) { kept = at ": hal-address"; alone = (prev == "(" || (lead && !decl)) } \
-	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^[=,{(]$$/ || addr)) { \
+	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^([=,{(]|return)$$/ || addr || cast == 4)) { \
 	      if (prev != "(") decl = (prev == "" || prev == ","); plain++ } depth++ } \
 	  else if (t == ")") { if (depth > 0) depth--; if (plain > depth) plain = depth } \
 	  else if (t == "{") { outer[macro, level] = depth; outer_plain[macro, level++] = plain; depth = 0; plain = 0 } \
 	  else if (t == "}") { if (level > 0) { depth = outer[macro, --level]; plain = outer_plain[macro, level] } else { depth = 0; plain = 0 } } \
 	  else if (t == ";" && level == 0) { depth = 0; plain = 0 } \
+	  if (t == "(") cast = (cast == 4 || prev == "return" || prev !~ /^[]A-Za-z0-9_)]/) ? 1 : 0; \
+	  else if (t == "*") cast = (cast == 2 || cast == 3) ? 3 : 0; \
+	  else if (t == ")") { cast = (cast == 2 || cast == 3 || depth < fnp) ? 4 : 0; \
+	    if (depth < fnp) fnp = 0; else if (prev == "*" && lead) fnp = depth } \
+	  else if (cast == 3) cast = (t ~ /^(const|volatile|restrict)$$/) ? 3 : 0; \
+	  else cast = (cast && t ~ /^[A-Za-z_]/ && !(t in hal)) ? 2 : 0; \
 	  lead = (t == "(" || (t == "*" && lead)); \
 	  addr = (t == "&" && prev != "&" && (prev !~ /^[]A-Za-z0-9_]/ || prev ~ /^(return|else|do|case)$$/)); \
 	  prev = t } \
@@ -3111,11 +3129,12 @@ LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	  while (match(out, /[A-Za-z0-9_]+|[^A-Za-z0-9_[:space:]]/)) { \
 	    token(substr(out, RSTART, RLENGTH), f ":" phys(o + RSTART)); \
 	    o += RSTART + RLENGTH - 1; out = substr(out, RSTART + RLENGTH) } } \
-	function body(out, f, o,   d, p, l, g, n, w, k, a, v, ld, dc, ad) { \
+	function body(out, f, o,   d, p, l, g, n, w, k, a, v, ld, dc, ad, ca, fp) { \
 	  d = depth; p = plain; l = level; g = group; n = name; w = where; k = kept; a = alone; v = prev; ld = lead; dc = decl; ad = addr; \
+	  ca = cast; fp = fnp; \
 	  fresh(); macro = 1; tokens(out, f, o); token(";", ""); macro = 0; \
 	  depth = d; plain = p; level = l; group = g; name = n; where = w; kept = k; alone = a; prev = v; \
-	  lead = ld; decl = dc; addr = ad } \
+	  lead = ld; decl = dc; addr = ad; cast = ca; fnp = fp } \
 	function scan(out, f) { \
 	  if (out !~ /^[[:space:]]*\#/) tokens(out, f, 0); \
 	  else if (match(out, /^[[:space:]]*\#[[:space:]]*define[[:space:]]+[A-Za-z0-9_]+([(][^)]*[)])?/)) \
@@ -3590,9 +3609,9 @@ $(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_ate
 # simulator, so the manifests sdk/go/cmd/tfwctl's e2e_ota_manifest_test.go
 # emits carry the vendor and class ids tfwsim-manifest's gate compares.
 $(HOST_DIR)/suit-emit: tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c tools/suit-emit/emit.h \
-                      boards/$(HOST_BOARD)/board_profile.h include/tfw/config.h | $(HOST_DIR)
+                      src/core/suit.h boards/$(HOST_BOARD)/board_profile.h include/tfw/config.h | $(HOST_DIR)
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
-	   -Iinclude -Isrc/crypto -Itools/suit-emit -Iboards/$(HOST_BOARD) \
+	   -Iinclude -Isrc/core -Isrc/crypto -Itools/suit-emit -Iboards/$(HOST_BOARD) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c
 	@echo "built $@"
 
