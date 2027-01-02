@@ -532,7 +532,7 @@ static void test_a_page_size_the_copy_cannot_use_is_refused(void)
     TEST_ASSERT_EQUAL_UINT(0u, tfw_boot_mock_page_writes());
 }
 
-/* boot_stage.c:286: with no store on the bus, take() never runs. */
+/* boot_stage.c:293: with no store on the bus, take() never runs. */
 static void test_no_store_on_the_bus_takes_nothing_and_keeps_the_mark(void)
 {
     stage(1000u, 1200u, TFW_BOARD_ID, 1);
@@ -560,7 +560,7 @@ static void test_a_maker_byte_of_ones_alone_is_not_an_absent_part(void)
     assert_installed(1200u);
 }
 
-/* boot_stage.c:247-254: the first measurement read finds no store. */
+/* boot_stage.c:254-261: the first measurement read finds no store. */
 static void test_a_store_silent_in_the_measurement_copies_nothing_and_keeps_the_mark(void)
 {
     stage(1000u, 1200u, TFW_BOARD_ID, 1);
