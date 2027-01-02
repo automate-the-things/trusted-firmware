@@ -205,3 +205,11 @@ uint8_t tfw_link_new_conn(void)
     }
     return r;
 }
+
+/* A reply is owed while the controller has refused its next byte on an open
+ * connection: the transport offers a whole reply in the pass that made it, so
+ * one that was not refused is with the controller, which sends it unaided. */
+uint8_t tfw_link_tx_idle(void)
+{
+    return tfw_link_eth_tx_idle((uint8_t)(phase == TFW_ETH_UP && tx_stalled));
+}

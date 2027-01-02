@@ -44,3 +44,8 @@ uint8_t tfw_link_new_conn(void)
 {
     return 0u;                  /* one UART, one connection */
 }
+
+uint8_t tfw_link_tx_idle(void)
+{
+    return tfw_hal_uart_tx_idle();
+}

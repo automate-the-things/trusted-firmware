@@ -39,6 +39,7 @@ void tfw_h5_wire_recved(uint16_t n) { (void)n; }
 
 void tfw_h5_wire_finish(void) { tfw_h5_wire_drop(); }
 void tfw_h5_wire_abort(void) { tfw_h5_wire_drop(); }
+uint8_t tfw_h5_wire_sent(void) { return 1u; }
 
 void setUp(void)
 {

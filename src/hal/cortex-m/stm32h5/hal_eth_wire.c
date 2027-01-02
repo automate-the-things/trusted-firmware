@@ -293,3 +293,10 @@ uint8_t tfw_link_new_conn(void)
     }
     return r;
 }
+
+/* lwIP's queue and the MAC's buffers go with the reset, so a reply is owed
+ * until the peer has acknowledged it. */
+uint8_t tfw_link_tx_idle(void)
+{
+    return tfw_link_eth_tx_idle((uint8_t)(up && (tx_len > 0u || !tfw_h5_wire_sent())));
+}
