@@ -25,7 +25,7 @@ S_BASE=$(($1)) NS_BASE=$(($2)) TOTAL=$(($3))
 declare -A at=()
 lines=()
 sets_ob='' protected=''
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
 	[ -n "$line" ] || continue
 	case "$line" in
 	BL2_AT=* | S_AT=* | NS_AT=*) ;;

@@ -603,6 +603,16 @@ class TfmLayoutCheck(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(out, self.GOOD)
 
+    def test_reads_a_last_line_without_a_newline(self):
+        rc, out, err = self.check(self.GOOD.removesuffix("\n"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, self.GOOD)
+        for last, why in (("BL2_PROTECTED=0", "BL2_PROTECTED given twice"), ("stray line", "unexpected line: stray line")):
+            with self.subTest(last=last):
+                rc, _, err = self.check(self.GOOD + last)
+                self.assertNotEqual(rc, 0)
+                self.assertIn(why, err)
+
     def test_refuses_a_missing_address(self):
         rc, _, err = self.check("BL2_AT=0x0C010000\nNS_AT=0x08088000\nBL2_SETS_OB=0\nBL2_PROTECTED=0\n")
         self.assertNotEqual(rc, 0)
