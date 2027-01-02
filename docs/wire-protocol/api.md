@@ -190,7 +190,8 @@ request has two forms (mint vs. page) both are listed.
 | 0x7C | `HSM_RECORD_READ` | `TFW_FEATURE_HSM` | `[index:1]`, exactly one byte; any other length is `TFW_ERR_BAD_ARGC` | `[count:1][dropped:2][at:4][kind:1][what:1][result:1]`, 10 bytes, `dropped` and `at` little-endian: `count` the entries the A6 record holds (at most 32), `dropped` the entries refused since it was full (capped at 0xFFFF), then entry `index`, 0 the oldest. `kind` is 1 a signal, 2 the verdict V decided on, 3 an action; `what` is the signal, the verdict or the action; `at` is the engine's clock; `result` is an action's status and `TFW_OK` for the other kinds. An `index` at or past `count`, so any index of an empty record, is `TFW_ERR_RANGE`. Reading changes nothing, and no command erases the record |
 
 I2C and SPI are off after boot, and the first command of each switches it on
-with a default — `TFW_I2C_DEFAULT_HZ` (100 kHz), `TFW_SPI_DEFAULT_MODE`/`CLKDIV`/
+with a default — `TFW_I2C_DEFAULT_HZ` (100 kHz), or `TFW_ELEMENT_I2C_HZ` (100 kHz
+by default) when a secure element answered at boot; `TFW_SPI_DEFAULT_MODE`/`CLKDIV`/
 `LSB_FIRST` (mode 0, slowest, MSB-first) — so `I2C_XFER` and `SPI_XFER` work
 before a host ever sends `I2C_CONFIG` or `SPI_CONFIG`. Those two exist to let
 a host ask for something else once it knows what is on the bus, not to make
