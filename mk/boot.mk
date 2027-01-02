@@ -1650,16 +1650,18 @@ boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 # The store row's running image as each release recorded it (make boot-release-image), in
 # test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
 # image from the host and activates it, and this image comes up on trial from the store and the
-# EEPROM the earlier one left, is confirmed and settles (docs/public-surface-stability/).
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surface-stability/). Each
+# image goes to this build's in one hop, with no release between; the last line counts them.
 BOOT_RELEASE_IMAGES_DIR := test/data/release-images
 BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
 integration-test-boot-upgrade:
 	@[ -n "$(BOOT_RELEASE_IMAGES)" ] || { echo "no recorded release image in $(BOOT_RELEASE_IMAGES_DIR)"; exit 1; }
 	@set -e; for img in $(BOOT_RELEASE_IMAGES); do \
-	   echo "update from $$img"; \
+	   echo "update from $$img to this build's image, in one hop"; \
 	   $(MAKE) --no-print-directory boot-bridge-run \
 	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
-	 done
+	 done; \
+	 echo "recorded release images updated to this build's image, each in one hop: $(words $(BOOT_RELEASE_IMAGES))"
 
 ## boot-release-image: record a release's store-row running image for integration-test-boot-upgrade (RELEASE=<tag>)
 # RELEASE names the file. A recorded image is never replaced: both targets refuse, before

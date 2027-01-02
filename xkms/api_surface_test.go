@@ -12,6 +12,12 @@ package xkms_test
 //
 //	go test . -run TestAPISurface -update-api
 //
+// An update that only adds is written. One that drops or changes a listed
+// symbol fails, names the symbols and writes nothing, unless the run says that
+// is meant:
+//
+//	go test . -run TestAPISurface -update-api -allow-api-removal
+//
 // The public packages are the module's own that are not under internal/ and
 // not a command. Each is recorded in a file named after its directory. The
 // types are the compiler's, read from the export data `go list -export` names,
@@ -20,6 +26,7 @@ package xkms_test
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -41,7 +48,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var updateAPI = flag.Bool("update-api", false, "rewrite testdata/api/*.txt from the exported API of xkms")
+var (
+	updateAPI       = flag.Bool("update-api", false, "rewrite testdata/api/*.txt from the exported API of xkms")
+	allowAPIRemoval = flag.Bool("allow-api-removal", false, "with -update-api: record a listed symbol that is gone or changed")
+)
 
 const apiDir = "testdata/api"
 
@@ -50,23 +60,29 @@ func TestAPISurface(t *testing.T) {
 	for dir, pkg := range publicPackages(t) {
 		exported[apiFile(dir)] = apiListing(pkg)
 	}
+	recorded := map[string][]string{}
+	records := os.DirFS(apiDir)
+	entries, err := fs.ReadDir(records, ".")
+	if !*updateAPI || !errors.Is(err, fs.ErrNotExist) { // the first update has no record to read
+		require.NoError(t, err)
+	}
+	for _, e := range entries {
+		text, err := fs.ReadFile(records, e.Name())
+		require.NoError(t, err)
+		recorded[e.Name()] = strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	}
+
 	if *updateAPI {
+		if dropped := apiDropped(recorded, exported); len(dropped) > 0 && !*allowAPIRemoval {
+			t.Fatalf("the update drops or changes listed symbols, and nothing was written:\n%s\n"+
+				"if that is meant, rerun with -update-api -allow-api-removal", strings.Join(dropped, "\n"))
+		}
 		require.NoError(t, os.RemoveAll(apiDir))
 		require.NoError(t, os.MkdirAll(apiDir, 0o750))
 		for file, lines := range exported {
 			require.NoError(t, os.WriteFile(filepath.Join(apiDir, file), []byte(strings.Join(lines, "\n")+"\n"), 0o600))
 		}
 		return
-	}
-
-	recorded := map[string][]string{}
-	records := os.DirFS(apiDir)
-	entries, err := fs.ReadDir(records, ".")
-	require.NoError(t, err)
-	for _, e := range entries {
-		text, err := fs.ReadFile(records, e.Name())
-		require.NoError(t, err)
-		recorded[e.Name()] = strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
 	}
 
 	files := maps.Clone(recorded)
@@ -147,6 +163,32 @@ type secret struct{ Field int }
 		t.Run(tc.name, func(t *testing.T) {
 			require.Contains(t, src, tc.old)
 			assert.Equal(t, tc.diff, apiDiff(was, listing(strings.Replace(src, tc.old, tc.new, 1))))
+		})
+	}
+}
+
+// TestAPIDropped holds what an update refuses without -allow-api-removal: a
+// recorded line that is gone, by its listing, and no addition.
+func TestAPIDropped(t *testing.T) {
+	const open, limit = "Open func(name string) error", "Limit const uint8 = 4"
+	recorded := map[string][]string{"p.txt": {limit, open}}
+
+	for _, tc := range []struct {
+		name               string
+		recorded, exported map[string][]string
+		want               []string
+	}{
+		{"unchanged", recorded, recorded, nil},
+		{"symbol added", recorded, map[string][]string{"p.txt": {limit, "Mode type = uint8", open}}, nil},
+		{"package added", recorded, map[string][]string{"p.txt": {limit, open}, "q.txt": {open}}, nil},
+		{"nothing listed", nil, recorded, nil},
+		{"symbol removed", recorded, map[string][]string{"p.txt": {limit}}, []string{"p.txt: " + open}},
+		{"symbol changed", recorded, map[string][]string{"p.txt": {"Limit const uint8 = 5", open}}, []string{"p.txt: " + limit}},
+		{"package removed", recorded, nil, []string{"p.txt: " + limit, "p.txt: " + open}},
+		{"package moved", recorded, map[string][]string{"q.txt": {limit, open}}, []string{"p.txt: " + limit, "p.txt: " + open}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, apiDropped(tc.recorded, tc.exported))
 		})
 	}
 }
@@ -294,4 +336,19 @@ func apiDiff(recorded, exported []string) []string {
 		}
 	}
 	return diff
+}
+
+// apiDropped lists, by listing and in order, each recorded line the exported
+// API lacks: a symbol that is gone or changed. Both maps go from a listing's
+// file name to its lines; a listing that is gone drops every line it held.
+func apiDropped(recorded, exported map[string][]string) []string {
+	var dropped []string
+	for _, file := range slices.Sorted(maps.Keys(recorded)) {
+		for _, line := range recorded[file] {
+			if !slices.Contains(exported[file], line) {
+				dropped = append(dropped, file+": "+line)
+			}
+		}
+	}
+	return dropped
 }
