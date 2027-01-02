@@ -10,6 +10,9 @@
  * psa_set_key_enrollment_algorithm is the Mbed TLS (TF-M) extension that
  * gives a key a second permitted algorithm; the fake records it so a test
  * can show the provider never sets one.
+ *
+ * psa_crypto_init and psa_generate_random are the two calls of
+ * src/hal/cortex-m/stm32h5/hal_rng_psa.c; its own test implements them.
  */
 #ifndef TFW_TEST_MOCK_PSA_CRYPTO_H
 #define TFW_TEST_MOCK_PSA_CRYPTO_H
@@ -151,6 +154,8 @@ psa_status_t psa_sign_hash(psa_key_id_t key, psa_algorithm_t alg,
 psa_status_t psa_destroy_key(psa_key_id_t key);
 psa_status_t psa_get_key_attributes(psa_key_id_t key,
                                     psa_key_attributes_t *attributes);
+psa_status_t psa_crypto_init(void);
+psa_status_t psa_generate_random(uint8_t *output, size_t output_size);
 
 /*
  * Host fake controls (psa_fake.c), not PSA.
