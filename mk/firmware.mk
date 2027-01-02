@@ -164,7 +164,7 @@ HAL_OPTIONAL := $(foreach d,$(HAL_DIR) $(HAL_SOC_DIR),$(d)/hal_tone.c $(d)/hal_p
                   $(d)/hal_bus.c $(d)/hal_uart.c $(d)/hal_uart_soft.c $(d)/hsm_port.c \
                   $(d)/hsm_intake.c $(d)/hal_eeprom.c $(d)/hal_eth_netif.c \
                   $(d)/hal_eth_wire.c $(d)/hal_eth_wire_tcp.c \
-                  $(d)/hal_eth_sign_yield.c $(d)/hal_rng_psa.c \
+                  $(d)/hal_eth_sign_yield.c $(d)/hal_rng.c $(d)/hal_rng_psa.c \
                   $(d)/hal_clock.c $(d)/hal_clock_tfm.c) $(ARCH_HAL_OPTIONAL) \
                 $(SOC_EEPROM_SRCS_$(SOC))
 
@@ -334,6 +334,12 @@ FW_SLOT_TFW_BOOT  = $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 endif
 # The SoC's core clock, on a SoC that has it apart (stm32h5): set by this image, or under TF-M left as its BL2 set it.
 CLOCK_SRCS := $(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/$(if $(filter 1,$(TFM_NS)),hal_clock_tfm.c,hal_clock.c)))
+# The SoC's random words, on a SoC that has them apart (stm32h5): its RNG, or under TF-M, which keeps the RNG, TF-M's crypto service.
+RNG_SRCS := $(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/$(if $(filter 1,$(TFM_NS)),hal_rng_psa.c,hal_rng.c)))
+# What a non-secure file that includes TF-M's installed psa/crypto.h is compiled with, as TF-M's install exports it (TF-M v2.3.1, cmake/install.cmake and
+# cmake/spe-CMakeLists.cmake): the client's half of the API, the configuration the secure image was built with, and the key ids of crypto_keys/.
+TFM_NS_CRYPTO_CFLAGS := -DTFM_PSA_CRYPTO_CLIENT_ONLY -DPLATFORM_DEFAULT_CRYPTO_KEYS \
+                        -DTF_PSA_CRYPTO_CONFIG_FILE='"mbedtls/tf_psa_crypto_config.h"'
 
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
@@ -764,7 +770,7 @@ FW_SRCS := $(sort \
   src/caps/analog.c $(STORAGE_SRCS) $(EEPROM_HAL_SRCS) src/caps/attest.c \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
   $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
-  $(BOARD_DIR)/board.c $(UART_SRCS) $(CLOCK_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
+  $(BOARD_DIR)/board.c $(UART_SRCS) $(CLOCK_SRCS) $(RNG_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
   $(if $(HAL_SOC_DIR),$(if $(wildcard $(HAL_SOC_DIR)/scmi_mu.c),src/core/crc32.c)) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
@@ -824,6 +830,7 @@ ifeq ($(TFM_NS),1)
 $(patsubst %.c,$(FW_DIR)/%.o,$(TFM_NS_SRCS)): FW_CFLAGS += -I$(TFM_NS_INCLUDE) \
   -Dtfw_dice_client_attest_cmd=tfw_attest_cmd -Dtfw_dice_client_cert_cmd=tfw_alias_cmd \
   -Dtfw_dice_client_csr_cmd=tfw_csr_cmd -Dtfw_dice_client_tier=tfw_crypto_tier
+$(patsubst %.c,$(FW_DIR)/%.o,$(RNG_SRCS)): FW_CFLAGS += -I$(TFM_NS_INCLUDE) $(TFM_NS_CRYPTO_CFLAGS)
 $(FW_DIR)/src/caps/attest.o: FW_CFLAGS += -Dtfw_attest_cmd=tfw_attest_soft_cmd
 $(FW_DIR)/src/caps/alias.o:  FW_CFLAGS += -Dtfw_alias_cmd=tfw_alias_soft_cmd
 $(FW_DIR)/src/caps/csr.o:    FW_CFLAGS += -Dtfw_csr_cmd=tfw_csr_soft_cmd
