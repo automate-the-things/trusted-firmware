@@ -229,6 +229,7 @@ class TfmOtaImage(unittest.TestCase):
                             goal="tfm-ns-bin")
         self.assertNotEqual(got.returncode, 0, got.stdout)
         self.assertIn("names no APP_EVIDENCE_REF", got.stdout)
+        self.assertNotIn("tfm-ns-layout", got.stderr, "the refused build went on")
 
 
 if __name__ == "__main__":

@@ -2379,6 +2379,11 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertIn(' --uccs-v3 "stm32h573i-dk" ',
                               self._make("-n", goal, "ALIAS_UCCS_V3=1", board).stdout)
                 self.assertNotIn("--uccs-v3", self._make("-n", goal, board).stdout)
+                # The script reads the image's version from the environment.
+                say = self._make("-n", goal, "ALIAS_UCCS_V3=1", board, "VERSION=9.8.7",
+                                 "--eval", "tfw-say: ; +@echo version=$$TFW_ALIAS_V3_VERSION",
+                                 "--eval", goal + ": tfw-say")
+                self.assertIn("version=9.8.7\n", say.stdout)
                 p = self._make("-n", goal, "firmware", "ALIAS_UCCS_V3=1", board, ok=False)
                 self.assertNotEqual(0, p.returncode)
                 self.assertIn("no alias certificate builder", p.stderr)
