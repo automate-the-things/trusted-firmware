@@ -189,6 +189,15 @@ and `esp32-qemu-test`, the OP-TEE, signature and soak jobs, and `integration` un
 upstream, so they run in `.github/workflows/scans.yml`, never in the CI Gate.
 `CI Gate` is the one required check.
 
+The `tfm-secure` job runs `make tfm-secure BOARD=stm32h573i-dk`. After TF-M's
+own build, that target and `make tfm-secure-dev` build the board's non-secure
+images, the rows `TFM_NS_ROWS` names in its `profile.mk`. First
+`scripts/tfm-ns-needs.py` checks in TF-M's source that the Non-secure side has
+what `TFM_NS_NEEDS` names; one need that is not granted stops the target before
+any row. Each row is then built, held to its size budget and signed by
+`make tfm-ns-image` in `TFM_WORK/tfw-ns-<row>`, never in `TFM_NS_OUT`, which
+holds the image the bench flashes. A board that names no row builds none.
+
 `make help` lists every target.
 
 The scaffold's common names run the targets above and below:
