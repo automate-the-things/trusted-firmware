@@ -164,7 +164,7 @@ HAL_OPTIONAL := $(foreach d,$(HAL_DIR) $(HAL_SOC_DIR),$(d)/hal_tone.c $(d)/hal_p
                   $(d)/hal_bus.c $(d)/hal_uart.c $(d)/hal_uart_soft.c $(d)/hsm_port.c \
                   $(d)/hsm_intake.c $(d)/hal_eeprom.c $(d)/hal_eth_netif.c \
                   $(d)/hal_eth_wire.c $(d)/hal_eth_wire_tcp.c \
-                  $(d)/hal_eth_sign_yield.c \
+                  $(d)/hal_eth_sign_yield.c $(d)/hal_rng_psa.c \
                   $(d)/hal_clock.c $(d)/hal_clock_tfm.c) $(ARCH_HAL_OPTIONAL) \
                 $(SOC_EEPROM_SRCS_$(SOC))
 

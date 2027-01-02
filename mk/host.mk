@@ -177,7 +177,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_ele_crypto_provider.c \
                             test/unit/test_imx95_hsm_image.c \
                             test/unit/test_imx95_hsm_intake.c test/unit/test_stm32h5_tone.c \
-                            test/unit/test_stm32h5_rng.c \
+                            test/unit/test_stm32h5_rng.c test/unit/test_h5_rng_psa.c \
                             test/unit/test_h5_eth_mdio.c test/unit/test_h5_eth_mdio_regs.c \
                             test/unit/test_h5_eth_mac.c \
                             test/unit/test_h5_eth_wire.c test/unit/test_h5_wire_transport.c \
@@ -2212,7 +2212,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_ele_crypto_provider \
                     $(HOST_DIR)/test_imx95_hsm_image $(HOST_DIR)/test_imx95_hsm_image_ids \
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
-                    $(HOST_DIR)/test_stm32h5_rng \
+                    $(HOST_DIR)/test_stm32h5_rng $(HOST_DIR)/test_h5_rng_psa \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \
                     $(HOST_DIR)/test_h5_eth_mdio_regs_tfm $(HOST_DIR)/test_stm32h5_adc_tfm \
                     $(HOST_DIR)/test_h5_eth_mac \
@@ -4085,6 +4085,15 @@ $(HOST_DIR)/test_stm32h5_rng: test/unit/test_stm32h5_rng.c src/hal/cortex-m/stm3
 	@$(HOST_CC) -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m -Iboards/stm32h573i-dk \
 	  $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) $(EXTRA_CFLAGS) \
 	  -o $@ test/unit/test_stm32h5_rng.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
+# The same two calls in the image TF-M boots (#1891): hal_rng_psa.c over a
+# psa_generate_random of the test's own, so a refusal is seen to give no word.
+$(HOST_DIR)/test_h5_rng_psa: test/unit/test_h5_rng_psa.c src/hal/cortex-m/stm32h5/hal_rng_psa.c \
+                             src/hal/cortex-m/stm32h5/hal_rng.h test/mock/psa/crypto.h \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Isrc/hal/cortex-m/stm32h5 $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
+	  -o $@ test/unit/test_h5_rng_psa.c src/hal/cortex-m/stm32h5/hal_rng_psa.c \
+	  $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
 # The STM32H5 Ethernet PHY probe's pure decode (#579): hal_eth_mdio.h's PHYID,
 # BMSR, scan and boot-line helpers over a fake MDIO bus; no register touched.
