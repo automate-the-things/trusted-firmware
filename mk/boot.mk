@@ -117,8 +117,9 @@ BOOT_CFG     := $(BOOT_TIER)-$(BOOT_MEASURE)-$(BOOT_SIG)-ota$(BOOT_OTA)-store$(B
 BOOT_DIR_OUT := $(BUILD_DIR)/$(BOARD)/boot/$(BOOT_CFG)
 BOOT_TARGET  := $(BOOT_DIR_OUT)/tfw-boot
 
-# Cortex-M's jump to the application, apart from boot_hal_cortex-m.c because its msr and bx are the one Arm instruction there, and the host compiles that file.
-BOOT_JUMP_SRCS := $(if $(filter cortex-m,$(ARCH)),$(BOOT_HAL_DIR)/boot_jump.c)
+# Cortex-M's jump to the application, apart from boot_hal_cortex-m.c because its msr and bx are the one Arm instruction there, and the host compiles that file. The STM32H5 leaves through boot_hide.c instead, which raises the part's hide level on the way (#1902).
+BOOT_JUMP_SRCS := $(if $(filter cortex-m,$(ARCH)),$(if $(filter stm32h5,$(SOC)),\
+                    $(BOOT_HAL_DIR)/stm32h5/boot_hide.c,$(BOOT_HAL_DIR)/boot_jump.c))
 
 BOOT_SRCS := $(sort \
   boot/boot_main.c boot/boot_image.c boot/boot_handoff.c boot/boot_store.c \
@@ -676,6 +677,12 @@ $(BOOT_TEST_DIR)/test_boot_h5_flash_entry: $(H5_BOOT_TEST_DIR)/test_boot_h5_flas
         boot/hal/cortex-m/stm32h5/boot_flash.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ \
 	  $(filter-out %/boot_flash.c,$^) $(EXTRA_LDFLAGS)
+# Its way out, boot_hide.c, over the same register file. The test puts its own service's address in a 32-bit register word, so the suite is linked at fixed addresses, which are below 4 GiB.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_h5_hide
+$(BOOT_TEST_DIR)/test_boot_h5_hide: $(H5_BOOT_TEST_DIR)/test_boot_h5_hide.c \
+        boot/hal/cortex-m/stm32h5/boot_hide.c test/model/cortex-m/regfile_model.c \
+        $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_H5_CFLAGS) $(EXTRA_CFLAGS) -fno-pie -no-pie -o $@ $^ $(EXTRA_LDFLAGS)
 
 # Tfw-boot's nRF54L15 UART and RRAM write, the RP2350's way, under the DK's profile, over the nRF54L register model (test/model/nrf54l_model.c): test/model/cortex-m/nrf54l/comes ahead of src/hal/cortex-m/ so its cm_regs.h sends every TFW_CM_REG to the model. The UART test includes boot_uart.c itself, to see its EasyDMA bytes; the RRAM test includes boot_rram.c itself, after naming the RRAM stores.
 BOOT_TEST_NRF54L_CFLAGS = -Itest/model/cortex-m/nrf54l -Itest/model -Isrc/hal/cortex-m \
@@ -713,7 +720,7 @@ BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DI
                            $(BOOT_TEST_DIR)/test_boot_mps2_uart \
                            $(BOOT_TEST_DIR)/test_mcxn_boot_uart \
                            $(BOOT_TEST_DIR)/test_boot_h5_uart $(BOOT_TEST_DIR)/test_boot_h5_uart_usart3 \
-                           $(BOOT_TEST_DIR)/test_boot_h5_flash_entry
+                           $(BOOT_TEST_DIR)/test_boot_h5_flash_entry $(BOOT_TEST_DIR)/test_boot_h5_hide
 .PHONY: boot-soc-host-test
 boot-soc-host-test: $(BOOT_SOC_HOST_TEST_BINS) $(addsuffix .run,$(BOOT_SOC_HOST_TEST_BINS))
 	@$(call test-verdict,$(BOOT_SOC_HOST_TEST_BINS))
