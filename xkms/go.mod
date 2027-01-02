@@ -2,11 +2,18 @@
 //
 // This module ADAPTS the wire protocol to go-xkms's backend interfaces, so it
 // sits ABOVE both: it imports go-xkms (Layer 3) and trusted-firmware/sdk/go
-// (Layer 0), and nothing imports it but a registry hook in go-xkms. It is a
-// separate module from sdk/go on purpose. sdk/go must stay free of in-house
-// dependencies because go-xkms and go-trusted-platform import it; if this code
-// lived there, go-xkms would depend on itself. `make sdk-verify` keeps that
-// true, and this file is why sdk/go never needs to change for it.
+// (Layer 0); its tests add gorilla/mux and testify. go-xkms does not import it:
+// importing this module registers the backend with go-xkms's registry hook, and
+// the intended importer is go-quicbaas, whose quicbaasd composes the backend.
+// go-trusted-platform reaches the device through go-quicbaas, not through this
+// module.
+//
+// It is a separate module from sdk/go on purpose. sdk/go must stay free of
+// in-house dependencies so that any project above it can import it; if this
+// code lived there, every importer of sdk/go would take go-xkms with it, and
+// go-xkms could not import sdk/go without depending on itself. `make
+// sdk-verify` keeps that true, and this file is why sdk/go never needs to
+// change for it.
 module github.com/jeremyhahn/trusted-firmware/xkms
 
 go 1.27.5
