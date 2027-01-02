@@ -5,7 +5,8 @@
   longer at `TFW_I2C_DEFAULT_HZ`. The two are equal unless a board profile sets
   them apart.
 - **The I2C pin query answers 0 for 0xFF** (#1754) on a board whose profile
-  names no SDA and SCL, also once I2C is on.
+  names no SDA and SCL, also once I2C is on. The SPI pin query does the same on a
+  board whose profile names no MOSI, SCK and SS.
 - **When each bus starts** (#1754): the user guide and the `tfwctl` help said
   that I2C starts at boot. Both buses are off until their first use.
 - **What `TONE` answers** (#1754): the API page now says that the busy rule is the
