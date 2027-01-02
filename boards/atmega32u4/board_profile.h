@@ -179,8 +179,8 @@
 #define TFW_OTA_PAGE_MAX      256u
 
 /* The external SPI NOR store -- the 328P's layout, because the application
- * region is the same 28 672 bytes. See boards/atmega328p/board_profile.h and
- * ADR open question 2: D8 is the proposed chip select, not a ruling. */
+ * region is the same 28 672 bytes. See boards/atmega328p/board_profile.h. The
+ * chip select is D8 on every AVR board (docs/ota/architecture.md). */
 #define TFW_OTA_STORE_CS_PIN      8u
 #define TFW_OTA_STORE_CS_IO       B, 4u   /* D8 = PB4, for tfw-boot, which has no pin table */
 #define TFW_ETH_CS_IO             B, 6u   /* D10 = PB6, the WIZnet: held high by tfw-boot */

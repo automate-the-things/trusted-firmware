@@ -129,6 +129,11 @@ void tfw_rp_flash_sector_read(uint32_t off, uint8_t *buf)
     memcpy(buf, &FLASH[off], TFW_RP_FLASH_SECTOR);
 }
 
+int tfw_rp_flash_sector_holds(uint32_t off, const uint8_t *buf)
+{
+    return memcmp(&FLASH[off], buf, TFW_RP_FLASH_SECTOR) == 0;
+}
+
 tfw_status_t tfw_rp_flash_sector_write(uint32_t off, const uint8_t *buf)
 {
     uint32_t i;

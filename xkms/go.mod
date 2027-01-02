@@ -11,14 +11,14 @@ module github.com/jeremyhahn/trusted-firmware/xkms
 
 go 1.27.5
 
-// The versions below are the module graph go-xkms v0.70.203-alpha resolved, with
+// The versions below are the module graph go-xkms v0.70.209-alpha resolved, with
 // go-qrdb and go-qrdb/sdk/go v0.59.165-alpha and go-quicraft v1.0.53-alpha named. They
 // are listed here so the graph is pruned (every module's go.mod is not needed
 // to build), which is what lets this module build from a populated module cache
 // with GOPROXY=off.
 require (
 	github.com/gorilla/mux v1.8.1
-	github.com/jeremyhahn/go-xkms v0.70.203-alpha
+	github.com/jeremyhahn/go-xkms v0.70.209-alpha
 	github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.2-alpha
 	github.com/stretchr/testify v1.12.1
 )
@@ -56,22 +56,22 @@ require (
 	github.com/awnumar/memcall v0.5.0 // indirect
 	github.com/awnumar/memguard v0.23.0 // indirect
 	github.com/aws/aws-sdk-go v1.55.8 // indirect
-	github.com/aws/aws-sdk-go-v2 v1.51.2 // indirect
-	github.com/aws/aws-sdk-go-v2/config v1.34.3 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.3 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.20 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.20 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20 // indirect
+	github.com/aws/aws-sdk-go-v2 v1.51.4 // indirect
+	github.com/aws/aws-sdk-go-v2/config v1.34.5 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.5 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.22 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.22 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.22 // indirect
 	github.com/aws/aws-sdk-go-v2/service/glacier v1.43.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.20 // indirect
-	github.com/aws/aws-sdk-go-v2/service/kms v1.66.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3 // indirect
-	github.com/aws/smithy-go v1.32.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.34 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.22 // indirect
+	github.com/aws/aws-sdk-go-v2/service/kms v1.66.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.5 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.5 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.5 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.5 // indirect
+	github.com/aws/smithy-go v1.33.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
@@ -140,9 +140,9 @@ require (
 	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
 	github.com/jeremyhahn/go-qrdb v0.59.165-alpha // indirect
 	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.165-alpha // indirect
-	github.com/jeremyhahn/go-quicraft v1.0.53-alpha // indirect; held: v1.0.54-alpha adds RelocateNode to logdb.LogDB, and go-qrdb's MultiplexLogDB lacks it up to v0.59.168-alpha (its latest), so go-qrdb/pkg/database does not compile; it moves when go-qrdb does
+	github.com/jeremyhahn/go-quicraft v1.0.53-alpha // indirect; held: v1.0.54-alpha adds RelocateNode to logdb.LogDB, and go-qrdb's MultiplexLogDB lacks it up to v0.59.170-alpha (its latest), so go-qrdb/pkg/database does not compile; it moves when go-qrdb does
 	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
-	github.com/jeremyhahn/go-xkms/sdk/go v0.70.203-alpha // indirect
+	github.com/jeremyhahn/go-xkms/sdk/go v0.70.209-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.1 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
@@ -204,12 +204,12 @@ require (
 	github.com/viterin/vek v0.4.3 // indirect
 	github.com/vmihailenco/msgpack/v5 v5.4.1 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
-	github.com/weppos/publicsuffix-go v0.50.5-0.20261219100423-ba5e096c09bd // indirect
+	github.com/weppos/publicsuffix-go v0.50.5-0.20261229162853-c1621e66e4ee // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
+	github.com/youmark/pkcs8 v0.0.0-20261229062344-9cfb1fd311db // indirect
 	github.com/zeebo/xxh3 v1.2.1 // indirect
-	github.com/zmap/zcrypto v0.0.0-20261221231705-ba7ada0b0900 // indirect
+	github.com/zmap/zcrypto v0.0.0-20261230025240-b46f012c3c8f // indirect
 	github.com/zmap/zlint/v3 v3.7.4 // indirect
 	gitlab.com/yawning/secp256k1-voi v0.0.0-20230925100816-f2616030848b // indirect
 	go.bug.st/serial v1.8.0 // indirect

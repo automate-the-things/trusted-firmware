@@ -3,7 +3,7 @@
 /*
  * The RP2350's flash writes in tfw-boot (boot/hal/cortex-m/rp2350/rp_flash.c,
  * row rp2350). Every platform-block and image write goes through one sector
- * read-modify-write; this suite supplies the two sector functions over a RAM
+ * read-modify-write; this suite supplies the sector functions over a RAM
  * flash, in place of rp_flash_rom.c's boot ROM calls, and checks that a write
  * changes the bytes asked for and no others, erases no sector it need not,
  * refuses an address outside the flash, and leaves no copy of the bytes in
@@ -34,6 +34,8 @@ static uint32_t       writes;
 static uint32_t       written[MAX_WRITES];
 static const uint8_t *write_buf;
 static tfw_status_t   write_status;
+static uint32_t       drop_at;      /* the flash offset a write drops a bit of */
+static uint8_t        drop_mask;    /* ...and the bit, or 0 */
 
 void tfw_rp_flash_sector_read(uint32_t off, uint8_t *buf)
 {
@@ -53,7 +55,15 @@ tfw_status_t tfw_rp_flash_sector_write(uint32_t off, const uint8_t *buf)
         return write_status;
     }
     memcpy(&flash[off], buf, TFW_RP_FLASH_SECTOR);
+    if (drop_at - off < TFW_RP_FLASH_SECTOR) {
+        flash[drop_at] ^= drop_mask;
+    }
     return TFW_OK;
+}
+
+int tfw_rp_flash_sector_holds(uint32_t off, const uint8_t *buf)
+{
+    return memcmp(&flash[off], buf, TFW_RP_FLASH_SECTOR) == 0;
 }
 
 void setUp(void)
@@ -66,6 +76,8 @@ void setUp(void)
     writes       = 0u;
     write_buf    = NULL;
     write_status = TFW_OK;
+    drop_at      = 0u;
+    drop_mask    = 0u;
     memset(written, 0, sizeof written);
 }
 
@@ -220,6 +232,36 @@ static void test_a_failed_sector_write_stops_and_is_returned(void)
     TEST_ASSERT_EQUAL_UINT32(1u, writes);
 }
 
+/* The ROM's program call reports nothing, so a sector that does not read back
+ * as it was written stops the span with an error, and its bytes still leave
+ * the sector buffer. */
+static void test_a_written_byte_that_does_not_read_back_is_an_error(void)
+{
+    uint8_t  page[TFW_RP_FLASH_PAGE];
+    uint32_t i;
+
+    memset(page, 0x33, sizeof page);
+    drop_at   = 0x9000u - 1u;
+    drop_mask = 0x01u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL,
+        tfw_rp_flash_update(TFW_RP_XIP_BASE + 0x9000u - 100u, page, sizeof page, FLASH_END));
+    TEST_ASSERT_EQUAL_UINT32(1u, writes);
+    for (i = 0u; i < TFW_RP_FLASH_SECTOR; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00u, write_buf[i]);
+    }
+}
+
+/* The sector is erased whole, so a byte the write keeps can be lost too. */
+static void test_a_kept_byte_that_does_not_read_back_is_an_error(void)
+{
+    uint8_t b = 0x33u;
+
+    drop_at   = PLATFORM - TFW_RP_XIP_BASE + TFW_RP_FLASH_SECTOR - 1u;
+    drop_mask = 0x80u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_cm_boot_flash_write(PLATFORM, &b, 1u));
+    TEST_ASSERT_EQUAL_UINT32(1u, writes);
+}
+
 /* A three-sector span whose middle sector already holds its bytes writes the
  * first and third sectors only, in order, and every byte of the span lands. */
 static void test_a_three_sector_span_writes_only_the_sectors_that_change(void)
@@ -294,6 +336,8 @@ int main(void)
     RUN_TEST(test_the_boot_entry_refuses_the_first_byte_past_the_part);
     RUN_TEST(test_a_zero_length_write_is_ok);
     RUN_TEST(test_a_failed_sector_write_stops_and_is_returned);
+    RUN_TEST(test_a_written_byte_that_does_not_read_back_is_an_error);
+    RUN_TEST(test_a_kept_byte_that_does_not_read_back_is_an_error);
     RUN_TEST(test_the_sector_buffer_is_zeroed_after_a_write);
     RUN_TEST(test_a_three_sector_span_writes_only_the_sectors_that_change);
     RUN_TEST(test_the_rom_interface_is_pinned);

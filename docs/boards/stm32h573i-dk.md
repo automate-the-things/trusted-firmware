@@ -197,6 +197,14 @@ TF-M's attestation service and the crypto library's larger configuration, is
 image with the partition together are 157836 B (154.1 KiB) and 78560 B
 (76.7 KiB). See `docs/cortex-m/engineering.md`.
 
+`make tfm-secure` then builds our application with the Ethernet MAC
+(`ETH_MAC=1`) as TF-M's non-secure image, once the needs in the board's
+`profile.mk` are found granted in TF-M's source ([what TF-M
+grants](../ethernet-transport/engineering.md#what-tf-m-leaves-the-non-secure-image)).
+It holds the image to 131072 B of flash and 65536 B of RAM and signs it with
+the build's development key, as `TFM_WORK/tfw-ns-ETH_MAC=1/tfw_ns_signed.bin`.
+No board has run this image.
+
 ## Bench run
 
 At the #535 bench run the board ran with TrustZone off (OPTSR2 TZEN `0xC3`, the
