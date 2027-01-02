@@ -140,7 +140,7 @@
     "name": "tf-m/stm32h5-hal",
     "pin_file": "scripts/tfm-pins.sh",
     "version_key": "TFM_TAG",
-    "link_tfm": "*(stm32h5xx_hal*) tfm_s.dir/*stm32h5xx_hal*",
+    "link_tfm": "tfm_s.dir/*stm32h5xx_hal* libplatform_s.a(stm32h5xx_hal*) libplatform_crypto_keys.a(stm32h5xx_hal*) libcrypto_service_crypto_hw.a(stm32h5xx_hal*) libtfm_spm.a(stm32h5xx_hal*) libtfm_sprt.a(stm32h5xx_hal*) libtfm_psa_rot_partition_*.a(stm32h5xx_hal*) libtfm_app_rot_partition_ps.a(stm32h5xx_hal*) libtfm_app_rot_partition_tfw_dice.a(stm32h5xx_hal*) libtfm_backtrace.a(stm32h5xx_hal*) libtfpsacrypto.a(stm32h5xx_hal*) libqcbor.a(stm32h5xx_hal*) libtfm_t_cose_s.a(stm32h5xx_hal*)",
     "licence": "BSD-3-Clause",
     "licence_file": "TF-M/platform/ext/target/stm/common/stm32h5xx/hal/LICENSE.txt"
   },

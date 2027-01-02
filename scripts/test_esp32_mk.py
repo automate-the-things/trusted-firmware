@@ -147,7 +147,10 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
         steps = [i for i, c in enumerate(lines) if "scripts/sbom_firmware.py" in c]
         self.assertEqual(len(steps), 1, lines)
         step = lines[steps[0]]
-        self.assertIn(f'--build esp_idf --map "{out}/idf/trusted-firmware.map" --own libmain.a ', step)
+        # What is in libmain.a comes from the map and from what ninja says each of its
+        # objects read, and no list of sources given to idf.py stands in for either.
+        self.assertRegex(step, re.escape(f'--build esp_idf --map "{out}/idf/trusted-firmware.map" --own libmain.a '
+                                         f'--ninja "{out}/idf"') + r" +>")
         # The compiler is the one ESP-IDF names in its project description: a toolchain
         # file sets it, so CMakeCache.txt has no line for it.
         path = f"{out}/idf/project_description.json"
@@ -162,11 +165,7 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
                                 capture_output=True, text=True, check=True).stdout
         self.assertEqual(cc, "/opt/esp/bin/riscv32-esp-elf-gcc\n")
         self.assertRegex(step, rf'mv -fT \S+ "{out}/trusted-firmware\.cdx\.json"')
-        # The sources idf.py compiles into libmain.a, a vendored tree's among them.
         built = next(i for i, c in enumerate(lines) if c.startswith("idf.py ") and " build " in c)
-        given = re.search(r'-DTFW_SRCS="([^"]*)"', lines[built])[1].split(";")
-        self.assertEqual(re.findall(r"--source (\S+)", step), given)
-        self.assertTrue([s for s in given if "/third_party/" in s], given)
         # The SBOM of an earlier build goes before the build, so one that fails leaves none.
         stale = [i for i, c in enumerate(lines)
                  if c.startswith("rm -f ") and f"{out}/trusted-firmware.cdx.json" in c]
