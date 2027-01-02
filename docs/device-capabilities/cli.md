@@ -97,7 +97,7 @@ is dispatched in `run()` to `runNetcfg` in `sdk/go/cmd/tfwctl/netcfg.go`.
 | `netcfg set` | `--mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>`, or `--mac <mac> --dhcp --endpoint <addr:port>`; optional `--serial <hex> --operator-key <PEM file>` | the network block at `0x140`, encoded and checked by the SDK (`tfw.NetConfig`); with `--serial` and `--operator-key`, written inside an operator auth session |
 | `netcfg get` | | the network block read back and decoded |
 | `i2c` | `<addr7> <hex\|-> <read-count>` | `-` writes nothing |
-| `i2c-config` | `<clock hz>` | reconfigure the bus clock; boots at 100 kHz |
+| `i2c-config` | `<clock hz>` | reconfigure the bus clock; without it, the first `i2c` runs at 100 kHz, or at the element's rate when a secure element answered at boot |
 | `spi` | `<cs pin> <hex>` | full duplex; the reply is the same length |
 | `spi-config` | `<mode 0-3> <clkdiv 0-3> <msb\|lsb>` | without it, the first `spi` runs at mode 0, slowest divider, MSB-first |
 | `1wire-reset` | `<pin>` | presence pulse |

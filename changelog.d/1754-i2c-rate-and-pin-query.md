@@ -6,3 +6,8 @@
   them apart.
 - **The I2C pin query answers 0 for 0xFF** (#1754) on a board whose profile
   names no SDA and SCL, also once I2C is on.
+- **When each bus starts** (#1754): the user guide and the `tfwctl` help said
+  that I2C starts at boot. Both buses are off until their first use.
+- **What `TONE` answers** (#1754): the API page now says that the busy rule is the
+  tone pin's alone, and that a build without `TONE` answers
+  `TFW_ERR_UNKNOWN_CMD`.

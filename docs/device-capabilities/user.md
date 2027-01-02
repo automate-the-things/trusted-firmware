@@ -124,13 +124,17 @@ reply, err  = dev.SPITransfer(ctx, csPin, []byte{0xAA, 0x00})
 present, err := dev.OneWireReset(ctx, pin)
 ```
 
-Both buses work out of the box: the device starts I2C at boot (100 kHz) and SPI
-at the first SPI command (mode 0, slowest divider, MSB-first). From then until
-reset, SPI holds MOSI, SCK and SS: driving one of them as a pin answers
-`TFW_ERR_RESERVED_PIN`, and reading it still works.
+Both buses are off after a reset, and each starts at its first command: I2C at
+100 kHz, SPI in mode 0 with the slowest divider, MSB-first. From then until
+reset I2C holds SDA and SCL, and SPI holds MOSI, SCK and SS: driving one of them
+as a pin answers `TFW_ERR_RESERVED_PIN`, and reading it still works. An image
+with an Ethernet controller or an external store on the SPI bus may start SPI
+before the first command. When a secure element answered at boot, its driver has
+used the I2C bus since then, and the first transfer keeps the element's rate,
+`TFW_ELEMENT_I2C_HZ` in the board profile (100 kHz by default).
 Reconfigure either one if a device's datasheet wants something else. A
 secure-element build refuses `SetI2CClock` with `TFW_ERR_PROTECTED_REGION`: the
-element's wake pulse needs the bus at 100 kHz.
+element's wake pulse needs the bus at 100 kHz or below.
 
 ```go
 err = dev.SetI2CClock(ctx, 400_000)                              // Fast-mode
