@@ -133,8 +133,9 @@ make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574 HW_TEST_RUN='^TestFirmware
   BOARD=esp32p4-poe CRYPTO=none
   ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, or `CRYPTO=soft` for
   the soft tier. Every result below is from one of the two; no run of the
-  default `hmac-p256` image is recorded here. With no static-address overlay it takes its address by DHCP;
-  read that from the `tfw-eth: link up` line on the console.
+  default `hmac-p256` image is recorded here. With no static-address overlay it
+  takes its address by DHCP; read that from the `tfw-eth: link up` line on the
+  console.
 - Check that the build's `sdkconfig` has `CONFIG_SECURE_BOOT` and
   `CONFIG_SECURE_FLASH_ENC_ENABLED` not set before you write it: with either one
   on, the first boot burns eFuses.

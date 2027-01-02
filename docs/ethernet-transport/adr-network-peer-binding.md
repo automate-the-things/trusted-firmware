@@ -108,7 +108,7 @@ the HAL links at link time, and preprocessor conditionals stay in
 ### What tfw-boot still checks on a staged image
 
 Nothing the network peer sends can run unless all of the following pass.
-`take` (`boot/boot_stage.c:191-272`) needs the MARK, which only `OTA_ACTIVATE`
+`take` (`boot/boot_stage.c:198-279`) needs the MARK, which only `OTA_ACTIVATE`
 writes. On every tier and link `OTA_ACTIVATE` needs a held `OTA_AUTH`
 signature, and on an image with the session a session as well
 (`src/core/ota_activate.c:51-59`); over Ethernet the `OTA_AUTH` must come from
