@@ -41,6 +41,9 @@
 #define BITS_SECRET (UDS_ROWS * 24u)
 #define BITS_ALL    (BITS_CLOSED + BITS_SECRET + 3u)
 
+/* SW_LOCK60, and its Non-secure field closed (§13.9 table 1452). */
+#define LIVE_LOCK      (0x40120000u + 4u * PAGE)
+#define LIVE_NS_CLOSED 0xCu
 #define IS_WRITE 0x10000u
 #define IS_ECC   0x20000u
 
@@ -60,12 +63,22 @@ static struct {
 uintptr_t __real_tfw_rp_rom_func(uint32_t code);
 uintptr_t __wrap_tfw_rp_rom_func(uint32_t code);
 
+/* Every call the sequence makes. Non-secure code may run beside it, so a write
+ * to the page finds the live lock in place: the lock word is not loaded yet. */
 static int otp_access(uint8_t *buf, uint32_t buf_len, uint32_t row_and_flags)
 {
     otp_access_fn fn = (otp_access_fn)__real_tfw_rp_rom_func(0x414Fu);
+    uint32_t      row = row_and_flags & 0xFFFFu;
     int           rc;
 
     rom.calls++;
+    if ((row_and_flags & IS_WRITE) != 0u && row >= PAGE_FIRST && row < PAGE_FIRST + PAGE_ROWS) {
+        volatile uint32_t *live = rp_otp_reg(LIVE_LOCK);
+
+        TEST_ASSERT_NOT_NULL(live);
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(LIVE_NS_CLOSED, *live & LIVE_NS_CLOSED,
+                                        "the secret, on a page Non-secure code can read");
+    }
     if (rom.fail_call != 0u && rom.calls >= rom.fail_call &&
         rom.calls <= rom.fail_call + rom.fail_more) {
         return RP_OTP_NOT_PERMITTED;
