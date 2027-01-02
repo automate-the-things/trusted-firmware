@@ -44,12 +44,12 @@ const tfw_port_desc_t tfw_board_ports[TFW_PORT_COUNT] TFW_PROGMEM = {
 #define PICO2W_PWM(row) TFW_PWM_NONE
 #define PICO2W_PIN_PWM  0u
 #endif
-#if defined(TFW_CM_SPI)
-#define PICO2W_GP16_PWM     TFW_PWM_NONE
-#define PICO2W_GP16_PIN_PWM 0u
-#else
+#if !defined(TFW_CM_SPI)
 #define PICO2W_GP16_PWM     PICO2W_PWM(7u)
 #define PICO2W_GP16_PIN_PWM PICO2W_PIN_PWM
+#else
+#define PICO2W_GP16_PWM     TFW_PWM_NONE
+#define PICO2W_GP16_PIN_PWM 0u
 #endif
 #if TFW_FEATURE_ANALOG
 #define PICO2W_ADC(ch)  (ch)

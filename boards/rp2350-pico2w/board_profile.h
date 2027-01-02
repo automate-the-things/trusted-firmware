@@ -29,11 +29,13 @@
 #define TFW_PIN_COUNT  24u
 #define TFW_PORT_COUNT 1u      /* SIO's one bank, bit n GPIOn */
 #if defined(TFW_CM_PERIPH)
-/* GPIO16 is SPI0's MISO in the Ethernet rows and has no PWM there (board.c). */
-#if defined(TFW_CM_SPI)
-#define TFW_PWM_COUNT  7u
-#else
+/* GPIO16 is SPI0's MISO in the Ethernet rows and has no PWM there (board.c).
+ * The default row's branch is first, here and in board.c: board-check reads
+ * the first branch. */
+#if !defined(TFW_CM_SPI)
 #define TFW_PWM_COUNT  8u
+#else
+#define TFW_PWM_COUNT  7u
 #endif
 #define TFW_ADC_COUNT  3u      /* ADC0-2, GPIO26-28 (src/hal/cortex-m/rp2350/hal_adc.c) */
 /* tfw-boot's span [0, TFW_BOOT_EE_LEN 0x140) in the platform window, then
