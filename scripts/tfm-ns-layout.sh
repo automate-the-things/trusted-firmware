@@ -23,11 +23,11 @@ set -euo pipefail
 die() { echo "tfm-ns-layout: $*" >&2; exit 1; }
 
 WORK=${1:-${TFM_WORK:-}}
-[ -n "$WORK" ] || die "usage: tfm-ns-layout.sh WORK (or TFM_WORK), the directory make tfm-secure built in"
+[ -n "$WORK" ] || die "usage: tfm-ns-layout.sh WORK (or TFM_WORK), the directory make tfm-secure or make tfm-secure-dev built in"
 TFM=$WORK/tf-m
 CACHE=$WORK/build/CMakeCache.txt
-[ -d "$TFM" ] || die "no TF-M checkout at $TFM (make tfm-secure TFM_WORK=$WORK)"
-[ -f "$CACHE" ] || die "no TF-M build cache at $CACHE (make tfm-secure TFM_WORK=$WORK)"
+[ -d "$TFM" ] || die "no TF-M checkout at $TFM (make tfm-secure or make tfm-secure-dev, with TFM_WORK=$WORK)"
+[ -f "$CACHE" ] || die "no TF-M build cache at $CACHE (make tfm-secure or make tfm-secure-dev, with TFM_WORK=$WORK)"
 
 # One cache entry's value: NAME:TYPE=VALUE.
 cache() {
