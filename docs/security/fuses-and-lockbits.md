@@ -159,9 +159,15 @@ What the check does not show:
 - **Which part is on the probe.** A closed part does not give its unique id to
   this check. A pass prints the id in the record. Compare it with the id noted
   for the part, above all when one probe serves several boards.
-- **The hide level.** The hide area is closed only while the hide level is 2 or
-  more (7.6.2), and no option byte shows it. Until the release `tfw-boot`
-  raises it (#1902), a pass does not keep the UDS from the application.
+- **The hide level.** The part denies reads of the hide area only while the hide
+  level is 2 or more (7.6.2), and no option byte shows the level. `tfw-boot`
+  raises it from 1 to 2 before the application starts, and starts no application
+  when it does not rise. The level alone hides nothing: with the factory's
+  option bytes the hide area has no size, and the application can read all of
+  `tfw-boot`'s region. Only with the area set over the four sectors, as in the
+  table above, is the application denied them. The check cannot see which
+  `tfw-boot` the part runs, and one that does not raise the level leaves the area
+  open. No part has run this step yet (#1902).
 - **A part with TrustZone on.** Its registers may give no answer, or zero, to a
   Non-secure read. The run calls the state unreadable, judges nothing and keeps
   no record. TrustZone has to be off before the check, and nothing here turns

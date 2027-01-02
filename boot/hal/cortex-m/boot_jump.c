@@ -2,9 +2,11 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * tfw-boot's jump to the application on Cortex-M (#161), boot/boot_hal.h's
- * tfw_boot_jump_application. It is the one function of the core's boot HAL
- * with an Arm instruction in it, so it sits apart from boot_hal_cortex-m.c,
- * which the host compiles and tests (#628) and this file it cannot.
+ * tfw_boot_jump_application, on every part but the STM32H5, which leaves
+ * through stm32h5/boot_hide.c (mk/boot.mk, BOOT_JUMP_SRCS). It is the one
+ * function of the core's boot HAL with an Arm instruction in it, so it sits
+ * apart from boot_hal_cortex-m.c, which the host compiles and tests (#628)
+ * and this file it cannot.
  */
 
 #include <stdint.h>
