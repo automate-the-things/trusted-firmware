@@ -111,13 +111,17 @@ low. An accepted `PWM_WRITE` makes the pin an output at any duty, 0 included. On
 with a duty above 0 that the HAL refuses leaves the pin's mode as it was.
 
 `TONE` sounds on the board's single `TFW_TONE_PIN` and is refused on every other
-pin. It checks the pin first, at any `hz`:
+pin. A build without the feature, the ATmega32U4's among them, answers `TONE`
+and `NO_TONE` with `TFW_ERR_UNKNOWN_CMD` on any pin. Elsewhere `TONE` checks the
+pin first, at any `hz`, in this order:
 
 - A pin number the board does not have is `TFW_ERR_BAD_PIN`.
 - A reserved or in-use pin, such as a UART pin, or one SPI or I2C holds
   ([Buses](#buses)), is `TFW_ERR_RESERVED_PIN`. The ATmega328P's tone pin is
   MOSI, so this is its answer too once SPI is on.
-- Any other pin that is not the tone pin is `TFW_ERR_UNSUPPORTED`.
+- Any other pin that is not the tone pin is `TFW_ERR_UNSUPPORTED`, also while it
+  has an armed timer or is under PWM.
+- The tone pin with an armed timer or under PWM is `TFW_ERR_BUSY`.
 
 On the ATmega328P and ATmega2560 the tone and two of the PWM pins share Timer2,
 and the first to take it keeps it:
@@ -129,16 +133,19 @@ and the first to take it keeps it:
 
 A pin has one owner on every board, and these answer `TFW_ERR_BUSY`:
 
-- `PWM_WRITE` at any duty, 0 included, and `TONE` at any rate, on a pin with an
-  armed timer. After the revert or `TIMER_CANCEL` the pin takes them again.
-- `TONE` at any rate on a pin under PWM. Send `PWM_WRITE` with `duty=0` first.
+- `PWM_WRITE` at any duty, 0 included, on a pin with an armed timer, and `TONE`
+  at any rate on the tone pin with one. After the revert or `TIMER_CANCEL` the
+  pin takes them again.
+- `TONE` at any rate on the tone pin under PWM. Send `PWM_WRITE` with `duty=0`
+  first.
 - `PWM_WRITE` at any duty on the pin a tone sounds on. Send `NO_TONE` first.
 
 `NO_TONE` while the tone pin has an armed timer answers `TFW_OK` and leaves the
 pin held.
 
 Once SPI or I2C is on, `PWM_WRITE` and `TONE` answer `TFW_ERR_RESERVED_PIN` on
-its pins ([Buses](#buses)).
+its pins ([Buses](#buses)); a build without `TONE` still answers it with
+`TFW_ERR_UNKNOWN_CMD`.
 
 ## Pulse
 
@@ -226,7 +233,8 @@ by `TFW_MAX_PAYLOAD - 1`.
 `I2C_CONFIG` and `SPI_CONFIG` reconfigure the generic bus's clock (I2C) or
 mode/clock-divider/bit-order (SPI). Neither is required before `I2C_XFER` or
 `SPI_XFER` work: an `I2C_XFER` with no `I2C_CONFIG` before it switches I2C on at
-`TFW_I2C_DEFAULT_HZ` (100 kHz), and an `SPI_XFER` with no `SPI_CONFIG` before it
+`TFW_I2C_DEFAULT_HZ` (100 kHz), or at `TFW_ELEMENT_I2C_HZ` (100 kHz by default)
+when a secure element answered at boot, and an `SPI_XFER` with no `SPI_CONFIG` before it
 switches SPI on with `TFW_SPI_DEFAULT_MODE`/`_CLKDIV`/`_LSB_FIRST` (mode 0,
 slowest divider, MSB-first). `hz` outside
 `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz), or
@@ -252,7 +260,8 @@ The pins:
 
 - On a held pin, `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`, `TONE`,
   `ONEWIRE_RESET`, `ONEWIRE_WRITE` and `ONEWIRE_READ` answer
-  `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works.
+  `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works. The ATmega32U4 has no
+  `TONE` and answers it with `TFW_ERR_UNKNOWN_CMD`.
 - While an armed timer, PWM or a tone is on one of the three, the first SPI
   command answers `TFW_ERR_BUSY`, and SPI stays off. Let the timer revert or
   send `TIMER_CANCEL`, `PWM_WRITE` with `duty=0` or `NO_TONE`, then send it
@@ -274,7 +283,8 @@ until reset, also when no device answered that transfer. The pins:
 
 - On a held pin, `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`, `TONE`,
   `ONEWIRE_RESET`, `ONEWIRE_WRITE` and `ONEWIRE_READ` answer
-  `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works.
+  `TFW_ERR_RESERVED_PIN`. `DIGITAL_READ` still works. The ATmega32U4 has no
+  `TONE` and answers it with `TFW_ERR_UNKNOWN_CMD`.
 - While an armed timer or PWM is on SDA or SCL, the first I2C command answers
   `TFW_ERR_BUSY`, and I2C stays off. Let the timer revert or send
   `TIMER_CANCEL` or `PWM_WRITE` with `duty=0`, then send it again.

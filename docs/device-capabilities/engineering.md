@@ -155,7 +155,8 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   refused command, not the device's ability to answer any other.
 - **`I2C_CONFIG`/`SPI_CONFIG` let a host change the defaults**, not make the bus
   usable in the first place: an `I2C_XFER` with no `I2C_CONFIG` before it
-  switches I2C on at `TFW_I2C_DEFAULT_HZ`, and an `SPI_XFER` with no `SPI_CONFIG`
+  switches I2C on at `TFW_I2C_DEFAULT_HZ`, or at `TFW_ELEMENT_I2C_HZ` when a
+  secure element answered at boot, and an `SPI_XFER` with no `SPI_CONFIG`
   before it switches SPI on with `TFW_SPI_DEFAULT_*`.
 - **`I2C_CONFIG`'s range check is layered, not single-source.** The capability
   layer's `TFW_I2C_HZ_MIN..MAX` is a board-independent sanity bound; whether a
@@ -220,7 +221,7 @@ file.
 | `TFW_I2C_RESERVED_ADDR` | `0x60` | the address hosts were told is the element's, refused by `I2C_XFER` |
 | `TFW_ELEMENT_I2C_ADDR` | `0x60`; `0x36` in the Nano and Mega profiles | the element's address, used by the driver and refused by `I2C_XFER` |
 | `TFW_ELEMENT_I2C_HZ` | 100000 | the element's bus speed; the driver asserts it is at most 100 kHz for the wake pulse |
-| `TFW_I2C_DEFAULT_HZ` | 100000 | I2C's clock when an `I2C_XFER` switches it on |
+| `TFW_I2C_DEFAULT_HZ` | 100000 | I2C's clock when an `I2C_XFER` switches it on; `TFW_ELEMENT_I2C_HZ` instead when a secure element answered at boot |
 | `TFW_I2C_HZ_MIN` / `_MAX` | 1000 / 400000 | `I2C_CONFIG`'s accepted interval, capped at Fast-mode |
 | `TFW_I2C_PIN_SDA` / `_SCL` | `0xFF`, no pin; set in the ATmega328P, ATmega2560 and ATmega32U4 profiles | the pins I2C holds once it is on |
 | `TFW_SPI_DEFAULT_MODE` / `_CLKDIV` / `_LSB_FIRST` | 0 / 3 / 0 | SPI's mode, divider and bit order when an `SPI_XFER` or a driver's start switches it on |

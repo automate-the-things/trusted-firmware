@@ -78,7 +78,9 @@ static uint8_t pin_busy(tfw_pin_t pin)
 
 uint8_t tfw_bus_i2c_holds(tfw_pin_t pin)
 {
-    return (uint8_t)(g_i2c && (pin == TFW_I2C_PIN_SDA || pin == TFW_I2C_PIN_SCL));
+    /* 0xFF, config.h's number for a pin the board has not, is no pin. */
+    return (uint8_t)(g_i2c && pin < TFW_PIN_COUNT &&
+                     (pin == TFW_I2C_PIN_SDA || pin == TFW_I2C_PIN_SCL));
 }
 
 static uint8_t spi_pin(tfw_pin_t pin)
@@ -89,7 +91,8 @@ static uint8_t spi_pin(tfw_pin_t pin)
 
 uint8_t tfw_bus_spi_holds(tfw_pin_t pin)
 {
-    return (uint8_t)(g_spi && spi_pin(pin));
+    /* 0xFF is no pin here either. */
+    return (uint8_t)(g_spi && pin < TFW_PIN_COUNT && spi_pin(pin));
 }
 
 /* Switches I2C on at this rate, or changes the rate once it is on. The first
@@ -110,7 +113,12 @@ static tfw_status_t i2c_start(uint32_t hz)
 
 tfw_status_t tfw_bus_i2c_take(void)
 {
-    return g_i2c ? TFW_OK : i2c_start(TFW_I2C_DEFAULT_HZ);
+    if (g_i2c) {
+        return TFW_OK;
+    }
+    /* An element's driver already runs the bus at the element's rate. */
+    return i2c_start(tfw_crypto_tier() == TFW_CRYPTO_SECURE_ELEMENT ? TFW_ELEMENT_I2C_HZ
+                                                                    : TFW_I2C_DEFAULT_HZ);
 }
 
 /* Switches SPI on with these settings, or changes them once it is on. The first

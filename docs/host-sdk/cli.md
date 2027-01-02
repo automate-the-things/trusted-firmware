@@ -66,7 +66,7 @@ tfwctl ports
 | `eeprom-read` | `<addr> <count>` | `count` (0-255) bytes from `addr`; prints them as hex (`--json`: `addr`, `hex`). On the Mega 2560 and 32U4 element tier, and on the ESP32-P4 `hmac-p256` build, a read below the reserved boundary, `0x140`, needs an `auth` session |
 | `eeprom-write` | `<addr> <hex bytes>` | writes the bytes at `addr`; prints `wrote <n> bytes at 0x<addr>` (`--json`: `addr`, `bytes`) |
 | `i2c` | `<addr7> <hex\|-> <read-count>` | one transfer on the generic bus: writes the hex (`-` for none), then reads `read-count` bytes; prints them as hex (`--json`: `addr`, `hex`) |
-| `i2c-config` | `<clock hz>` | the generic bus's clock (it boots at 100 kHz); prints `i2c clock -> <hz> Hz` (`--json`: `hz`) |
+| `i2c-config` | `<clock hz>` | the generic bus's clock (without it, the first `i2c` runs at 100 kHz, or at the element's rate when a secure element answered at boot); prints `i2c clock -> <hz> Hz` (`--json`: `hz`) |
 | `spi` | `<cs pin> <hex>` | one full-duplex transfer with that chip select; prints the bytes read as hex (`--json`: `cs`, `hex`) |
 | `spi-config` | `<mode 0-3> <clkdiv 0-3> <msb\|lsb>` | the SPI mode, clock divider and bit order (the default is mode 0, slowest, msb); prints them (`--json`: `mode`, `clkdiv`, `lsb_first`) |
 | `1wire-reset` | `<pin>` | a 1-Wire reset; prints `presence` or `no device` (`--json`: `pin`, `present`) |
