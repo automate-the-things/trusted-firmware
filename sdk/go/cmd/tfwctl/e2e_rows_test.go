@@ -166,20 +166,41 @@ var boardImages = map[string]boardImage{
 		tier:  elementTier,
 		parts: partIdentity | partStager | partOTACtl | partTonePinHeld,
 	},
-	// The ESP32-P4 at bench HIL-0 (boards/esp32p4-poe/profile.mk), CRYPTO=none:
-	// CAPS features 0x7ff on the bench record
-	// (docs/development/bench/esp32-p4.md), the AVR families exactly, tier
-	// none, so no tier's rows, nor the rows that hold facts only for a tier
-	// (cryptoTier); no identity provisioned and no stager or application
-	// known to the rows. Its wire is TCP, which finds it running: the
-	// BOOT-event row resets it through HW_RESET=cmd:, or is skipped (#583).
-	// The bench HIL-0 image: CRYPTO=none with sdkconfig.hil0, so the none
-	// tier and no identity (no UDS in eFuse); CAPS is the AVR peripheral set,
-	// 0x7ff.
+	// The default image this checkout builds (boards/esp32p4-poe/profile.mk):
+	// hmac-p256, the board's one tier, which reports the element tier
+	// (src/hal/esp32/crypto_hmac_p256.c, tfw_crypto_tier). CAPS is the AVR
+	// families, which the board turns none of off, with the alias certificate
+	// and ATTEST_CSR that mk/firmware.mk links for an architecture's tier and
+	// the operator session the profile turns on. mk/arch/esp32.mk links the
+	// stager and OTA_INFO, OTA_ACTIVATE and OTA_CONFIRM on every image. Its
+	// wire is TCP, which finds it running: the BOOT-event row resets it
+	// through HW_RESET=cmd:, or is skipped (#583).
+	//
+	// The tree does not say that a part holds a UDS in eFuse, so this is the
+	// image on a part with none: no identity, and ATTEST, ATTEST_CERT and
+	// ATTEST_CSR answer NOT_PROVISIONED.
 	"esp32p4-poe": {
-		caps:  avrPeripherals,
-		tier:  noneTier,
-		parts: partTCP,
+		caps:  avrPeripherals | tfw.FeatureAliasCert | tfw.FeatureAttestCSR | tfw.FeatureAuthSession,
+		tier:  elementTier,
+		parts: partTCP | partStager | partOTACtl,
+		drop: map[string]string{
+			// With no UDS the tier reports no ECDSA P-256 and verifies no
+			// operator signature (tfw_crypto_algorithms,
+			// tfw_crypto_verify_operator). TestFirmwareCaps is not held: on
+			// such a part it fails on the algorithms alone.
+			"TestFirmwareElementReportsItsRootOfTrust":                   "#48",
+			"TestFirmwareAuthSessionIsAdvertisedByTheElementTier":        "#48",
+			"TestFirmwareAnOperatorSignatureOpensTheSession":             "#48",
+			"TestFirmwareASignatureFromAnotherKeyDoesNotOpenTheSession":  "#48",
+			"TestFirmwareASignatureBoundToAnotherDevicesSerialIsRefused": "#48",
+			"TestFirmwareEachAuthTakesAFreshChallenge":                   "#48",
+			"TestFirmwareOTAActivate":                                    "#48",
+			"TestFirmwareOTAConfirm":                                     "#48",
+			// The row wants the AVR's empty block in slot 0, where the P4
+			// reports the running image, GOOD, with its version and
+			// measurement (src/hal/esp32/hal_ota.c, tfw_otactl_cmd_info).
+			"TestFirmwareOTAInfo": "#640",
+		},
 	},
 	// The default image this checkout builds (boards/stm32h573i-dk/
 	// board_profile.h, mk/firmware.mk): the #535 port's 13-pin table, CAPS
@@ -546,7 +567,7 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 			"TestFirmwareToneRefusesTheShieldsPin", "TestFirmwareAttestRefusedUnprovisioned",
 			"TestEthernetStagesAnImage",
 		}},
-		// The HIL-0 image has no crypto tier, and its wire is TCP: connecting
+		// The unprovisioned hmac-p256 image, whose wire is TCP: connecting
 		// resets nothing, so the reset rows reset it through its hook or
 		// reset port, or check counter deltas (#550, #583).
 		{"esp32p4-poe", []string{
@@ -636,12 +657,14 @@ func TestEachHeldRowIsOneItsImageServes(t *testing.T) {
 	}
 }
 
-// The ESP32-P4's bench image is CRYPTO=none: the
-// rows with no tier in them are in its run, Caps, I2CConfig and EEPROM among
-// them now that they hold none-tier facts (#576), and the AVR boards, on a
-// tier, still run all three.
-func TestTheESP32P4RunLeavesOutTheRowsWithNoNoneTierFacts(t *testing.T) {
-	// The unprovisioned attest row stays: it holds the none tier's refusal.
+// The ESP32-P4's image is hmac-p256, the element tier, on a part with no
+// UDS: its run has the rows with no tier in them, Caps, I2CConfig and EEPROM
+// among them, and the blank element's refusal. It serves the operator session
+// and OTA rows too, each run or held under an issue, and it has no software
+// tier's row and no refusal of a family it has. The AVR boards run Caps,
+// I2CConfig and EEPROM as well.
+func TestTheESP32P4RunIsTheElementTiersOnAPartWithNoUDS(t *testing.T) {
+	// The unprovisioned attest row takes its refusal from the peer's tier.
 	if got := attestRefusal(tfw.CryptoNone); got != tfw.StatusErrUnsupported {
 		t.Errorf("attest refusal on the none tier = %v, want UNSUPPORTED", got)
 	}
@@ -651,9 +674,29 @@ func TestTheESP32P4RunLeavesOutTheRowsWithNoNoneTierFacts(t *testing.T) {
 	p4 := boardRun(t, "esp32p4-poe", false)
 	for _, r := range []string{"TestFirmwarePing", "TestFirmwareWrite", "TestFirmwarePin", "TestFirmwareI2C",
 		"TestFirmwareCaps", "TestFirmwareI2CConfig", "TestFirmwareEEPROM",
-		"TestFirmwareAttestRefusedUnprovisioned"} {
+		"TestFirmwareAttestRefusedUnprovisioned", "TestFirmwareBlankElementRefusesToAttest"} {
 		if !p4.MatchString(r) {
 			t.Errorf("esp32p4-poe: %s is not run", r)
+		}
+	}
+	img := boardImages["esp32p4-poe"]
+	for _, r := range []string{"TestFirmwareElementReportsItsRootOfTrust",
+		"TestFirmwareAuthSessionIsAdvertisedByTheElementTier", "TestFirmwareAnOperatorSignatureOpensTheSession",
+		"TestFirmwareASignatureFromAnotherKeyDoesNotOpenTheSession",
+		"TestFirmwareASignatureBoundToAnotherDevicesSerialIsRefused", "TestFirmwareEachAuthTakesAFreshChallenge",
+		"TestFirmwareOTAInfo", "TestFirmwareOTAActivate", "TestFirmwareOTAConfirm"} {
+		if !firmwareRowNeeds[r].servedBy(img) {
+			t.Errorf("esp32p4-poe: its image does not serve %s", r)
+		}
+		if !p4.MatchString(r) && img.drop[r] == "" {
+			t.Errorf("esp32p4-poe: %s is neither run nor held", r)
+		}
+	}
+	for _, r := range []string{"TestFirmwareRefusesTheAuthSessionItsCapsLacks", "TestFirmwareRefusesAttestCSRItsCapsLacks",
+		"TestFirmwareSoftwareTierStillCannotIssueACertificate", "TestFirmwareOTAAuthLetsTheCommandPastTheGate",
+		"TestFirmwareAttestCertIsDICEEvidenceBoundToTheCallersNonce"} {
+		if p4.MatchString(r) {
+			t.Errorf("esp32p4-poe: %s is run", r)
 		}
 	}
 	for _, board := range []string{"atmega328p", "atmega2560"} {
