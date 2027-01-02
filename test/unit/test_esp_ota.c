@@ -1290,7 +1290,7 @@ static void test_a_failed_record_write_sets_no_boot_slot(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_sys_reset_pending());
 }
 
-/* Codex round 2 on #1318: a reset between layer 0 marking the trial VALID
+/* #1318: a reset between layer 0 marking the trial VALID
  * and clearing the confirm request leaves the signed request in tfw_auth.
  * The next activation must erase it, so only an OTA_CONFIRM sent during the
  * new trial can confirm that trial. */

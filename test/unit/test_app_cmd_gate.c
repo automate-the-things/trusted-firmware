@@ -7,8 +7,8 @@
  * The host library links the permissive gate, so test_app_cmd only ever sees
  * tfw_app_session_ok() read 1. This test is its own gate, open or closed, and
  * pins both answers. The core does not gate APP_CMD: the application asks per
- * sub-op (docs/application-sdk/adr-application-wire-commands.md, owner ruling
- * 1243, option b), so a running application is still called with the gate
+ * sub-op (docs/application-sdk/adr-application-wire-commands.md),
+ * so a running application is still called with the gate
  * closed.
  */
 #include <string.h>
