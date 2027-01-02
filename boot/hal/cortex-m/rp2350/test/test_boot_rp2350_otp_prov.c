@@ -264,25 +264,31 @@ static tfw_status_t provision(void)
     return st;
 }
 
-/* No copy of the secret, or of the complements' rows, outlived the run, and
- * the generator keeps no result. */
-static void assert_scrubbed(const uint8_t uds[32])
+/* The page's rows and their complements, of this secret. */
+static void rows_of(const uint8_t uds[32], uint32_t rows[UDS_ROWS], uint32_t complements[UDS_ROWS])
 {
-    uint32_t rows[UDS_ROWS], i;
+    uint32_t i;
 
     for (i = 0u; i < UDS_ROWS; i++) {
-        rows[i] = rp_otp_row(COMPLEMENT + i);
+        rows[i] = tfw_rp_otp_ecc((uint16_t)(uds[2u * i] | uds[2u * i + 1u] << 8));
+        complements[i] = rows[i] ^ 0xFFFFFFu;
     }
+}
+
+/* No copy of the secret, of its rows or of their complements outlived the run
+ * provision() made, however far it came, and the generator keeps no result.
+ * They are derived from what was drawn: a failed run leaves no whole page. */
+static void assert_scrubbed(const uint8_t uds[32])
+{
+    uint32_t rows[UDS_ROWS], complements[UDS_ROWS];
+
+    rows_of(uds, rows, complements);
     TEST_ASSERT_TRUE(tfw_residue_cleared(uds, 32u));
     TEST_ASSERT_FALSE(tfw_residue_on_stack(uds, 32u));
-    if (rows[UDS_ROWS - 1u] != 0u) {
-        TEST_ASSERT_TRUE(tfw_residue_cleared(rows, sizeof rows));
-        TEST_ASSERT_FALSE(tfw_residue_on_stack(rows, sizeof rows));
-        for (i = 0u; i < UDS_ROWS; i++) {
-            rows[i] = rp_otp_row(PAGE_FIRST + i);
-        }
-        TEST_ASSERT_FALSE(tfw_residue_on_stack(rows, sizeof rows));
-    }
+    TEST_ASSERT_EQUAL(rom.calls >= CALL_WRITE_UDS,
+                      tfw_residue_cleared(complements, sizeof complements) != 0);
+    TEST_ASSERT_FALSE(tfw_residue_on_stack(complements, sizeof complements));
+    TEST_ASSERT_FALSE(tfw_residue_on_stack(rows, sizeof rows));
     TEST_ASSERT_TRUE(rp_trng_is_off());
 }
 
@@ -291,7 +297,7 @@ static void assert_scrubbed(const uint8_t uds[32])
 static void test_a_blank_page_is_written_verified_and_locked(void)
 {
     uint8_t  uds[32];
-    uint32_t i;
+    uint32_t rows[UDS_ROWS], complements[UDS_ROWS], i;
 
     drawn_after(0u, uds);
     TEST_ASSERT_EQUAL(TFW_OK, provision());
@@ -301,9 +307,10 @@ static void test_a_blank_page_is_written_verified_and_locked(void)
 
     TEST_ASSERT_EQUAL_HEX32(0x000000u, rp_otp_row(LOCK0));
     TEST_ASSERT_EQUAL_HEX32(0x3D3D3Du, rp_otp_row(LOCK1));
+    rows_of(uds, rows, complements);
     for (i = 0u; i < UDS_ROWS; i++) {
-        TEST_ASSERT_EQUAL_HEX32(0xFFFFFFu,
-                                rp_otp_row(PAGE_FIRST + i) ^ rp_otp_row(COMPLEMENT + i));
+        TEST_ASSERT_EQUAL_HEX32(rows[i], rp_otp_row(PAGE_FIRST + i));
+        TEST_ASSERT_EQUAL_HEX32(complements[i], rp_otp_row(COMPLEMENT + i));
         TEST_ASSERT_EQUAL_HEX32(0u, rp_otp_row(PAGE_FIRST + UDS_ROWS + i));
         TEST_ASSERT_EQUAL_HEX32(0u, rp_otp_row(COMPLEMENT + UDS_ROWS + i));
     }
@@ -588,9 +595,11 @@ static void test_every_call_of_the_rom_that_fails_is_reported(void)
         new_part();
         rom.fail_call = call;
         TEST_ASSERT_EQUAL(call <= CALL_READ_LOCKS ? TFW_ERR_BAD_STATE : TFW_ERR_INTERNAL,
-                          rp_otp_provision());
+                          provision());
         if (call < CALL_CLOSE) {
             TEST_ASSERT_EQUAL_UINT32(0u, rp_trng_started());
+        } else {
+            assert_scrubbed(uds);
         }
         restart();
         if (call <= CALL_WRITE_UDS) {
@@ -620,10 +629,13 @@ static void test_every_call_of_the_rom_that_fails_is_reported(void)
 static void test_a_page_not_shown_blank_after_a_failed_write_is_locked(void)
 {
     uint32_t before;
+    uint8_t  uds[32];
 
     rom.fail_call = CALL_WRITE_UDS;
     rom.fail_more = 1u;
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, rp_otp_provision());
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, provision());
+    drawn_after(0u, uds);
+    assert_scrubbed(uds);
     TEST_ASSERT_EQUAL_HEX32(0x3D3D3Du, rp_otp_row(LOCK1));
     before = rp_otp_faults();
     (void)TFW_RP_OTP_RAW_GUARDED(PAGE_FIRST);
