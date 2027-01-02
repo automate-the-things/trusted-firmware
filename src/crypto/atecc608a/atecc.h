@@ -9,7 +9,7 @@
  * (Microchip AN2237, DS40002237A, and AN5078, DS00005078A).
  *
  * This is the whole element driver. It is small on purpose -- see
- * docs/attestation/cryptoauthlib-evaluation.md for why Microchip's own library
+ * docs/dice-attestation/adr-atecc608-driver.md for why Microchip's own library
  * is not linked here (its licence restricts use to Microchip products, which
  * AGPL-3.0 cannot carry, and its command layer alone measures 12 475 bytes
  * against the 4 684 this part has left).
