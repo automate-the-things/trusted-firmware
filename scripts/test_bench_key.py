@@ -240,8 +240,8 @@ class OnlyWhenAsked(TempHome):
         self.assertIn("make image-tbs first", r.stderr)
 
 
-class SecondSignature(TempHome):
-    """bench-sign beside the manifest's post-quantum bytes, which only a hybrid board has."""
+class ManifestSignatures(TempHome):
+    """bench-sign beside the manifest's bytes: suit-tbs's, and a hybrid board's second file."""
 
     def setUp(self):
         super().setUp()
@@ -259,24 +259,59 @@ class SecondSignature(TempHome):
     def written(self):
         return sorted(p.name for p in self.out.parent.iterdir())
 
+    def assert_signed(self, sig, tbs):
+        """The file `sig` is r || s of the bench key over the file `tbs`."""
+        rs = self.file(sig).read_bytes()
+        self.assertEqual(len(rs), 64)
+        der, pub = self.dir / "sig.der", self.dir / "pub.der"
+        der.write_bytes(der_signature(rs))
+        pub.write_bytes(public_der(self.key))
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(pub), "-keyform", "DER",
+                            "-signature", str(der), str(self.file(tbs))],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_bench_sign_signs_the_manifests_bytes(self):
+        self.file(".suit-tbs").write_bytes(b"the manifest's span")
+        r = self.sign()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.written(), ["image.sig", "image.suit-sig", "image.suit-tbs", "image.tbs"])
+        self.assert_signed(".suit-sig", ".suit-tbs")
+        self.assert_signed(".sig", ".tbs")
+        self.assertIn(f"SUIT_SIG={self.file('.suit-sig')}\n", r.stdout)
+
+    def test_bench_sign_signs_the_manifest_before_the_trailer_is_made(self):
+        self.file(".tbs").unlink()
+        for suffix, sig in ((".suit-tbs", ".suit-sig"), (".suit-tbs-pq", ".suit-sig-pq")):
+            with self.subTest(suffix=suffix):
+                self.file(suffix).write_bytes(b"the manifest's span")
+                r = self.sign()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.written(), sorted([f"image{suffix}", f"image{sig}"]))
+                self.assertNotIn("IMAGE_SIG", r.stdout)
+                self.file(suffix).unlink()
+                self.file(sig).unlink()
+
     def test_bench_sign_signs_the_post_quantum_tbs_of_a_hybrid_board(self):
         tbs = b"the manifest's post-quantum span"
+        self.file(".suit-tbs").write_bytes(b"the manifest's span")
         self.file(".suit-tbs-pq").write_bytes(tbs)
         r = self.sign()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.written(),
-                         ["image.sig", "image.suit-sig-pq", "image.suit-tbs-pq", "image.tbs"])
-        self.assertEqual(self.file(".sig").stat().st_size, 64)
+        self.assertEqual(self.written(), ["image.sig", "image.suit-sig", "image.suit-sig-pq",
+                                          "image.suit-tbs", "image.suit-tbs-pq", "image.tbs"])
+        self.assert_signed(".suit-sig", ".suit-tbs")
         self.assertEqual(self.file(".suit-sig-pq").read_bytes(), dev_hsslms.sign(tbs))
-        self.assertIn(str(self.file(".suit-sig-pq")), r.stdout)
+        self.assertIn(f"SUIT_SIG={self.file('.suit-sig')} SUIT_SIG_PQ={self.file('.suit-sig-pq')}\n",
+                      r.stdout)
         self.assertIn("development only", r.stdout)
 
-    def test_bench_sign_writes_one_signature_on_a_classical_board(self):
+    def test_bench_sign_signs_the_trailer_alone_where_there_is_no_manifest(self):
         r = self.sign()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.written(), ["image.sig", "image.tbs"])
-        self.assertEqual(self.file(".sig").stat().st_size, 64)
-        self.assertNotIn("suit-sig-pq", r.stdout)
+        self.assert_signed(".sig", ".tbs")
+        self.assertNotIn("suit-sig", r.stdout)
 
 
 class BenchImage(unittest.TestCase):
