@@ -1075,7 +1075,8 @@ endif
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the ELF, the HEX
 # and the id header are built by the rule above, under it.
 ifeq ($(ALIAS_V3_OUTER),)
-$(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG) $(FW_LDFLAGS_STAMP)
+# TF-M's objects by their files: the stamp holds only their names, which a new TF-M build keeps.
+$(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG) $(FW_LDFLAGS_STAMP) $(wildcard $(filter %.o %.a,$(TFM_NS_LIBS)))
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS) $(TFM_NS_LIBS)
 endif
 
