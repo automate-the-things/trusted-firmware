@@ -163,7 +163,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_none_variants.c test/unit/test_none_standins.c \
                             test/unit/test_none_mutate.c \
                             test/unit/test_noboot_wire.c test/unit/test_noboot_ota.c \
-                            test/unit/test_pin_coord.c test/unit/test_rp2350_w5x00.c test/unit/test_mcxn_lpuart.c test/unit/test_mcxn_lpi2c.c \
+                            test/unit/test_pin_coord.c test/unit/test_rp2350_w5x00.c test/unit/test_rp2350_prov_uds.c test/unit/test_mcxn_lpuart.c test/unit/test_mcxn_lpi2c.c \
                             test/unit/test_mcxn_ctimer_pwm.c test/unit/test_mcxn_pwm_cmd.c \
                             test/unit/test_mcxn94x_gpio.c \
                             test/unit/test_mcxn_soc.c \
@@ -4275,6 +4275,23 @@ $(HOST_DIR)/test_rp2350_w5500: $(HOST_RP2350_W5X_SRCS) src/net/w5500.c \
                                $(HOST_DIR)/rp2350_w5x00_model.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) -DW5X_TEST_CHIP=2 \
 	    -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The RP2350's half of UDS provisioning under the seam's own code, over the
+# models of the OTP block and the generator, with tfw-boot's read of the page
+# beside it. test/mock/cdi_residue.c stands in for src/core/secure_zero.c.
+$(HOST_DIR)/test_rp2350_prov_uds: test/unit/test_rp2350_prov_uds.c src/hal/cortex-m/rp2350/prov_uds.c \
+                                  src/caps/provision_uds.c boot/hal/cortex-m/rp2350/rp_otp_prov.c \
+                                  boot/hal/cortex-m/rp2350/rp_trng.c boot/hal/cortex-m/rp2350/rp_otp.c \
+                                  boot/hal/cortex-m/rp2350/boot_otp.c \
+                                  test/model/cortex-m/rp2350/otp_model.c test/mock/cdi_residue.c \
+                                  src/crypto/deviceid_p256.c src/crypto/sha256_small.c boot/boot_platform.c \
+                                  src/proto/crc16.c src/proto/crc16_update.c \
+                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o \
+                                  src/hal/cortex-m/rp2350/prov_uds.h boot/hal/cortex-m/rp2350/rp_otp_prov.h \
+                                  test/model/cortex-m/rp2350/trng_model.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) $(EXTRA_CFLAGS) -Iboot/hal/cortex-m/rp2350 \
+	    -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_rp2350_prov_uds
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the

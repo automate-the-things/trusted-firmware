@@ -42,8 +42,8 @@ PERIPH            ?= 1
 # ETH=1 puts the link on a W5x00 module on SPI0 (GPIO16 MISO, GPIO17 select, GPIO18 SCK, GPIO19 MOSI); the board carries no Ethernet controller of its own.
 ETH_CHIP          ?= w5500
 BOARD_DEFS        = $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1) $(if $(filter 1,$(PERIPH)),-DTFW_CM_PERIPH=1) $(if $(filter 1,$(ETH)),-DTFW_CM_SPI=1)
-# SPI0's driver is in the Ethernet rows only.
-BOARD_HAL_OPTIONAL = $(if $(filter 1,$(ETH)),,src/hal/cortex-m/rp2350/pl022.c)
+# SPI0's driver is in the Ethernet rows only, and the write of the OTP page in none.
+BOARD_HAL_OPTIONAL = src/hal/cortex-m/rp2350/prov_uds.c $(if $(filter 1,$(ETH)),,src/hal/cortex-m/rp2350/pl022.c)
 BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C) $(if $(filter 1,$(PERIPH)),ANALOG PWM TONE EEPROM)
 BOARD_ROWS        := soft:I2C=0 soft:PERIPH=0 soft:ETH=1 soft:ETH=1,ETH_CHIP=w5100
 

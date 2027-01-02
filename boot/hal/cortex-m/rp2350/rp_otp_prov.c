@@ -87,20 +87,16 @@ static tfw_status_t write_secret(rp_otp_access_fn otp_access, uint32_t uds[UDS_W
 }
 
 /* A blank page: the order is the one rp_otp_prov.h gives. */
-static tfw_status_t write_page(rp_otp_access_fn otp_access)
+static tfw_status_t write_page(rp_otp_access_fn otp_access, uint32_t uds[UDS_WORDS])
 {
-    uint32_t     uds[UDS_WORDS];
     tfw_status_t st;
 
-    st = rp_trng_draw(uds, UDS_WORDS);
-    if (st == TFW_OK) {
-        /* The lock word closes the page from the next reset (§13.5.1), so a
-         * power loss after this leaves nothing to read; the register closes it
-         * to Non-secure code now. Neither stops this write, which meets the
-         * Secure state's lock. */
-        st = write_lock(otp_access, TFW_RP_OTP_LOCK_NS_BL_CLOSED);
-        TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_LOCK_NS(TFW_RP_OTP_INACCESSIBLE);
-    }
+    /* The lock word closes the page from the next reset (§13.5.1), so a power
+     * loss after this leaves nothing to read; the register closes it to
+     * Non-secure code now. Neither stops this write, which meets the Secure
+     * state's lock. */
+    st = write_lock(otp_access, TFW_RP_OTP_LOCK_NS_BL_CLOSED);
+    TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_LOCK_NS(TFW_RP_OTP_INACCESSIBLE);
     if (st == TFW_OK) {
         st = write_secret(otp_access, uds);
         if (st == TFW_OK) {
@@ -113,40 +109,90 @@ static tfw_status_t write_page(rp_otp_access_fn otp_access)
             rp_otp_lock_page(PAGE);
         }
     }
-    tfw_secure_zero(uds, sizeof uds);
     return st;
 }
 
-tfw_status_t rp_otp_provision(void)
+static rp_otp_access_fn rom_otp_access(void)
 {
-    rp_otp_access_fn    otp_access = (rp_otp_access_fn)tfw_rp_rom_func(TFW_RP_ROM_OTP_ACCESS);
-    rp_otp_page_state_t state;
+    return (rp_otp_access_fn)tfw_rp_rom_func(TFW_RP_ROM_OTP_ACCESS);
+}
+
+/* The rows are judged as they are, not by the vote of their copies. */
+static rp_otp_prov_state_t judge(rp_otp_access_fn otp_access)
+{
+    rp_otp_page_state_t state = rp_otp_page_state(PAGE);
     uint32_t            lock[2]; /* LOCK0, LOCK1 */
     uint32_t            missing;
 
-    if (otp_access == NULL) {
-        return TFW_ERR_UNSUPPORTED;
-    }
-    /* The rows are judged as they are, not by the vote of their copies. */
-    state = rp_otp_page_state(PAGE);
     if (state == RP_OTP_PAGE_REFUSED ||
         otp_access((uint8_t *)lock, sizeof lock, tfw_rp_otp_lock0_row(PAGE)) != 0 ||
         lock[0] != 0u) {
-        return TFW_ERR_BAD_STATE;
+        return RP_OTP_PROV_REFUSED;
     }
     if (state == RP_OTP_PAGE_BLANK) {
         /* Any copy's bit outside the first lock would fail that write. */
         return (lock[1] & ~tfw_rp_otp_lock_row_value(TFW_RP_OTP_LOCK_NS_BL_CLOSED)) == 0u
-                   ? write_page(otp_access)
-                   : TFW_ERR_BAD_STATE;
+                   ? RP_OTP_PROV_BLANK
+                   : RP_OTP_PROV_REFUSED;
     }
     /* Whole, so the first lock had read back in every copy. A power loss can
      * have taken the last one. Two of its three copies are enough (§13.5.1),
      * and after the reset the part takes no third. */
     missing = lock[1] ^ tfw_rp_otp_lock_row_value(TFW_RP_OTP_LOCK_FINAL);
     if ((missing & ~LAST_LOCK_BITS) != 0u) {
+        return RP_OTP_PROV_REFUSED;
+    }
+    return (missing & (missing - 1u)) == 0u ? RP_OTP_PROV_LOCKED : RP_OTP_PROV_UNLOCKED;
+}
+
+rp_otp_prov_state_t rp_otp_prov_state(void)
+{
+    rp_otp_access_fn otp_access = rom_otp_access();
+
+    return otp_access == NULL ? RP_OTP_PROV_REFUSED : judge(otp_access);
+}
+
+tfw_status_t rp_otp_prov_write(uint32_t uds[TFW_RP_OTP_UDS_LEN / 4u])
+{
+    return rp_otp_prov_state() == RP_OTP_PROV_BLANK ? write_page(rom_otp_access(), uds)
+                                                    : TFW_ERR_BAD_STATE;
+}
+
+tfw_status_t rp_otp_prov_finish(void)
+{
+    switch (rp_otp_prov_state()) {
+    case RP_OTP_PROV_BLANK:
+    case RP_OTP_PROV_LOCKED:
+        return TFW_OK;
+    case RP_OTP_PROV_UNLOCKED:
+        return finish_lock(rom_otp_access());
+    default:
         return TFW_ERR_BAD_STATE;
     }
-    return (missing & (missing - 1u)) == 0u ? TFW_ERR_PROTECTED_REGION
-                                            : finish_lock(otp_access);
+}
+
+tfw_status_t rp_otp_provision(void)
+{
+    rp_otp_access_fn otp_access = rom_otp_access();
+    uint32_t         uds[UDS_WORDS];
+    tfw_status_t     st;
+
+    if (otp_access == NULL) {
+        return TFW_ERR_UNSUPPORTED;
+    }
+    switch (judge(otp_access)) {
+    case RP_OTP_PROV_BLANK:
+        st = rp_trng_draw(uds, UDS_WORDS);
+        if (st == TFW_OK) {
+            st = write_page(otp_access, uds);
+        }
+        tfw_secure_zero(uds, sizeof uds);
+        return st;
+    case RP_OTP_PROV_UNLOCKED:
+        return finish_lock(otp_access);
+    case RP_OTP_PROV_LOCKED:
+        return TFW_ERR_PROTECTED_REGION;
+    default:
+        return TFW_ERR_BAD_STATE;
+    }
 }

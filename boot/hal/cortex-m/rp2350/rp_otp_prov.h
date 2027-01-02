@@ -9,7 +9,10 @@
 #ifndef TFW_BOOT_RP2350_OTP_PROV_H
 #define TFW_BOOT_RP2350_OTP_PROV_H
 
+#include <stdint.h>
+
 #include "tfw/status.h"
+#include "rp_otp_calc.h"
 
 /*
  * Draws 32 bytes from the part's generator, closes the page to the Non-secure
@@ -36,5 +39,27 @@
  *                             reset, and refused after it
  */
 tfw_status_t rp_otp_provision(void);
+
+/* The same sequence in parts, for a caller that draws the secret itself
+ * (src/hal/cortex-m/rp2350/prov_uds.c). */
+
+typedef enum {
+    RP_OTP_PROV_BLANK,    /* can be written */
+    RP_OTP_PROV_UNLOCKED, /* whole, and the last lock is missing */
+    RP_OTP_PROV_LOCKED,   /* whole, and the last lock is in place */
+    RP_OTP_PROV_REFUSED   /* anything else, or not readable */
+} rp_otp_prov_state_t;
+
+rp_otp_prov_state_t rp_otp_prov_state(void);
+
+/* Writes this secret to a blank page, from the first lock to the last.
+ * TFW_ERR_BAD_STATE, with nothing written, for a page in any other state;
+ * TFW_ERR_INTERNAL as above. uds is not changed: the caller clears it. */
+tfw_status_t rp_otp_prov_write(uint32_t uds[TFW_RP_OTP_UDS_LEN / 4u]);
+
+/* Writes the last lock of a whole page that lacks it, and nothing else.
+ * TFW_OK also for a blank page and for a locked one, TFW_ERR_BAD_STATE for a
+ * refused one, TFW_ERR_INTERNAL when the lock did not read back. */
+tfw_status_t rp_otp_prov_finish(void);
 
 #endif /* TFW_BOOT_RP2350_OTP_PROV_H */
