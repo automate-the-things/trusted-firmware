@@ -46,7 +46,7 @@
 
 static uint8_t  phase;              /* TFW_ETH_DOWN / BUSY / UP */
 static uint8_t  backoff;
-static tfw_ms_t next_ms;            /* earliest next attempt while DOWN */
+static tfw_ms_t next_ms;            /* DOWN: earliest next attempt; else tfw_link_tx_idle's clock */
 static uint8_t  cur;                /* the wire of the current or last frame */
 static uint8_t  tx_stalled;         /* the last byte offered was refused */
 static tfw_ms_t tx_stall_ms;        /* since when */
@@ -93,6 +93,7 @@ void tfw_link_poll(void)
              * next TCP frame, however many opens came between (no id to
              * wrap back onto an old connection's). */
             opened     = 1u;
+            next_ms    = 0u;
         } else {
             retry_later(now);
         }
@@ -211,5 +212,5 @@ uint8_t tfw_link_new_conn(void)
  * one that was not refused is with the controller, which sends it unaided. */
 uint8_t tfw_link_tx_idle(void)
 {
-    return tfw_link_eth_tx_idle((uint8_t)(phase == TFW_ETH_UP && tx_stalled));
+    return tfw_link_eth_tx_idle((uint8_t)(phase == TFW_ETH_UP && tx_stalled), &next_ms);
 }
