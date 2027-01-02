@@ -34,7 +34,7 @@
 Checked against SPEC row `cortex-m` (`docs/SPEC.md`) and this page's
 invariants. Status is the code on main; a test is a file and the
 test in it, or the make target that runs it. R1–R16 are the SPEC row's
-text, R17–R24 this page's.
+text, R17–R25 this page's.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
@@ -62,6 +62,7 @@ text, R17–R24 this page's.
 | R22 | The UART's first byte is written by `tfw_hal_uart_tx_try`; a full receive ring drops the byte | done | `src/hal/cortex-m/mps2/hal_uart.c` | `test/unit/test_mps2_uart.c` `test_tx_try_writes_the_first_byte_to_data`, `test_tx_try_refuses_when_the_ring_is_full` |
 | R23 | No `delay()`: `tfw_hal_delay_us` counts SysTick across reloads | done | `src/hal/cortex-m/hal_tick.c`, `cm_cycles.h` | `test/unit/test_cm_pulse.c` `test_delay_us_spans_reloads` |
 | R24 | The watchdog disarms before any global is touched and marks its reset | done | `src/hal/cortex-m/mps2/hal_soc.c` | `test/unit/test_mps2_soc.c` `test_early_disarms_a_running_watchdog_through_the_lock`, `test_arm_marks_the_reset_as_the_watchdog` |
+| R25 | Under TF-M the clock configuration the secure side depends on is the secure side's alone: the non-secure side cannot change the system clock source, its PLL, oscillators and dividers, the core voltage or the flash timing that go with them, and a change is made only by a secure service that checks it | not started: the clock is [plan 608](../plans/608.md), slice `tfm-secure-clock`; the flash timing is #1991 | none yet | none yet: `test/unit/test_tfm_h5_clock.c` comes with the slice |
 
 "No allocator" (`tfw_hal_free_ram` from `__heap_start`) is pinned on the
 host by `test/unit/hal/test_cortexm_sys.c`
