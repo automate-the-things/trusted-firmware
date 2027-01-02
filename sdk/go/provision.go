@@ -199,18 +199,19 @@ func (d *Device) ProvSeedUDS(ctx context.Context, slot uint8) error {
 // slot and checks it there.
 //
 // A request carries one coordinate, so the key goes as two: X, then Y. Each
-// reply is the slot as the element reads it back, and the second must be the
-// key written; anything else is a *ReadBackError, and the slot holds what Got
-// says. The firmware refuses a slot other than SlotImageSigning or
+// reply is the slot as the element reads it back, and must hold what was sent
+// so far: X, or Y is not sent, and then the whole key. Anything else is a
+// *ReadBackError whose Want and Got are that X or that key, and the slot holds
+// what Got says. The firmware refuses a slot other than SlotImageSigning or
 // SlotSecureBootKey with StatusErrRange, a config zone not yet locked with
-// StatusErrBadState, and a slot already locked with StatusErrProtectedRegion.
+// StatusErrBadState, and a slot already locked with StatusErrProtectedRegion:
+// such an answer to Y leaves the new X beside the slot's old Y.
 func (d *Device) ProvWritePubKey(ctx context.Context, slot uint8, key []byte) error {
 	const need = 64 // an uncompressed P-256 point, X||Y
 	if len(key) != need {
 		return &ArgRangeError{Cmd: CmdProvWritePubKey, Arg: "key", Value: int64(len(key)),
 			Min: need, Max: need, Unit: "bytes"}
 	}
-	var back []byte
 	for half := 0; half < 2; half++ {
 		p := make([]byte, 0, 2+need/2)
 		p = append(p, slot, byte(half))
@@ -222,10 +223,10 @@ func (d *Device) ProvWritePubKey(ctx context.Context, slot uint8, key []byte) er
 		if len(f.Payload) < need {
 			return &ShortReplyError{Cmd: CmdProvWritePubKey, Got: len(f.Payload), Need: need}
 		}
-		back = f.Payload[:need]
-	}
-	if !bytes.Equal(back, key) {
-		return &ReadBackError{Slot: slot, Want: append([]byte(nil), key...), Got: append([]byte(nil), back...)}
+		sent := key[:(half+1)*need/2]
+		if back := f.Payload[:len(sent)]; !bytes.Equal(back, sent) {
+			return &ReadBackError{Slot: slot, Want: append([]byte(nil), sent...), Got: append([]byte(nil), back...)}
+		}
 	}
 	return nil
 }

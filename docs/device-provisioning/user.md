@@ -346,8 +346,9 @@ The part must be running a provisioning image (`PROVISION=1`) of the
    The first line must read
    `tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED`.
    If the part has a secure element, stop: its provisioning image is too old,
-   and this task is not for it. The plan says whether the part holds a UDS. If
-   it does, stop: see "If the part is already provisioned" below.
+   and this task is not for it. The plan says that the part holds no UDS, or
+   that it holds a DeviceID key. If it holds one, stop: see "If the part is
+   already provisioned" below.
 
 2. **Commit, on a spare part first.** This burns an eFuse key block. **It
    cannot be undone, and the part takes no second UDS.**
@@ -361,9 +362,9 @@ The part must be running a provisioning image (`PROVISION=1`) of the
    record is refused before anything is burned.
 
    If the run ends with an error, do not assume the part is still empty: run
-   `--dry-run` and read what it holds. If it holds a UDS, the burn took;
-   continue with step 3, which joins the key to the record. If it holds none,
-   the error names why the burn failed.
+   `--dry-run` and read what it holds. If it holds a DeviceID key, the burn
+   took; continue with step 3, which joins the key to the record. If it holds
+   no UDS, the error names why the burn failed.
 
 3. **Verify.**
 
@@ -371,9 +372,9 @@ The part must be running a provisioning image (`PROVISION=1`) of the
    tfwprov --verify [--record device.json] <port>
    ```
 
-   It passes when the part holds a UDS and its DeviceID key is a valid P-256
-   point, and prints the key. With `--record` it also fails when the record
-   names another key.
+   It passes when the part holds a DeviceID key that is a valid P-256 point,
+   and prints the key. With `--record` it also fails when the record names
+   another key.
 
 4. **Replace the provisioning image with the production image.** The
    provisioning image must never ship. The UDS stays in the part, and the

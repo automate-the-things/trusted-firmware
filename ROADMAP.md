@@ -20,10 +20,10 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/public-surface-stability/](docs/public-surface-stability/engineering.md), [#1547](../../issues/1547) closed — done
 - **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest under `a6` in the version-2 claims set, read over serial with `HSM_RECORD_READ` (0x7C) and carried beside the evidence by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283) closed, [go-xkms #1817](../../../go-xkms/issues/1817) — done
 - **wire-protocol** — the frames, their CRC and resync, the command ids and the status codes, pinned by literals; the golden vectors hold the C and Go codecs to the same bytes — [#1713](../../issues/1713) — done
+- **host-sdk** — the codec, the transports, `tfwctl` and `tfwprov`, with no in-house dependency and no private key; tested against the firmware built for the host — [#1715](../../issues/1715), [#1995](../../issues/1995) — done
 
 ## Now
 
-- **host-sdk** — the codec, the transports, `tfwctl` and `tfwprov` are on main; left: the private-key test reads cgo and `+build` files as the go command does, and the usage test compares whole entries — [#1715](../../issues/1715) — open
 - **device-capabilities** — the pin and bus commands are on main; left: I²C is off until its first accepted command, which keeps its pins until reset ([#1806](../../issues/1806)), and the review points of the SPI pins — [#1712](../../issues/1712) — open
 - **device-provisioning** — provisioning commands and `tfwprov` are on main; left: the review points of the UDS placement and of the command line ([#1714](../../issues/1714)), and the lock check and UDS placement of the Cortex-M boards with a soft-root `tfw-boot` — [#1902](../../issues/1902) — open
 - **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today; left: the pages the issue lists — [#1691](../../issues/1691) — open
@@ -68,5 +68,5 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - go-trusted-platform enrolls devices — [go-trusted-platform#1095](../../../go-trusted-platform/issues/1095); [go-trusted-platform#698](../../../go-trusted-platform/issues/698), [go-trusted-platform#774](../../../go-trusted-platform/issues/774) closed.
 - Downstream: go-trusted-platform imports `sdk/go`, so it keeps zero in-house dependencies.
 - Downstream: the OP-TEE TA's `SEAL` and `UNSEAL` (#288) serve go-xkms's sealed blob.
-- Standards watch: draft-ietf-suit-manifest, pinned -37 — `src/core/suit.c`, `tools/suit-emit/`.
+- Standards watch: draft-ietf-suit-manifest, pinned -38 — `src/core/suit.c`, `tools/suit-emit/`.
 - Standards watch: draft-ietf-suit-mti, pinned -23 — `src/core/suit.c` (the ES256 profile's authentication half).

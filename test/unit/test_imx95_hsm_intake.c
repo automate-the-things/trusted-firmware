@@ -80,14 +80,14 @@ uint8_t tfw_hsm_port_sense(void)
 }
 
 /* The enclave: SESSION_OPEN answered with a fresh handle, hsm_get_event with
- * `events`, `fail_status` in place of success to request `fail_at`, and
- * nothing at all to request `silent_at`. */
+ * `events`, `fail_status` in place of success to request `fail_at`, and to
+ * request `late_at` all but the header 50 reads past the client's bound. */
 static uint32_t ele_cmd[ELE_MSGS];
 static uint32_t ele_w1[ELE_MSGS];
 static uint32_t ele_n;
 static uint32_t fail_at;
 static uint32_t fail_status;
-static uint32_t silent_at;
+static uint32_t late_at;
 static uint32_t events[2];
 static uint32_t n_events;
 
@@ -103,9 +103,9 @@ static void enclave(struct tfw_imx95_model *mm)
     ele_n++;
     mm->ele.req_len = 0u;
     mm->ele.rsp_pos = 0u;
-    if (ele_n == silent_at) {
-        mm->ele.rsp_len = 0u;   /* the enclave never answers */
-        return;
+    if (ele_n == late_at) {
+        mm->ele.late_word  = 1u;
+        mm->ele.late_reads = TFW_IMX95_ELE_POLLS + 50u;
     }
     mm->ele.rsp[0]  = 0xE1000006u | (cmd << 16) | (n << 8);
     mm->ele.rsp[1]  = (ele_n == fail_at) ? fail_status : 0xD6u;
@@ -122,6 +122,7 @@ static void enclave(struct tfw_imx95_model *mm)
 
 void setUp(void)
 {
+    tfw_ele_init();
     tfw_imx95_model_reset();
     m = tfw_imx95_model_get();
     m->ele.mu_base = ELE;
@@ -140,7 +141,7 @@ void setUp(void)
     ele_n       = 0u;
     fail_at     = 0u;
     fail_status = 0u;
-    silent_at   = 0u;
+    late_at     = 0u;
     n_events    = 0u;
     events[0]   = 0u;
     events[1]   = 0u;
@@ -582,11 +583,13 @@ static void test_s2_a_refused_fetch_lowers_the_ahab_signal_for_the_next_event(vo
     TEST_ASSERT_EQUAL_UINT32(4u, ele_n);          /* one SESSION_OPEN, three get_events */
 }
 
-static void test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session(void)
+/* The late answer is dropped, not read as the next hsm_get_event's: one signal,
+ * from the second. */
+static void test_s2_a_late_get_event_raises_nothing_and_keeps_the_session(void)
 {
     events[0] = S2_EVENT;
     n_events  = 1u;
-    silent_at = 2u;                               /* the first hsm_get_event */
+    late_at   = 2u;                               /* the first hsm_get_event */
     tfw_hsm_loop_poll();
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
     TEST_ASSERT_EQUAL_HEX32(0x101u, in.session);  /* a timeout keeps it */
@@ -599,11 +602,11 @@ static void test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session
     TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_AHAB_FAILURE, raised[0]);
 }
 
-static void test_s2_an_unanswered_session_open_is_opened_again_and_nothing_polled(void)
+static void test_s2_a_late_session_open_is_opened_again_and_nothing_polled(void)
 {
     events[0] = S2_EVENT;
     n_events  = 1u;
-    silent_at = 1u;                               /* the first SESSION_OPEN */
+    late_at   = 1u;                               /* the first SESSION_OPEN */
     tfw_hsm_loop_poll();
     TEST_ASSERT_EQUAL_UINT32(1u, ele_n);
     TEST_ASSERT_EQUAL_HEX32(0u, in.session);
@@ -691,8 +694,8 @@ int main(void)
     RUN_TEST(test_s2_refused_session_is_retried_and_nothing_polled);
     RUN_TEST(test_s2_other_refusal_keeps_the_session);
     RUN_TEST(test_s2_a_refused_fetch_lowers_the_ahab_signal_for_the_next_event);
-    RUN_TEST(test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session);
-    RUN_TEST(test_s2_an_unanswered_session_open_is_opened_again_and_nothing_polled);
+    RUN_TEST(test_s2_a_late_get_event_raises_nothing_and_keeps_the_session);
+    RUN_TEST(test_s2_a_late_session_open_is_opened_again_and_nothing_polled);
     RUN_TEST(test_s2_with_anything_unknown_sends_nothing);
     RUN_TEST(test_s2_with_no_mu_touches_no_register);
     RUN_TEST(test_s2_session_is_opened_on_the_interrupt_index_it_is_given);

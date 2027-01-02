@@ -16,11 +16,17 @@
 #include <stdint.h>
 
 #include "tfw/config.h"
+#include "tfw/status.h"
 #include "tfw/types.h"
 #include "cm_regs.h"
 
 #define TFW_CM_TICK_RELOAD   ((uint32_t)(TFW_CM_CPU_HZ / 1000uL) - 1u)
 #define TFW_CM_CYCLES_PER_US ((uint32_t)(TFW_CM_CPU_HZ / 1000000uL))
+
+/* hal_tick.c's: starts SysTick at that reload with its interrupt on, and the
+ * handler that counts the milliseconds. */
+tfw_status_t tfw_hal_tick_init(void);
+void         SysTick_Handler(void);
 
 /* Cycles since *last, the value of the previous read; stores this read's. */
 static inline uint32_t tfw_cm_cycles_since(uint32_t *last)

@@ -31,6 +31,33 @@ void tearDown(void)
 {
 }
 
+/* A transfer that is refused before any register is touched, and that leaves
+ * the caller's byte as it was. */
+static void refused(tfw_status_t want, uint8_t cs_gpio)
+{
+    tfw_pinref_t cs = { .port = 0u, .bit = cs_gpio };
+    unsigned before = rp_spi.accesses;
+    uint8_t  b      = 0x5Au;
+
+    TEST_ASSERT_EQUAL(want, tfw_hal_spi_xfer(&cs, &b, &b, 1u));
+    TEST_ASSERT_EQUAL_UINT(before, rp_spi.accesses);
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, b);
+}
+
+/* The first case main runs: only then has no init run in this process. */
+static void test_a_transfer_before_any_init_is_refused(void)
+{
+    refused(TFW_ERR_BAD_STATE, 17u);
+}
+
+static void test_a_transfer_after_a_failed_init_is_refused(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_init(0u, 0u, 0u));
+    rp_spi.stuck_in_reset = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_spi_init(0u, 0u, 1u));
+    refused(TFW_ERR_BAD_STATE, 17u);
+}
+
 static void init_mode_0(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_init(0u, 0u, 0u));
@@ -128,6 +155,16 @@ static void test_a_select_that_is_no_gpio_is_refused(void)
     TEST_ASSERT_EQUAL_STRING("", rp_spi_log());
 }
 
+/* GPIO16, 18 and 19 are MISO, SCK and MOSI: driven as a select, one would
+ * leave the bus. */
+static void test_a_select_on_a_bus_pin_is_refused(void)
+{
+    init_mode_0();
+    refused(TFW_ERR_BAD_PIN, 16u);
+    refused(TFW_ERR_BAD_PIN, 18u);
+    refused(TFW_ERR_BAD_PIN, 19u);
+}
+
 static uint8_t answer_01(uint8_t mosi)
 {
     (void)mosi;
@@ -164,6 +201,27 @@ static void test_a_transfer_that_never_completes_ends_at_its_bound(void)
     TEST_ASSERT_EQUAL_STRING("[ ] [ 12 ]", rp_spi_log());
 }
 
+/* The frame a timeout left ends later, and its byte waits in the receive
+ * FIFO: only the next init, which empties it, opens the port again. */
+static void test_a_late_byte_is_not_the_next_transfers_first(void)
+{
+    uint8_t b = 0x12u;
+
+    init_mode_0();
+    rp_spi.stalled = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_spi_xfer(&k_cs, &b, &b, 1u));
+    rp_spi_settle();
+    rp_spi.stalled = 0u;
+    rp_spi.busy    = 0u;
+    rp_spi.rx[0]   = 0xA5u;
+    rp_spi.rx_n    = 1u;
+    refused(TFW_ERR_BAD_STATE, 17u);
+
+    init_mode_0();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&k_cs, &b, &b, 1u));
+    TEST_ASSERT_EQUAL_HEX8(0xEDu, b);
+}
+
 static void test_a_block_that_stays_in_reset_fails_init(void)
 {
     rp_spi.stuck_in_reset = 1u;
@@ -186,14 +244,18 @@ static void test_without_the_switch_spi_is_unsupported(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_transfer_before_any_init_is_refused);
+    RUN_TEST(test_a_transfer_after_a_failed_init_is_refused);
     RUN_TEST(test_init_takes_spi0_out_of_reset_and_sets_mode_0);
     RUN_TEST(test_init_sets_each_mode_and_divisor);
     RUN_TEST(test_the_four_pins_take_function_f1);
     RUN_TEST(test_xfer_frames_the_bytes_inside_the_chip_select);
     RUN_TEST(test_another_select_leaves_gpio17_high);
     RUN_TEST(test_a_select_that_is_no_gpio_is_refused);
+    RUN_TEST(test_a_select_on_a_bus_pin_is_refused);
     RUN_TEST(test_lsb_first_reverses_each_byte_both_ways);
     RUN_TEST(test_a_transfer_that_never_completes_ends_at_its_bound);
+    RUN_TEST(test_a_late_byte_is_not_the_next_transfers_first);
     RUN_TEST(test_a_block_that_stays_in_reset_fails_init);
     RUN_TEST(test_without_the_switch_spi_is_unsupported);
     return UNITY_END();

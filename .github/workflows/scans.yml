@@ -1,4 +1,8 @@
-# scans-template: v1.1.1 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# scans-template: v1.1.2 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# v1.1.2 (ci-template v1.91.2): the toolchain and the integration image are
+# built through ci-image-once.sh v3, each under the name its `tag` prints, as
+# in ci.yml, so a job of this workflow on a pool runner takes no other run's
+# tag.
 # v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
 # `issue` is the `security` issue this run opened or commented on (empty
 # when it wrote none); nightly.yml passes it to failure-issue.yml.
@@ -42,6 +46,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CI_IMAGE_RUN_TAG: "1"   # v1.1.2: as in ci.yml v1.91.2
   GO_BUILD_TAGS: "codec_json"   # CUSTOMIZE: ci.yml's GO_BUILD_TAGS
   SCAN_ISSUE_TITLE: 'Nightly security scan findings'   # v1.80
   SCAN_ISSUE_LABEL: security   # v1.80
@@ -85,11 +90,15 @@ jobs:
 
       - name: Build the devcontainer images
         run: |
-          IT_IMAGE=$(make -s it-image)
+          tc=$(scripts/ci-image-once.sh tag "$(make -s toolchain-image)")
+          IT_IMAGE=$(scripts/ci-image-once.sh tag "$(make -s it-image)")
           echo "IT_IMAGE=$IT_IMAGE" >> "$GITHUB_ENV"
-          make docker-images
-          make docker-build-it IT_IMAGE="$IT_IMAGE"
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          scripts/ci-image-once.sh build --own "$tc" -- \
+            make docker-image-toolchain TOOLCHAIN_IMAGE="$tc"
+          make docker-image-esp32
+          scripts/ci-image-once.sh build --own "$IT_IMAGE" -- \
+            make docker-build-it IT_IMAGE="$IT_IMAGE"
+          echo "TOOLCHAIN_IMAGE=$tc" >> "$GITHUB_ENV"
 
       # The checks that left ci.yml (ruling 742 (1); v1.80: gosec).
       # v1.80: gosec as make security runs it: go-gosec over GO_MODULES, then

@@ -141,8 +141,14 @@ with this tool, with `--base $(FWHASH_BASE) --size $(FW_SLOT_SIZE)`.
 and `FLASH_TOTAL`; `mps2-an505`'s slot starts at `0x38000000`, `0x38040000`
 on its A/B row, and is 128 KiB). `FW_SLOT_SIZE` is `FWHASH_SIZE` less the
 128-byte trailer on a board with a tfw-boot row, and all of `FWHASH_SIZE` in a
-`TFM_NS=1` build, which TF-M's BL2 boots. So the manifest names the hash the device attests. It writes
-the release `.bin` (which `make suit-tbs` reads) with `--write-image`. Exits 1 on a malformed HEX: a
+`TFM_NS=1` build, which TF-M's BL2 boots. So on a board tfw-boot boots, the
+manifest names the hash the device attests. In a `TFM_NS=1` build it names the
+image's hash, not an attested one: the DICE partition's development inputs
+report a fixed firmware hash (`src/tz/tfm/dice_inputs_dev.c`), and without them
+the partition answers `TFW_ERR_NOT_PROVISIONED`
+(`src/tz/tfm/dice_inputs_none.c`). `make provenance` writes
+the release `.bin` (which `make suit-tbs` reads) with `--write-image`.
+`fwhash.py` exits 1 on a malformed HEX: a
 bad checksum, a truncated file, two records naming one byte, an unknown record
 type, a record outside `[base, base + size)`, or an empty image. One fixed image and its measurement are pinned as
 literals in `scripts/test_fwhash.py` and, measured by `tfw_boot_measure` itself,

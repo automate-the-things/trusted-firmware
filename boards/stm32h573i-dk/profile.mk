@@ -74,6 +74,11 @@ BOARD_ROWS        := soft:I2C=1 soft:ETH_MAC=1
 TFM_PLATFORM   := stm/stm32h573i_dk
 # The identity backend under TF-M (#608 slice 5): TFM_NS=1 links the DICE partition's non-secure client, which answers ATTEST, ATTEST_CERT and ATTEST_CSR through psa_call and reports the trustzone tier (TFW_CRYPTO_TRUSTZONE, 4); mk/firmware.mk selects it. Off by default; TFM_NS=1 lays the image out in TF-M's non-secure region (above).
 TFM_IDENTITY_SRCS := src/tz/dice_client_psa.c
+# The image with the Ethernet MAC under TF-M: make tfm-secure builds, size-checks and signs it after TF-M, once scripts/tfm-ns-needs.py has found in TF-M's source that the Non-secure side has what it takes: the MAC, its RMII pins (docs/boards/stm32h573i-dk.md), the clocks of both, the register that selects RMII, the RAM its DMA reads and writes, and the HCLK that F_CPU above states.
+TFM_NS_ROWS  := ETH_MAC=1
+TFM_NS_NEEDS := eth pa1 pa2 pa7 pc1 pc4 pc5 pg11 pg12 pg13 \
+                gpioa-clk gpioc-clk gpiog-clk eth-clk sbs-pmcr \
+                ns-data hclk=240000000
 # make tfm-flash (slice 9): TF-M's flash_layout.h gives offsets; these are the part's flash aliases they add to (ST's stm32h573xx.h FLASH_BASE_S and FLASH_BASE_NS), BL2 and the secure image through the secure one. TZEN reads 0xB4 in the option bytes when TrustZone is on (0xC3 is the factory's off); tfm-flash reads it from the board record only.
 TFM_FLASH_S_BASE  := 0x0C000000
 TFM_FLASH_NS_BASE := 0x08000000
@@ -92,3 +97,20 @@ CM_PROBE_TARGET   := stm32h573iitx
 CM_PYOCD_OB_REGS  := OPTSR_CUR=0x40022050 OPTSR2_CUR=0x40022070 NSBOOTR_CUR=0x40022080 SECBOOTR_CUR=0x40022088 OTPBLR_CUR=0x40022090 \
                      SECWM1R_CUR=0x400220E0 WRP1R_CUR=0x400220E8 HDP1R_CUR=0x400220F8 SECWM2R_CUR=0x400221E0 WRP2R_CUR=0x400221E8 HDP2R_CUR=0x400221F8
 CM_PYOCD_OB_BYTES := TZEN=OPTSR2_CUR:24 PRODUCT_STATE=OPTSR_CUR:8
+
+# make lock-check (mk/arch/cortex-m.mk), from RM0481 Rev 6; docs/boards/stm32h573i-dk.md says what is still to confirm on a part. Nothing here writes a protection.
+# DBGMCU_SR as access port 0 sees it (66.12.4): bit 17 is set while the core's access port, 1, is enabled; bit 16 and bits 1:0 say that port 0 is enabled and that
+# ports 0 and 1 are present, which each value read through port 0 says.
+CM_LOCK_PORT := DBGMCU_SR=0xE00E40FC:0x00020000:0x00010003
+# The unique id, 96 bits (67.1).
+CM_LOCK_UID  := UID_31_0=0x08FFF800 UID_63_32=0x08FFF804 UID_95_64=0x08FFF808
+# tfw-boot's region in 8 KiB sectors of bank 1, first to last.
+cm_h5_first = (($(BOOT_BASE) - $(CM_FLASH_BASE)) / 8192)
+cm_h5_last  = (($(BOOT_BASE) + $(BOOT_SECTION) - 1 - $(CM_FLASH_BASE)) / 8192)
+# WRP1R_CUR (7.11.35): one bit for four sectors, 0 write protected, 1 not.
+cm_h5_wrp   = ((2 << $(cm_h5_last) / 4) - (1 << $(cm_h5_first) / 4))
+# HDP1R_CUR (7.11.39): the hide area's first sector in bits 6:0, its last in bits 22:16. The factory value is first 1, last 0, an area of no size (7.6.2). The area is
+# hidden only while the hide level is 2 or more (7.6.2), which the image raises and no option byte shows.
+cm_h5_hdp   = ($(cm_h5_last) << 16 | $(cm_h5_first))
+CM_LOCK_PARTS = $(shell printf 'WRP=WRP1R_CUR:0x%08X:0x00000000:0x%08X HDP=HDP1R_CUR:0x007F007F:0x%08X:0x00000001' \
+                  $$(($(cm_h5_wrp))) $$(($(cm_h5_wrp))) $$(($(cm_h5_hdp))))

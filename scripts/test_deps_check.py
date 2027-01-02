@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: commercial
 #
 # deps-check.py's retry of a transient upstream failure, through a fake runner
-# and opener, and its 7-day grace for a Go module release: no network, no sleep.
+# and opener, its 7-day grace for a Go module release, and its check of the
+# esp32 image's base: no network, no sleep.
 
 import datetime
 import http.client
@@ -11,6 +12,7 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 import urllib.error
 from unittest import mock
@@ -20,6 +22,8 @@ spec = importlib.util.spec_from_file_location(
     "deps_check", os.environ.get("DEPS_CHECK_SCRIPT", os.path.join(HERE, "deps-check.py")))
 dc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dc)
+# The script's own list: ToolchainRun empties it, for a run that reads no Dockerfile.
+DOCKERFILE_PINS = dc.DOCKERFILE_PINS
 
 LS_REMOTE = ["git", "ls-remote", "--tags", "--refs", "https://go.googlesource.com/vuln"]
 ERR_503 = ("fatal: unable to access 'https://go.googlesource.com/vuln/': "
@@ -255,8 +259,8 @@ class RecentRelease(unittest.TestCase):
             self.assertEqual(dc.main(["deps-check.py", "go", "sdk/go"]), 0)
 
 
-class GoAnswer(unittest.TestCase):
-    """go.dev's VERSION answer must name a release; an answer with no version is a failed lookup, never "ok go"."""
+class ToolchainRun(unittest.TestCase):
+    """One toolchain() run over the repository's pins, with every upstream answer given here."""
 
     def setUp(self):
         mock.patch.object(dc.time, "sleep").start()
@@ -268,7 +272,16 @@ class GoAnswer(unittest.TestCase):
         mock.patch.object(dc, "load_pins", return_value=pins).start()
         mock.patch.object(dc, "latest_tag", return_value=(0,)).start()
         mock.patch.object(dc, "dpkg_version", return_value=(999,)).start()
-        mock.patch.object(dc, "base_digest", return_value=pins["BASE_DIGEST"]).start()
+        # The digest each image's tag names now; an exception is a failed lookup.
+        self.digests = {pins["BASE_IMAGE"]: pins["BASE_DIGEST"],
+                        pins["ESP_BASE_IMAGE"]: pins["ESP_BASE_DIGEST"]}
+        mock.patch.object(dc, "base_digest", side_effect=self.digest).start()
+
+    def digest(self, image):
+        answer = self.digests[image]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def toolchain(self, go_body):
         def fetch(url, *args, **kwargs):
@@ -277,6 +290,10 @@ class GoAnswer(unittest.TestCase):
             return f"Codename: {self.codename}\n", {}
         with mock.patch.object(dc, "fetch", side_effect=fetch):
             return dc.toolchain(), self.out.getvalue()
+
+
+class GoAnswer(ToolchainRun):
+    """go.dev's VERSION answer must name a release; an answer with no version is a failed lookup, never "ok go"."""
 
     def test_no_version_in_the_answer_fails(self):
         rep, out = self.toolchain("<!DOCTYPE html>\n<html>\n")
@@ -335,6 +352,85 @@ class GoAnswer(unittest.TestCase):
         self.assertIn("FAILED  go: no version number in the pin", out)
         self.assertNotIn("  ok      go ", out)
         self.assertIn("  ok      trivy ", out)
+
+
+class EspBase(ToolchainRun):
+    """The esp32 image's Ubuntu base: its tag must still name the pinned digest."""
+
+    NEWER = "sha256:" + "0" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.pins = dc.load_pins.return_value
+        self.pins.pop("HELD_ESP_BASE_DIGEST", None)
+        self.image = self.pins["ESP_BASE_IMAGE"]
+        self.pinned = f"{self.image}@{self.pins['ESP_BASE_DIGEST']}"
+        self.debian_ok = f"  ok      {self.pins['BASE_IMAGE']}@{self.pins['BASE_DIGEST']}\n"
+
+    def run_(self):
+        rep, out = self.toolchain("go1.27.5\n")
+        return (rep.failed, rep.behind), out
+
+    def test_a_current_digest_is_ok(self):
+        counts, out = self.run_()
+        self.assertEqual(counts, (0, 0))
+        self.assertIn(f"  ok      {self.pinned}\n", out)
+
+    def test_a_stale_digest_is_behind_and_counted(self):
+        self.digests[self.image] = self.NEWER
+        counts, out = self.run_()
+        self.assertEqual(counts, (0, 1))
+        self.assertIn(f"  BEHIND  {self.pinned}: the tag now names {self.NEWER}\n", out)
+        self.assertIn(self.debian_ok, out)
+
+    def test_a_held_digest_is_not_counted(self):
+        self.digests[self.image] = self.NEWER
+        self.pins["HELD_ESP_BASE_DIGEST"] = "waits on the IDF image"
+        counts, out = self.run_()
+        self.assertEqual(counts, (0, 0))
+        self.assertIn(f"  held    {self.pinned} (tag now {self.NEWER}): waits on the IDF image\n", out)
+
+    def test_a_reason_for_the_other_base_does_not_hold_it(self):
+        self.digests[self.image] = self.NEWER
+        self.pins["HELD_BASE_DIGEST"] = "another image's reason"
+        self.assertEqual(self.run_()[0], (0, 1))
+
+    def test_a_failed_lookup_fails_and_the_run_goes_on(self):
+        self.digests[self.image] = dc.LookupFailed("no answer")
+        counts, out = self.run_()
+        self.assertEqual(counts, (1, 0))
+        self.assertIn("  FAILED  esp base image: no answer\n", out)
+        self.assertIn(self.debian_ok, out)
+        self.assertIn("  ok      trivy ", out)
+
+    def test_a_failed_lookup_of_the_other_base_does_not_hide_it(self):
+        self.digests[self.pins["BASE_IMAGE"]] = dc.LookupFailed("no answer")
+        self.digests[self.image] = self.NEWER
+        counts, out = self.run_()
+        self.assertEqual(counts, (1, 1))
+        self.assertIn("  FAILED  base image: no answer\n", out)
+        self.assertIn(f"  BEHIND  {self.pinned}:", out)
+
+    def test_a_dockerfile_default_that_differs_is_refused(self):
+        (_, keys), = DOCKERFILE_PINS
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "Dockerfile")
+            mock.patch.object(dc, "DOCKERFILE_PINS", [(path, keys)]).start()
+            for differs in (None, "ESP_BASE_IMAGE", "ESP_BASE_DIGEST"):
+                with self.subTest(differs=differs):
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.writelines(f"ARG {key}={'other' if key == differs else self.pins[key]}\n" for key in keys)
+                    counts, out = self.run_()
+                    self.assertEqual(counts, (1 if differs else 0, 0))
+                    if differs:
+                        self.assertIn(f"  FAILED  dockerfile pins: {path}: ARG {differs}=other but ", out)
+
+    def test_the_dockerfile_defaults_are_the_pins(self):
+        repo = os.path.dirname(HERE)
+        mock.patch.object(dc, "DOCKERFILE_PINS",
+                          [(os.path.join(repo, path), keys) for path, keys in DOCKERFILE_PINS]).start()
+        counts, out = self.run_()
+        self.assertEqual(counts, (0, 0), out)
 
 
 if __name__ == "__main__":

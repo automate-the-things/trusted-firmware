@@ -27,10 +27,14 @@ over it and `tfwprov` does not.
 `attest` prints the 164-byte evidence frame as hex, and with `-json`
 `{"evidence": <hex>, "len": 164}`. `attest-cert` prints the alias certificate
 as DER hex, and with `-json` `{"certificate": <hex>, "len": <n>,
-"app_evidence": <hex>}`, where `app_evidence` is the 32 bytes of the
-certificate's measurements claim: the running application's evidence, or the
-firmware measurement where it supplied none (`tfw.ApplicationEvidence`,
+"app_evidence": <hex>}`, where `app_evidence` is the running application's 32
+bytes of evidence (`tfw.ApplicationEvidence`,
 [the application's evidence](../application-sdk/user.md#put-your-evidence-in-the-devices-attestation)).
+Where the application supplied none, it is the firmware measurement in claims
+versions 1 and 2, and 32 zero bytes in version 3. A version 3 certificate from
+an image that links no application has no `app` layer, and `app_evidence` is
+left out. Any other certificate whose evidence cannot be read ends the command
+with an error.
 Both are `sdk/go/cmd/tfwctl/peripherals.go` over
 `Device.Attest` and `Device.AttestCert`.
 

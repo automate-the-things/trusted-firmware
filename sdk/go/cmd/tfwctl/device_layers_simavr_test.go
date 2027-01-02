@@ -18,7 +18,7 @@ import (
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 )
 
-// A real version-3 image's round (#1555): the ATmega2560 image, built with
+// A real version-3 image's round: the ATmega2560 image, built with
 // ALIAS_UCCS_V3=1 and an application, boots through tfw-boot under simavr on
 // the soft row, dials this test over the harness's TCP bridge and answers
 // ATTEST_CERT; the SDK reads the layers from the certificate it minted.
@@ -104,30 +104,6 @@ func expectReferenceFirmware(t *testing.T, r layersRound) {
 	if !bytes.Equal(got[:], want) {
 		t.Errorf("fw = %x, want the reference CoSWID's digest %x", got, want)
 	}
-}
-
-// referenceFirmware is the "fw" file-entry's digest in the reference CoSWID,
-// found by the entry's bytes as scripts/ref_coswid.py writes them:
-// {7: [1, h'<32 bytes>'], 24: "fw"}.
-func referenceFirmware(ref []byte) ([]byte, error) {
-	head := []byte{0xA2, 0x07, 0x82, 0x01, 0x58, 0x20}
-	tail := []byte{0x18, 0x18, 0x62, 'f', 'w'}
-	var found []byte
-	for i := 0; i+len(head)+tfw.ApplicationEvidenceLen+len(tail) <= len(ref); i++ {
-		digest := i + len(head)
-		end := digest + tfw.ApplicationEvidenceLen
-		if !bytes.HasPrefix(ref[i:], head) || !bytes.HasPrefix(ref[end:], tail) {
-			continue
-		}
-		if found != nil {
-			return nil, errors.New("the reference CoSWID holds two fw file-entries")
-		}
-		found = ref[digest:end]
-	}
-	if found == nil {
-		return nil, fmt.Errorf("the reference CoSWID holds no fw file-entry: %x", ref)
-	}
-	return found, nil
 }
 
 // runLayersRound boots the image named by appVar under the boot harness and

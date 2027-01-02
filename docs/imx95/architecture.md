@@ -271,8 +271,10 @@ Each names the document that answers it; none is guessed here.
    Answered: a value inside the AHAB-signed span. The key is the image's own
    slot, pinned by its hash in the platform block (the row's plan,
    [`docs/plans/1440.md`](../plans/1440.md), Decisions). The container must
-   therefore carry the platform block and load it at `0x3F000`, the board
-   profile's `TFW_CM_PLATFORM_BASE`.
+   therefore carry the platform block and load it where the M7 reads it at
+   `0x3F000`, the board profile's `TFW_CM_PLATFORM_BASE`. That address is the
+   M7's view of its ITCM. The load address the container has to name for it is
+   still to be read on the board.
 7. **The fuse version.** Which fuse word backs the OEM container's fuse
    version, how many steps it has, and how many monotonic-counter fuse words
    the i.MX 95 has. IMX95SRM, the fuse map.

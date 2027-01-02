@@ -468,7 +468,7 @@ func TestUDSPlanSaysWhatCommitBurns(t *testing.T) {
 			[]string{"DRY RUN, nothing will be written", "holds no UDS", "burn the UDS eFuse key", "IRREVERSIBLE"},
 			[]string{"will refuse"}},
 		{"a provisioned part", true,
-			[]string{"DRY RUN, nothing will be written", "holds a UDS", p256GeneratorHex, "--commit will refuse this part"},
+			[]string{"DRY RUN, nothing will be written", "holds a DeviceID key", p256GeneratorHex, "--commit will refuse this part"},
 			[]string{"IRREVERSIBLE"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -626,7 +626,7 @@ func TestProvisionDryRunAndVerifyOnAUDSPart(t *testing.T) {
 		{"dry-run, empty", "--dry-run", false, "burn the UDS eFuse key", false},
 		{"dry-run, provisioned", "--dry-run", true, "--commit will refuse this part", false},
 		{"verify, empty", "--verify", false, "", true},
-		{"verify, provisioned", "--verify", true, "verify: the part holds a UDS", false},
+		{"verify, provisioned", "--verify", true, "verify: the part holds a DeviceID key", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newUDSPart(t)
@@ -739,6 +739,46 @@ func TestProvisionConfigFollowsTheTier(t *testing.T) {
 
 // Older firmware passes an element's execution error through PROV_INFO, so
 // UNSUPPORTED there does not prove an eFuse UDS: the text names both parts.
+// The point such an element answers proves a DeviceID key, not a UDS.
+func TestProvisionSaysOfAnOlderElementOnlyWhatItProves(t *testing.T) {
+	const held = "the part %s a DeviceID key (eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED)"
+	holds, alreadyHolds := strings.Replace(held, "%s", "holds", 1), strings.Replace(held, "%s", "already holds", 1)
+	for _, tc := range []struct{ mode, out, err string }{
+		{"--dry-run", udsTierLine +
+			"\nplan -- DRY RUN, nothing will be written\n\n" +
+			"  " + holds + "; deviceid " + p256GeneratorHex + "\n" +
+			"  NOTE: --commit will refuse this part: an eFuse UDS is burned once and cannot be replaced.\n", ""},
+		{"--verify", udsTierLine +
+			"deviceid  " + p256GeneratorHex + "\n" +
+			"verify: " + holds + ", and its point is on P-256\n", ""},
+		{"--commit", udsTierLine,
+			alreadyHolds + "; an eFuse UDS cannot be replaced; its DeviceID is " + p256GeneratorHex +
+				"; --verify --record joins it to a record"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			e := &element{pub: mustHex(t, p256GeneratorHex), infoStatus: tfw.StatusErrUnsupported}
+			dev := startElement(t, e)
+			var err error
+			out := udsOutput(t, func() { err = provision(context.Background(), dev, nil, tc.mode, "") })
+			if out != tc.out {
+				t.Errorf("printed\n%q\nwant\n%q", out, tc.out)
+			}
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.err {
+				t.Errorf("err =\n%q\nwant\n%q", got, tc.err)
+			}
+			if got := e.commands(); !equalCmds(got, []tfw.Cmd{tfw.CmdProvInfo, tfw.CmdProvPubKey}) {
+				t.Errorf("commands = %v, want ProvInfo, then ProvPubKey", got)
+			}
+		})
+	}
+}
+
+// Whatever the part holds and whether --config is given, a text that depends
+// on the UNSUPPORTED names both parts.
 func TestProvisionNamesBothPartsThatAnswerUnsupported(t *testing.T) {
 	for _, mode := range []string{"--dry-run", "--verify", "--commit"} {
 		for name, tmpl := range map[string]*template{"no --config": nil, "--config": testTemplate()} {

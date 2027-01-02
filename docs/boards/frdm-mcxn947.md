@@ -391,7 +391,8 @@ ECSIGN; any ELS error deletes the slot (`provider_els.c`).
 
 **Not confirmed**: which slot holds the device unique key after reset, and
 whether the ROM loads it from the PUF; whether the PUF needs an activation
-code or enrollment first (the PUF is not enrolled on this board);
+code or enrollment first (the PUF is not enrolled on this board, and by the
+plan's Q4 no lane may enroll it: PUF enrollment may be irreversible);
 `ELS_CFG` and the `ELS_CMDCFG0` fields beyond the option bits cited above.
 They are listed under the plan's Q1.
 

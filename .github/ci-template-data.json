@@ -1,6 +1,6 @@
 {
-  "version": "ci-template v1.90.0",
-  "comment": "trusted-firmware's jobs for the template tests (scripts/testdata/ci-v185-tests.py, ci-v186-tests.py). No root Go module: no job runs the affected-package selector and there is no affected-audit job; integration-image builds FROM base and takes no toolchain image.",
+  "version": "ci-template v1.91.2",
+  "comment": "trusted-firmware's jobs for the template tests (scripts/testdata/ci-v185-tests.py, ci-v186-tests.py, ci-image-once-tests.py). No root Go module: no job runs the affected-package selector and there is no affected-audit job; integration-image builds FROM base and takes no toolchain image. The esp32 and optee calls of other_make_calls are held by scripts/test_ci_images_once.py.",
   "consumers": [
     "lint",
     "image",
@@ -80,5 +80,23 @@
     "esp32-qemu-test": {
       "image": "built"
     }
-  }
+  },
+  "image_builds": {
+    "ci.yml": 9,
+    "nightly.yml": 1,
+    "scans.yml": 2
+  },
+  "helper_builds": 10,
+  "other_make_calls": [
+    "-s esp32-image\\)",
+    "docker-build-esp32 ",
+    "docker-image-esp32( |$)",
+    "-s optee-image\\)",
+    "-s optee-stack-key\\)",
+    "docker-image-optee ",
+    "tfwsim ",
+    "--no-print-directory --eval 'ci-xkms-lint: ",
+    "(-s --no-print-directory )?tfm-layout\\b",
+    "xkms-coverage sdk-coverage "
+  ]
 }
