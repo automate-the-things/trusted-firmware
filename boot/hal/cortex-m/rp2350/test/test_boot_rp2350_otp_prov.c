@@ -445,6 +445,42 @@ static void test_a_lock_word_of_another_use_is_refused(void)
     assert_refused(TFW_ERR_BAD_STATE);
 }
 
+/* The lock word's Secure lock works from the next reset. Until then the live
+ * one holds: Secure code reads the page and programs no spare row of it. */
+static void assert_secure_code_only_reads(const uint8_t uds[32])
+{
+    otp_access_fn fn = (otp_access_fn)__real_tfw_rp_rom_func(0x414Fu);
+    uint32_t      spare = PAGE_FIRST + UDS_ROWS, bit = 1u, before = rp_otp_faults();
+    uint8_t       read[TFW_RP_OTP_UDS_LEN];
+
+    TEST_ASSERT_EQUAL(TFW_OK, rp_otp_read_uds(PAGE, read));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(uds, read, sizeof read);
+    TEST_ASSERT_EQUAL_UINT32(before, rp_otp_faults());
+    TEST_ASSERT_EQUAL_INT(RP_OTP_NOT_PERMITTED,
+                          fn((uint8_t *)&bit, sizeof bit, spare | IS_WRITE));
+    TEST_ASSERT_EQUAL_HEX32(0u, rp_otp_row(spare));
+}
+
+static void test_the_page_is_read_only_before_the_restart(void)
+{
+    uint8_t uds[32];
+
+    drawn_after(0u, uds);
+    TEST_ASSERT_EQUAL(TFW_OK, rp_otp_provision());
+    assert_secure_code_only_reads(uds);
+    assert_nonsecure_code_reads_nothing();
+
+    /* The same where a run only finishes the lock. */
+    new_part();
+    rp_otp_cut_after(BITS_CLOSED + BITS_SECRET);
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, rp_otp_provision());
+    restart();
+    TEST_ASSERT_EQUAL(TFW_OK, rp_otp_provision());
+    TEST_ASSERT_EQUAL_UINT32(0u, rp_trng_started());
+    assert_secure_code_only_reads(uds);
+    assert_nonsecure_code_reads_nothing();
+}
+
 /* A new part with a whole secret on the page and these two lock rows. */
 static void part_with_locks(const rows_t *whole, uint32_t lock0, uint32_t lock1)
 {
@@ -649,6 +685,7 @@ int main(void)
     RUN_TEST(test_the_generator_runs_with_the_slower_sampling);
     RUN_TEST(test_a_power_loss_at_every_step_leaves_blank_provisioned_or_refused);
     RUN_TEST(test_a_power_loss_between_the_write_and_the_last_lock_is_finished_by_the_next_run);
+    RUN_TEST(test_the_page_is_read_only_before_the_restart);
     RUN_TEST(test_a_second_write_is_refused_before_anything_is_drawn);
     RUN_TEST(test_a_torn_page_is_refused);
     RUN_TEST(test_a_lock_word_of_another_use_is_refused);
