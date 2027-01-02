@@ -12,6 +12,12 @@ package tfw
 //
 //	go test . -run TestAPISurface -update-api
 //
+// An update that only adds is written. One that drops or changes a listed
+// symbol fails, names the symbols and writes nothing, unless the run says that
+// is meant:
+//
+//	go test . -run TestAPISurface -update-api -allow-api-removal
+//
 // The public packages are those scripts/api-doc-check.py reads: every
 // directory under sdk/go not under internal/ or testdata/ whose package is
 // not main. Each is keyed by its directory relative to the module, so a moved
@@ -43,7 +49,10 @@ import (
 	"testing"
 )
 
-var updateAPI = flag.Bool("update-api", false, "rewrite testdata/api/*.txt from the exported API of sdk/go")
+var (
+	updateAPI       = flag.Bool("update-api", false, "rewrite testdata/api/*.txt from the exported API of sdk/go")
+	allowAPIRemoval = flag.Bool("allow-api-removal", false, "with -update-api: record a listed symbol that is gone or changed")
+)
 
 const apiDir = "testdata/api"
 
@@ -56,24 +65,14 @@ func TestAPISurface(t *testing.T) {
 		t.Fatal("no public package found under sdk/go")
 	}
 	if *updateAPI {
-		if err := os.RemoveAll(apiDir); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(apiDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		updateAPIListings(t, pkgs)
+		return
 	}
 	listed := map[string]bool{}
 	for rel, lines := range pkgs {
 		path := filepath.Join(apiDir, apiFileName(rel))
 		listed[path] = true
-		got := strings.Join(lines, "\n") + "\n"
-		if *updateAPI {
-			if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
+		got := apiText(lines)
 		want, err := os.ReadFile(path)
 		if err != nil {
 			t.Errorf("package %s: %v (run with -update-api to record it)", rel, err)
@@ -85,9 +84,6 @@ func TestAPISurface(t *testing.T) {
 				rel, path, strings.Join(changed, ", "), apiLineDiff(string(want), got))
 		}
 	}
-	if *updateAPI {
-		return
-	}
 	recorded, err := filepath.Glob(filepath.Join(apiDir, "*.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +91,69 @@ func TestAPISurface(t *testing.T) {
 	for _, path := range recorded {
 		if !listed[path] {
 			t.Errorf("%s lists a package sdk/go no longer has at that path (run with -update-api to drop it)", path)
+		}
+	}
+}
+
+// updateAPIListings rewrites testdata/api/ from pkgs. It writes nothing when
+// that drops or changes a listed symbol and -allow-api-removal is not given.
+func updateAPIListings(t *testing.T, pkgs map[string][]string) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(apiDir, "*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := map[string]string{}
+	for _, path := range paths {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded[filepath.Base(path)] = string(text)
+	}
+	current := map[string]string{}
+	for rel, lines := range pkgs {
+		current[apiFileName(rel)] = apiText(lines)
+	}
+	if dropped := apiDropped(recorded, current); len(dropped) > 0 && !*allowAPIRemoval {
+		t.Fatalf("the update drops or changes listed symbols, and nothing was written: %s;\n"+
+			"if that is meant, rerun with -update-api -allow-api-removal", strings.Join(dropped, ", "))
+	}
+	if err := os.RemoveAll(apiDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(apiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range current {
+		if err := os.WriteFile(filepath.Join(apiDir, file), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestAPIDropped holds what an update refuses without -allow-api-removal: a
+// recorded line that is gone, by its listing and symbol, and no addition.
+func TestAPIDropped(t *testing.T) {
+	const p = "package p\nF func(a int)\nK const uint8 = 1\n"
+	recorded := map[string]string{"p.txt": p}
+	cases := map[string]struct {
+		recorded, current map[string]string
+		want              string
+	}{
+		"unchanged":       {recorded, map[string]string{"p.txt": p}, ""},
+		"symbol added":    {recorded, map[string]string{"p.txt": p + "L const uint8 = 2\n"}, ""},
+		"package added":   {recorded, map[string]string{"p.txt": p, "q.txt": "package q\n"}, ""},
+		"nothing listed":  {nil, recorded, ""},
+		"symbol removed":  {recorded, map[string]string{"p.txt": "package p\nK const uint8 = 1\n"}, "p.txt: F"},
+		"symbol changed":  {recorded, map[string]string{"p.txt": "package p\nF func(a int64)\nK const uint8 = 1\n"}, "p.txt: F"},
+		"removed, added":  {recorded, map[string]string{"p.txt": "package p\nF func(a int)\nL const uint8 = 1\n"}, "p.txt: K"},
+		"package removed": {recorded, nil, "p.txt: F, p.txt: K, p.txt: package"},
+		"package moved":   {recorded, map[string]string{"q.txt": p}, "p.txt: F, p.txt: K, p.txt: package"},
+	}
+	for name, c := range cases {
+		if got := strings.Join(apiDropped(c.recorded, c.current), ", "); got != c.want {
+			t.Errorf("%s: dropped %q, want %q", name, got, c.want)
 		}
 	}
 }
@@ -235,6 +294,11 @@ func apiOfSources(t *testing.T, srcs map[string]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return apiText(lines)
+}
+
+// apiText is a listing as its file holds it.
+func apiText(lines []string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
@@ -828,6 +892,27 @@ func apiDiff(want, got string) []string {
 }
 
 // apiLineDiff lists the recorded lines that went (-) and the lines that came (+).
+// apiDropped names, sorted, each symbol with a recorded line the current
+// listings lack, as "listing: symbol". Both maps go from a listing's file name
+// to its text; a listing that is gone drops every symbol it held.
+func apiDropped(recorded, current map[string]string) []string {
+	dropped := map[string]bool{}
+	for file, text := range recorded {
+		have := apiSet(current[file])
+		for l := range apiSet(text) {
+			if !have[l] {
+				dropped[file+": "+apiSymbol(l)] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(dropped))
+	for s := range dropped {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func apiLineDiff(want, got string) string {
 	w, g := apiSet(want), apiSet(got)
 	var out []string
