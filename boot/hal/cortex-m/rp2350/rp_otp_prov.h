@@ -28,10 +28,11 @@
  *   TFW_ERR_UNSUPPORTED       the boot ROM has no otp_access
  *   TFW_ERR_CRYPTO, TFW_ERR_TIMEOUT
  *                             the generator failed (rp_trng.h); nothing written
- *   TFW_ERR_INTERNAL          a write failed or did not read back. If the
- *                             secret's rows are not whole the page is locked
- *                             and closed to every state until the reset, and
- *                             refused after it
+ *   TFW_ERR_INTERNAL          a write failed or did not read back. A page that
+ *                             then reads blank can be written by another run.
+ *                             One that is not whole, or cannot be read, is
+ *                             locked and closed to every state until the
+ *                             reset, and refused after it
  */
 tfw_status_t rp_otp_provision(void);
 

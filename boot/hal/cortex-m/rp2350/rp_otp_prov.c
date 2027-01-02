@@ -94,14 +94,15 @@ static tfw_status_t write_page(rp_otp_access_fn otp_access)
         TFW_RP_OTP_SW_LOCK(PAGE) = TFW_RP_OTP_LOCK_NS(TFW_RP_OTP_INACCESSIBLE);
     }
     if (st == TFW_OK) {
-        tfw_status_t lock_st;
-
         st = write_secret(otp_access, uds);
-        lock_st = write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
-        if (st != TFW_OK) {
+        if (st == TFW_OK) {
+            st = write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
+        } else if (rp_otp_page_state(PAGE) != RP_OTP_PAGE_BLANK) {
+            /* Torn, or not readable: never used. A page every row of which
+             * reads zero is left for the next run, which reads back the whole
+             * of what it writes. */
+            (void)write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
             rp_otp_lock_page(PAGE);
-        } else {
-            st = lock_st;
         }
     }
     tfw_secure_zero(uds, sizeof uds);

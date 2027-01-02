@@ -52,6 +52,7 @@ static struct {
     int      missing;
     uint32_t calls;
     uint32_t fail_call;    /* from 1; answers an error and does nothing */
+    uint32_t fail_more;    /* the calls after that one that fail too */
     uint32_t disturb_call; /* from 1; the reads after this call are disturbed */
     uint32_t disturb_row;
 } rom;
@@ -65,7 +66,8 @@ static int otp_access(uint8_t *buf, uint32_t buf_len, uint32_t row_and_flags)
     int           rc;
 
     rom.calls++;
-    if (rom.calls == rom.fail_call) {
+    if (rom.fail_call != 0u && rom.calls >= rom.fail_call &&
+        rom.calls <= rom.fail_call + rom.fail_more) {
         return RP_OTP_NOT_PERMITTED;
     }
     rc = fn(buf, buf_len, row_and_flags);
@@ -489,8 +491,8 @@ static void test_every_call_of_the_rom_that_fails_is_reported(void)
             TEST_ASSERT_EQUAL_UINT32(0u, rp_trng_started());
         }
         restart();
-        if (call <= CALL_CLOSE_READ_BACK) {
-            /* The secret was not yet on the page: the next run has it whole. */
+        if (call <= CALL_WRITE_UDS) {
+            /* No bit of the secret is on the page: the next run has it whole. */
             TEST_ASSERT_EQUAL(RP_OTP_PAGE_BLANK, rp_otp_page_state(PAGE));
             TEST_ASSERT_EQUAL(TFW_OK, rp_otp_provision());
             restart();
@@ -509,6 +511,26 @@ static void test_every_call_of_the_rom_that_fails_is_reported(void)
     new_part();
     rom.missing = 1;
     assert_refused(TFW_ERR_UNSUPPORTED);
+}
+
+/* A failed write leaves the page for the next run only when a read shows it
+ * blank. A page that cannot be read then is locked, like a torn one. */
+static void test_a_page_not_shown_blank_after_a_failed_write_is_locked(void)
+{
+    uint32_t before;
+
+    rom.fail_call = CALL_WRITE_UDS;
+    rom.fail_more = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, rp_otp_provision());
+    TEST_ASSERT_EQUAL_HEX32(0x3D3D3Du, rp_otp_row(LOCK1));
+    before = rp_otp_faults();
+    (void)TFW_RP_OTP_RAW_GUARDED(PAGE_FIRST);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(before + 1u, rp_otp_faults(), "closed until the reset");
+    assert_refused(TFW_ERR_BAD_STATE);
+
+    restart();
+    assert_only_secure_code_reads_the_page();
+    assert_refused(TFW_ERR_BAD_STATE);
 }
 
 /* Without the first lock proven, the secret is not written. */
@@ -579,6 +601,7 @@ int main(void)
     RUN_TEST(test_a_lock_word_of_another_use_is_refused);
     RUN_TEST(test_a_failed_read_back_is_reported_and_locked);
     RUN_TEST(test_every_call_of_the_rom_that_fails_is_reported);
+    RUN_TEST(test_a_page_not_shown_blank_after_a_failed_write_is_locked);
     RUN_TEST(test_a_lock_that_does_not_read_back_stops_the_write);
     RUN_TEST(test_a_generator_that_fails_its_check_writes_nothing);
     return UNITY_END();
