@@ -321,9 +321,9 @@ $(HOST_DIR)/test_i2c_pins_32u4: $(filter-out src/caps/tone.c,$(I2C_PINS_SRCS)) \
 	@$(HOST_CC) $(I2C_PINS_32U4_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The same suite on a board with I2C whose profile names neither pin.
+# The same suite on a board with I2C and SPI whose profile names no pin of either.
 I2C_PINS_NONE_CFLAGS  := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/mps2-an505 ,\
-                           $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) -DTFW_CM_I2C=1
+                           $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) -DTFW_CM_I2C=1 -DTFW_CM_SPI=1
 $(HOST_DIR)/test_i2c_pins_none: $(I2C_PINS_SRCS) boards/mps2-an505/board.c \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(I2C_PINS_NONE_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \

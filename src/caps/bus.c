@@ -91,7 +91,8 @@ static uint8_t spi_pin(tfw_pin_t pin)
 
 uint8_t tfw_bus_spi_holds(tfw_pin_t pin)
 {
-    return (uint8_t)(g_spi && spi_pin(pin));
+    /* 0xFF is no pin here either. */
+    return (uint8_t)(g_spi && pin < TFW_PIN_COUNT && spi_pin(pin));
 }
 
 /* Switches I2C on at this rate, or changes the rate once it is on. The first

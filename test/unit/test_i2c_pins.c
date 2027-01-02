@@ -3,8 +3,9 @@
 /*
  * The two pins I2C keeps from its first command until reset. The suite names
  * them by the board profile's macros alone, and mk/host.mk builds it once for
- * each AVR board with I2C. It also builds it for mps2-an505 with I2C on, whose
- * profile names no such pin: main() then runs the one case that board has.
+ * each AVR board with I2C. It also builds it for mps2-an505 with I2C and SPI
+ * on, whose profile names no pin of either bus: main() then runs the two cases
+ * that board has, one for each bus.
  */
 
 #include <string.h>
@@ -262,11 +263,26 @@ static void test_a_board_that_names_no_i2c_pin_holds_none(void)
     }
 }
 
+static void test_a_board_that_names_no_spi_pin_holds_none(void)
+{
+    unsigned pin;
+
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, TFW_SPI_PIN_MOSI);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, TFW_SPI_PIN_SCK);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, TFW_SPI_PIN_SS);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_bus_spi_take());
+    TEST_ASSERT_EQUAL_UINT8(TFW_SPI_DEFAULT_MODE, tfw_mock_last_spi_mode());
+    for (pin = 0u; pin < 256u; pin++) {
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(0u, tfw_bus_spi_holds((tfw_pin_t)pin), "pin");
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     if (TFW_I2C_PIN_SDA == 0xFFu) {
         RUN_TEST(test_a_board_that_names_no_i2c_pin_holds_none);
+        RUN_TEST(test_a_board_that_names_no_spi_pin_holds_none);
         return UNITY_END();
     }
     RUN_TEST(test_sda_and_scl_are_ordinary_pins_until_the_first_i2c_command);
