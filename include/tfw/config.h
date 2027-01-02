@@ -332,11 +332,12 @@
 /* EEPROM a bootloader keeps ABOVE the reserved end (include/tfw/boot.h's
  * TFW_BOOT_EE_LEN, the wire's EEPROMReservedEnd), which EEPROM_WRITE refuses
  * as it refuses the reserved span itself and EEPROM_READ gates the same way. A
- * board whose bootloader keeps state there names the range. The ATmega2560
- * names none since the end moved to 0x140 (#125): its swap journal and confirm
- * request now lie below it. The mps2-an500 and mps2-an505 A/B builds name
- * [0x0E0, 0x0F5), their swap record, below the end (their board_profile.h).
- * The rest say nothing and get an empty
+ * board whose bootloader keeps state there names the range, and no board keeps
+ * any there today. The mps2-an500 and mps2-an505 A/B builds name one all the
+ * same, [0x0E0, 0x0F5), where their swap record and confirm request start
+ * (their board_profile.h); it lies below the end, so it refuses nothing more.
+ * The ATmega2560's swap journal and confirm request lie below the end too, and
+ * it names none. A board that says nothing gets an empty
  * range at the reserved end, which the block's own check already covers, so the test
  * folds away; an empty range at 0 would be a comparison against zero that
  * -Wtype-limits rejects. Read only where include/tfw/boot.h is in scope. */
