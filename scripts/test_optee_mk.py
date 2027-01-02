@@ -295,7 +295,7 @@ class OpteeTa(unittest.TestCase):
                            self.read("optee", "check", "vault.c"))
         self.assertEqual(["tfw-ta-check: ok " + x for x in names], list(self.VAULT_LINES))
 
-    # The legs CI runs side by side (Tenant 04:53Z 12-10, owner ruling 1906).
+    # The legs CI runs side by side.
     def recipe(self, target, *args):
         """target's recipe, as make -n prints it, with the cache in a temporary directory."""
         with tempfile.TemporaryDirectory() as tmp:

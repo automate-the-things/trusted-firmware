@@ -35,7 +35,7 @@ for a in args:
 last = args[-1] if args else ""
 if last.startswith("SOURCE_DATE_EPOCH="):
     args = args[:-1]
-# The original checkout's HEAD, just before the epoch (review #1645 item 5).
+# The original checkout's HEAD, just before the epoch: this copy has no .git to ask.
 commit = args[-1] if args and args[-1].startswith("SOURCE_COMMIT=") else ""
 if commit:
     args = args[:-1]

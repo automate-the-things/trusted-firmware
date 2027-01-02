@@ -163,7 +163,7 @@ class ShardLists(unittest.TestCase):
                       "cannot fail it; fix: add unit to the CI Gate's needs")
 
     def test_each_shard_and_the_race_suite_is_its_own_matrix_leg(self):
-        # CA ruling 580 follow-up: run one after another the four took up to
+        # Run one after another the four took up to
         # 110 min against the job's timeout; each leg runs one of them.
         head, steps = unit_job()
         _, shards = shard_lists()
