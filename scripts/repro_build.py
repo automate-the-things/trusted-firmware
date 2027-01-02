@@ -29,8 +29,8 @@ import sys
 
 
 def head_commit(src):
-    """HEAD's commit id in the original checkout, resolved once (review #1645
-    item 5): both copies are archived at it and both builds get it as
+    """HEAD's commit id in the original checkout, resolved once:
+    both copies are archived at it and both builds get it as
     SOURCE_COMMIT, which a copy without .git cannot resolve for itself."""
     out = subprocess.run(["git", "-C", src, "rev-parse", "--verify", "HEAD^{commit}"],
                          capture_output=True, text=True, check=True).stdout.strip()

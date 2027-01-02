@@ -199,7 +199,7 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.run_guard()[0], "unreadable")
 
     def test_a_run_moving_from_waiting_to_in_progress_between_queries_is_counted(self):
-        # The regression test of Codex review 8301: one run, waiting at the
+        # One run, waiting at the
         # first query and in progress from the second on. Asked in_progress
         # first, both counts are zero and the verdict is run.
         verdict, calls, _ = self.run_guard(race=True)
