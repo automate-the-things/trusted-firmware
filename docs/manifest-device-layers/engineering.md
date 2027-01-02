@@ -101,6 +101,10 @@ image writes one new reference and leaves the other as it is.
 | Non-secure, for the first slot | `make tfm-ns-image` | `tfw_ns.coswid` under `TFM_NS_OUT` |
 | Non-secure, as an update | `make tfm-ota-image` | `tfw_ns_update.coswid` under `TFM_NS_OUT` |
 
+`make tfm-secure` and `make tfm-secure-dev` also build the images a board's
+`TFM_NS_ROWS` names, through `make tfm-ns-image`. The reference of each is
+`tfw_ns.coswid` in `TFM_WORK/tfw-ns-<row>`, beside the signed image.
+
 Each digest is the hash in the signed image, which `scripts/ref_coswid.py`
 recomputes over the image's bytes; it refuses an image whose hash does not match
 them. `make coswid-ref` is refused under `TFM_NS=1`, because it hashes the HEX
