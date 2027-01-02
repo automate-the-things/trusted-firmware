@@ -40,7 +40,8 @@
 #define TFW_APP_NAME_LEN     16u
 #define TFW_APP_PROFILE_LEN  32u
 
-/* The update path an application relies on. Compared with TFW_OTA_SLOTS. */
+/* The update path an application relies on. TFW_APP_STATIC_CHECK compares it with
+ * TFW_OTA_SLOTS, the runner with tfw_update_slots() at boot (below). */
 #define TFW_APP_OTA_NONE     0u
 #define TFW_APP_OTA_SINGLE   1u
 #define TFW_APP_OTA_AB       2u
@@ -153,8 +154,8 @@ tfw_status_t tfw_app_config_read(uint16_t off, uint8_t *buf, uint8_t len);
 tfw_status_t tfw_app_config_write(uint16_t off, const uint8_t *buf, uint8_t len);
 
 /* Read-only: 1 when tfw_auth_gate() would admit a gated command now, else 0.
- * Off the element tier the gate is permissive, so this answers 1 there (the
- * session table of docs/application-sdk/adr-application-wire-commands.md).
+ * In an image without the operator session (TFW_FEATURE_AUTH_SESSION 0, which the
+ * tier and the board decide) the gate is permissive, so this always answers 1.
  * For tfw_app_command, to refuse a sub-op that needs a session. */
 uint8_t tfw_app_session_ok(void);
 

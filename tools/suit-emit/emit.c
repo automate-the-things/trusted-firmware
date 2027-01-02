@@ -9,6 +9,8 @@
 #include "emit.h"
 #include "sha256.h"
 
+#define ES256 (-7)                     /* the COSE algorithm id */
+
 typedef struct {
     uint8_t *p;
     size_t   n;
@@ -187,10 +189,21 @@ static size_t payload(uint8_t out[36], const uint8_t *manifest, size_t manifest_
     return done(&p);
 }
 
-size_t tfw_suit_emit_tbs(uint8_t *out, size_t cap,
-                         const uint8_t *manifest, size_t manifest_len)
+/* A block's protected header, bstr .cbor {1: alg}; `alg` is negative. */
+static void protected_header(buf_t *b, int32_t alg)
 {
-    static const uint8_t es256[3] = { 0xA1u, 0x01u, 0x26u };
+    uint8_t hdr[7];
+    buf_t   h = { hdr, 0u, sizeof hdr };
+
+    head(&h, 5u, 1u);
+    head(&h, 0u, 1u);
+    head(&h, 1u, (uint32_t)(-1 - alg));
+    bstr(b, hdr, h.n);
+}
+
+static size_t sig_structure(uint8_t *out, size_t cap,
+                            const uint8_t *manifest, size_t manifest_len, int32_t alg)
+{
     uint8_t pl[36];
     size_t  pn = payload(pl, manifest, manifest_len);
     buf_t   o  = { out, 0u, cap };
@@ -201,57 +214,103 @@ size_t tfw_suit_emit_tbs(uint8_t *out, size_t cap,
     head(&o, 4u, 4u);
     head(&o, 3u, 10u);
     put(&o, (const uint8_t *)"Signature1", 10u);
-    bstr(&o, es256, sizeof es256);
+    protected_header(&o, alg);
     bstr(&o, NULL, 0u);
     bstr(&o, pl, pn);
     return done(&o);
 }
 
-/* The authentication wrapper: the manifest digest and one detached
- * COSE_Sign1 around a 64-byte r||s signature. 0 on an overflow. */
-static size_t auth(uint8_t out[128], const uint8_t *manifest, size_t manifest_len,
-                   const uint8_t sig[64])
+size_t tfw_suit_emit_tbs(uint8_t *out, size_t cap,
+                         const uint8_t *manifest, size_t manifest_len)
 {
-    static const uint8_t es256[3] = { 0xA1u, 0x01u, 0x26u };
-    uint8_t pl[36], cose[80];
-    size_t  pn = payload(pl, manifest, manifest_len);
-    buf_t   k  = { cose, 0u, sizeof cose };
-    buf_t   a  = { out, 0u, 128u };
+    return sig_structure(out, cap, manifest, manifest_len, ES256);
+}
 
-    if (pn == 0u) {
+size_t tfw_suit_emit_tbs_pq(uint8_t *out, size_t cap,
+                            const uint8_t *manifest, size_t manifest_len,
+                            int32_t alg)
+{
+    return alg < 0 ? sig_structure(out, cap, manifest, manifest_len, alg) : 0u;
+}
+
+/* A detached COSE_Sign1 under `alg`. */
+static void sign1(buf_t *b, int32_t alg, const uint8_t *sig, size_t sig_len)
+{
+    head(b, 6u, 18u);                  /* COSE_Sign1_Tagged */
+    head(b, 4u, 4u);
+    protected_header(b, alg);
+    head(b, 5u, 0u);
+    put1(b, 0xF6u);                    /* nil: the payload is detached */
+    bstr(b, sig, sig_len);
+}
+
+/* The same, bstr-wrapped; a buffer with no room only counts the length. */
+static void block(buf_t *b, int32_t alg, const uint8_t *sig, size_t sig_len)
+{
+    buf_t n = { NULL, 0u, 0u };
+
+    sign1(&n, alg, sig, sig_len);
+    head(b, 2u, (uint32_t)n.n);
+    sign1(b, alg, sig, sig_len);
+}
+
+/* The authentication wrapper: the manifest digest, the ES256 block and, when
+ * `alg` names one, the post-quantum block behind it. */
+static void auth(buf_t *b, const uint8_t pl[36], const uint8_t sig[64],
+                 int32_t alg, const uint8_t *pq_sig, size_t pq_sig_len)
+{
+    head(b, 4u, alg != 0 ? 3u : 2u);
+    bstr(b, pl, 36u);
+    block(b, ES256, sig, 64u);
+    if (alg != 0) {
+        block(b, alg, pq_sig, pq_sig_len);
+    }
+}
+
+/* An envelope of `members` up to and with its manifest. 0 when the manifest
+ * has no digest; an overflow is the caller's done(). */
+static size_t envelope(buf_t *o, uint32_t members,
+                       const uint8_t *manifest, size_t manifest_len,
+                       const uint8_t sig[64], int32_t alg,
+                       const uint8_t *pq_sig, size_t pq_sig_len)
+{
+    uint8_t pl[36];
+    buf_t   n = { NULL, 0u, 0u };
+
+    if (payload(pl, manifest, manifest_len) == 0u) {
         return 0u;
     }
-    head(&k, 6u, 18u);                 /* COSE_Sign1_Tagged */
-    head(&k, 4u, 4u);
-    bstr(&k, es256, sizeof es256);
-    head(&k, 5u, 0u);
-    put1(&k, 0xF6u);                   /* nil: the payload is detached */
-    bstr(&k, sig, 64u);
-
-    head(&a, 4u, 2u);
-    bstr(&a, pl, pn);
-    bstr(&a, cose, k.n);
-
-    return done(&k) == 0u ? 0u : done(&a);
+    auth(&n, pl, sig, alg, pq_sig, pq_sig_len);
+    head(o, 6u, 107u);                 /* SUIT_Envelope_Tagged */
+    head(o, 5u, members);
+    head(o, 0u, 2u);
+    head(o, 2u, (uint32_t)n.n);
+    auth(o, pl, sig, alg, pq_sig, pq_sig_len);
+    head(o, 0u, 3u);
+    put(o, manifest, manifest_len);
+    return o->n;
 }
 
 size_t tfw_suit_emit_envelope(uint8_t *out, size_t cap,
                               const uint8_t *manifest, size_t manifest_len,
                               const uint8_t sig[64])
 {
-    uint8_t a[128];
-    size_t  an = auth(a, manifest, manifest_len, sig);
-    buf_t   o  = { out, 0u, cap };
+    buf_t o = { out, 0u, cap };
 
-    if (an == 0u) {
+    return envelope(&o, 2u, manifest, manifest_len, sig, 0, NULL, 0u) != 0u ? done(&o) : 0u;
+}
+
+size_t tfw_suit_emit_envelope_hybrid(uint8_t *out, size_t cap,
+                                     const uint8_t *manifest, size_t manifest_len,
+                                     const uint8_t sig[64], int32_t alg,
+                                     const uint8_t *pq_sig, size_t pq_sig_len)
+{
+    buf_t o = { out, 0u, cap };
+
+    if (alg >= 0 || pq_sig_len == 0u ||
+        envelope(&o, 2u, manifest, manifest_len, sig, alg, pq_sig, pq_sig_len) == 0u) {
         return 0u;
     }
-    head(&o, 6u, 107u);                /* SUIT_Envelope_Tagged */
-    head(&o, 5u, 2u);
-    head(&o, 0u, 2u);
-    bstr(&o, a, an);
-    head(&o, 0u, 3u);
-    put(&o, manifest, manifest_len);
     return done(&o);
 }
 
@@ -260,20 +319,12 @@ size_t tfw_suit_emit_envelope_integrated(uint8_t *out, size_t cap,
                                          const uint8_t sig[64], const char *uri,
                                          const uint8_t *body, size_t body_len)
 {
-    uint8_t a[128];
-    size_t  an = auth(a, manifest, manifest_len, sig);
     size_t  un = strlen(uri);
     buf_t   o  = { out, 0u, cap };
 
-    if (an == 0u) {
+    if (envelope(&o, 3u, manifest, manifest_len, sig, 0, NULL, 0u) == 0u) {
         return 0u;
     }
-    head(&o, 6u, 107u);                /* SUIT_Envelope_Tagged */
-    head(&o, 5u, 3u);
-    head(&o, 0u, 2u);
-    bstr(&o, a, an);
-    head(&o, 0u, 3u);
-    put(&o, manifest, manifest_len);
     head(&o, 3u, (uint32_t)un);        /* the payload, under its URI */
     put(&o, (const uint8_t *)uri, un);
     bstr(&o, body, body_len);

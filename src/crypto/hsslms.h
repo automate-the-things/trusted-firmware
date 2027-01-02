@@ -20,9 +20,12 @@
  *
  * TFW_OK               the signature verifies.
  * TFW_ERR_UNSUPPORTED  the key names another number of levels or another
- *                      parameter set, as an erased key does, or msg is longer
+ *                      parameter set, as an erased key does; or a next level's
+ *                      key, which the signature carries and the level above it
+ *                      signed, names another parameter set; or msg is longer
  *                      than TFW_HSSLMS_MSG_MAX.
- * TFW_ERR_CRYPTO       anything else, a signature of the wrong length included.
+ * TFW_ERR_CRYPTO       anything else: a missing argument, a key or a signature
+ *                      of the wrong length, a signature that does not verify.
  *
  * Not reentrant: the working buffer is static. */
 tfw_status_t tfw_hsslms_verify(const uint8_t *pub, uint16_t pub_len,

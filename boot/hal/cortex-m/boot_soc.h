@@ -18,6 +18,13 @@
  * (boot/boot_hal.h, tfw_boot_jump_application). */
 void tfw_cm_boot_uart_off(void);
 
+/* The STM32H5 alone (stm32h5/boot_hide.c): raises the part's hide level to 2
+ * and starts the application, in one call of ST's. Returns only when the level
+ * did not rise, with the UART on, and then nothing may start the application.
+ * Kept out of line, so that a tfw-boot that leaves this way has the symbol and
+ * one that does not has none. */
+void tfw_cm_boot_hide_start(void);
+
 /* Writes `len` bytes of RAM at the absolute address `addr` in the part's code
  * storage, and returns when they read back. The caller has checked the range
  * (boot_hal_cortex-m.c); this is the part's program sequence (rp2350 through

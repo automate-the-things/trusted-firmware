@@ -450,12 +450,23 @@ TFM_WORK ?= /tmp/tfm-build/$(BOARD)
 # Refused where make expands the recipe, before any step runs (also under make -n; review #1645 round 5).
 TFM_SECURE_V3_REFUSAL = $(if $(filter 1,$(ALIAS_UCCS_V3)),$(error $@: ALIAS_UCCS_V3=1: the TF-M secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet, so its secure image would mint version 1: build it without ALIAS_UCCS_V3=1))
 
-## tfm-secure: never run, generated names and the dead-code link assumption unverified; TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition, Initial Attestation closed to the non-secure side and no dummy provisioning data, built in TFM_WORK (default /tmp/tfm-build/BOARD); needs the network
+# The non-secure images a board builds against the TF-M build just made, TFM_NS_ROWS in its profile.mk, a row's settings separated by commas as in BOARD_ROWS: nothing for a board that names none.
+# What they take from the secure side, TFM_NS_NEEDS, is checked first (scripts/tfm-ns-needs.py), then make tfm-ns-image builds, size-checks and signs each row in a directory of its own, TFM_WORK/tfw-ns-<row>: TFM_NS_OUT holds the image the bench flashes.
+# A recipe names this variable and not $(MAKE), so make -n prints it and does not run it without a TF-M build.
+TFM_NS_ROWS_BUILD = set -e; if [ -n "$(strip $(TFM_NS_ROWS))" ]; then \
+  python3 -B scripts/tfm-ns-needs.py "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_NS_NEEDS); \
+  for r in $(TFM_NS_ROWS); do \
+    echo "$@: the non-secure image with $$r"; \
+    $(MAKE) --no-print-directory tfm-ns-image BOARD=$(BOARD) TFM_WORK="$(TFM_WORK)" $${r//,/ } TFM_NS_OUT="$(TFM_WORK)/tfw-ns-$$r"; \
+  done; fi
+
+## tfm-secure: never run, generated names and the dead-code link assumption unverified; TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition, Initial Attestation closed to the non-secure side and no dummy provisioning data, built in TFM_WORK (default /tmp/tfm-build/BOARD), then the board's TFM_NS_ROWS, each built, size-checked and signed in TFM_WORK/tfw-ns-<row>; needs the network
 tfm-secure:
 	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh "$(TFM_PLATFORM)" "$(TFM_WORK)"
+	@$(TFM_NS_ROWS_BUILD)
 
 ## tfm-secure-dev: never run, generated names and the dead-code link assumption unverified; as tfm-secure, but a development image, never for a shipped board, where the DICE partition runs on fixed test inputs and TF-M on its dummy provisioning data (scripts/tfm-build.sh --dev-inputs)
 tfm-secure-dev:
@@ -463,6 +474,7 @@ tfm-secure-dev:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh --dev-inputs "$(TFM_PLATFORM)" "$(TFM_WORK)"
+	@$(TFM_NS_ROWS_BUILD)
 
 # Our firmware as TF-M's non-secure image (#608 slice 9), from the TF-M build make tfm-secure left in TFM_WORK: the application links with TFM_NS=1 at the build's non-secure region (scripts/tfm-ns-layout.sh), against its installed interface (TFM_API_NS) and psa_call, and is signed for BL2's non-secure slot by TF-M's own wrapper with the checkout's non-secure key, the arguments test/tfm/ns_dice_smoke signs with. That key is TF-M's public development key (plan Q8): never a provisioned one.
 TFM_API_NS          ?= $(TFM_WORK)/build/api_ns

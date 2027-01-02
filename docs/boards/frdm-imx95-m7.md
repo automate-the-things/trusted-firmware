@@ -116,13 +116,13 @@ exists off the board. A row that is not this board's says why.
 
 | Row | SPEC | Status | Evidence | Issue |
 |---|---|---|---|---|
-| `wire-protocol` | in progress | not run | over LPUART7 only; LPUART host-tested on the register model | #49 |
+| `wire-protocol` | shipped | not run | over LPUART7 only; LPUART host-tested on the register model | #49 |
 | `device-capabilities` | in progress | not run | GPIO, UART, watchdog and pulse timing (`PULSE_IN`, `PULSE_CAPTURE`, on SysTick) linked by default; PWM on a TPM, the SAR ADC, I²C on an LPI2C and tone on a GPT built only in their opt-in rows (`soft:PWM=1`, `soft:ADC=1`, `soft:I2C=1`, `soft:TONE=1`), host-tested on register models, and answering unsupported until their bases are known (PWM also until the pad handoff, `TFW_IMX95_PWM_PAD_HANDOFF`) (the design, question 17); EEPROM, SPI and 1-Wire not linked | #49 |
 | `boards` | shipped | not run | `test/unit/test_board_frdm-imx95-m7.c`; `make board-sweep` | #49 |
 | `dice-attestation` | shipped | not run | soft tier only; the enclave provider built in the `ele` row and host-tested (`test/unit/test_ele_crypto_provider.c`), its init refusing until questions 3 and 4 are answered | #49 |
 | `secure-boot` | shipped | not run | no tfw-boot row; AHAB alone (#1440 slice 8), the container is trusted-imx95's | #49 |
 | `device-provisioning` | in progress | not run | nothing board-specific built | #49 |
-| `host-sdk` | in progress | not this board's | host side; reaches the board over the wire protocol | — |
+| `host-sdk` | shipped | not this board's | host side; reaches the board over the wire protocol | — |
 | `xkms-adapter` | in progress | not this board's | the AVR backend for go-xkms | — |
 | `ethernet-transport` | in progress | not this board's | the AVR boards' W5x00 transport; the M7's Ethernet is the design's question 14 | — |
 | `cortex-m` | in progress | not run | built in CI's `make firmware BOARD=frdm-imx95-m7 (toolchain image)` step; QEMU has no i.MX 95 (the design, section 9.5) | #161 |

@@ -197,10 +197,8 @@ if errors.Is(err, xkms.ErrAVRNoDeviceKey) {
 Each `avr.<Name>` is `xkms.AVR<Name>` and each `avr.Err<Name>` is
 `xkms.ErrAVR<Name>`; `NewAVRBackend` and `DefaultAVRConfig` are `avr.NewBackend`
 and `avr.DefaultConfig`. The factory `avr.NewKeyProvider` is not re-exported:
-`RegisterAVRBackend` registers it. Two errors are not re-exported and need an import of
-`xkms/avr`: `avr.ErrDeviceIDKeyMismatch` and `avr.ErrSecurityEventsUnavailable`.
-The device comes from `trusted-firmware/sdk/go` directly, which this module does
-not re-export.
+`RegisterAVRBackend` registers it. The device comes from
+`trusted-firmware/sdk/go` directly, which this module does not re-export.
 
 `Config.RequestTimeout` is applied to the device as well as to each call's
 context, so a 60-second timeout waits 60 seconds on a device that is slow rather
@@ -329,7 +327,7 @@ record is updated in the same commit.
 | `xkms.ErrAVRNilConfig`, `xkms.ErrAVRNilDevice`, `xkms.ErrAVRInvalidFactoryConfig`, `xkms.ErrAVRMissingKeyCN`, `xkms.ErrAVRInvalidSlot`, `xkms.ErrAVRTrustStoreInit` | `var` = the `avr` error | Construction is refused. |
 | `xkms.ErrAVRBackendClosed`, `xkms.ErrAVRInvalidKeyAttributes`, `xkms.ErrAVRUnknownKey` | `var` = the `avr` error | A call the backend cannot take: after `Close`, with nil attributes, or for a key it does not hold. |
 | `xkms.ErrAVRSigningUnsupported`, `xkms.ErrAVRDecryptionUnsupported`, `xkms.ErrAVRGenerationUnsupported`, `xkms.ErrAVRDeletionUnsupported`, `xkms.ErrAVRRotationUnsupported` | `var` = the `avr` error | Operations the backend refuses on every device. |
-| `xkms.ErrAVRInvalidNonce`, `xkms.ErrAVRInvalidAttestation`, `xkms.ErrAVRPossessionMismatch`, `xkms.ErrAVRMalformedCertificate`, `xkms.ErrAVRSecurityEventMismatch` | `var` = the `avr` error | An attestation or a proof of possession that does not hold. |
+| `xkms.ErrAVRInvalidNonce`, `xkms.ErrAVRInvalidAttestation`, `xkms.ErrAVRPossessionMismatch`, `xkms.ErrAVRDeviceIDKeyMismatch`, `xkms.ErrAVRMalformedCertificate`, `xkms.ErrAVRSecurityEventsUnavailable`, `xkms.ErrAVRSecurityEventMismatch` | `var` = the `avr` error | An attestation or a proof of possession that does not hold. |
 | `xkms.ErrAVRProtocolVersion`, `xkms.ErrAVRUnknownCryptoTier`, `xkms.ErrAVRNoDeviceKey`, `xkms.ErrAVRInvalidDevicePoint` | `var` = the `avr` error | A device this host cannot use for an identity. |
 | `xkms.ErrAVRDeviceUnreachable`, `xkms.ErrAVRDeviceProtocol`, `xkms.ErrAVRDeviceRefused`, `xkms.ErrAVRCommandUnavailable`, `xkms.ErrAVRNotProvisioned`, `xkms.ErrAVRDeviceCrypto`, `xkms.ErrAVRAuthRequired`, `xkms.ErrAVRDeviceBusy`, `xkms.ErrAVRProtectedRegion`, `xkms.ErrAVRDeviceInternal`, `xkms.ErrAVRUnsupportedByDevice`, `xkms.ErrAVRElementUnreachable`, `xkms.ErrAVRInvalidArgument` | `var` = the `avr` error | A command that failed: no answer, an unreadable one, or the device's own status. |
 

@@ -44,7 +44,7 @@ ATECC608C. This ADR takes the ATECC608C. The EdgeLock side is not written here.
   start at zero and are not attached to any key. They are free for the
   system (§3.1, §3.1.1)." Counter 0 is taken: its "What the element tier relies on" table gives it the role
   "The monotonic anti-rollback floor" (`TFW_ATECC_COUNTER_BOOT`,
-  `src/crypto/atecc608a/atecc.h:149`), and `src/core/ota_floor_atecc.c` reads
+  `src/crypto/atecc608a/atecc.h:148`), and `src/core/ota_floor_atecc.c` reads
   it as the OTA floor. Counter 1 is named by no role. `tfw_crypto_counter`
   (`src/crypto/atecc608a/provider.c:312`) reads counter 0 or 1 and refuses a
   higher index with `TFW_ERR_RANGE`.
@@ -53,7 +53,7 @@ ATECC608C. This ADR takes the ATECC608C. The EdgeLock side is not written here.
   gives "about 2 000 000 increments for the part's life".
 - **A counter holds no bytes.** It is a 32-bit value the element reads back and
   increments (`TFW_ATECC_OP_COUNTER`, modes `TFW_ATECC_COUNTER_READ` and
-  `_INCR`, `src/crypto/atecc608a/atecc.h:130-131`). Entries and the head have
+  `_INCR`, `src/crypto/atecc608a/atecc.h:129-130`). Entries and the head have
   to live somewhere else.
 - **Where bytes live on the element.** The slot-map ADR lists slot 8 as
   "General data, 416 bytes | Data, clear read | Clear `Write` | Option 1: until
@@ -63,7 +63,7 @@ ATECC608C. This ADR takes the ATECC608C. The EdgeLock side is not written here.
 - **The driver.** `src/crypto/atecc608a/atecc.h` has `tfw_atecc_exec` with
   `TFW_ATECC_OP_READ`, `TFW_ATECC_OP_WRITE`, `TFW_ATECC_ZONE_DATA` and
   `TFW_ATECC_ZONE_32`. It also has `tfw_atecc_data_read` and
-  `tfw_atecc_data_write` (`src/crypto/atecc608a/atecc.h:214-215`), slot bytes
+  `tfw_atecc_data_write` (`src/crypto/atecc608a/atecc.h:213-214`), slot bytes
   for runtime callers in 4- and 32-byte forms; the provisioning reads and
   writes (`src/caps/provision_atecc.c`) call `tfw_atecc_exec` directly.
 - **The host model.** `test/model/atecc608a.c` models two counters

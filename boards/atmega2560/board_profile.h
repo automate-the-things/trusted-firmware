@@ -111,8 +111,8 @@
 #define TFW_OTA_PAGE_MAX      256u
 
 /* The external SPI NOR store (ADR decision 6.2). STAGE is 64 KB plus the
- * manifest sector, and the ADR's table gives the 2560 no backup area. D8
- * is the proposed chip select -- ADR open question 2, not a ruling. */
+ * manifest sector, and the ADR's table gives the 2560 no backup area. The
+ * chip select is D8 on every AVR board (docs/ota/architecture.md). */
 #define TFW_OTA_STORE_CS_PIN      8u
 #define TFW_OTA_STORE_CS_IO       H, 5u   /* D8 = PH5, for tfw-boot, which has no pin table */
 #define TFW_ETH_CS_IO             B, 4u   /* D10 = PB4, the WIZnet: held high by tfw-boot */

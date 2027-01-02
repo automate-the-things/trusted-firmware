@@ -475,7 +475,11 @@ func WithClock(clock func() time.Time) Option { return func(x *Device) { x.clock
 // through the element at up to 36 ms per 64-byte block, the bound
 // tfw_atecc_exec waits for one SHA command (TFW_ATECC_T_SHA,
 // src/crypto/atecc608a/atecc.h, from cryptoauthlib's ATECC608 table; the loop
-// is boot/measure/measure_atecc608a.c), which for anything but a small image outruns this default several times over. A host
+// is boot/measure/measure_atecc608a.c). The bus time is added to that: the
+// command is 73 bytes with the address byte, nine bits each, so about 6.6 ms at
+// the element's 100 kHz (TFW_ELEMENT_I2C_HZ, include/tfw/config.h), before its
+// reply. For anything but a small image the two outrun this default several
+// times over. A host
 // talking to such a build should pass a larger WithBootWait sized to the
 // image it flashed, rather than rely on the default.
 const DefaultBootWait = 2 * time.Second

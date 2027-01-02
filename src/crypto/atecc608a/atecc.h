@@ -103,7 +103,6 @@ _Static_assert(TFW_ATECC_I2C_HZ <= 100000uL,
 #define TFW_ATECC_OP_INFO      0x30u
 #define TFW_ATECC_OP_GENKEY    0x40u
 #define TFW_ATECC_OP_SIGN      0x41u
-#define TFW_ATECC_OP_PRIVWRITE 0x46u
 #define TFW_ATECC_OP_SHA       0x47u
 #define TFW_ATECC_OP_WRITE     0x12u
 #define TFW_ATECC_OP_VERIFY    0x45u

@@ -1,10 +1,9 @@
 trusted-firmware is dual-licensed.
 
-    SPDX-License-Identifier: AGPL-3.0-or-later
-    SPDX-License-Identifier: commercial
+    SPDX-License-Identifier: AGPL-3.0-only
 
-You may use this software under the GNU Affero General Public License, version
-3 or (at your option) any later version, the full text of which is available at
+You may use this software under the GNU Affero General Public License, version 3
+only, and under no later version. Its full text is available at
 https://www.gnu.org/licenses/agpl-3.0.txt
 
 Alternatively, a commercial licence is available for use in proprietary

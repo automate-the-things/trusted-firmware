@@ -39,11 +39,11 @@ One line for each feature row of [docs/SPEC.md](docs/SPEC.md):
 | Feature | Status | What it is |
 |---|---|---|
 | [wire-protocol](docs/wire-protocol/architecture.md) | shipped | The framed, CRC-16 checked binary protocol, the same over a UART and TCP |
-| [device-capabilities](docs/device-capabilities/architecture.md) | shipped | GPIO, the pin scheduler, analog read, PWM, tone, pulse, EEPROM, I²C, SPI and 1-Wire as commands |
+| [device-capabilities](docs/device-capabilities/architecture.md) | in progress | GPIO, the pin scheduler, analog read, PWM, tone, pulse, EEPROM, I²C, SPI and 1-Wire as commands |
 | [boards](docs/boards/) | shipped | A board is data: a profile, pin tables and build budgets |
 | [dice-attestation](docs/dice-attestation/architecture.md) | shipped | The device's DICE identity, alias certificate and signed evidence |
 | [secure-boot](docs/secure-boot/architecture.md) | shipped | `tfw-boot` measures and verifies the application on every reset and refuses a rollback |
-| [device-provisioning](docs/device-provisioning/architecture.md) | shipped | Takes a blank part to a device with an identity, once, on a bench |
+| [device-provisioning](docs/device-provisioning/architecture.md) | in progress | Takes a blank part to a device with an identity, once, on a bench |
 | [host-sdk](docs/host-sdk/architecture.md) | shipped | The Go SDK, `tfwctl`, `tfwprov` and the host-built firmware `tfwsim` |
 | [xkms-adapter](docs/xkms-adapter/architecture.md) | in progress | The device as a read-only go-xkms key provider |
 | [ethernet-transport](docs/ethernet-transport/architecture.md) | in progress | The wire protocol over TCP through a WIZnet W5100 or W5500 |
@@ -66,7 +66,7 @@ One line for each feature row of [docs/SPEC.md](docs/SPEC.md):
 | [ota](docs/ota/architecture.md) | in progress | Signed updates with a trial boot, confirm and rollback |
 | [device-onboarding](docs/device-onboarding/architecture.md) | in progress | This project's side of enrolling a device that has no TPM |
 | [public-surface-stability](docs/public-surface-stability/engineering.md) | shipped | Every public surface, its version and the check that guards it |
-| [docs-match-main](docs/README.md) | shipped | The documents describe what main does |
+| [docs-match-main](docs/README.md) | in progress | The documents describe what main does |
 | [maintenance](../../issues/1045) | in progress | Dependency updates and CI configuration |
 | [sbom](../../issues/1675) | planned | A signed CycloneDX SBOM for every released artifact |
 
@@ -173,4 +173,4 @@ make help           # every target
 
 ## License
 
-AGPL-3.0-or-later, or a commercial licence. See [LICENSE](LICENSE).
+GNU Affero General Public License version 3 only (`AGPL-3.0-only`), or a commercial licence. See [LICENSE](LICENSE).
