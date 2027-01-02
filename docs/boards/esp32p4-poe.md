@@ -99,7 +99,14 @@ eFuse UDS; a tier with no UDS answers it NOT_PROVISIONED or UNSUPPORTED
 (`board_profile.h:45`–`49`). `ATTEST_CERT` and `ATTEST_CSR` mint the DICE
 alias certificate and its possession request with the same key on that tier,
 for go-xkms device-attest-01; with no UDS they answer NOT_PROVISIONED
-(`mk/firmware.mk`, the architecture tier's branch). The bench HIL-0 image is built `CRYPTO=none` with
+(`mk/firmware.mk`, the architecture tier's branch). The default image also links
+the operator session (`profile.mk:15`–`16`), so `OTA_ACTIVATE` and `OTA_CONFIRM`
+need an operator signature. With no UDS in eFuse its `CAPS` reports the
+secure-element tier and no algorithm, and no operator signature verifies, so no
+session opens (`src/hal/esp32/crypto_hmac_p256.c`).
+
+The bench HIL-0 image is not the default one. It is built `CRYPTO=none`, which
+has no identity and no operator session, with
 the overlay `boards/esp32p4-poe/sdkconfig.hil0`, which turns off secure boot
 and flash encryption so first boot burns no eFuse, while the app is still
 built signed with the `--secure-pad-v2` segment that `l0_seal.py` grows for the
@@ -122,7 +129,8 @@ make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574 HW_TEST_RUN='^TestFirmware
 - The wire on this board is the TCP server of `src/hal/esp32/hal_uart.c`, so
   the serial console answers no PING. Leave `HW_TEST_RUN` out to run the whole
   list. It must name a test: `CAPS` matches none.
-- The image is the HIL-0 image of "Building and HIL-0": `make esp32-build
+- The results below are from the HIL-0 image of "Building and HIL-0", not from
+  the default `hmac-p256` image, of which no run is recorded here: `make esp32-build
   BOARD=esp32p4-poe CRYPTO=none
   ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, or `CRYPTO=soft` for
   the soft tier. With no static-address overlay it takes its address by DHCP;
@@ -167,6 +175,7 @@ input is listed as not measured.
 | esp32-p4, ota | OTA_INFO | verified by hand on the soft tier: two slots, and flags `0x00` settled, `0x04` on trial, `0x01` after a fall-back. Row `OTAInfo` fails: it wants an element-tier peer | #564, #640 |
 | esp32-p4, ota | OTA trial, confirm, roll back | verified by hand on the soft tier: trial and confirm in both slots, and a reset with no confirm goes back from `ota_1` to `ota_0`. Rows `OTAActivate` and `OTAConfirm` do not apply to this tier (#563) | #564 |
 | esp32-p4, ota | OTA on the `CRYPTO=none` image | **not run**: that image has no operator session | #562, #568 |
+| esp32-p4, ota | OTA behind the operator session, on the default `hmac-p256` image | **not run**: with no UDS in eFuse no session opens | #48 |
 | esp32-p4 | Secure boot v2, flash encryption | **not run**: each burns eFuses, an owner decision | #48 |
 | esp32-p4 | UDS / HMAC DICE identity (`hmac-p256`) | **not run**: it needs the UDS written to an eFuse key block, an owner decision | #48 |
 | esp32 | The ESP-IDF port on the P4 | verified in part: the rows above | #48 |
