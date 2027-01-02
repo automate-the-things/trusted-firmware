@@ -26,6 +26,16 @@ void tfw_tee_session_mock_reset(void)
     mock_session.open = 0;
 }
 
+void tfw_tee_session_mock_zeroed(const void *buffer, size_t size)
+{
+    uintptr_t at = (uintptr_t)buffer;
+    uintptr_t key_at = tfw_tee_session_mock.key_at;
+    size_t key_len = tfw_tee_session_mock.key_len;
+
+    if (key_len != 0u && size >= key_len && key_at >= at && key_at - at <= size - key_len)
+        tfw_tee_session_mock.key_cleared = 1;
+}
+
 TEE_Result TEE_OpenTASession(const TEE_UUID *destination, uint32_t cancellationRequestTimeout,
                              uint32_t paramTypes, TEE_Param params[TEE_NUM_PARAMS],
                              TEE_TASessionHandle *session, uint32_t *returnOrigin)
@@ -72,6 +82,8 @@ TEE_Result TEE_InvokeTACommand(TEE_TASessionHandle session, uint32_t cancellatio
     if (params[0].memref.size <= TFW_TEE_MOCK_EXTRA_MAX && params[0].memref.size != 0u)
         memcpy(tfw_tee_session_mock.extra_data, params[0].memref.buffer, params[0].memref.size);
     tfw_tee_session_mock.key_len = params[1].memref.size;
+    tfw_tee_session_mock.key_at = (uintptr_t)params[1].memref.buffer;
+    tfw_tee_session_mock.key_cleared = 0;
     if (returnOrigin != NULL)
         *returnOrigin = 0u;
     if (tfw_tee_session_mock.invoke_result != TEE_SUCCESS) {

@@ -16,6 +16,7 @@
 #include <tee_internal_api.h>
 
 #include "tee_crypto_mock.h"
+#include "tee_session_mock.h"
 
 #define MOCK_KEY_LEN 32u
 
@@ -330,8 +331,10 @@ void TEE_MemFill(void *buffer, uint8_t x, size_t size)
 
     for (i = 0u; i < size; i++)
         p[i] = x;
-    if (x == 0u)
+    if (x == 0u) {
         mock_mac_cleared(buffer, size);
+        tfw_tee_session_mock_zeroed(buffer, size);
+    }
 }
 
 void TEE_MemMove(void *dest, const void *src, size_t size)
