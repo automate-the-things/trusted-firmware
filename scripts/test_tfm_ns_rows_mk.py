@@ -8,17 +8,22 @@ to scripts/tfm-ns-sign.sh, and so are make firmware and its size check. The
 stand-ins are the programs on PATH and in TFM_WORK's venv: git and CMake, the
 Arm tools, and the interpreter TF-M's signing wrapper runs in. TFM_WORK holds
 what a TF-M build leaves. The linked "ELF" is the text of its link command, so
-a signed image says which objects it was linked from.
+a signed image says which objects it was linked from. Under ALIAS_UCCS_V3=1
+the unsigned image and its id header are stand-ins too, and both signed images
+have MCUboot's shape.
 """
 
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
+import ref_coswid
 import test_tfm_build as tfm
 import test_tfm_ns_needs as needs
+import test_tfm_ota_image_mk as ota
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BOARD = "stm32h573i-dk"
@@ -201,6 +206,31 @@ class NsRows(unittest.TestCase):
         self.assertIn("secure image: ", out)
         self.assertNotIn("tfm-ns-needs", out)
         self.assertEqual((self.linked(), self.signed()), ([], []))
+
+    def test_under_version_3_the_secure_image_and_the_row_each_have_a_reference(self):
+        row = self.work / "tfw-ns-ETH_MAC=1"
+        tfm.write(str(row / "tfw_ns.bin"), ota.PAYLOAD.decode())
+        tfm.write(str(row / "tfw_ns_id.h"), ref_coswid.id_header(ota.TAG_NAME, "1.2.3", False))
+        secure, sign = self.stub / "secure.py", self.stub / "sign.py"
+        tfm.write(str(secure), tfm.V3_SECURE % (tfm.HERE, 0))
+        tfm.write(str(sign), ota.SIGN)
+        tfm.write(str(self.work / "build" / "build.ninja"), tfm.NINJA)
+        tfm.write(str(self.bin / "cmake"), f'#!/bin/bash\n[ "$1" != --build ] || exec python3 -B "{secure}" "$2"\n', 0o700)
+        tfm.write(str(self.work / "venv" / "bin" / "python"),
+                  f'#!/bin/bash\nexec "{sys.executable}" -I "{sign}" "$@"\n', 0o700)
+        # The row's own make signs the image above: it does not build it.
+        args = ("MAKE=make -o tfm-ns-bin",)
+        rc, out = self.make("ALIAS_UCCS_V3=1", *args)
+        self.assertEqual(rc, 0, out)
+        references = [self.work / "build" / "bin" / "tfm_s.coswid", row / "tfw_ns.coswid"]
+        self.assertEqual(sorted(self.work.rglob("*.coswid")), references)
+        self.assertEqual(references[1].read_bytes(), ref_coswid.reference(
+            ref_coswid.tag_id_for(ota.TAG_NAME), "1.2.3", [("fw", ota.SIGNED_HASH)]))
+        # A build of version 1 after it leaves neither.
+        tfm.write(str(self.bin / "cmake"), tfm.OK, 0o700)
+        rc, out = self.make(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(list(self.work.rglob("*.coswid")), [])
 
     def test_a_row_never_replaces_the_bench_image(self):
         other = self.dir / "bench"

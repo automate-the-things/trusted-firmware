@@ -81,6 +81,10 @@ with open(build + "/bin/tfm_s_signed.bin", "wb") as f:
     f.write(image)
 """
 
+NINJA = """build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o
+  LINK_LIBRARIES = -lgcc
+"""
+
 NM = """#!/bin/bash
 cat "$STUB/symbols"
 """
@@ -491,9 +495,7 @@ class TfmBuildTest(unittest.TestCase):
         write(os.path.join(stub, "git.log"), "")
         if v3:
             write(os.path.join(stub, "secure.py"), V3_SECURE % (HERE, corrupt))
-            write(os.path.join(work, "build", "build.ninja"),
-                  "build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o\n"
-                  "  LINK_LIBRARIES = -lgcc\n")
+            write(os.path.join(work, "build", "build.ninja"), NINJA)
         env = dict(os.environ, **(env or {}))
         env["PATH"] = os.path.join(stub, "bin") + os.pathsep + env.get("PATH", "")
         env["STUB"] = stub
