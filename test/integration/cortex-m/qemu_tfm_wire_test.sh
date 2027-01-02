@@ -6,7 +6,7 @@
 # QEMU mps2-an521 (#608 slice 9e), run by `make integration-test-tfm-wire`
 # (mk/arch/cortex-m-targets.mk), then go-xkms's enrolment of it (slice 9g).
 #
-#   qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] <tfw_ns_signed.bin>@ADDR
+#   qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] <tfw_ns_signed.bin>@ADDR [v3]
 #
 # One QEMU boots TF-M's BL2 (the ELF, as -kernel), the secure image with the
 # DICE partition and our firmware signed for the non-secure slot (make
@@ -66,6 +66,16 @@
 #   the application, the reset and fault cycles): this slice's scope is the
 #   identity commands; those rows run on the soft image (qemu_wire_test.sh).
 #
+# v3 is the round of version 3's claims set (scripts/tfm-wire-layers.sh), on
+# images built with ALIAS_UCCS_V3=1. Its own test is
+# TestQEMUTFMVersion3NamesBothImages
+# (sdk/go/cmd/tfwctl/device_layers_qemu_test.go): the certificate names two
+# layers, "fw" with the signed non-secure image's hash (APP_REFERENCE) and "s"
+# with the signed secure image's, which scripts/tfm-image-hash.py reads from the
+# file. Beside it run the rows that hold the certificate and the certification
+# request to the key and the digest the host derived. The rows above that read
+# version 1's claims set, and go-xkms's enrolment, are the first round's.
+#
 # The rows are printed before the boot, so a stub QEMU sees them
 # (scripts/test_qemu_tfm_wire_args.py). Nothing here waits on a clock of its
 # own: QEMU daemonizes once its sockets are bound, qmp_pty.py's exchange is
@@ -73,8 +83,9 @@
 # every exit.
 set -eu
 
-usage() { echo "usage: qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] <tfw_ns_signed.bin>@ADDR" >&2; exit 2; }
-[ $# -eq 3 ] || usage
+usage() { echo "usage: qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] <tfw_ns_signed.bin>@ADDR [v3]" >&2; exit 2; }
+[ $# -eq 3 ] || { [ $# -eq 4 ] && [ "$4" = v3 ]; } || usage
+round=${4:-v1}
 case $3 in *@0x*) ;; *) usage ;; esac
 bl2=$1
 qemu=${QEMU:-qemu-system-arm}
@@ -118,6 +129,11 @@ cri=$(sed -n 's/.*CRI_DIGEST {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]
 head=$(sed -n 's/.*ATTEST_HEAD {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
 [ ${#head} -eq 130 ] || die "$expected holds no 65-byte evidence frame head"
 appref=${head:66}
+if [ "$round" = v3 ]; then
+    secure=$(python3 -B "$here/../../../scripts/tfm-image-hash.py" "${2%@*}") ||
+        die "${2%@*} carries no hash of its own for the layer s"
+    layers="fw=$appref s=$secure"
+fi
 
 caps='Caps|CapsNamesAttestCSROnADeviceThatOffersIt'
 attest='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|EvidenceAndCertificateShareOneKey'
@@ -125,8 +141,13 @@ cert='AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertSignatureVerifies
 csr='AttestCSRPrintsTheSignatureAsHex|AttestCSRSignatureVerifiesOverTheKnownDigest|AttestCSRSignatureIsOverTheNonce|AttestCSRRefusesBWithNoCertificateMintedForIt'
 rows="^TestFirmware($caps|$attest|$cert|$csr)\$"
 enrol='^TestTFMWire$/^enrol$'
+if [ "$round" = v3 ]; then
+    rows='^TestFirmware(AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCSRSignatureVerifiesOverTheKnownDigest)$'
+    echo "qemu_tfm_wire_test: LAYERS $layers"
+else
+    echo "qemu_tfm_wire_test: enrols with $enrol"
+fi
 echo "qemu_tfm_wire_test: runs $rows"
-echo "qemu_tfm_wire_test: enrols with $enrol"
 echo "qemu_tfm_wire_test: DEVICEID $deviceid (from $expected)"
 echo "qemu_tfm_wire_test: CRI_DIGEST $cri (from $expected)"
 echo "qemu_tfm_wire_test: APP_REFERENCE $appref (from $expected)"
@@ -154,11 +175,21 @@ pty=$(python3 -I "$here/qmp_pty.py" "$qmp" serial0 10) ||
 [ -e "$pty" ] || die "$board tfm: QMP named $pty, which does not exist"
 echo "qemu_tfm_wire_test: $board tfm: QEMU $pid, serial0 on $pty, QMP at $qmp"
 
-# make expands a variable given on its command line, so each $ is doubled.
-"$make" --no-print-directory hw-test BOARD="$board" PORT="$pty" HW_RESET="qmp:$qmp" \
-    DEVICEID="$deviceid" CRI_DIGEST="$cri" HW_TEST_RUN="$rows" \
-    HW_TFM=1 APP_REFERENCE="$appref" HW_TFM_RUN="${enrol//\$/\$\$}" ||
-    die "$board tfm: the wire suite or the enrolment failed (QEMU's log: $log)"
+run() { "$make" --no-print-directory "$@" BOARD="$board" PORT="$pty" HW_RESET="qmp:$qmp"; }
+if [ "$round" = v3 ]; then
+    # The make above this one hands ALIAS_UCCS_V3=1 down, and these runs build
+    # no image.
+    run hw-test ALIAS_UCCS_V3=0 DEVICEID="$deviceid" CRI_DIGEST="$cri" HW_TEST_RUN="$rows" ||
+        die "$board tfm v3: the wire suite failed (QEMU's log: $log)"
+    TFW_QEMU_LAYERS="$layers" run cortex-m-qemu-cycle ALIAS_UCCS_V3=0 \
+        CYCLE_TEST=TestQEMUTFMVersion3NamesBothImages ||
+        die "$board tfm v3: the certificate does not name both images (QEMU's log: $log)"
+else
+    # make expands a variable given on its command line, so each $ is doubled.
+    run hw-test DEVICEID="$deviceid" CRI_DIGEST="$cri" HW_TEST_RUN="$rows" \
+        HW_TFM=1 APP_REFERENCE="$appref" HW_TFM_RUN="${enrol//\$/\$\$}" ||
+        die "$board tfm: the wire suite or the enrolment failed (QEMU's log: $log)"
+fi
 kill -0 "$pid" 2>/dev/null || die "$board tfm: QEMU exited during the run (its log: $log)"
 stop
-echo "qemu_tfm_wire_test: $board tfm row: green"
+echo "qemu_tfm_wire_test: $board tfm${4:+ $4} row: green"
