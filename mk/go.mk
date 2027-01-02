@@ -182,12 +182,14 @@ XKMS_SIM_DIR        ?= $(abspath build/host)
 
 # The recorder of the pinned device frames (xkms/avr/internal/record) builds
 # only with the record tag, so no go test compiles it. It drives xkms/avr, so a
-# selection of any xkms package vets it.
-## xkms-vet: go vet on the xkms adapter's frame recorder, which no test compiles
+# selection of any xkms package vets it. The tests build with tfwsim; the second
+# vet is of the module without it, as an importer builds it.
+## xkms-vet: go vet on the xkms adapter as an importer builds it, and on its frame recorder
 xkms-vet:
 	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go vet) \
 	 cd $(XKMS_DIR) && $(GO) vet$(call go-tags,-tags,$(XKMS_TAGS) tfwsim record) ./avr/internal/record && \
-	  echo "$(XKMS_DIR)/avr/internal/record: vet clean"
+	  $(GO) vet$(call go-tags,-tags,$(XKMS_TAGS)) ./... && \
+	  echo "$(XKMS_DIR): vet clean"
 
 # The vet runs last, on the build cache the tests filled: the integration
 # container keeps that cache and go's work directory in one 3 GB /tmp.

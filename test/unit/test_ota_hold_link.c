@@ -28,6 +28,7 @@
 #include "tfw/hal.h"
 #include "tfw/boot.h"
 #include "tfw/protocol.h"
+#include "link_eth.h"
 
 #define TRAILER   128u
 #define CHUNK     60u      /* TFW_MAX_PAYLOAD less the offset */
@@ -40,7 +41,7 @@ static struct {
     uint8_t      in[256];
     uint16_t     in_len, in_pos;
     uint8_t      q[256];
-    uint16_t     q_len;
+    uint16_t     q_len, q_cap;
     uint8_t      out[512];
     uint16_t     out_len;
 } eth;
@@ -70,7 +71,7 @@ uint8_t tfw_eth_rx(uint8_t *out)
 
 uint8_t tfw_eth_tx(uint8_t byte)
 {
-    if (eth.q_len == (uint16_t)sizeof eth.q) {
+    if (eth.q_len == eth.q_cap) {
         return 0u;
     }
     eth.q[eth.q_len++] = byte;
@@ -119,6 +120,7 @@ void setUp(void)
     clock_ms += 1000000u;
     tfw_mock_set_millis(clock_ms);
     memset(&eth, 0, sizeof eth);
+    eth.q_cap = (uint16_t)sizeof eth.q;
     tfw_link_poll();                       /* drop what the last test left */
     tfw_mock_advance(LONGEST_BACKOFF_MS + 1u);
     eth.starts = 0u;
@@ -358,6 +360,66 @@ static void test_ota_auth_then_activate_over_ethernet_marks_the_image(void)
     TEST_ASSERT_TRUE(marked());
 }
 
+/* One pass of the main loop, as far as a reset and its reply go. */
+static void main_pass(void)
+{
+    tfw_transport_poll(&t);
+    tfw_sys_poll();
+}
+
+/* OTA_ACTIVATE mode 1 over Ethernet, its reply left with a chip that takes
+ * four bytes of it and then no more. */
+static void activate_with_the_reply_untaken(void)
+{
+    static const uint8_t M1 = 1u;
+    uint8_t              sig[TFW_OTA_AUTH_SIG_LEN];
+    uint8_t              wire[TFW_MAX_FRAME];
+    uint16_t             len;
+
+    memset(sig, 0xA5, sizeof sig);
+    connect_up();
+    stage();
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x36u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    eth.q_cap   = 4u;
+    eth.out_len = 0u;
+    len = request(wire, 0x37u, TFW_CMD_OTA_ACTIVATE, &M1, 1u);
+    memcpy(&eth.in[eth.in_len], wire, len);
+    eth.in_len = (uint16_t)(eth.in_len + len);
+    main_pass();
+    TEST_ASSERT_TRUE(marked());
+    TEST_ASSERT_TRUE(tfw_sys_reset_pending());
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_reset_count());
+}
+
+/* A chip that takes the reply late: the reset waits for it, then comes. */
+static void test_an_activate_over_ethernet_resets_after_its_reply_has_left(void)
+{
+    activate_with_the_reply_untaken();
+    tfw_mock_advance(TFW_LINK_ETH_TX_STALL_MS - 1u);
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_reset_count());
+    TEST_ASSERT_EQUAL_UINT16(0u, eth.out_len);
+
+    eth.q_cap = (uint16_t)sizeof eth.q;
+    main_pass();
+    TEST_ASSERT_EQUAL(TFW_OK, reply(eth.out, eth.out_len));
+    TEST_ASSERT_EQUAL_HEX8(0x37u, tfw_frame_seq(&rxf));
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_reset_count());
+}
+
+/* A chip that never takes it holds the reset for the stall bound, no longer. */
+static void test_an_activate_over_ethernet_resets_at_the_bound_when_its_reply_never_leaves(void)
+{
+    activate_with_the_reply_untaken();
+    tfw_mock_advance(TFW_LINK_ETH_TX_STALL_MS - 1u);
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_reset_count());
+    tfw_mock_advance(1u);
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_reset_count());
+    TEST_ASSERT_EQUAL_UINT16(0u, eth.out_len);
+}
+
 /* Without an OTA_AUTH on its connection, an OTA_ACTIVATE over TCP is refused. */
 static void test_an_activate_over_ethernet_without_an_auth_is_refused(void)
 {
@@ -559,6 +621,8 @@ int main(void)
     RUN_TEST(test_a_request_off_the_ethernet_list_drops_the_hold);
     RUN_TEST(test_a_serial_ota_auth_does_not_authorize_an_activate_over_ethernet);
     RUN_TEST(test_ota_auth_then_activate_over_ethernet_marks_the_image);
+    RUN_TEST(test_an_activate_over_ethernet_resets_after_its_reply_has_left);
+    RUN_TEST(test_an_activate_over_ethernet_resets_at_the_bound_when_its_reply_never_leaves);
     RUN_TEST(test_an_activate_over_ethernet_without_an_auth_is_refused);
     RUN_TEST(test_an_ota_auth_over_ethernet_does_not_authorize_serial);
     RUN_TEST(test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection);

@@ -49,6 +49,7 @@ static uint8_t  opened;         /* a peer was opened since the last TCP frame's
 static uint8_t  frame_wire = WIRE_SERIAL; /* the wire of the last frame handled */
 static uint8_t  tx_stalled;     /* the last send took nothing ... */
 static tfw_ms_t tx_stall_since; /* ... and since when */
+static tfw_ms_t idle_since;     /* tfw_link_tx_idle's clock */
 
 /* Diagnostic text (tfw_h5_wire_say) waits here while a transport frame is
  * partly in the UART ring, and goes out only between frames. */
@@ -77,6 +78,7 @@ static void wire_reset(void)
     tx_len     = 0u;
     peer_eof   = 0u;
     tx_stalled = 0u;
+    idle_since = 0u;
     /* The transport's half of the old peer -- a partly decoded frame, a
      * reply still owed -- goes too, but only when TCP is the current wire:
      * a UART frame in flight is not the TCP peer's to discard. */
@@ -292,4 +294,12 @@ uint8_t tfw_link_new_conn(void)
         opened = 0u;
     }
     return r;
+}
+
+/* lwIP's queue and the MAC's buffers go with the reset, so a reply is owed
+ * until the peer has acknowledged it. */
+uint8_t tfw_link_tx_idle(void)
+{
+    return tfw_link_eth_tx_idle((uint8_t)(up && (tx_len > 0u || !tfw_h5_wire_sent())),
+                                &idle_since);
 }

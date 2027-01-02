@@ -458,6 +458,18 @@ static void test_envelope_names_one_fault_for_a_long_signature(void)
     TEST_ASSERT_NULL(strstr(errbuf, "is larger than"));
 }
 
+/* A path that opens and cannot be read (a directory) is named as that, not as
+ * an empty file. */
+static void test_envelope_refuses_by_name_a_manifest_that_cannot_be_read(void)
+{
+    make_inputs(40u, 64u);
+    TEST_ASSERT_EQUAL_INT(1, envelope(dir, p_sig, p_env));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "suit-emit: cannot read "));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, dir));
+    TEST_ASSERT_NULL(strstr(errbuf, "is empty"));
+    TEST_ASSERT_FALSE(exists(p_env));
+}
+
 /* ---- the signature class ------------------------------------------------- */
 
 static void test_a_hybrid_board_writes_two_tbs_files(void)
@@ -557,6 +569,7 @@ static void test_a_classical_board_leaves_no_second_tbs_file(void)
     TEST_ASSERT_FALSE(exists(p_tbs_pq));
 }
 
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -579,6 +592,7 @@ int main(void)
     RUN_TEST(test_slurp_and_spill_close_every_file_they_open);
     RUN_TEST(test_envelope_takes_an_output_of_exactly_the_cap);
     RUN_TEST(test_envelope_names_one_fault_for_a_long_signature);
+    RUN_TEST(test_envelope_refuses_by_name_a_manifest_that_cannot_be_read);
     RUN_TEST(test_a_hybrid_board_writes_two_tbs_files);
     RUN_TEST(test_a_hybrid_envelope_needs_both_signatures);
     RUN_TEST(test_a_classical_board_takes_one_signature);

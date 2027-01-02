@@ -119,4 +119,8 @@ void     tfw_h5_wire_abort(void);
  * connection once its send queue has drained (a later poll retries). */
 void     tfw_h5_wire_finish(void);
 
+/* 1 when the peer has acknowledged every byte sent to it, or there is no
+ * connection. */
+uint8_t  tfw_h5_wire_sent(void);
+
 #endif /* TFW_H5_ETH_WIRE_H */

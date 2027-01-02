@@ -230,3 +230,8 @@ void tfw_h5_wire_finish(void)
         tcp_abort(pcb);                 /* no memory for the FIN: reset */
     }
 }
+
+uint8_t tfw_h5_wire_sent(void)
+{
+    return (uint8_t)(wire_pcb == NULL || tcp_sndqueuelen(wire_pcb) == 0u);
+}

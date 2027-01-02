@@ -31,8 +31,15 @@ import sys
 
 SECTIONS = {"shipped": {"Complete"}, "in progress": {"Now", "Next"}, "planned": {"Later"}, "future": {"Future"}}
 ROADMAP_SECTIONS = {"Complete", "Now", "Next", "Later", "Future"}
-# The docs/ folders that belong to no one feature, so to no SPEC row.
-CROSS_CUTTING = {"attestation", "development", "plans", "reference", "security", "stack"}
+# The docs/ folders that belong to no one feature, so to no SPEC row, and why.
+CROSS_CUTTING = {
+    "attestation": "the evaluation of a library the firmware does not use",
+    "development": "how every feature is built, tested, reviewed and released",
+    "plans": "the slices of rows, each of which has its own folder",
+    "reference": "copies of the standards and vendor documents the code cites",
+    "security": "the threat model and the fuse reference, which hold for every feature",
+    "stack": "where the project sits between the ones above and below it",
+}
 
 
 def spec_features(text, dups=None):

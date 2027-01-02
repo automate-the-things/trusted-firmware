@@ -178,6 +178,18 @@ static void test_link_serial_mutate_tx_is_the_uarts_backpressure_and_admits_ever
     }
 }
 
+/* The link is idle exactly when the UART has sent everything. */
+static void test_link_serial_mutate_tx_idle_is_the_uarts(void)
+{
+    uint8_t out[1];
+
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_idle());
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_try(0x11u, 0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_link_tx_idle());
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_drain_tx(out, sizeof out));
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_idle());
+}
+
 /* Every bit of a good frame flipped in turn, then an idle gap, then a good
  * frame: the mutated one is never delivered, the next one is, whole. */
 static void test_link_serial_mutate_every_bit_flip_drops_the_frame_and_keeps_the_next(void)
@@ -333,6 +345,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_link_serial_mutate_every_byte_value_passes_once_whatever_hold_says);
     RUN_TEST(test_link_serial_mutate_tx_is_the_uarts_backpressure_and_admits_every_command);
+    RUN_TEST(test_link_serial_mutate_tx_idle_is_the_uarts);
     RUN_TEST(test_link_serial_mutate_every_bit_flip_drops_the_frame_and_keeps_the_next);
     RUN_TEST(test_link_serial_mutate_every_truncation_drops_the_frame_and_keeps_the_next);
     RUN_TEST(test_link_serial_mutate_a_frame_split_anywhere_is_delivered_once);

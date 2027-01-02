@@ -174,7 +174,8 @@ recorded once as literals (`xkms/avr/device_attest_vectors_test.go`, with the
 command that recorded them). The simulator suites run in `make integration-test`:
 `sdk-test` runs the cross-implementation suite. `xkms-test` runs every
 `xkms/` package's tests except `xkms/e2e`'s, then `xkms-vet`, which vets the
-frame recorder that no test compiles. `xkms-test-v1` and `xkms-e2e-soft` run named
+frame recorder that no test compiles, and the module without the `tfwsim` tag the
+tests build with. `xkms-test-v1` and `xkms-e2e-soft` run named
 `xkms/e2e` tests against the simulators. `TestHardwareEnrollment`, the board
 run, is `make hw-enroll`'s alone.
 

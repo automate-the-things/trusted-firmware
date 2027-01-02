@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 
+#include "tfw/hal.h"
 #include "tfw/protocol.h"
 #include "tfw/types.h"
 
@@ -31,6 +32,25 @@ static inline uint8_t tfw_link_eth_stalled_out(uint8_t *stalled, tfw_ms_t *since
         return 0u;
     }
     return (uint8_t)((tfw_ms_t)(now - *since) >= TFW_LINK_ETH_TX_STALL_MS);
+}
+
+/* tfw_link_tx_idle() for a network link; owed is 1 while a reply to its peer
+ * has not left. *since is the time of the first call that found one owed, or 0
+ * before it; the link clears it when a connection opens and never in between,
+ * so a peer that takes a byte now and then does not restart the clock. */
+static inline uint8_t tfw_link_eth_tx_idle(uint8_t owed, tfw_ms_t *since)
+{
+    tfw_ms_t now = tfw_hal_millis();
+
+    if (owed) {
+        if (*since == 0u) {
+            *since = now;
+        }
+        if ((tfw_ms_t)(now - *since) < TFW_LINK_ETH_TX_STALL_MS) {
+            return 0u;
+        }
+    }
+    return tfw_hal_uart_tx_idle();
 }
 
 /* The OTA commands stage a signed image into the external store and act on it.

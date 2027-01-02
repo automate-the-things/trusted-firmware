@@ -301,6 +301,20 @@ void test_a_missing_or_empty_image_is_refused(void)
     cli_assert_no_seal_output();
 }
 
+/* A path that opens and cannot be read (a directory) is named as that, not as
+ * an empty file. */
+void test_an_image_that_cannot_be_read_is_refused_by_name(void)
+{
+    const char *const a[] = { "tbs", cli_dir, "1", "0", p_tbs };
+
+    unlink(p_tbs);
+    TEST_ASSERT_EQUAL_INT(1, cli_run(5, a));
+    TEST_ASSERT_TRUE(cli_said("image-seal: cannot read "));
+    TEST_ASSERT_TRUE(cli_said(cli_dir));
+    TEST_ASSERT_FALSE(cli_said("is empty"));
+    TEST_ASSERT_EQUAL_INT32(-1, cli_size(p_tbs));
+}
+
 /* (5) The span and the signature are exactly their sizes. */
 void test_a_span_or_signature_of_the_wrong_size_is_refused(void)
 {
@@ -414,6 +428,7 @@ int main(void)
     RUN_TEST(test_flags_255_pass_the_bound_and_reach_seal_c);
     RUN_TEST(test_tbs_writes_seal_c_s_span_of_the_image);
     RUN_TEST(test_a_missing_or_empty_image_is_refused);
+    RUN_TEST(test_an_image_that_cannot_be_read_is_refused_by_name);
     RUN_TEST(test_a_span_or_signature_of_the_wrong_size_is_refused);
     RUN_TEST(test_a_span_seal_c_refuses_returns_1_and_writes_nothing);
     RUN_TEST(test_seal_writes_seal_c_s_stream_and_region);

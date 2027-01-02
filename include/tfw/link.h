@@ -53,4 +53,11 @@ uint8_t tfw_link_take_reset(void);
  * without Ethernet carries none of that. */
 uint8_t tfw_link_new_conn(void);
 
+/* 1 when a deferred reset may go: the UART has sent everything and no reply is
+ * owed to a network peer. A reply that stays owed holds the answer at 0 for
+ * TFW_LINK_ETH_TX_STALL_MS (link_eth.h) from the first time of asking, no
+ * longer, so no peer holds the reset. A serial-only link asks the UART and
+ * nothing else. */
+uint8_t tfw_link_tx_idle(void);
+
 #endif /* TFW_LINK_H */

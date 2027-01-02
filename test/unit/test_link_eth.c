@@ -605,6 +605,74 @@ static void test_a_slow_peer_that_takes_a_byte_within_each_stall_bound_is_kept(v
     TEST_ASSERT_EQUAL_HEX8(0x63u, tfw_frame_seq(&rxf));
 }
 
+/* ---------------------------------------------------------- a deferred reset */
+
+/* One pass of the main loop, as far as a reset and its reply go. */
+static void main_pass(void)
+{
+    tfw_transport_poll(&t);
+    tfw_sys_poll();
+}
+
+/* A reset latched while an Ethernet reply waits on a chip with a full buffer. */
+static void reset_behind_an_untaken_reply(void)
+{
+    uint8_t ew[TFW_MAX_FRAME];
+
+    connect_up();
+    eth.q_cap = 4u;
+    eth_feed(ew, request(ew, 0x64u, TFW_CMD_CAPS, 0, 0u));
+    tfw_transport_poll(&t);
+    tfw_sys_reset_soon();
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_reset_count());
+}
+
+/* A peer that takes a byte now and then is kept by the link, which restarts
+ * its clock on each; the reset's own clock does not restart. */
+static void test_a_trickling_peer_holds_a_reset_no_longer_than_the_stall_bound(void)
+{
+    reset_behind_an_untaken_reply();
+    eth.q_cap++;
+    tfw_mock_advance(TFW_LINK_ETH_TX_STALL_MS - 1u);
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_reset_count());
+    eth.q_cap++;
+    tfw_mock_advance(1u);
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(0u, eth.closes);
+    TEST_ASSERT_EQUAL_UINT(0u, eth.sends);
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_reset_count());
+}
+
+/* A reply owed to a connection that has gone holds nothing. */
+static void test_a_reset_does_not_wait_for_a_reply_to_a_dropped_connection(void)
+{
+    reset_behind_an_untaken_reply();
+    eth.state = TFW_ETH_DOWN;
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_reset_count());
+}
+
+/* The serial side of the same link: the reset still waits for the UART, and an
+ * open connection that is owed nothing adds no wait. */
+static void test_a_reset_over_serial_waits_for_the_uart_alone(void)
+{
+    static const uint8_t mode = 0u;
+    uint8_t              wire[TFW_MAX_FRAME];
+    uint8_t              back[TFW_MAX_FRAME];
+
+    connect_up();
+    tfw_mock_feed_rx(wire, request(wire, 0x65u, TFW_CMD_RESET, &mode, 1u));
+    main_pass();
+    TEST_ASSERT_TRUE(tfw_sys_reset_pending());
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_reset_count());
+    TEST_ASSERT_TRUE(decode(back, tfw_mock_drain_tx(back, sizeof back)));
+    TEST_ASSERT_EQUAL_HEX8(0x65u, tfw_frame_seq(&rxf));
+    main_pass();
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_reset_count());
+}
+
 /* Events are for the bench host on serial, even when the last frame came in
  * over Ethernet. */
 static void test_events_go_to_serial_only(void)
@@ -750,6 +818,9 @@ int main(void)
     RUN_TEST(test_a_reply_to_a_dropped_connection_is_abandoned_and_serial_carries_on);
     RUN_TEST(test_a_peer_that_reads_nothing_is_closed_after_the_stall_bound_and_serial_carries_on);
     RUN_TEST(test_a_slow_peer_that_takes_a_byte_within_each_stall_bound_is_kept);
+    RUN_TEST(test_a_trickling_peer_holds_a_reset_no_longer_than_the_stall_bound);
+    RUN_TEST(test_a_reset_does_not_wait_for_a_reply_to_a_dropped_connection);
+    RUN_TEST(test_a_reset_over_serial_waits_for_the_uart_alone);
     RUN_TEST(test_events_go_to_serial_only);
     RUN_TEST(test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else);
     RUN_TEST(test_serial_admits_every_command);
