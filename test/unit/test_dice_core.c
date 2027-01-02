@@ -218,7 +218,7 @@ static void reset_counts(void)
 
 static tfw_status_t init_with(const tfw_dice_crypto_t *c)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, NULL };
     return tfw_dice_core_init(c, &in);
 }
 
@@ -360,8 +360,8 @@ static void test_dev_inputs_keep_not_secure_on_the_trustzone_tier(void)
 {
     static const uint8_t NOT_SECURE[] = { 0x87, 0x02, 0x06, 0x40 };
     static const uint8_t HW_FLAGS[]   = { 0x87, 0x01, 0x00, 0x88 };
-    tfw_dice_inputs_t dev = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_TRUSTZONE, 1u };
-    tfw_dice_inputs_t hw  = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_TRUSTZONE, 0u };
+    tfw_dice_inputs_t dev = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_TRUSTZONE, 1u, NULL };
+    tfw_dice_inputs_t hw  = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_TRUSTZONE, 0u, NULL };
     uint8_t  got[640];
     uint16_t n;
 
@@ -407,7 +407,7 @@ static void test_before_init_and_after_clear_is_not_provisioned(void)
 
 static void test_a_null_provider_or_input_is_refused(void)
 {
-    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, NULL };
 
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, init_with(NULL));
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_core_init(&COUNTING, NULL));
@@ -590,7 +590,7 @@ static void test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid(void)
 static void test_attest_names_the_tier_and_signs_the_providers_hash(void)
 {
     uint8_t frame[TFW_ATTEST_LEN], digest[32];
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SECURE_ELEMENT, 0u };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SECURE_ELEMENT, 0u, NULL };
 
     s_mark = 1u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&COUNTING, &in));

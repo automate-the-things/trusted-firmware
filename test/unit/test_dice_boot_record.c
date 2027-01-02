@@ -608,22 +608,23 @@ static void service_ready(void)
     service.status     = PSA_SUCCESS;
 }
 
-/* Asks once, wants the hash want, and finds nothing left of the token. */
-static void assert_fw_hash(const uint8_t want[HASH_LEN])
+/* Asks once, wants the status st and both hashes, and finds nothing left of the
+ * token. */
+static void assert_hashes(tfw_status_t st, const uint8_t secure[HASH_LEN],
+                          const uint8_t non_secure[HASH_LEN])
 {
-    uint8_t fw_hash[HASH_LEN];
-
-    memset(fw_hash, 0xEE, sizeof fw_hash);
-    tfw_dice_boot_record_fw_hash(fw_hash);
-    TEST_ASSERT_EQUAL_MEMORY(want, fw_hash, HASH_LEN);
+    memset(&got, 0xEE, sizeof got);
+    TEST_ASSERT_EQUAL(st, tfw_dice_boot_record_hashes(&got));
+    TEST_ASSERT_EQUAL_MEMORY(secure, got.secure, HASH_LEN);
+    TEST_ASSERT_EQUAL_MEMORY(non_secure, got.non_secure, HASH_LEN);
     TEST_ASSERT_EQUAL_UINT(1u, service.calls);
     TEST_ASSERT_EACH_EQUAL_UINT8(0, service.buf, service.buf_size);
 }
 
-static void test_the_firmware_hash_is_the_non_secure_images(void)
+static void test_both_images_hashes_come_from_one_token(void)
 {
     service_ready();
-    assert_fw_hash(non_secure_hash);
+    assert_hashes(TFW_OK, secure_hash, non_secure_hash);
     /* One of the three challenge sizes the service takes, and the size of its
      * longest token. */
     TEST_ASSERT_EQUAL_UINT(32u, service.challenge_size);
@@ -631,27 +632,27 @@ static void test_the_firmware_hash_is_the_non_secure_images(void)
 }
 
 /* A whole token beside an error is not read. */
-static void test_no_token_gives_a_zero_firmware_hash(void)
+static void test_no_token_is_refused_with_zero_hashes(void)
 {
     static const uint8_t zero[HASH_LEN];
 
     service_ready();
     service.status = PSA_ERROR_DOES_NOT_EXIST;
-    assert_fw_hash(zero);
+    assert_hashes(TFW_ERR_BAD_STATE, zero, zero);
 
     service_ready();
     service.reply.n = service.token_size = 0u;
-    assert_fw_hash(zero);
+    assert_hashes(TFW_ERR_BAD_STATE, zero, zero);
 }
 
-static void test_a_refused_token_gives_a_zero_firmware_hash(void)
+static void test_a_refused_token_gives_zero_hashes(void)
 {
     static const uint8_t zero[HASH_LEN];
     const component_t    one[] = { SPE };
 
     service_ready();
     service.token_size--;
-    assert_fw_hash(zero);
+    assert_hashes(TFW_ERR_BAD_STATE, zero, zero);
 
     /* A size past the buffer is not followed: the payload's length, 0x248,
      * puts the signature after the buffer's end. */
@@ -660,15 +661,15 @@ static void test_a_refused_token_gives_a_zero_firmware_hash(void)
     service.reply.b[8] = 0x02u;
     service.reply.b[9] = 0x48u;
     service.token_size = 0x300u;
-    assert_fw_hash(zero);
+    assert_hashes(TFW_ERR_BAD_STATE, zero, zero);
     service_ready();
     service.token_size = SIZE_MAX;
-    assert_fw_hash(zero);
+    assert_hashes(TFW_ERR_BAD_STATE, zero, zero);
 
     service_ready();
     token(&service.reply, one, 1u);
     service.token_size = service.reply.n;
-    assert_fw_hash(zero);
+    assert_hashes(TFW_ERR_BAD_STATE, zero, zero);
 }
 
 int main(void)
@@ -687,8 +688,8 @@ int main(void)
     RUN_TEST(test_another_envelope_is_refused);
     RUN_TEST(test_a_length_the_token_does_not_hold_is_refused);
     RUN_TEST(test_a_changed_byte_never_leaves_half_an_answer);
-    RUN_TEST(test_the_firmware_hash_is_the_non_secure_images);
-    RUN_TEST(test_no_token_gives_a_zero_firmware_hash);
-    RUN_TEST(test_a_refused_token_gives_a_zero_firmware_hash);
+    RUN_TEST(test_both_images_hashes_come_from_one_token);
+    RUN_TEST(test_no_token_is_refused_with_zero_hashes);
+    RUN_TEST(test_a_refused_token_gives_zero_hashes);
     return UNITY_END();
 }

@@ -4,7 +4,7 @@
  * The DICE partition's development inputs (#608 slice 4b, plan Q6, Q7):
  * nothing provisions a UDS yet, so a development build initialises the core
  * from fixed test values, and the evidence it signs is development evidence.
- * The firmware measurement alone is the device's own: the hash of the
+ * The measurements alone are the device's own: the hashes of the secure and the
  * non-secure image BL2 booted (dice_boot_record.h). The tier is TrustZone's
  * (owner question 323), as the non-secure client reports it in CAPS: the
  * DeviceID key is TF-M's Crypto partition's (dice_crypto_psa.c), so the
@@ -42,12 +42,12 @@ tfw_status_t tfw_dice_partition_inputs(void)
     uint8_t      uds[32];
     uint8_t      cdi[32];
     uint8_t      ueid[TFW_ATTEST_ID_LEN];
-    uint8_t      fw_hash[TFW_DICE_BOOT_RECORD_VALUE_LEN];
+    tfw_dice_boot_record_t record;
     /* The key sits in the Crypto partition (the TrustZone tier, as CAPS says),
      * but the UDS and CDI are fixed public values: dev_inputs keeps the
      * signed certificate's development provenance (notSecure, the software
      * root type) whatever tier CAPS reports (SPEC.md). */
-    tfw_dice_inputs_t in = { uds, cdi, ueid, fw_hash, TFW_CRYPTO_TRUSTZONE, 1u };
+    tfw_dice_inputs_t in = { uds, cdi, ueid, record.non_secure, TFW_CRYPTO_TRUSTZONE, 1u, NULL };
     tfw_status_t st;
 
     /* A read the linker cannot drop, so --gc-sections keeps the marker. */
@@ -55,7 +55,11 @@ tfw_status_t tfw_dice_partition_inputs(void)
     dev_value(uds, sizeof uds, 0x10u);
     dev_value(cdi, sizeof cdi, 0x30u);
     dev_value(ueid, sizeof ueid, 0x50u);
-    tfw_dice_boot_record_fw_hash(fw_hash);
+    /* A refused record leaves zeros, which version 1 names as the firmware's
+     * hash, and no secure hash, without which version 3 mints nothing. */
+    if (tfw_dice_boot_record_hashes(&record) == TFW_OK) {
+        in.s_hash = record.secure;
+    }
     st = tfw_dice_core_init(&tfw_dice_crypto_psa, &in);
     tfw_secure_zero(uds, sizeof uds);
     tfw_secure_zero(cdi, sizeof cdi);
