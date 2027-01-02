@@ -155,6 +155,8 @@ settings in [docs/ethernet-transport/cli.md](docs/ethernet-transport/cli.md).
 
 - What the project builds, row by row: [docs/SPEC.md](docs/SPEC.md)
 - The order the rows are built in: [ROADMAP.md](ROADMAP.md)
+- Where the device sits below go-xkms, go-quicbaas and go-trusted-platform:
+  [docs/stack/architecture.md](docs/stack/architecture.md)
 - Every feature's documents: [docs/README.md](docs/README.md)
 
 ## Development

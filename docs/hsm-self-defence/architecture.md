@@ -34,6 +34,8 @@ A55 detector, the NPU model and the IMA log are outside the project. Related
 rows: `imx95` ([`../imx95/architecture.md`](../imx95/architecture.md))
 and `cortex-m` ([`../cortex-m/`](../cortex-m/architecture.md)).
 
+The commands are in [api.md](api.md); how to run the application is in [user.md](user.md).
+
 ## Sources and how they are cited
 
 Every claim names its source as `path` and section on main, or as a vendor

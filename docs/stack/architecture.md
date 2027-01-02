@@ -16,10 +16,24 @@ flowchart TB
 
     tp -->|"imports"| sdk
     qb -->|"imports"| sdk
-    adapter -->|"RegisterExternalBackend"| xk
-    adapter --> sdk
+    qb -.->|"to import, not done"| adapter
+    adapter -->|"imports, RegisterExternalBackend"| xk
+    adapter -->|"imports"| sdk
     sdk <-->|"UART, CRC-16 frames<br/>or Ethernet: the device dials the host over TCP"| dev
 ```
+
+What crosses each line:
+
+| Line | Crosses it |
+|---|---|
+| go-trusted-platform to `sdk/go` | Calls on a `tfw.Device`: a nonce goes down; the device's signed evidence and its alias certificate come back |
+| go-quicbaas to `sdk/go` | The open link, as a `tfw.Device` |
+| go-quicbaas to `xkms` | A blank import, and the `tfw.Device` in the backend's configuration. go-quicbaas's side is its own row ([xkms-adapter](../xkms-adapter/architecture.md)) |
+| `xkms` to go-xkms | The `tfw` backend and its factory; then the device's public key, attestation and possession signature. No private key |
+| `xkms` to `sdk/go` | Calls on the `tfw.Device` it was given. It builds no frame |
+| `sdk/go` to the device | Command and reply frames ([wire protocol](../wire-protocol/api.md)) |
+
+go-trusted-platform never imports `xkms`, and `sdk/go` imports no project of the stack.
 
 | Module | Consumed by | Mode |
 |---|---|---|
