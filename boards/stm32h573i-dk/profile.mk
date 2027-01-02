@@ -74,6 +74,11 @@ BOARD_ROWS        := soft:I2C=1 soft:ETH_MAC=1
 TFM_PLATFORM   := stm/stm32h573i_dk
 # The identity backend under TF-M (#608 slice 5): TFM_NS=1 links the DICE partition's non-secure client, which answers ATTEST, ATTEST_CERT and ATTEST_CSR through psa_call and reports the trustzone tier (TFW_CRYPTO_TRUSTZONE, 4); mk/firmware.mk selects it. Off by default; TFM_NS=1 lays the image out in TF-M's non-secure region (above).
 TFM_IDENTITY_SRCS := src/tz/dice_client_psa.c
+# The image with the Ethernet MAC under TF-M: make tfm-secure builds, size-checks and signs it after TF-M, once scripts/tfm-ns-needs.py has found in TF-M's source that the Non-secure side has what it takes: the MAC, its RMII pins (docs/boards/stm32h573i-dk.md), the clocks of both, the register that selects RMII, the RAM its DMA reads and writes, and the HCLK that F_CPU above states.
+TFM_NS_ROWS  := ETH_MAC=1
+TFM_NS_NEEDS := eth pa1 pa2 pa7 pc1 pc4 pc5 pg11 pg12 pg13 \
+                gpioa-clk gpioc-clk gpiog-clk eth-clk sbs-pmcr \
+                ns-data hclk=240000000
 # make tfm-flash (slice 9): TF-M's flash_layout.h gives offsets; these are the part's flash aliases they add to (ST's stm32h573xx.h FLASH_BASE_S and FLASH_BASE_NS), BL2 and the secure image through the secure one. TZEN reads 0xB4 in the option bytes when TrustZone is on (0xC3 is the factory's off); tfm-flash reads it from the board record only.
 TFM_FLASH_S_BASE  := 0x0C000000
 TFM_FLASH_NS_BASE := 0x08000000
