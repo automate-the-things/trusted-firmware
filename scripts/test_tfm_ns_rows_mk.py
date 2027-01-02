@@ -187,6 +187,31 @@ class NsRows(unittest.TestCase):
                          '-DTF_PSA_CRYPTO_CONFIG_FILE="mbedtls/tf_psa_crypto_config.h"'):
                 self.assertIn(f" {flag} ", compiled, name)
 
+    def test_a_changed_tf_m_link_input_links_the_image_again(self):
+        api = self.work / "build" / "api_ns" / "interface"
+        inputs = [api / "lib" / "s_veneers.o", self.work / "tfw-ns" / "tfm_crypto_api.o"]
+        for path in inputs:
+            tfm.write(str(path), "")
+
+        def build():
+            rc, out = self.make(
+                "ETH_MAC=1", "TFM_NS=1", f"TFM_NS_INCLUDE={api / 'include'}",
+                f"TFM_NS_LIBS={' '.join(map(str, inputs))}", f"TFM_NS_CODE_START={CODE_START:#x}",
+                "TFM_NS_CODE_SIZE=0x6F800", f"TFM_NS_DATA_START={DATA_START:#x}", "TFM_NS_DATA_SIZE=0x40000",
+                goal="firmware")
+            self.assertEqual(rc, 0, out)
+            return self.linked()[0]
+
+        for changed in inputs:
+            with self.subTest(changed=changed.name):
+                elf = build()
+                linked = elf.read_text()
+                elf.write_text("kept")  # until the next link
+                self.assertEqual(build().read_text(), "kept")
+                newer = elf.stat().st_mtime_ns + 1
+                os.utime(changed, ns=(newer, newer))
+                self.assertEqual(build().read_text(), linked)
+
     def test_a_row_over_its_budget_fails_the_target(self):
         for what, size in (("FLASH", {"flash": 131073}), ("RAM", {"ram": 65537})):
             with self.subTest(what):
