@@ -179,11 +179,14 @@ func runLayersRound(appVar string) (r layersRound, err error) {
 	if err != nil {
 		return r, err
 	}
-	if !bytes.Contains(uccs, nonce) {
-		return r, errors.New("the claims set does not carry this round's nonce")
-	}
 	if r.set, err = tfw.DeviceLayers(uccs); err != nil {
 		return r, err
+	}
+	// DeviceLayers holds the set to its known keys in ascending order, so the
+	// lowest, eat_nonce (10), is the entry after the map's one-byte head.
+	claim := append([]byte{0x0A, 0x58, tfw.AliasNonceLen}, nonce...)
+	if !bytes.HasPrefix(uccs[1:], claim) {
+		return r, fmt.Errorf("eat_nonce (10) is not this round's nonce: %x", uccs)
 	}
 
 	// The harness's own checks (the boot, the dial, the bridge) must pass too.
