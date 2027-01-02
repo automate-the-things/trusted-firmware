@@ -110,7 +110,12 @@ static tfw_status_t i2c_start(uint32_t hz)
 
 tfw_status_t tfw_bus_i2c_take(void)
 {
-    return g_i2c ? TFW_OK : i2c_start(TFW_I2C_DEFAULT_HZ);
+    if (g_i2c) {
+        return TFW_OK;
+    }
+    /* An element's driver already runs the bus at the element's rate. */
+    return i2c_start(tfw_crypto_tier() == TFW_CRYPTO_SECURE_ELEMENT ? TFW_ELEMENT_I2C_HZ
+                                                                    : TFW_I2C_DEFAULT_HZ);
 }
 
 /* Switches SPI on with these settings, or changes them once it is on. The first

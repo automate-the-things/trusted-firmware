@@ -81,6 +81,8 @@ void           tfw_model_set_absent(uint8_t yes);
 /* The bus itself refuses to come up: tfw_hal_i2c_init answers TFW_ERR_BUSY.
  * Off by default; cleared by tfw_model_reset(). */
 void           tfw_model_fail_i2c_init(uint8_t yes);
+/* The rate last given to tfw_hal_i2c_init, 0 since a reset with no call. */
+uint32_t       tfw_model_i2c_hz(void);
 uint8_t        tfw_model_verify_seen(void);
 /* The signature the driver actually sent, so a test can prove it forwarded the
  * one it was given rather than something it constructed. */

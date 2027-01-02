@@ -723,12 +723,14 @@ $(HOST_DIR)/test_attest_root: test/unit/test_attest_root.c src/caps/attest.c \
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
-# I2C_CONFIG's refusal on an element build (src/caps/bus.c) -- the one
-# behaviour in that file that depends on which crypto tier is linked, so it
+# I2C_CONFIG's refusal and the first transfer's rate on an element build
+# (src/caps/bus.c) -- what in that file depends on the linked crypto tier, so it
 # gets the same arrangement test_atecc/test_provision/test_alias do: the
 # software element as the I2C HAL, the real ATECC608A driver and provider as
 # the crypto tier. The suite's own guard stubs resolve SPI's and 1-Wire's HAL
 # functions, which bus.c's other handlers reference as one translation unit.
+# The generic I2C rate is set apart from the element's, so the suite can tell
+# which of the two the first transfer starts the bus at.
 $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                $(ELEMENT_MODEL) \
                                src/caps/bus.c $(BUS_ALONE_SRCS) \
@@ -739,7 +741,7 @@ $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
                                src/proto/crc16.c src/proto/crc16_update.c \
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_I2C_DEFAULT_HZ=50000uL $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 bus registers (#628): the image's sbcon.c and pl022.c, built under

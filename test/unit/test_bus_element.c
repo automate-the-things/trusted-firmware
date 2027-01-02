@@ -1,22 +1,26 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * I2C_CONFIG on an ELEMENT build -- a separate binary from test_bus.c, for the
+ * I2C on an ELEMENT build -- a separate binary from test_bus.c, for the
  * same reason test_atecc.c and test_alias.c are: the crypto tier is a
- * link-time choice, exactly like the HAL, and this is the one behaviour in
- * src/caps/bus.c that depends on which tier is linked. test_bus.c links the
+ * link-time choice, exactly like the HAL, and I2C_CONFIG's refusal
+ * and the rate the first I2C_XFER starts the bus at are what depends on the
+ * linked tier in src/caps/bus.c. test_bus.c links the
  * software tier, which has no shared bus to protect and can never observe
- * this refusal; this binary links the real ATECC608A driver and provider
+ * either; this binary links the real ATECC608A driver and provider
  * against the software element (test/model/atecc608a.c) as the I2C HAL, so
  * tfw_crypto_tier() genuinely reports TFW_CRYPTO_SECURE_ELEMENT rather than a
  * mock pretending to.
  *
  * bus.c is one translation unit for all three buses (see its own header
- * comment), so linking it here for I2C_CONFIG also requires SPI's and
+ * comment), so linking it here for I2C also requires SPI's and
  * 1-Wire's HAL functions to resolve. This suite never issues an SPI or
  * 1-Wire command, so those five are guard stubs in the same spirit as
  * test/integration/simavr/boot_harness.c's: reaching one is a wiring
  * mistake, not a case to handle.
+ *
+ * mk/host.mk builds it with a TFW_I2C_DEFAULT_HZ that is not the element's
+ * rate, so the rate I2C_XFER starts the bus at tells which of the two it took.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +29,7 @@
 #include "unity.h"
 #include "bus.h"
 #include "atecc608a_model.h"
+#include "tfw/config.h"
 #include "tfw/crypto.h"
 #include "tfw/hal.h"
 #include "tfw/protocol.h"
@@ -48,13 +53,14 @@ void setUp(void)
     tfw_model_reset();
     memset(test_handoff, 0, sizeof test_handoff);
     tfw_crypto_init();
+    tfw_bus_init();
 }
 
 void tearDown(void) {}
 
 static tfw_status_t trap(const char *what)
 {
-    fprintf(stderr, "test_bus_element called %s; this suite is I2C_CONFIG only\n", what);
+    fprintf(stderr, "test_bus_element called %s; this suite is I2C only\n", what);
     abort();
 }
 
@@ -125,10 +131,40 @@ static void test_the_refusal_precedes_the_range_check(void)
     TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, run_config(0uL));
 }
 
+/* One byte to an address nobody answers at: the bus starts all the same. */
+static tfw_status_t run_xfer(void)
+{
+    static const uint8_t xfer[] = { 0x20u, 0u, 0x5Au };
+
+    tfw_reader_init(&r, xfer, (uint8_t)sizeof xfer);
+    tfw_writer_init(&w, outbuf, (uint8_t)sizeof outbuf);
+    return tfw_i2c_cmd_xfer(&r, &w);
+}
+
+static void test_the_first_transfer_keeps_the_elements_rate(void)
+{
+    TEST_ASSERT_NOT_EQUAL_UINT32(TFW_ELEMENT_I2C_HZ, TFW_I2C_DEFAULT_HZ);
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, run_xfer());
+    TEST_ASSERT_TRUE(tfw_bus_i2c_holds(TFW_I2C_PIN_SDA));
+    TEST_ASSERT_EQUAL_UINT32(TFW_ELEMENT_I2C_HZ, tfw_model_i2c_hz());
+}
+
+/* With no element there is no rate to keep, as I2C_CONFIG then has nothing to
+ * refuse for. */
+static void test_the_first_transfer_takes_the_default_rate_when_no_element_answers(void)
+{
+    tfw_model_set_absent(1);
+    tfw_crypto_init();
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, run_xfer());
+    TEST_ASSERT_EQUAL_UINT32(TFW_I2C_DEFAULT_HZ, tfw_model_i2c_hz());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_i2c_config_is_refused_on_a_secure_element_build);
     RUN_TEST(test_the_refusal_precedes_the_range_check);
+    RUN_TEST(test_the_first_transfer_keeps_the_elements_rate);
+    RUN_TEST(test_the_first_transfer_takes_the_default_rate_when_no_element_answers);
     return UNITY_END();
 }

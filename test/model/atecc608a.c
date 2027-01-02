@@ -288,6 +288,7 @@ static uint8_t  hmac_active;
  * "not there" from "not yet". */
 static uint8_t  absent;
 static uint8_t  i2c_init_fails;
+static uint32_t i2c_hz;   /* the last rate asked of tfw_hal_i2c_init */
 
 /* Fault hooks: one corrupted read, one NACKed command. */
 static uint8_t corrupt_idx, corrupt_mask, nack_command;
@@ -312,7 +313,7 @@ void tfw_model_reset(void)
     memset(clear_slots, 0, sizeof clear_slots);
     config_locked = 0u; data_locked = 0u;
     sha_active = 0u; verify_should_pass = 0u; verify_seen = 0u; absent = 0u;
-    i2c_init_fails = 0u;
+    i2c_init_fails = 0u; i2c_hz = 0u;
     wake_fail_armed = 0u; wakes_left = 0u; cmd_fail_armed = 0u; commands_left = 0u;
     stored_pub_slot = 0xFFu; memset(stored_pub, 0, sizeof stored_pub);
     tempkey_valid = 0u; hmac_active = 0u; hmac_len = 0u; genkey_count = 0u;
@@ -741,11 +742,14 @@ tfw_status_t tfw_hal_i2c_init(uint32_t hz)
      * 400 kHz that is 22 us, below the 60 us the part requires, so a driver
      * that configured the fast bus would never wake it on silicon. This model
      * does not check hz and wakes at any bus rate. */
+    i2c_hz = hz;
     if (i2c_init_fails) {
         return TFW_ERR_BUSY;
     }
-    return hz <= 100000uL ? TFW_OK : TFW_OK;
+    return TFW_OK;
 }
+
+uint32_t tfw_model_i2c_hz(void) { return i2c_hz; }
 
 tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
                             uint8_t *rd, uint8_t rlen)

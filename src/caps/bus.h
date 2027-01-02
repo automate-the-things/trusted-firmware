@@ -15,7 +15,8 @@
 void        tfw_bus_init(void);
 
 /* Takes SDA and SCL for I2C until reset, and switches I2C on at config.h's
- * TFW_I2C_DEFAULT_HZ. I2C_XFER calls it before its transfer. TFW_ERR_BUSY, with
+ * TFW_I2C_DEFAULT_HZ, or at TFW_ELEMENT_I2C_HZ when a secure element answered at
+ * boot. I2C_XFER calls it before its transfer. TFW_ERR_BUSY, with
  * no pin taken and I2C still off, while a timed hold, PWM or a tone is on one of
  * the two. TFW_OK, and nothing changes, once they are taken, by I2C_CONFIG or
  * I2C_XFER.
