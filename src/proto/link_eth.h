@@ -44,7 +44,7 @@ static inline uint8_t tfw_link_eth_tx_idle(uint8_t owed, tfw_ms_t *since)
 
     if (owed) {
         if (*since == 0u) {
-            *since = (now != 0u) ? now : (tfw_ms_t)-1;  /* 0 is taken: 1 ms early */
+            *since = now;
         }
         if ((tfw_ms_t)(now - *since) < TFW_LINK_ETH_TX_STALL_MS) {
             return 0u;
