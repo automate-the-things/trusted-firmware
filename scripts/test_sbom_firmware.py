@@ -124,6 +124,13 @@ class SbomOne(unittest.TestCase):
                            make_vars=["TZ=1"])
         self.assertIn("no .d file names", out)
 
+    def test_a_provisioning_image_is_refused(self):
+        # A validator that accepts every file, so only the refusal stops it.
+        out = self.refused(self._object("main", "src/main.c"),
+                           make_vars=["PROVISION=1", "CYCLONEDX=true"])
+        self.assertIn("a provisioning image is not for release", out)
+        self.assertFalse(os.path.exists(self.rel))
+
     def test_version_and_commit_come_from_the_pin_file(self):
         found = self.components(
             self._object("uECC", f"{UECC}/uECC.c"), self._object("ed25519", f"{DONNA}/ed25519.c"),
