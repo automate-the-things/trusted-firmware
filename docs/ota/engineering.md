@@ -102,9 +102,10 @@ main, each with where; every other item is unmet (the table above).
    both applications link `ota_manifest_none.c`, and `make` refuses
    `OTA_MANIFEST=1` on `BOARD=atmega328p` and `BOARD=atmega32u4`
    (`mk/firmware.mk`; `scripts/test_manifest_refused.py`).
-5. The manifest check on the soft tier, with a home for its verification key
-   ([architecture.md](architecture.md#open-questions-for-the-owner), "Open
-   questions for the owner", question 2).
+5. The manifest check on the soft tier. It needs no stored key of its own:
+   `tfw-boot` checks the manifest on the Cortex-M boards under the image key it
+   links ([plan 1807](../plans/1807.md)), and the ATmega2560's soft row takes no
+   update.
 6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization
    ending with its connection (ADR open question 8). Met: the three are admitted
    over TCP (`tfw_link_eth_allows`, `src/proto/link_eth.h`), and the transport
@@ -146,9 +147,9 @@ main, each with where; every other item is unmet (the table above).
 
 ### Remaining work
 
-1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#618); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
-2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 710 B ([below](#the-32u4-measured)) or a decision (#618).
-3. ATmega32U4 `ETH=1` stager: 18 626 / 14 336, 4 290 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
+1. ATmega328P store row: make it fit its 4 KB boot section in the ADR's copy-only shape ([plan 618](../plans/618.md), slices 2 and 5); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
+2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 710 B ([below](#the-32u4-measured); plan 618, slices 2 and 5).
+3. ATmega32U4 `ETH=1` stager: 18 626 / 14 336, 4 290 B over the project's own line and inside the 28 672-byte application region, which becomes the board's budget (plan 618, slice 7).
 4. Manifest check on the soft tier: in `tfw-boot` on the Cortex-M boards, under the image key it links ([plan 1807](../plans/1807.md), slices 6 and 8); the ATmega2560's soft row takes no update and checks none.
 5. Cortex-M33 under TF-M (#1692): the staging and install session is written and host-tested (row 11). Left: an image that links it, our update partition in the secure world, which holds the authorization, trailer and manifest checks, the trial, `OTA_CONFIRM` and `OTA_INFO`; the slices are in [plan 1692](../plans/1692.md).
 6. i.MX 95 M7 under AHAB, the trailer beside the container signature: an image that stages and links `src/core/ota_gate_imx95.c`, and the AHAB container; with #15 and trusted-imx95.
@@ -271,8 +272,9 @@ The tree already builds tfw-boot with every size flag above, so no flag
 change recovers 1 710 bytes, 42 % of the section; BOOTSZ is at its 4 096
 maximum. Every listed symbol is a check or the copy the restore needs. The
 row stays out of `BOOT_SUPPORTED`, requirement 9 stays partial, and the
-32U4's rollback is open work in #618: a core shrink of 1 710 bytes, or
-a decision as the 328P's (option (a)).
+32U4's rollback is open work in #618: the copy-only row of the
+[ADR](adr-ota-image-format-and-trust.md), section 6.3, built and measured
+([plan 618](../plans/618.md), slice 2).
 
 ### The split gate, measured per row
 
