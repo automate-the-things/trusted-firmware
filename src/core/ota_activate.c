@@ -79,7 +79,7 @@ tfw_status_t tfw_otactl_cmd_activate(tfw_reader_t *r, tfw_writer_t *w)
         return (sig == NULL && tfw_ota_auth_arrived() == 0u && mode == activated)
                    ? TFW_OK : TFW_ERR_BAD_STATE;
     }
-    /* The SUIT subset's checks (ruling 121) before anything is written: a
+    /* The SUIT subset's checks before anything is written: a
      * refused manifest leaves the store as OTA_END left it. */
     st = tfw_ota_manifest(&plat);
     if (st != TFW_OK) {
