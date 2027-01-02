@@ -1,6 +1,6 @@
 # Building and testing
 
-> **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-27
+> **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-31
 > Conflicts with this document are defects. Fix them here first.
 
 Nothing here requires an AVR toolchain on your machine. `make docker-build`
@@ -93,22 +93,29 @@ and otherwise pulls by digest
 ([`scripts/ensure-image.sh`](../../scripts/ensure-image.sh),
 [`scripts/ci-image-cache.sh`](../../scripts/ci-image-cache.sh)).
 
-Two cases rest on the record alone, and are accepted risks: a pull request's
-job, and a main or merge queue job when nothing is published for the inputs or
-the registry does not answer. A job that guesses a later run's id can write
-that run's record first, and those jobs on that machine then use the image it
-names. Such a job already controls the Docker daemon they share. A machine
-that must exclude this gives its main and merge queue jobs a daemon of their
-own.
+A pull request's job rests on the record alone, and that is an accepted risk. A
+job that guesses a later run's id can write that run's record first, and the
+pull request's jobs on that machine then use the image it names. Such a job
+already controls the Docker daemon they share.
 
-On a self-hosted runner each run names the toolchain, integration and OP-TEE
-images by a tag of its own, `<image>-r<run id>-<attempt>`, and builds each once
-per machine; the run's other jobs there wait for that build
-([`scripts/ci-image-once.sh`](../../scripts/ci-image-once.sh)). The tag without
-that ending is a cache that any run may move. `scripts/reap-stale-ci-stacks.sh`
-removes a run's tags once they are `REAP_IMAGE_MIN_AGE` seconds old and no
-container of the run is left. `CI_IMAGE_RUN_TAG=1` turns this on; the workflows
-set it, a hosted runner ignores it, and a build by hand uses the plain name.
+On a self-hosted runner `CI_IMAGE_RUN_TAG=1` gives the toolchain, integration
+and OP-TEE images names of their own
+([`scripts/ci-image-once.sh`](../../scripts/ci-image-once.sh)):
+
+| Run | Name of the image | Built, when it cannot be pulled |
+|---|---|---|
+| pull request | `<image>-r<run id>-<attempt>` | once per run and machine; the run's other jobs there wait for that build |
+| main, merge queue | `<image>-j<random>-r<run id>-<attempt>` | once per job, one job after the other on a machine |
+
+A main or merge queue job trusts no record and no tag of another job. It uses an
+image it pulled or built itself, or one on the machine whose id is the published
+digest, and keeps that id in its own `RUNNER_TEMP`. The tag without these
+endings is a cache that any run may move. `scripts/reap-stale-ci-stacks.sh` removes a run's tags
+once they are `REAP_IMAGE_MIN_AGE` seconds old and no container of the run is
+left. The workflows that run the gates set the variable. A hosted runner ignores
+it, because the machine is the job's own, and a build by hand uses the plain
+name. A self-hosted main or merge queue job without the variable rests on the
+record too when nothing can be pulled.
 
 ## The gate
 
