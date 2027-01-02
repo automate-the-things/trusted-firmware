@@ -499,7 +499,10 @@ def esp_idf_identity(build, sdkconfig, trees, roots):
 # manifests, the templates it writes sources from, and its tools.
 TFM_BUILD_SUFFIXES = (".cmake", "CMakeLists.txt", ".yaml", ".template", ".ld", ".py")
 
-_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+(?:["<]([^">\n]+)[">]|(\w+))', re.M)
+# An #include, behind it the macro of an #ifdef on the line before, if one is there.
+_INCLUDE = re.compile(r'^(?:[ \t]*#[ \t]*ifdef[ \t]+(\w+)[ \t]*\n)?'
+                      r'[ \t]*#[ \t]*include[ \t]+(?:["<]([^">\n]+)[">]|(\w+))', re.M)
+_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.M)
 
 
 def included_headers(commands, build, is_ours):
@@ -510,14 +513,24 @@ def included_headers(commands, build, is_ours):
     out and never the other way round. is_ours tells a path in the checkout.
     A file outside it is read for what it includes directly; what TF-M's own
     headers hold is digested with its tree. An #include of a macro is followed
-    through the command's -D, and in the checkout refused without one."""
+    through the command's -D, and in the checkout refused without one. The one
+    conditional read is an #ifdef of that same macro on the line before (the
+    board header of include/tfw/config.h, which the secure image has none of):
+    without a -D the compiler leaves the #include out, and so is it here,
+    unless a file read for the command defines the macro."""
     texts, found = {}, set()
 
-    def includes(path):
+    def read(path):
+        """A file's #includes, and the macros it defines."""
         if path not in texts:
             with open(path, encoding="utf-8", errors="replace") as f:
-                texts[path] = _INCLUDE.findall(f.read())
+                text = f.read()
+            texts[path] = _INCLUDE.findall(text), set(_DEFINE.findall(text))
         return texts[path]
+
+    def refuse(path, macro):
+        raise ValueError(f"{path} includes {macro}, which no -D of its "
+                         "compile command gives")
 
     for src, words in commands:
         dirs, defined, todo = [], {}, [src] if os.path.exists(src) else []
@@ -536,7 +549,7 @@ def included_headers(commands, build, is_ours):
                     todo.append(path)
             elif is_ours(path):
                 dirs.append(path)
-        seen = set()
+        seen, left_out = set(), {}
         while todo:
             path = os.path.realpath(todo.pop())
             if path in seen:
@@ -545,17 +558,21 @@ def included_headers(commands, build, is_ours):
             ours = is_ours(path)
             if ours and path != os.path.realpath(src):
                 found.add(path)
-            for name, macro in includes(path):
+            for guard, name, macro in read(path)[0]:
                 if macro and macro not in defined:
+                    if ours and guard != macro:
+                        refuse(path, macro)
                     if ours:
-                        raise ValueError(f"{path} includes {macro}, which no -D of its "
-                                         "compile command gives")
+                        left_out[macro] = path
                     continue
                 for place in [os.path.dirname(path)] + dirs:
                     at = os.path.join(place, name or defined[macro])
                     if os.path.isfile(at) and is_ours(at):
                         todo.append(at)
                         break
+        for macro, path in left_out.items():
+            if any(macro in read(p)[1] for p in seen):
+                refuse(path, macro)
     return sorted(found)
 
 
