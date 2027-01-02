@@ -30,6 +30,7 @@ import subprocess
 import tempfile
 import unittest
 
+import ref_coswid
 from test_tfm_fwu_facts import SPE_CONFIG, write_export
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,9 +61,24 @@ echo "$*" >>"$STUB/git.log"
 cat "$STUB/head"
 """
 
+# The build writes what the case put in $STUB/secure.body, and the tag-id of
+# the header the compile would have read, signed as MCUboot's tool signs it.
 CMAKE = """#!/bin/bash
 echo "$*" >>"$STUB/cmake.log"
-exit 0
+[ "$1" = --build ] && [ -f "$STUB/secure.py" ] || exit 0
+exec python3 -B "$STUB/secure.py" "$2"
+"""
+
+V3_SECURE = """import re, sys
+sys.path.insert(0, %r)
+from test_tfm_image_hash import signed_image
+build = sys.argv[1]
+with open(build + "/../alias-v3/alias_v3_id.h") as f:
+    tag = re.search("TAG_ID (.*)", f.read()).group(1)
+image = bytearray(signed_image(b"secure" + bytes(int(b, 16) for b in tag.split(","))))
+image[0x41] ^= %d
+with open(build + "/bin/tfm_s_signed.bin", "wb") as f:
+    f.write(image)
 """
 
 NM = """#!/bin/bash
@@ -424,14 +440,17 @@ class DummyDataTest(unittest.TestCase):
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
                    work_rel="work", dev=False, platform=PLATFORM, spe_config=SPE_CONFIG,
-                   ob_left=(), attest=ATTEST_YAML, holds=None, linked=LINKED, validated=0):
+                   ob_left=(), attest=ATTEST_YAML, holds=None, linked=LINKED, validated=0,
+                   v3=None, env=None, corrupt=0):
         """Runs the script with PLATFORM and the case's work directory
         (after --dev-inputs when dev), whose build exported spe_config and
         left the option-byte switches ob_left on (None: no compile record).
         attest is the pinned attestation manifest; holds gives an image of
         IMAGES its content (None: that image is not there), or is called with
         the signing keys' public halves for the same. linked is what the secure
-        image's link named (None: no map); validated is cyclonedx's status."""
+        image's link named (None: no map); validated is cyclonedx's status.
+        v3 is the board of --uccs-v3, env more of the environment, and corrupt
+        what one byte of the built secure image is changed by after its hash."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
@@ -468,11 +487,18 @@ class TfmBuildTest(unittest.TestCase):
         write(os.path.join(stub, "symbols"), "".join(s + "\n" for s in symbols))
         write(os.path.join(stub, "cmake.log"), "")
         write(os.path.join(stub, "git.log"), "")
-        env = dict(os.environ)
+        if v3:
+            write(os.path.join(stub, "secure.py"), V3_SECURE % (HERE, corrupt))
+            write(os.path.join(work, "build", "build.ninja"),
+                  "build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o\n"
+                  "  LINK_LIBRARIES = -lgcc\n")
+            # What an earlier build left.
+            write(os.path.join(work, "build", "bin", "tfm_s.coswid"), "stale")
+        env = dict(os.environ, **(env or {}))
         env["PATH"] = os.path.join(stub, "bin") + os.pathsep + env.get("PATH", "")
         env["STUB"] = stub
         if args is None:
-            args = ["--dev-inputs"] * dev + [platform, work]
+            args = ["--dev-inputs"] * dev + (["--uccs-v3", v3] if v3 else []) + [platform, work]
         proc = subprocess.run(["bash", SCRIPT] + args, env=env, capture_output=True,
                               text=True, timeout=60, cwd=cwd or root)
         with open(os.path.join(stub, "cmake.log"), encoding="utf-8") as f:
@@ -503,6 +529,70 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
         self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
                       proc.stdout)
+
+    def test_version_three_gives_the_secure_image_its_layer_and_reference(self):
+        proc, work, cmake_calls, _ = self.run_script(v3="mps2-an505", platform="arm/mps2/an521",
+                                                     env={"TFW_ALIAS_V3_VERSION": "9.8.7"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ids = os.path.join(work, "alias-v3")
+        args = self.configure(cmake_calls)
+        for want in ("-DTFW_DICE_UCCS_V3=ON", "-DTFW_HWMODEL_BOARD=0x000Au", "-DTFW_DICE_ID_DIR=" + ids):
+            self.assertIn(want, args)
+        self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
+        # The two headers alias_tmpl_v3.c reads, and the board number for the
+        # program that computes the expected certificate.
+        with open(os.path.join(ids, "alias_v3_id.h"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertRegex(text, r"(?m)^ \* tag name tfw:mps2-an505:tfm-s:9\.8\.7:[0-9a-f]{64}$")
+        self.assertIn(" * layers fw, s */", text)
+        self.assertIn('TFW_ALIAS_V3_SW_VERSION "9.8.7"', text)
+        self.assertNotIn(work, text)
+        with open(os.path.join(ids, "alias_v3_layout.h"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"(?m)^#define TFW_ALIAS_V3_SW_VERSION_LEN +5u$")
+        with open(os.path.join(ids, "cflags"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "-DTFW_HWMODEL_BOARD=0x000Au\n")
+        # The reference: the header's tag-id, and "s" alone, the signed image's hash.
+        tag = bytes(int(b, 16) for b in re.search("TAG_ID (.*)", text).group(1).split(","))
+        with open(os.path.join(work, "build", "bin", "tfm_s_signed.bin"), "rb") as f:
+            image = f.read()
+        reference = os.path.join(work, "build", "bin", "tfm_s.coswid")
+        with open(reference, "rb") as f:
+            self.assertEqual(f.read(), ref_coswid.reference(
+                tag, "9.8.7", [("s", hashlib.sha256(image[:0x40 + 6 + 16]).digest())]))
+        self.assertIn("reference: %s\n" % reference, proc.stdout)
+
+    def test_the_platform_and_kind_of_build_are_in_the_secure_tag_id(self):
+        tags = set()
+        for case in ({}, {"dev": True, "symbols": GOOD_SYMBOLS + [DEV_MARKER]},
+                     {"platform": "arm/mps3/an524"}, {"v3": "stm32h573i-dk"}):
+            proc, work, _, _ = self.run_script(**{"v3": "mps2-an505", "platform": "arm/mps2/an521", **case})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(os.path.join(work, "alias-v3", "alias_v3_id.h"), encoding="utf-8") as f:
+                tags.add(re.search("TAG_ID (.*)", f.read()).group(1))
+        self.assertEqual(len(tags), 4)
+
+    def test_a_secure_image_whose_hash_is_not_its_own_gets_no_reference(self):
+        proc, work, _, _ = self.run_script(v3="mps2-an505", platform="arm/mps2/an521", corrupt=1)
+        self.assertEqual((proc.returncode, "secure image:" in proc.stdout), (1, False))
+        self.assertIn("IMAGE_TLV_SHA256 is not the image's SHA-256", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(work, "build", "bin", "tfm_s.coswid")))
+
+    def test_version_three_needs_a_board_with_a_number_and_a_version(self):
+        for v3, env, why in (("no-such-board", {}, "no-such-board states no TFW_HWMODEL_BOARD"),
+                             ("../x", {}, "is not a board"),
+                             ("mps2-an505", {"TFW_ALIAS_V3_VERSION": "1 2"}, "the software version must be")):
+            with self.subTest(v3=v3, env=env):
+                proc, _, cmake_calls, _ = self.run_script(v3=v3, platform="arm/mps2/an521", env=env)
+                self.assertEqual((proc.returncode, cmake_calls), (1, []))
+                self.assertIn(why, proc.stderr)
+
+    def test_a_build_without_version_three_says_nothing_of_it(self):
+        proc, work, cmake_calls, _ = self.run_script(env={"TFW_ALIAS_V3_VERSION": "9.8.7"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([a for a in self.configure(cmake_calls) if re.search("UCCS|HWMODEL|ID_DIR", a)],
+                         ["-DTFW_DICE_UCCS_V3=OFF"])
+        self.assertFalse(os.path.exists(os.path.join(work, "alias-v3")))
+        self.assertNotIn("reference:", proc.stdout)
 
     def test_the_secure_image_gets_its_sbom(self):
         proc, work, _, _ = self.run_script()

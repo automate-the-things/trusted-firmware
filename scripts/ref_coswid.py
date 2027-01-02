@@ -371,15 +371,15 @@ def digest_lines(paths, roots):
     for path in paths:
         key = input_key(path, roots)
         if os.path.isabs(key):
-            raise ValueError(f"{path} is outside the checkout, the build directory, the "
-                             "application and ESP-IDF, so the tag-id has no name for it")
+            raise ValueError(f"{path} is outside the checkout and every --input-root, "
+                             "so the tag-id has no name for it")
         gone = os.path.islink(path) and not os.path.exists(path)
         lines[key] = "link to nothing" if gone else file_sha256(path)
     return [f"{key} {lines[key]}" for key in sorted(lines)]
 
 
 def compile_commands(build):
-    """ESP-IDF's compile_commands.json as [(source, [compiler, argument...])]:
+    """A CMake build's compile_commands.json as [(source, [compiler, argument...])]:
     a launcher in front of the compiler (ccache) is no part of what it
     compiles, and is dropped."""
     path = os.path.join(build, "compile_commands.json")
@@ -404,11 +404,11 @@ def link_settings(build):
     with open(path, encoding="utf-8") as f:
         for line in f:
             if line.startswith("build "):
-                inside = re.match(r"build \S+\.elf: \S*EXECUTABLE_LINKER", line) is not None
+                inside = re.match(r"build \S+\.(elf|axf): \S*EXECUTABLE_LINKER", line) is not None
             elif inside and re.match(r"  (FLAGS|LINK_FLAGS|LINK_LIBRARIES|LINK_PATH) = ", line):
                 out.append(line.strip())
     if not any(line.startswith("LINK_LIBRARIES") for line in out):
-        raise ValueError(f"{path} holds no link of an .elf with its libraries")
+        raise ValueError(f"{path} holds no link of an .elf or .axf with its libraries")
     return out
 
 
@@ -495,17 +495,163 @@ def esp_idf_identity(build, sdkconfig, trees, roots):
     return pathless("\n".join(text), named)
 
 
+# What TF-M's build reads beside sources and headers: CMake, the partitions'
+# manifests, the templates it writes sources from, and its tools.
+TFM_BUILD_SUFFIXES = (".cmake", "CMakeLists.txt", ".yaml", ".template", ".ld", ".py")
+
+_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+(?:["<]([^">\n]+)[">]|(\w+))', re.M)
+
+
+def included_headers(commands, build, is_ours):
+    """The checkout's headers that commands (compile_commands) reach, by the
+    text of each file and no preprocessor run: some of what TF-M's sources
+    include is written by the build, later. Every #include counts, whatever
+    conditional it is in, so a header may be named that the compiler leaves
+    out and never the other way round. is_ours tells a path in the checkout.
+    A file outside it is read for what it includes directly; what TF-M's own
+    headers hold is digested with its tree. An #include of a macro is followed
+    through the command's -D, and in the checkout refused without one."""
+    texts, found = {}, set()
+
+    def includes(path):
+        if path not in texts:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                texts[path] = _INCLUDE.findall(f.read())
+        return texts[path]
+
+    for src, words in commands:
+        dirs, defined, todo = [], {}, [src] if os.path.exists(src) else []
+        for i, word in enumerate(words[1:], 1):
+            m = re.match(r"(-I|-isystem|-iquote|-idirafter|-include|-D)=?(.*)", word, re.S)
+            if not m:
+                continue
+            option = m.group(1)
+            value = m.group(2) or (words[i + 1] if i + 1 < len(words) else "")
+            if option == "-D":
+                name, _, value = value.partition("=")
+                defined[name] = value = value.strip('"<>')
+            path = os.path.join(build, value)
+            if option in ("-D", "-include"):
+                if os.path.isfile(path) and is_ours(path):
+                    todo.append(path)
+            elif is_ours(path):
+                dirs.append(path)
+        seen = set()
+        while todo:
+            path = os.path.realpath(todo.pop())
+            if path in seen:
+                continue
+            seen.add(path)
+            ours = is_ours(path)
+            if ours and path != os.path.realpath(src):
+                found.add(path)
+            for name, macro in includes(path):
+                if macro and macro not in defined:
+                    if ours:
+                        raise ValueError(f"{path} includes {macro}, which no -D of its "
+                                         "compile command gives")
+                    continue
+                for place in [os.path.dirname(path)] + dirs:
+                    at = os.path.join(place, name or defined[macro])
+                    if os.path.isfile(at) and is_ours(at):
+                        todo.append(at)
+                        break
+    return sorted(found)
+
+
+def tfm_identity(build, trees, roots):
+    """The text the secure image's tag-id is drawn over (scripts/tfm-build.sh),
+    from a configured TF-M build directory, before anything in it compiles:
+    every compile command and the links' settings, MCUboot's settings for the
+    secure image, the bytes of each source, of the checkout's headers they
+    reach and of its build files under trees, of TF-M's headers and build
+    files and those of the libraries TF-M fetched into the build directory,
+    and the toolchain. BL2 is configured and built with the secure image, so
+    its inputs are among these. The non-secure image's are not: a new one
+    leaves the tag-id as it was.
+
+    Every path is named by its root. A source the build writes is named and
+    not read, as in esp_idf_identity."""
+    tfm = dict(roots).get("tfm")
+    if tfm is None:
+        raise ValueError("--tfm-build needs --input-root tfm=DIR")
+    roots = [(n, p) for name, d in roots + [("build", build)]
+             for n, p in ((name, d), (name, os.path.realpath(d)))]
+    commands = [(src, [shutil.which(words[0]) or words[0]] + words[1:])
+                for src, words in compile_commands(build)]
+    compilers = {}
+    for _, words in commands:
+        compilers.setdefault(words[0], words[1:])
+    named = roots + [("toolchain", os.path.dirname(os.path.dirname(c))) for c in compilers]
+    made = os.path.realpath(build) + os.sep
+    fetched = os.path.join(made, "lib", "ext")
+    libraries = [os.path.join(fetched, d) for d in sorted(os.listdir(fetched)) if d.endswith("-src")] \
+        if os.path.isdir(fetched) else []
+    outside = [os.path.realpath(d) + os.sep for _, d in roots]
+    checkout = os.path.realpath(os.getcwd()) + os.sep
+
+    def is_ours(path):
+        path = os.path.realpath(path) + os.sep
+        return path.startswith(checkout) and not path.startswith(tuple(outside))
+
+    files = [src for src, _ in commands if not os.path.realpath(src).startswith(made)
+             or os.path.realpath(src).startswith(tuple(d + os.sep for d in libraries))]
+    files += included_headers(commands, build, is_ours)
+    for tree in trees:
+        files += tree_files(tree, TFM_BUILD_SUFFIXES)
+    for tree in [tfm] + libraries:
+        files += tree_files(tree, HEADER_SUFFIXES + TFM_BUILD_SUFFIXES)
+    # The non-secure image is signed with settings of its own, by another
+    # recipe (scripts/tfm-ns-sign.sh).
+    with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8") as f:
+        signing = sorted(line.strip() for line in f
+                         if re.match(r"MCUBOOT_\w+:", line) and "_NS:" not in line)
+    text = ["commands"] + sorted({pathless(json.dumps([os.path.basename(words[0])] + words[1:],
+                                                      ensure_ascii=False), named)
+                                  for _, words in commands}) \
+        + ["signing"] + signing \
+        + ["link"] + link_settings(build) \
+        + ["tools"] + [line for c in sorted(compilers, key=os.path.basename)
+                       for line in compiler_lines(c, compilers[c])] \
+        + ["files"] + digest_lines(files, roots)
+    return pathless("\n".join(text), named)
+
+
 L0_SEAL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                        "boot", "hal", "esp32", "l0_seal.py")
 
 
-def load_l0_seal():
-    """boot/hal/esp32/l0_seal.py, which knows the sealed image's layout. It
-    needs cryptography, which ESP-IDF's Python carries."""
-    spec = importlib.util.spec_from_file_location("l0_seal", L0_SEAL)
+TFM_IMAGE_HASH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tfm-image-hash.py")
+
+
+def load_script(path):
+    """The script at path as a module. boot/hal/esp32/l0_seal.py, which knows
+    the sealed image's layout, needs cryptography, which ESP-IDF's Python
+    carries; scripts/tfm-image-hash.py knows MCUboot's and needs nothing."""
+    name = os.path.basename(path)[:-len(".py")].replace("-", "_")
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def signed_measurement(fs_name, path, tag_id):
+    """The hash BL2 verifies the signed image at path by and records for it,
+    which the certificate states as layer fs_name: computed here over the
+    signed bytes, and refused where the image carries another
+    (IMAGE_TLV_SHA256). The secure image, whose layer is "s", holds the
+    tag-id it puts in the evidence, so one without tag_id is another build's;
+    the non-secure image puts none there and holds none."""
+    script = load_script(TFM_IMAGE_HASH)
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        digest = script.image_hash(data)
+    except script.ImageError as e:
+        raise ValueError(f"{path}: {e}") from None
+    if fs_name == "s" and tag_id not in data:
+        raise ValueError(f"{path} does not carry the tag-id {tag_id.hex()}: it is another build's")
+    return digest
 
 
 def sealed_measurement(path, tag_id):
@@ -516,7 +662,7 @@ def sealed_measurement(path, tag_id):
     sealing changes the digest, and so is one that does not carry tag_id: the
     reference would describe another build's image."""
     try:
-        l0_seal = load_l0_seal()
+        l0_seal = load_script(L0_SEAL)
     except ImportError as e:
         raise ValueError(f"--sealed-image needs ESP-IDF's Python: {e}") from None
     with open(path, "rb") as f:
@@ -777,7 +923,14 @@ def main(argv=None):
                     help="with --esp-idf-build: the sdkconfig it was configured with")
     ap.add_argument("--input-tree", action="append", default=[], metavar="DIR",
                     help="with --esp-idf-build: a directory whose headers are part of the "
-                         "build's identity")
+                         "build's identity; with --tfm-build: one whose build files are")
+    ap.add_argument("--tfm-build", metavar="DIR",
+                    help="with --id-header: a configured TF-M build directory, whose compile "
+                         "commands, sources, links and tools are part of the secure image's "
+                         "identity (with --identity-env and --input-root tfm=DIR)")
+    ap.add_argument("--signed-image", action="append", default=[], metavar="FS=FILE",
+                    help="with --from-header: an image signed for MCUboot, whose "
+                         "IMAGE_TLV_SHA256, checked against its bytes, is the layer's digest")
     ap.add_argument("--sealed-image", metavar="FILE",
                     help="with --from-header: the ESP32 image layer 0's sealer wrote; its "
                          "measurement is the \"fw\" layer")
@@ -808,9 +961,19 @@ def main(argv=None):
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
         return write_or_refuse(a.layout_header, text.encode("ascii"))
-    if a.esp_idf_build is None and (a.sdkconfig is not None or a.input_tree):
+    if a.esp_idf_build is None and (a.sdkconfig is not None
+                                    or a.input_tree and a.tfm_build is None):
         print("ref_coswid: --sdkconfig and --input-tree need --esp-idf-build",
               file=sys.stderr)
+        return 2
+    if a.esp_idf_build is not None and a.tfm_build is not None:
+        print("ref_coswid: --esp-idf-build and --tfm-build are exclusive", file=sys.stderr)
+        return 2
+    if a.tfm_build is not None and not (a.id_header and a.identity_env):
+        print("ref_coswid: --tfm-build needs --id-header and --identity-env", file=sys.stderr)
+        return 2
+    if a.signed_image and a.from_header is None:
+        print("ref_coswid: --signed-image needs --from-header", file=sys.stderr)
         return 2
     if a.esp_idf_build is not None and not (a.id_header and a.identity_env and a.sdkconfig):
         print("ref_coswid: --esp-idf-build needs --id-header, --identity-env and --sdkconfig",
@@ -861,6 +1024,8 @@ def main(argv=None):
                 if a.esp_idf_build:
                     identity += "\nesp-idf=" + esp_idf_identity(a.esp_idf_build, a.sdkconfig,
                                                                 a.input_tree, roots)
+                if a.tfm_build:
+                    identity += "\ntf-m=" + tfm_identity(a.tfm_build, a.input_tree, roots)
                 name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
                                       ordered=a.object, linked=linked)
             except (OSError, ValueError) as e:
@@ -897,6 +1062,11 @@ def main(argv=None):
     try:
         if a.sealed_image is not None:
             layers.insert(0, ("fw", sealed_measurement(a.sealed_image, tag_id)))
+        for spec in reversed(a.signed_image):
+            fs_name, eq, path = spec.partition("=")
+            if not (eq and fs_name and path):
+                raise ValueError(f"--signed-image wants FS=FILE, not {spec!r}")
+            layers.insert(0, (fs_name, signed_measurement(fs_name, path, tag_id)))
         tag = reference(tag_id, version, layers)
     except (OSError, ValueError) as e:
         print(f"ref_coswid: {e}", file=sys.stderr)

@@ -32,7 +32,6 @@ target_sources(tfm_app_rot_partition_tfw_dice
         dice_crypto_psa.c
         ${TFW_ROOT}/src/tz/dice_core.c
         ${TFW_ROOT}/src/caps/alias.c
-        ${TFW_ROOT}/src/caps/alias_tmpl_v1.c
         ${TFW_ROOT}/src/caps/csr.c
         ${TFW_ROOT}/src/caps/tmpl.c
         ${TFW_ROOT}/src/caps/uccs.c
@@ -75,6 +74,29 @@ if (TFW_DICE_DEV_INPUTS)
     target_sources(tfm_app_rot_partition_tfw_dice PRIVATE dice_inputs_dev.c)
 else()
     target_sources(tfm_app_rot_partition_tfw_dice PRIVATE dice_inputs_none.c)
+endif()
+
+# The certificate's claims set: version 1, or version 3 with the secure image
+# as the layer "s" beside "fw" (scripts/tfm-build.sh --uccs-v3, make
+# tfm-secure ALIAS_UCCS_V3=1). TFW_DICE_ID_DIR holds the two headers the
+# script writes for alias_tmpl_v3.c, this image's tag-id and version and the
+# lengths that follow from them; TFW_HWMODEL_BOARD is the board's number.
+option(TFW_DICE_UCCS_V3 "DICE partition: version 3 claims set with the secure layer" OFF)
+if (TFW_DICE_UCCS_V3)
+    target_sources(tfm_app_rot_partition_tfw_dice
+        PRIVATE
+            ${TFW_ROOT}/src/caps/alias_tmpl_v3.c
+            ${TFW_ROOT}/src/caps/uccs_v3.c
+            ${TFW_ROOT}/src/core/writer16.c
+    )
+    target_compile_definitions(tfm_app_rot_partition_tfw_dice
+        PRIVATE
+            TFW_ALIAS_TMPL_HEADER="alias_tmpl_v3_s.h"
+            TFW_HWMODEL_BOARD=${TFW_HWMODEL_BOARD}
+    )
+    target_include_directories(tfm_app_rot_partition_tfw_dice PRIVATE ${TFW_DICE_ID_DIR})
+else()
+    target_sources(tfm_app_rot_partition_tfw_dice PRIVATE ${TFW_ROOT}/src/caps/alias_tmpl_v1.c)
 endif()
 
 # psa_crypto_config: the PSA Crypto client configuration that
