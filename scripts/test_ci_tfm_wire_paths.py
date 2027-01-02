@@ -6,7 +6,8 @@ touches only an input the filter misses leaves the tfm output false and the
 QEMU wire suite does not run. scripts/tfm-qemu-wire-ci.sh builds tfwctl
 (sdk/go/cmd/tfwctl/ through mk/go.mk), the firmware dispatch (mk/firmware.mk)
 and drives test/integration/cortex-m/qemu_tfm_wire_test.sh, which runs
-test/integration/cortex-m/qmp_pty.py.
+test/integration/cortex-m/qmp_pty.py. The target then runs
+scripts/tfm-wire-layers.sh, which runs test/tfm/change_secure_byte.py.
 
     W1  TFM_PATHS selects each wire-run input
     W2  every literal file TFM_PATHS names exists
@@ -29,6 +30,8 @@ WIRE_INPUTS = (
     "test/integration/cortex-m/qmp_pty.py",
     "test/integration/cortex-m/qemu_tfm_wire_test.sh",
     "scripts/tfm-qemu-wire-ci.sh",
+    "scripts/tfm-wire-layers.sh",
+    "test/tfm/change_secure_byte.py",
     "scripts/test_qemu_tfm_wire_args.py",
 )
 
