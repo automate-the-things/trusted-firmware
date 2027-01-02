@@ -22,6 +22,24 @@ CLASS = {"classical": "", "hybrid": " -DTFW_SUIT_PQ_ALG=-46"}
 IMAGE = b"the stand-in image"
 MAKE_ID = "stand-in-make"
 OUTPUTS = ("suit-manifest", "suit-tbs", "suit-tbs-pq", "suit")
+# The longest envelope is 2157 bytes of the limit's 2176 with a second signature of 1776
+# (test/unit/test_suit_hybrid.c), so 19 more is the longest signature that fits.
+PQ_SIG_FITS = 1776 + 2176 - 2157
+
+
+class EnvelopeLimit(unittest.TestCase):
+    def test_a_second_signature_too_long_for_the_limit_does_not_compile(self):
+        def compiled(sig_max):
+            return subprocess.run(
+                [os.environ.get("CC", "cc"), "-std=c11", "-fsyntax-only", "-Iinclude",
+                 "-Isrc/core", "-DTFW_SUIT_PQ_ALG=-46", f"-DTFW_SUIT_PQ_SIG_MAX={sig_max}u",
+                 "src/core/suit_sig_hybrid.c"],
+                cwd=ROOT, capture_output=True, text=True)
+        got = compiled(PQ_SIG_FITS)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        got = compiled(PQ_SIG_FITS + 1)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("fits TFW_SUIT_ENVELOPE_LIMIT", got.stderr)
 
 
 class SuitRules(unittest.TestCase):

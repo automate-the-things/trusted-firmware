@@ -55,7 +55,8 @@
 #define TFW_SUIT_ID_LEN       16u
 #define TFW_SUIT_DIGEST_LEN   32u
 /* The largest envelope any board reads: a hybrid one with TFW_SUIT_PQ_SIG_MAX
- * bytes of second signature and both key ids is 2084 bytes. */
+ * bytes of second signature, and every other member at its longest, is 2157
+ * bytes. */
 #define TFW_SUIT_ENVELOPE_LIMIT 2176u
 /* The largest envelope this board reads. A classical one is about 230 bytes
  * with a key id; anything past this is refused before a byte of it is parsed. */
