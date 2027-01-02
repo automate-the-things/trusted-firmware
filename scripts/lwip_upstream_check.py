@@ -19,10 +19,12 @@ Exit 0 with "PASS" when every file matches. Exit 1 with "FAIL" naming each
 difference. When the upstream host cannot be reached, exit 0 with a
 "SKIP (<reason>)" summary: nothing was compared, and the line says so. A host
 that answers but lacks the commit is a FAIL, not a skip, and so is an archive
-host that answers with an HTTP error status, or whose TLS fails in any way
-other than a timeout: a certificate that does not verify, or an answer that is
-not TLS. A vendored dir with no file under src/ is a FAIL, found before any
-network is tried, so it is never a SKIP.
+host that answers with an HTTP error status, or whose TLS fails with an error
+of its own: a certificate that does not verify, an answer that is not TLS, or a
+connection closed in the middle of the handshake. A timeout and a connection
+reset during the handshake are no answer, so they are a SKIP. A vendored dir
+with no file under src/ is a FAIL, found before any network is tried, so it is
+never a SKIP.
 """
 import hashlib
 import io
@@ -92,7 +94,8 @@ def fetch_archive(url):
 def answered_wrong(e):
     """Whether e, raised by fetch_archive, shows a host that was reached and
     answered with an HTTP error status or a TLS error. A timeout during TLS
-    is no answer, whether it is a TimeoutError or an SSLError saying so."""
+    is no answer, whether it is a TimeoutError or an SSLError saying so, and
+    neither is a connection reset, which is no SSLError."""
     if isinstance(e, urllib.error.HTTPError):
         return True
     why = e.reason if isinstance(e, urllib.error.URLError) else e

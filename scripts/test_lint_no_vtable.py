@@ -76,14 +76,28 @@ class LintNoVtableTest(unittest.TestCase):
                      "void f(void) { g(&(struct ops){ (tfw_hal_gpio_read) }); }",
                      "struct ops o = { .read = &(tfw_hal_gpio_read) };", "fn_t f = &((tfw_hal_gpio_read));",
                      "fn_t f = (&(tfw_hal_gpio_read));", "fn_t f = (fn_t)&(tfw_hal_gpio_read);",
-                     "fn_t f(void) { return &(tfw_hal_gpio_read); }"):
+                     "fn_t f(void) { return &(tfw_hal_gpio_read); }",
+                     "fn_t f(void) { return (tfw_hal_gpio_read); }",
+                     "fn_t f(void) { return ((tfw_hal_gpio_read)); }"):
+            with self.subTest(line=line):
+                self.write("src/core/plant.c", "\n" + line + "\n")
+                self.refused("src/core/plant.c:2: hal-address")
+
+    def test_a_parenthesised_name_after_a_cast_is_refused(self):
+        for line in ("fn_t f = (fn_t)(tfw_hal_gpio_read);", "fn_t f = (const fn_t)((tfw_hal_gpio_read));",
+                     "void *f = (void *)(tfw_hal_gpio_read);", "void *f = (void *const)(tfw_hal_gpio_read);",
+                     "void *f = (void *)(fn_t)(tfw_hal_gpio_read);",
+                     "fn_t f = (uint8_t (*)(uint8_t))(tfw_hal_gpio_read);",
+                     "fn_t t[] = { (fn_t)(tfw_hal_gpio_read) };", "fn_t f = (fn_t)(*tfw_hal_gpio_read);",
+                     "fn_t f(void) { return (fn_t)(tfw_hal_gpio_read); }",
+                     "#define READ (fn_t)(tfw_hal_gpio_read)"):
             with self.subTest(line=line):
                 self.write("src/core/plant.c", "\n" + line + "\n")
                 self.refused("src/core/plant.c:2: hal-address")
 
     def test_a_dereferenced_name_that_is_not_a_call_is_refused(self):
         """After a comma, (*name)(x) may be a declarator: it is not taken for a call."""
-        for line in ("fn_t f = (*tfw_hal_gpio_read);", "fn_t f = (**tfw_hal_gpio_read);",
+        for line in ("fn_t f = (*tfw_hal_gpio_read);", "fn_t f = ((*tfw_hal_gpio_read));", "fn_t f = (**tfw_hal_gpio_read);",
                      "fn_t f = &(*tfw_hal_gpio_read);", "x = (a * tfw_hal_gpio_read)(p);",
                      "fn_t f = *tfw_hal_gpio_read;", "int a, (*tfw_hal_gpio_read)(uint8_t);",
                      "int a, ((*tfw_hal_gpio_read)(uint8_t));", "#define READ (*tfw_hal_gpio_read)(uint8_t)"):
@@ -100,7 +114,14 @@ class LintNoVtableTest(unittest.TestCase):
                      "x = (mask) & (tfw_hal_gpio_read(p));", "x = t[0] & (0 != tfw_hal_gpio_read);",
                      "x = a && (0 != tfw_hal_gpio_read);", "any(&(tfw_hal_gpio_read), 1);",
                      "(tfw_hal_gpio_read)(p);", "any((tfw_hal_gpio_read), 1);", "any((1), tfw_hal_gpio_read);",
-                     "any(1, (tfw_hal_gpio_read));", "x = (any(1, (tfw_hal_gpio_read)));"):
+                     "any(1, (tfw_hal_gpio_read));", "x = (any(1, (tfw_hal_gpio_read)));",
+                     "return (tfw_hal_gpio_read(p));", "return (tfw_hal_gpio_read)(p);",
+                     "return ((*tfw_hal_gpio_read))(p);", "return (any(tfw_hal_gpio_read, 1));",
+                     "(void)(tfw_hal_gpio_read(p));", "(void)(tfw_hal_gpio_read)(p);",
+                     "x = (uint16_t)(1 + tfw_hal_gpio_read(p));", "x = (uint8_t)(*tfw_hal_gpio_read)(p);",
+                     "any((fn_t)(tfw_hal_gpio_read), 1);", "if (a) (tfw_hal_gpio_read)(p);",
+                     "(*any)(tfw_hal_gpio_read);", "(s->any)(tfw_hal_gpio_read);",
+                     "x = (a * b) + any(tfw_hal_gpio_read);"):
             with self.subTest(line=line):
                 self.write("src/core/ok.c", "void f(void) { " + line + " }\n")
                 rc, out = self.lint()
