@@ -760,13 +760,39 @@ class UnderTfm(unittest.TestCase):
 
     def test_an_include_the_compile_command_does_not_give_is_refused(self):
         # Left out, a header could change under the same tag-id.
-        self.put("repo/src/tz/core.h", "#include OTHER\n")
-        err = self.run_tool("--id-header", self.secure_id, "--secure", "--tag-name", "n",
-                            "--version", VERSION, "--identity-env", "TFW_ID",
-                            "--tfm-build", os.path.join(self.dir, "work", "build"),
-                            "--input-root", "tfm=" + os.path.join(self.dir, "work", "tf-m"), rc=2)
-        self.assertIn("includes OTHER, which no -D of its compile command gives", err)
-        self.assertFalse(os.path.exists(self.secure_id))
+        guarded = "#ifdef OTHER\n#include OTHER\n#endif\n"
+        for name, text in (("no guard", "#include OTHER\n"),
+                           ("the guard of another macro", "#ifdef ANOTHER\n#include OTHER\n#endif\n"),
+                           ("the opposite guard", "#ifndef OTHER\n#include OTHER\n#endif\n"),
+                           ("guarded once, then not", guarded + "#include OTHER\n"),
+                           ("defined by a file", '#define OTHER "deep.h"\n' + guarded)):
+            with self.subTest(name):
+                self.put("repo/src/tz/core.h", text)
+                err = self.run_tool("--id-header", self.secure_id, "--secure", "--tag-name", "n",
+                                    "--version", VERSION, "--identity-env", "TFW_ID",
+                                    "--tfm-build", os.path.join(self.dir, "work", "build"),
+                                    "--input-root", "tfm=" + os.path.join(self.dir, "work", "tf-m"), rc=2)
+                self.assertIn("includes OTHER, which no -D of its compile command gives", err)
+                self.assertFalse(os.path.exists(self.secure_id))
+
+    def test_an_include_under_its_own_macros_guard_follows_the_compile_command(self):
+        # include/tfw/config.h names the board's header so, and the secure image has no board header.
+        self.put("repo/src/tz/core.h", "#ifdef BOARD\n#include BOARD\n#endif\n")
+        self.put("repo/include/board.h", "#define G 1\n")
+        without = self.secure_tag()
+        self.put("repo/include/board.h", "#define G 2\n")
+        self.assertEqual(without, self.secure_tag())
+        self.commands('-DBOARD=\\"board.h\\"')
+        given = self.secure_tag()
+        self.put("repo/include/board.h", "#define G 3\n")
+        self.assertNotEqual(given, self.secure_tag())
+
+    def test_the_configuration_header_is_read_without_a_board(self):
+        config = os.path.join(ROOT, "include", "tfw", "config.h")
+        said = ["cc", '-DTFW_ALIAS_TMPL_HEADER="alias_tmpl_v3_s.h"',
+                "-I" + os.path.join(ROOT, "include"), "-I" + os.path.join(ROOT, "src", "caps")]
+        found = ref_coswid.included_headers([(config, said)], ROOT, lambda p: p.startswith(ROOT + os.sep))
+        self.assertNotIn("board_profile.h", [os.path.basename(p) for p in found])
 
     def test_the_tfm_build_is_taken_only_where_it_means_something(self):
         build = os.path.join(self.dir, "work", "build")
