@@ -21,13 +21,9 @@ _Static_assert(TFW_RP_OTP_PAGE_IS_FREE(PAGE),
 
 typedef int (*rp_otp_access_fn)(uint8_t *buf, uint32_t buf_len, uint32_t row_and_flags);
 
-/* The byte a lock row's three copies vote for (§13.5.1). */
-static uint32_t voted(uint32_t row)
-{
-    uint32_t b = row >> 8, c = row >> 16;
-
-    return ((row & b) | (row & c) | (b & c)) & 0xFFu;
-}
+/* The bit the last lock adds to the first, in the three copies. */
+#define LAST_LOCK_BITS \
+    tfw_rp_otp_lock_row_value(TFW_RP_OTP_LOCK_FINAL ^ TFW_RP_OTP_LOCK_NS_BL_CLOSED)
 
 /* Programs all three copies of LOCK1 and reads them back. A write only sets
  * bits, so a lock word a power loss tore is completed by the same write. */
@@ -114,14 +110,16 @@ tfw_status_t rp_otp_provision(void)
     rp_otp_access_fn    otp_access = (rp_otp_access_fn)tfw_rp_rom_func(TFW_RP_ROM_OTP_ACCESS);
     rp_otp_page_state_t state;
     uint32_t            lock[2]; /* LOCK0, LOCK1 */
+    uint32_t            missing;
 
     if (otp_access == NULL) {
         return TFW_ERR_UNSUPPORTED;
     }
+    /* The rows are judged as they are, not by the vote of their copies. */
     state = rp_otp_page_state(PAGE);
     if (state == RP_OTP_PAGE_REFUSED ||
         otp_access((uint8_t *)lock, sizeof lock, tfw_rp_otp_lock0_row(PAGE)) != 0 ||
-        voted(lock[0]) != 0u) {
+        lock[0] != 0u) {
         return TFW_ERR_BAD_STATE;
     }
     if (state == RP_OTP_PAGE_BLANK) {
@@ -130,14 +128,13 @@ tfw_status_t rp_otp_provision(void)
                    ? write_page(otp_access)
                    : TFW_ERR_BAD_STATE;
     }
-    /* Whole: a power loss can have taken the last lock. Two of its three
-     * copies are enough, and after the reset the part takes no third. */
-    switch (voted(lock[1])) {
-    case TFW_RP_OTP_LOCK_NS_BL_CLOSED:
-        return write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
-    case TFW_RP_OTP_LOCK_FINAL:
-        return TFW_ERR_PROTECTED_REGION;
-    default:
+    /* Whole, so the first lock had read back in every copy. A power loss can
+     * have taken the last one. Two of its three copies are enough (§13.5.1),
+     * and after the reset the part takes no third. */
+    missing = lock[1] ^ tfw_rp_otp_lock_row_value(TFW_RP_OTP_LOCK_FINAL);
+    if ((missing & ~LAST_LOCK_BITS) != 0u) {
         return TFW_ERR_BAD_STATE;
     }
+    return (missing & (missing - 1u)) == 0u ? TFW_ERR_PROTECTED_REGION
+                                            : write_lock(otp_access, TFW_RP_OTP_LOCK_FINAL);
 }

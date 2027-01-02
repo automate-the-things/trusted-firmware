@@ -445,6 +445,59 @@ static void test_a_lock_word_of_another_use_is_refused(void)
     assert_refused(TFW_ERR_BAD_STATE);
 }
 
+/* A new part with a whole secret on the page and these two lock rows. */
+static void part_with_locks(const rows_t *whole, uint32_t lock0, uint32_t lock1)
+{
+    uint32_t i;
+
+    new_part();
+    for (i = 0u; i < PAGE_ROWS; i++) {
+        write_raw(PAGE_FIRST + i, whole->row[i]);
+    }
+    write_raw(LOCK0, lock0);
+    write_raw(LOCK1, lock1);
+    restart();
+}
+
+/* One copy of three loses the vote, and is still a bit nobody here wrote. */
+static void test_a_key_bit_in_one_copy_is_refused(void)
+{
+    uint32_t bit;
+    rows_t   whole;
+
+    TEST_ASSERT_EQUAL(TFW_OK, rp_otp_provision());
+    whole = rows_now();
+    for (bit = 0u; bit < 24u; bit++) {
+        new_part();
+        write_raw(LOCK0, 1uL << bit);
+        restart();
+        assert_refused(TFW_ERR_BAD_STATE);
+
+        part_with_locks(&whole, 1uL << bit, 0x3C3C3Cu);
+        assert_refused(TFW_ERR_BAD_STATE);
+    }
+}
+
+/* The secret was written only after the first lock read back in all three
+ * copies, so a whole page that differs from it in one is not the sequence's.
+ * Only the last lock's bit, 0 of each copy, can be missing. */
+static void test_a_whole_page_with_one_wrong_lock_copy_is_refused(void)
+{
+    uint32_t bit;
+    rows_t   whole;
+
+    TEST_ASSERT_EQUAL(TFW_OK, rp_otp_provision());
+    whole = rows_now();
+    for (bit = 0u; bit < 24u; bit++) {
+        if (bit % 8u != 0u) {
+            part_with_locks(&whole, 0u, 0x3C3C3Cu ^ (1uL << bit));
+            assert_refused(TFW_ERR_BAD_STATE);
+            part_with_locks(&whole, 0u, 0x3D3D3Du ^ (1uL << bit));
+            assert_refused(TFW_ERR_BAD_STATE);
+        }
+    }
+}
+
 /* ---- Failures with the power on */
 
 static void test_a_failed_read_back_is_reported_and_locked(void)
@@ -599,6 +652,8 @@ int main(void)
     RUN_TEST(test_a_second_write_is_refused_before_anything_is_drawn);
     RUN_TEST(test_a_torn_page_is_refused);
     RUN_TEST(test_a_lock_word_of_another_use_is_refused);
+    RUN_TEST(test_a_key_bit_in_one_copy_is_refused);
+    RUN_TEST(test_a_whole_page_with_one_wrong_lock_copy_is_refused);
     RUN_TEST(test_a_failed_read_back_is_reported_and_locked);
     RUN_TEST(test_every_call_of_the_rom_that_fails_is_reported);
     RUN_TEST(test_a_page_not_shown_blank_after_a_failed_write_is_locked);
