@@ -35,6 +35,7 @@ docs/device-provisioning/engineering.md is the page.
 import concurrent.futures
 import fnmatch
 import os
+import re
 import subprocess
 import sys
 
@@ -128,6 +129,18 @@ def check_bake(bakes):
     return fails
 
 
+def provision_of(words):
+    """The one value words assign to PROVISION, 0 or 1, or None for no
+    assignment. make takes the last of two, so a second one, or any other
+    value, is refused rather than read."""
+    values = [w for w in words if re.match(r"PROVISION[:+?!]*=", w)]
+    if not values:
+        return None
+    if len(values) > 1 or values[0] not in ("PROVISION=0", JIG_ROW):
+        raise RuntimeError(f"{' '.join(words)}: PROVISION must be assigned once, as 0 or 1")
+    return int(values[0] == JIG_ROW)
+
+
 def plan(boards, matrix_rows, unprovisioned=frozenset()):
     """The make variable sets to ask about, one list of words each.
 
@@ -136,9 +149,10 @@ def plan(boards, matrix_rows, unprovisioned=frozenset()):
     its own variables keeps them and varies PROVISION only; a row that is
     itself a jig image (PROVISION=1) is asked as it stands, once: not as a
     production image, and not again where its board's tier is asked as a jig
-    already. A plain board and tier is asked as the board defaults it and,
-    where the board names a controller, with ETH=0 and ETH=1 as well.
-    The example application goes on each board's first tier.
+    already. So is a row that says PROVISION=0. One that assigns PROVISION
+    twice, or another value, is refused. A plain board and tier is asked as
+    the board defaults it and, where the board names a controller, with ETH=0
+    and ETH=1 as well. The example application goes on each board's first tier.
     unprovisioned holds the (board, tier) pairs the build says have no
     provisioning backend (provision-backend prints "none"): their PROVISION=1
     is an $(error), so they are asked as production images only -- which is
@@ -153,19 +167,19 @@ def plan(boards, matrix_rows, unprovisioned=frozenset()):
                 bases.append([f"BOARD={board}", f"CRYPTO={tier}"] + eth)
         if tiers:
             bases.append([f"BOARD={board}", f"CRYPTO={tiers[0]}", f"APP_DIR={APP_EXAMPLE}"])
-    jigs = []
+    fixed = []
     for row in matrix_rows:
         if len(row) > 2:
             words = [f"BOARD={row[0]}", f"CRYPTO={row[1]}"] + row[2:]
-            (jigs if JIG_ROW in row else bases).append(words)
+            (bases if provision_of(words) is None else fixed).append(words)
     out = []
     for base in bases:
         pair = (base[0].split("=", 1)[1], base[1].split("=", 1)[1])
         for p in ((0,) if pair in unprovisioned else (0, 1)):
             out.append(base + [f"PROVISION={p}"])
-    for jig in jigs:
-        if jig not in out:
-            out.append(jig)
+    for words in fixed:
+        if words not in out:
+            out.append(words)
     return out
 
 
@@ -201,7 +215,7 @@ def ask(variables, root=ROOT):
     lines = out.split("\n")
     if len(lines) != 4 or lines[3] != "":
         raise RuntimeError(f"make {' '.join(variables)}: expected 3 lines, got {len(lines) - 1}")
-    provision = 1 if JIG_ROW in variables else 0
+    provision = provision_of(variables) or 0
     return (" ".join(variables), provision, lines[0].split(), lines[1].split(), lines[2].split())
 
 

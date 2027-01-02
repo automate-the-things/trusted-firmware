@@ -124,6 +124,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# A TZ=1 build is a split image (tz-size-check's), which has no one application slot to
 	@# measure: refused before anything is staged (review #1688).
 	@$(if $(filter 1,$(TZ)),echo "provenance: TZ=1 builds a split secure and non-secure image that provenance-one does not measure: nothing published" >&2; exit 1,:)
+	@$(if $(filter 1,$(PROVISION)),echo "provenance: PROVISION=1: a provisioning image is not for release: nothing published" >&2; exit 1,:)
 	@mkdir -p $(REL_DIR)
 	@if [ "$(filter 1,$(ALIAS_UCCS_V3))" = 1 ]; then \
 	   hv=$$($(ID_HEADER_VERSION) $(ALIAS_V3_ID_H)) || exit 1; \
@@ -309,6 +310,7 @@ sbom-write = (set -e; rm -f "$(1)"; t=$$(mktemp -d "$(1).XXXXXX"); trap 'rm -rf 
 sbom-one: export TFW_REL_VERSION = $(value VERSION)
 sbom-one: $(TARGET).elf
 	@$(if $(filter 1,$(TZ)),echo "sbom: TZ=1 links TF-M libraries that no .d file names: nothing written" >&2; exit 1,:)
+	@$(if $(filter 1,$(PROVISION)),echo "sbom: PROVISION=1: a provisioning image is not for release: nothing written" >&2; exit 1,:)
 	@mkdir -p $(REL_DIR)
 	@$(call sbom-write,$(REL_DIR)/$(REL_NAME).cdx.json,--name "$(REL_NAME)" --cc "$(ARCH_CC)" \
 	   --libc "$(ARCH_LIBC)" $(patsubst %.o,%.d,$(FW_OBJS) $(APP_FW_OBJS)),$(CYCLONEDX) validate \

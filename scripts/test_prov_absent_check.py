@@ -144,6 +144,23 @@ class Plan(unittest.TestCase):
         self.assertEqual(got.count(["BOARD=n", "CRYPTO=soft", "PROVISION=1"]), 1)
         self.assertIn(["BOARD=n", "CRYPTO=soft", "PROVISION=0"], got)
 
+    def test_a_row_that_says_production_is_asked_once_as_one(self):
+        got = pac.plan({}, [["n", "soft", "ETH=1", "PROVISION=0"]])
+        self.assertEqual(got, [["BOARD=n", "CRYPTO=soft", "ETH=1", "PROVISION=0"]])
+
+    def test_a_row_make_could_read_otherwise_is_refused(self):
+        # make takes the last of two assignments: the first row is a
+        # production image, whatever its first PROVISION says.
+        for words in (["PROVISION=1", "PROVISION=0"], ["PROVISION=0", "PROVISION=1"],
+                      ["PROVISION=1", "ETH=1", "PROVISION=1"], ["PROVISION=1", "PROVISION:=0"],
+                      ["PROVISION=2"], ["PROVISION="], ["PROVISION:=1"]):
+            with self.subTest(words=words):
+                with self.assertRaisesRegex(RuntimeError, "PROVISION must be assigned once"):
+                    pac.plan({}, [["n", "soft", *words]])
+                with mock.patch.object(pac, "make", return_value="a.c\n-DX\nboot/boot_main.c\n"):
+                    with self.assertRaisesRegex(RuntimeError, "PROVISION must be assigned once"):
+                        pac.ask(["BOARD=n", "CRYPTO=soft", *words])
+
     def test_a_tier_with_no_provisioning_backend_is_asked_as_production_only(self):
         got = pac.plan({"m": (["soft", "optiga"], "")}, [["m", "optiga", "ETH=1"]],
                        frozenset({("m", "optiga")}))
