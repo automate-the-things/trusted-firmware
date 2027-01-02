@@ -37,6 +37,9 @@ static size_t slurp(const char *path, uint8_t *buf, size_t cap)
     if (!feof(f) && fgetc(f) != EOF) {
         fprintf(stderr, "suit-emit: %s is larger than %zu bytes\n", path, cap);
         n = 0u;
+    } else if (ferror(f)) {
+        fprintf(stderr, "suit-emit: cannot read %s\n", path);
+        n = 0u;
     } else if (n == 0u) {
         fprintf(stderr, "suit-emit: %s is empty\n", path);
     }
