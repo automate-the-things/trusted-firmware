@@ -260,6 +260,16 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
         return TFW_ERR_BAD_PIN;
     }
     ow_take(n);
+
+    /* A line still low after the 9 us rise time a read slot allows is held
+     * down, and its low is nobody's answer. */
+    *out_presence = 0u;
+    ow_release(n);
+    tfw_hal_delay_us(9u);
+    if (gpio_get_level(n) == 0) {
+        return TFW_OK;
+    }
+
     (void)gpio_set_level(n, 0u);
     tfw_hal_delay_us(480u);
     taskDISABLE_INTERRUPTS();
