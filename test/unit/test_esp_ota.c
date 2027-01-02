@@ -1290,7 +1290,7 @@ static void test_a_failed_record_write_sets_no_boot_slot(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_sys_reset_pending());
 }
 
-/* Codex round 2 on #1318: a reset between layer 0 marking the trial VALID
+/* #1318: a reset between layer 0 marking the trial VALID
  * and clearing the confirm request leaves the signed request in tfw_auth.
  * The next activation must erase it, so only an OTA_CONFIRM sent during the
  * new trial can confirm that trial. */
@@ -1439,7 +1439,7 @@ static void test_confirm_writes_the_request_and_the_trial_stays(void)
     memcpy(activate_rec, mock_esp.auth, sizeof activate_rec);
 
     TEST_ASSERT_EQUAL(TFW_OK, authorized_confirm());
-    /* Option b (owner q316): the application never marks; layer 0 verifies
+    /* The application never marks; layer 0 verifies
      * the request at the next reset and writes the entry VALID. */
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
@@ -1608,7 +1608,7 @@ static void test_auth_activate_and_confirm_are_on_the_wire(void)
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_TRIAL, out[7]);
     TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, out, sizeof out));
     TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_CMD_OTA_CONFIRM, NULL, 0u, out, sizeof out));
-    /* The request is for layer 0 at the next reset (owner q316 b). */
+    /* The request is for layer 0 at the next reset. */
     TEST_ASSERT_EQUAL_UINT(2u, mock_esp.confirm_writes);   /* activate's erase, then the request */
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_esp.running);

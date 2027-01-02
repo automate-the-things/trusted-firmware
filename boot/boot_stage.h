@@ -35,7 +35,7 @@
 tfw_status_t tfw_boot_stage_take(tfw_boot_platform_t *p, uint32_t floor);
 
 /*
- * Clears the store's MARK at a fallback (owner ruling 2026-10-17, item 56),
+ * Clears the store's MARK at a fallback,
  * before the fallback itself: the MARK still names the image that failed, and
  * once the region no longer holds it, tfw_boot_stage_take would copy it in for
  * another trial. Its magic is programmed to zero, so a clear a reset cuts short
