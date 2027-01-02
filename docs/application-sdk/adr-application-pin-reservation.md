@@ -157,7 +157,9 @@ changes only what a host is told (open question 2).
 
 A host command that would drive or reconfigure an application's pin answers
 `TFW_ERR_RESERVED_PIN`, from the check that already answers it for the UART
-pins. No status code is added and none is renumbered. The status's comment
+pins. `SPI_XFER` with such a pin as chip select answers
+`TFW_ERR_PROTECTED_REGION`, as it does for every claimed pin
+([device-capabilities api.md](../device-capabilities/api.md)). No status code is added and none is renumbered. The status's comment
 in `include/tfw/status.h` and its row in `docs/wire-protocol/api.md` widen
 from "claimed by this build" to "claimed by this build or its application".
 Its number and its existing meaning stay.
@@ -279,7 +281,8 @@ question 7.
 | Host action on an application's pin | Today | Proposed |
 |---|---|---|
 | `PIN_MODE`, `DIGITAL_WRITE`, `TIMER_SET`, `PWM_WRITE`, `TONE` | executed | `TFW_ERR_RESERVED_PIN` |
-| `SPI_XFER` with it as chip select, `ONEWIRE_RESET`, `_WRITE`, `_READ` | executed | `TFW_ERR_RESERVED_PIN` |
+| `ONEWIRE_RESET`, `_WRITE`, `_READ` | executed | `TFW_ERR_RESERVED_PIN` |
+| `SPI_XFER` with it as chip select | executed | `TFW_ERR_PROTECTED_REGION` |
 | `DIGITAL_READ`, `PULSE_IN`, `PULSE_CAPTURE` | executed | executed |
 | CAPS pin page | the board's flags | the board's flags with `IN_USE` |
 | APP_INFO | the descriptor and state | unchanged; `unsupported` also for a clash |
@@ -306,7 +309,8 @@ name.
 ## Tests a code lane adds
 
 - **Unit, the claim.** A second mock application, in its own unit binary,
-  claims one pin. On that pin, each of the eight checked commands answers
+  claims one pin. On that pin, `SPI_XFER`'s chip select answers
+  `TFW_ERR_PROTECTED_REGION`, each of the other checked commands answers
   `TFW_ERR_RESERVED_PIN`, and `DIGITAL_READ` answers its level. The pin page
   has `IN_USE`; an unclaimed pin's page is unchanged.
 - **Unit, the states.** The claim holds with the runner in `FAILED` (an
