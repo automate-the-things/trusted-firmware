@@ -218,24 +218,39 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
  * fight another device that is pulling low.
  */
 
-static void ow_release(const tfw_pinref_t *p)
+/* An input, then its latch low, and the 9 us a released line has to rise: a pin
+ * that came as a high output is never driven low on the way, and the part's own
+ * pull-up cannot stand in for the bus's. With `read` it then samples
+ * the line, and returns nonzero when it is high. */
+static uint8_t ow_release(const tfw_pinref_t *p, uint8_t read)
 {
     const uint16_t port = p->port;
-    const uint8_t  mask = PIN_MASK(p);
+    const uint8_t  keep = (uint8_t)~PIN_MASK(p);
 
-    DDR_REG(port) = (uint8_t)(DDR_REG(port) & (uint8_t)~mask);
+    DDR_REG(port)  &= keep;
+    PORT_REG(port) &= keep;
+    _delay_us(9);
+    return read ? (uint8_t)(PIN_REG(port) & (uint8_t)~keep) : 0u;
 }
 
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
 {
-    line_low(p);
-    _delay_us(480);
-    ow_release(p);
-    _delay_us(70);
-    /* A device answers by pulling the line low; the line reading HIGH here
-     * means nobody is there. */
-    *out_presence = (uint8_t)(pin_level(p) == 0u);
-    _delay_us(410);
+    uint8_t presence = 0u;
+
+    /* A line still low after the rise time a read slot allows is held
+     * down or has no pull-up, and its low is nobody's answer. */
+    if (ow_release(p, 1u)) {
+        line_low(p);
+        _delay_us(480);
+        (void)ow_release(p, 0u);
+        _delay_us(52);
+        /* A device answers by pulling the line low; the line reading HIGH here
+         * means nobody is there. Releasing it again changes nothing on the wire
+         * and samples it 70 us after the pulse. */
+        presence = (uint8_t)(ow_release(p, 1u) == 0u);
+        _delay_us(410);
+    }
+    *out_presence = presence;
     return TFW_OK;
 }
 
@@ -252,9 +267,7 @@ static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v, uint8_t read)
         line_low(p);
         if (!bit) { _delay_us(54); }
         _delay_us(6);
-        ow_release(p);
-        _delay_us(9);
-        if (read && pin_level(p)) { v |= 0x80u; }
+        if (ow_release(p, read)) { v |= 0x80u; }
         if (bit) { _delay_us(54); }
         _delay_us(1);
     }

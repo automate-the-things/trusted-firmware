@@ -810,12 +810,17 @@ static void test_a_reset_is_its_slot_and_the_presence(void)
 
         setUp();
         nwant        = 0u;
-        levels_in[0] = t[i].level;
-        nlevels      = 1u;
+        levels_in[0] = 1;              /* idle, before the pulse */
+        levels_in[1] = t[i].level;
+        nlevels      = 2u;
         TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_reset(&p, &presence));
         TEST_ASSERT_EQUAL_UINT8(t[i].presence, presence);
         want(E_PULL, 4, GPIO_PULLUP_ONLY);
-        want_low(4);
+        want(E_DIR, 4, GPIO_MODE_INPUT_OUTPUT_OD);
+        want(E_SET, 4, 1);
+        want(E_DELAY, 9, 0);
+        want(E_GET, 4, 0);
+        want(E_SET, 4, 0);
         want(E_DELAY, 480, 0);
         want(E_IRQ_OFF, 0, 0);
         want(E_SET, 4, 1);
@@ -825,6 +830,26 @@ static void test_a_reset_is_its_slot_and_the_presence(void)
         want(E_DELAY, 410, 0);
         assert_trace_is_wanted();
     }
+}
+
+/* A line already low carries no presence pulse: nobody is there, and the line
+ * is never pulled down. */
+static void test_a_reset_on_a_line_held_low_is_no_presence(void)
+{
+    const tfw_pinref_t p = { 4u };
+    uint8_t            presence = 0xAAu;
+
+    nwant        = 0u;
+    levels_in[0] = 0;
+    nlevels      = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_reset(&p, &presence));
+    TEST_ASSERT_EQUAL_UINT8(0u, presence);
+    want(E_PULL, 4, GPIO_PULLUP_ONLY);
+    want(E_DIR, 4, GPIO_MODE_INPUT_OUTPUT_OD);
+    want(E_SET, 4, 1);
+    want(E_DELAY, 9, 0);
+    want(E_GET, 4, 0);
+    assert_trace_is_wanted();
 }
 
 static void test_a_write_is_each_bit_lsb_first(void)
@@ -1057,6 +1082,7 @@ int main(void)
     RUN_TEST(test_an_spi_init_remakes_the_device_at_its_settings);
     RUN_TEST(test_an_spi_init_at_the_same_settings_keeps_the_device);
     RUN_TEST(test_a_reset_is_its_slot_and_the_presence);
+    RUN_TEST(test_a_reset_on_a_line_held_low_is_no_presence);
     RUN_TEST(test_a_write_is_each_bit_lsb_first);
     RUN_TEST(test_a_read_is_each_bit_lsb_first);
     RUN_TEST(test_a_1wire_reset_takes_its_pin_off_the_tone_and_pwm);

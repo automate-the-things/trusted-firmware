@@ -7,7 +7,7 @@ AVRDUDE_PART   := m328p
 AVRDUDE_PROG   := arduino
 AVRDUDE_PORT   ?= /dev/ttyUSB0
 AVRDUDE_BAUD   := 115200
-# The flash budget is the whole application region below tfw-boot (0x0000-0x6FFF, 28 672 bytes): network OTA over the W5x00 is required on every board, the 328P included. The element-tier ETH=1 image measures 21 852 bytes (W5100), 6 820 under the region; the margin also leaves room for ATTEST_CSR.
+# The flash budget is the whole application region below tfw-boot (0x0000-0x6FFF, 28 672 bytes): network OTA over the W5x00 is required on every board, the 328P included. The element-tier ETH=1 images, ATTEST_CSR included, fit under it with either controller; `make size-check BOARD=atmega328p ETH=1` prints the size.
 FLASH_BUDGET   := 28672
 RAM_BUDGET     := 1024
 FLASH_TOTAL    := 32768

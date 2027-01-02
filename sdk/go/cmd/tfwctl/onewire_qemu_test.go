@@ -21,11 +21,10 @@ const qemuOneWirePin = "3"
 
 // TestQEMUOneWire runs the 1-Wire verbs against the ONEWIRE=1 image on QEMU,
 // whose machine leaves the CMSDK GPIO block unimplemented: every read of it
-// returns 0, so the released line always reads low. The master's reset samples
-// the line 70 us after it lets go, and a line held low there is a device's
-// presence pulse, so QEMU's undriven value is "presence". The same reads make
-// every read slot a 0 bit, so 1wire-read gives 0x00 bytes. Neither is a device;
-// the test is that each verb runs its slots and comes back with OK.
+// returns 0, so the released line always reads low. A line low before the reset
+// pulse is held down and no device answers on it, so the reset reports none.
+// The same reads make every read slot a 0 bit, so 1wire-read gives 0x00 bytes.
+// The test is that each verb comes back with OK.
 func TestQEMUOneWire(t *testing.T) {
 	target, err := peer.FromEnv()
 	require.NoError(t, err)
@@ -47,7 +46,7 @@ func TestQEMUOneWire(t *testing.T) {
 
 	got, err := verb("1wire-reset", qemuOneWirePin)
 	require.NoError(t, err, "1wire-reset")
-	require.Equal(t, "presence\n", got, "1wire-reset: QEMU's unimplemented GPIO block reads the line low")
+	require.Equal(t, "no device\n", got, "1wire-reset: QEMU's unimplemented GPIO block holds the line low")
 
 	got, err = verb("1wire-write", qemuOneWirePin, "cc44")
 	require.NoError(t, err, "1wire-write")

@@ -38,7 +38,7 @@ die() { echo "tfm-flash-layout: $*" >&2; exit 1; }
 PLATFORM=$1 WORK=$2 S_BASE=$3 NS_BASE=$4
 
 CACHE=$WORK/build/CMakeCache.txt
-[ -f "$CACHE" ] || die "no $CACHE: run make tfm-secure first"
+[ -f "$CACHE" ] || die "no $CACHE: run make tfm-secure-dev or make tfm-secure first"
 images=
 while IFS= read -r line; do
 	case "$line" in MCUBOOT_IMAGE_NUMBER:*=*) images=${line#*=} ;; esac
