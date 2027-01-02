@@ -47,17 +47,18 @@ ifeq ($(ALIAS_V3_OUTER),)
 ifeq ($(words $(sort $(filter suit-tbs image-tbs,$(MAKECMDGOALS)))),2)
 .NOTPARALLEL:
 endif
-# The tool is this board's, so it knows the signature class and make does not ask: a hybrid board's
-# writes the .suit-tbs-pq, a classical board's removes the one an earlier hybrid build left.
+# The tool is this board's, so it names the signature class: a hybrid board's writes the
+# .suit-tbs-pq, and for a classical board the one an earlier hybrid build left is removed.
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
 	  echo "  The manifest's sequence number must equal it, or the device refuses the image."; \
 	  exit 1; \
 	fi
-	@$(SUIT_REL_BIN_LOCKED); \
+	@$(SUIT_REL_BIN_LOCKED); class=$$($(SUIT_EMIT_BIN) class); pq="$(SUIT_OUT).suit-tbs-pq"; \
+	 if [ "$$class" != hybrid ]; then rm -f "$${pq:?}"; pq=; fi; \
 	 $(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs \
-	   $(SUIT_OUT).suit-tbs-pq
+	   $${pq:+"$$pq"}
 	@echo "  $(SUIT_OUT).suit-manifest"
 	@echo "  $(SUIT_OUT).suit-tbs"
 	@if [ -f "$(SUIT_OUT).suit-tbs-pq" ]; then echo "  $(SUIT_OUT).suit-tbs-pq"; fi

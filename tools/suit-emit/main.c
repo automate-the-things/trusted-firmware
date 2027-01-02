@@ -18,10 +18,9 @@
  * So is the signature class. A hybrid board, whose profile names a
  * TFW_SUIT_PQ_ALG, takes two signatures: tbs writes the second one's bytes to
  * <tbs-pq.out>, envelope takes it from <sig-pq.bin>, and neither runs without
- * its name. A classical board takes one: tbs removes the <tbs-pq.out> an
- * earlier hybrid build left, and envelope refuses a <sig-pq.bin>.
+ * its name. A classical board takes one: tbs refuses a <tbs-pq.out>, and
+ * envelope a <sig-pq.bin>.
  */
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +100,11 @@ static int cmd_tbs(char **argv, const char *pq_path)
                         "  name the file for the second one's bytes, <tbs-pq.out>\n");
         return 1;
     }
+    if (!HYBRID && pq_path != NULL) {
+        fprintf(stderr, "suit-emit: this board's manifest takes one signature;\n"
+                        "  leave out <tbs-pq.out>, %s\n", pq_path);
+        return 1;
+    }
     if (len == 0u) {
         return 1;
     }
@@ -119,10 +123,6 @@ static int cmd_tbs(char **argv, const char *pq_path)
     }
     if (tn == 0u || (HYBRID && pn == 0u)) {
         fprintf(stderr, "suit-emit: encoding overflowed\n");
-        return 1;
-    }
-    if (!HYBRID && pq_path != NULL && remove(pq_path) != 0 && errno != ENOENT) {
-        fprintf(stderr, "suit-emit: cannot remove %s, which an earlier build left\n", pq_path);
         return 1;
     }
     return spill(argv[4], man, mn) || spill(argv[5], tbs, tn) ||
