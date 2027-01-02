@@ -228,6 +228,8 @@ optee-qemu-unpack:
 	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
 
 ## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status; runs optee-qemu first when its output is not from the present sources
+# A share of the caller's is never inside OPTEE_ROOT, which optee-tools removes when the stack key changed. The recipe takes the root from its environment, so no character in it is the shell's.
+optee-run: export OPTEE_RUN_ROOT = $(OPTEE_ROOT)
 optee-run:
 	$(optee-cache-check)
 	@[ -n "$$OPTEE_GUEST_CMD" ] || { \
@@ -236,6 +238,11 @@ optee-run:
 	   echo "$@: OPTEE_SHARE=$$OPTEE_SHARE is not a directory"; exit 1; }
 	@case "$$OPTEE_SHARE" in *[,\ ]*) \
 	   echo "$@: OPTEE_SHARE=$$OPTEE_SHARE has a comma or a space, which QEMU cannot mount"; exit 1;; esac
+	@[ -n "$$OPTEE_SHARE" ] || exit 0; \
+	root=$$(realpath -m -- "$$OPTEE_RUN_ROOT") && share=$$(realpath -- "$$OPTEE_SHARE") || exit 1; \
+	case "$$share/" in "$$root/"*) \
+	   echo "$@: OPTEE_SHARE=$$OPTEE_SHARE is in the stack's directory $$root, which a stack rebuild removes: share a directory outside it"; \
+	   exit 1;; esac
 	@$(OPTEE_BUILD_CURRENT) || $(MAKE) --no-print-directory optee-qemu
 	@share=$${OPTEE_SHARE:-$(OPTEE_ROOT)/share}; mkdir -p "$$share" && share=$$(cd "$$share" && pwd) && \
 	qemu=$$($(OPTEE_MAKE) -s QEMU_VIRTFS_HOST_DIR="$$share" \

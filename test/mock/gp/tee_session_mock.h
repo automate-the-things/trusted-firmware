@@ -29,6 +29,8 @@ struct tfw_tee_session_mock {
     uint8_t extra_data[TFW_TEE_MOCK_EXTRA_MAX];
     size_t extra_data_len;
     size_t key_len;
+    uintptr_t key_at;         /* where the PTA wrote the key: a number, never followed */
+    int key_cleared;          /* one TEE_MemFill has cleared all of it since */
     const uint8_t *answer;    /* if set, the PTA's key: the first key_len bytes of it */
     TEE_UUID app_id;          /* what "gpd.ta.appID" answers: the TA's own UUID */
     TEE_Result app_id_result; /* what TEE_GetPropertyAsUUID answers */
@@ -41,5 +43,8 @@ struct tfw_tee_session_mock {
 extern struct tfw_tee_session_mock tfw_tee_session_mock;
 
 void tfw_tee_session_mock_reset(void);
+
+/* TEE_MemFill set size bytes at buffer to zero: tee_crypto_mock.c says so. */
+void tfw_tee_session_mock_zeroed(const void *buffer, size_t size);
 
 #endif /* TFW_TEE_SESSION_MOCK_H */

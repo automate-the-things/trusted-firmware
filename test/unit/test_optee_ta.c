@@ -741,6 +741,26 @@ static void test_a_failed_ta_unique_key_leaves_no_blob_key(void)
     TEST_ASSERT_EQUAL_INT(0, tfw_tee_session_mock.live);
 }
 
+/* Judged from the calls: the TA-unique key was in tfw_blob_key's own frame, now gone. */
+static void test_the_blob_key_clears_the_ta_unique_key_it_came_from(void)
+{
+    uint8_t key[32];
+
+    TEST_ASSERT_EQUAL_HEX32(TEE_SUCCESS, tfw_blob_key(TFW_TA_VEC_SEAL_UUID, key));
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_tee_session_mock.invokes);
+    TEST_ASSERT_TRUE(tfw_tee_session_mock.key_cleared);
+}
+
+static void test_a_failed_blob_key_clears_the_ta_unique_key(void)
+{
+    uint8_t key[32];
+
+    tfw_tee_session_mock.invoke_result = TEE_ERROR_GENERIC;
+    TEST_ASSERT_EQUAL_HEX32(TEE_ERROR_GENERIC, tfw_blob_key(TFW_TA_VEC_SEAL_UUID, key));
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_tee_session_mock.invokes);
+    TEST_ASSERT_TRUE(tfw_tee_session_mock.key_cleared);
+}
+
 /* --- SEAL and UNSEAL through the command entry point (#288) ----------- */
 
 /* docs/optee-trustzone/api.md, "The trusted application":
@@ -1209,6 +1229,8 @@ int main(void)
     RUN_TEST(test_the_blob_key_of_the_counting_ta_key_is_seal_vector_2_key);
     RUN_TEST(test_another_tas_uuid_derives_another_key);
     RUN_TEST(test_a_failed_ta_unique_key_leaves_no_blob_key);
+    RUN_TEST(test_the_blob_key_clears_the_ta_unique_key_it_came_from);
+    RUN_TEST(test_a_failed_blob_key_clears_the_ta_unique_key);
     RUN_TEST(test_the_seal_ids_and_shapes_are_the_vectors);
     RUN_TEST(test_unseal_of_vector_1_returns_its_plaintext);
     RUN_TEST(test_unseal_of_vector_2_returns_the_empty_plaintext);
