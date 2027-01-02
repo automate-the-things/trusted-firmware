@@ -514,32 +514,56 @@ func TestFirmwareCaps(t *testing.T) {
 	// ATmega328P and ATmega32U4 images, which keep the HMAC-SHA256 signer
 	// (SOFT_ID=hmac); docs/dice-attestation/cli.md, the element performs
 	// ECDSA-P256-SHA256 and HMAC-SHA256. Neither performs Ed25519. A CRYPTO=none
-	// image (the ESP32-P4 PoE at HIL-0) has no provider and reports no
-	// algorithm at all (src/crypto/none/provider.c, tfw_crypto_algorithms).
+	// image (the ESP32-P4 PoE's HIL-0 image, not its default hmac-p256 one) has
+	// no provider and reports no algorithm at all (src/crypto/none/provider.c,
+	// tfw_crypto_algorithms).
 	target, err := peer.FromEnv()
 	require.NoError(t, err)
 	soft := tfw.AlgECDSAP256SHA256
 	if target.Hardware() && (target.Board == "atmega328p" || target.Board == "atmega32u4") {
 		soft = tfw.AlgHMACSHA256
 	}
-	capsTierRow(t, c, soft)
+	element := elementAlgorithms
+	if target.Hardware() && target.Board == "esp32p4-poe" && c.CryptoTier == tfw.CryptoSecureElement {
+		element = efuseTierAlgorithms(t, dev)
+	}
+	capsTierRow(t, c, soft, element)
+}
+
+// elementAlgorithms is what a secure-element tier with its identity performs.
+const elementAlgorithms = tfw.AlgHMACSHA256 | tfw.AlgECDSAP256SHA256
+
+// efuseTierAlgorithms is what the ESP32-P4's hmac-p256 tier must report. Its
+// algorithms come from the eFuse UDS and the CDI derived from it, so a part with
+// no UDS reports none (src/hal/esp32/crypto_hmac_p256.c). ATTEST tells the two
+// states apart: only a part without that identity answers it NOT_PROVISIONED,
+// so a part that attests is still held to both algorithms.
+func efuseTierAlgorithms(t *testing.T, dev *tfw.Device) tfw.AlgorithmSet {
+	t.Helper()
+	nonce := strings.Repeat("00", tfw.AttestNonceLen)
+	err := run(context.Background(), dev, "attest", []string{nonce}, false, io.Discard)
+	var st tfw.Status
+	if errorsAsStatus(err, &st) && st == tfw.StatusErrNotProvisioned {
+		return 0
+	}
+	return elementAlgorithms
 }
 
 // capsTierRow is TestFirmwareCaps's tier facts, so a host test can run them
-// against a peer of any tier; soft is the software tier's signer. The none
+// against a peer of any tier; soft is the software tier's signer and element
+// the set a secure-element tier must report. The none
 // provider's tfw_crypto_algorithms answers 0 (src/crypto/none/provider.c):
 // a host negotiating against it finds nothing to select. ATTEST stays in
 // CAPS on every tier; the none tier answers it UNSUPPORTED
 // (attestRefusedUnprovisionedRow).
-func capsTierRow(t *testing.T, c tfw.Caps, soft tfw.AlgorithmSet) {
+func capsTierRow(t *testing.T, c tfw.Caps, soft, element tfw.AlgorithmSet) {
 	t.Helper()
 	assert.True(t, c.Has(tfw.FeatureAttest), "attestation compiled in but not reported in CAPS")
 	switch tier := c.CryptoTier.String(); tier {
 	case "software":
 		assert.Equal(t, soft, c.Algorithms, "algorithms = %s, want %s alone", c.Algorithms, soft)
 	case "secure-element":
-		assert.Equal(t, tfw.AlgHMACSHA256|tfw.AlgECDSAP256SHA256, c.Algorithms,
-			"algorithms = %s, want ecdsa-p256-sha256 and hmac-sha256", c.Algorithms)
+		assert.Equal(t, element, c.Algorithms, "algorithms = %s, want %s", c.Algorithms, element)
 	case "none":
 		assert.Zero(t, c.Algorithms, "algorithms = %s, want none on a CRYPTO=none image", c.Algorithms)
 	case "trustzone":

@@ -129,11 +129,11 @@ make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574 HW_TEST_RUN='^TestFirmware
 - The wire on this board is the TCP server of `src/hal/esp32/hal_uart.c`, so
   the serial console answers no PING. Leave `HW_TEST_RUN` out to run the whole
   list. It must name a test: `CAPS` matches none.
-- The results below are from the HIL-0 image of "Building and HIL-0", not from
-  the default `hmac-p256` image, of which no run is recorded here: `make esp32-build
+- The image is the HIL-0 image of "Building and HIL-0": `make esp32-build
   BOARD=esp32p4-poe CRYPTO=none
   ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, or `CRYPTO=soft` for
-  the soft tier. With no static-address overlay it takes its address by DHCP;
+  the soft tier. Every result below is from one of the two; no run of the
+  default `hmac-p256` image is recorded here. With no static-address overlay it takes its address by DHCP;
   read that from the `tfw-eth: link up` line on the console.
 - Check that the build's `sdkconfig` has `CONFIG_SECURE_BOOT` and
   `CONFIG_SECURE_FLASH_ENC_ENABLED` not set before you write it: with either one

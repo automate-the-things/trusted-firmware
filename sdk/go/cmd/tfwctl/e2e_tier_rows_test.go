@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 )
 
@@ -22,6 +24,13 @@ func tierPeer(t *testing.T, tier tfw.CryptoTier) *tfw.Device {
 	if tier == tfw.CryptoSoftware {
 		algorithms, attest = uint16(tfw.AlgECDSAP256SHA256), tfw.StatusErrNotProvisioned
 	}
+	return answeringPeer(t, tier, algorithms, attest)
+}
+
+// answeringPeer is a peer of the given tier that reports algorithms in CAPS and
+// answers ATTEST with attest.
+func answeringPeer(t *testing.T, tier tfw.CryptoTier, algorithms uint16, attest tfw.Status) *tfw.Device {
+	t.Helper()
 	return startFakeDevice(t, func(f tfw.Frame) (tfw.Status, []byte) {
 		p := f.Payload
 		switch f.Cmd() {
@@ -42,12 +51,12 @@ func tierPeer(t *testing.T, tier tfw.CryptoTier) *tfw.Device {
 
 // TestTierRowsHoldOnTheNoneAndSoftTiers runs each row that branches on the
 // crypto tier against a none-tier and a soft-tier peer, so a none-tier board
-// (the ESP32-P4's HIL-0 image) fails a row only on what it answers (#549).
+// (the ESP32-P4's CRYPTO=none HIL-0 image) fails a row only on what it answers (#549).
 func TestTierRowsHoldOnTheNoneAndSoftTiers(t *testing.T) {
 	for _, tier := range []tfw.CryptoTier{tfw.CryptoNone, tfw.CryptoSoftware} {
 		t.Run(tier.String(), func(t *testing.T) {
 			t.Run("Caps", func(t *testing.T) {
-				capsTierRow(t, cliCaps(t, tierPeer(t, tier)), tfw.AlgECDSAP256SHA256)
+				capsTierRow(t, cliCaps(t, tierPeer(t, tier)), tfw.AlgECDSAP256SHA256, elementAlgorithms)
 			})
 			t.Run("AttestRefusedUnprovisioned", func(t *testing.T) {
 				attestRefusedUnprovisionedRow(t, tierPeer(t, tier))
@@ -59,5 +68,20 @@ func TestTierRowsHoldOnTheNoneAndSoftTiers(t *testing.T) {
 				i2cConfigRow(t, tierPeer(t, tier))
 			})
 		})
+	}
+}
+
+// TestEfuseTierAlgorithmsFollowTheIdentity: the ESP32-P4's default tier must
+// report no algorithm when ATTEST says it holds no identity, and both when
+// ATTEST says anything else.
+func TestEfuseTierAlgorithmsFollowTheIdentity(t *testing.T) {
+	bare := answeringPeer(t, tfw.CryptoSecureElement, 0, tfw.StatusErrNotProvisioned)
+	want := efuseTierAlgorithms(t, bare)
+	assert.Zero(t, want, "a part with no UDS")
+	capsTierRow(t, cliCaps(t, bare), tfw.AlgECDSAP256SHA256, want)
+
+	for _, attest := range []tfw.Status{tfw.StatusErrCrypto, tfw.StatusErrUnsupported} {
+		held := answeringPeer(t, tfw.CryptoSecureElement, uint16(elementAlgorithms), attest)
+		assert.Equal(t, elementAlgorithms, efuseTierAlgorithms(t, held), "ATTEST answered %s", attest)
 	}
 }
