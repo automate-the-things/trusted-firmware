@@ -6,6 +6,9 @@ package xkms_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
@@ -117,6 +120,8 @@ func TestAVRErrorsAreTheCanonicalSentinels(t *testing.T) {
 		{"unsupported by device", xkms.ErrAVRUnsupportedByDevice, avr.ErrUnsupportedByDevice},
 		{"element unreachable", xkms.ErrAVRElementUnreachable, avr.ErrElementUnreachable},
 		{"invalid argument", xkms.ErrAVRInvalidArgument, avr.ErrInvalidArgument},
+		{"device id key mismatch", xkms.ErrAVRDeviceIDKeyMismatch, avr.ErrDeviceIDKeyMismatch},
+		{"security events unavailable", xkms.ErrAVRSecurityEventsUnavailable, avr.ErrSecurityEventsUnavailable},
 	}
 
 	for _, pair := range pairs {
@@ -124,6 +129,27 @@ func TestAVRErrorsAreTheCanonicalSentinels(t *testing.T) {
 			assert.Same(t, pair.pkg, pair.sdk, "the SDK re-exports a copy rather than the sentinel")
 		})
 	}
+}
+
+// TestAVREveryErrorHasAnAlias reads the two API records, which TestAPISurface
+// holds to the code: an exported avr.Err<Name> needs its ErrAVR<Name>.
+func TestAVREveryErrorHasAnAlias(t *testing.T) {
+	root, err := os.ReadFile(filepath.Join(apiDir, apiFile("")))
+	require.NoError(t, err)
+	backend, err := os.ReadFile(filepath.Join(apiDir, apiFile("avr")))
+	require.NoError(t, err)
+
+	found := 0
+	for line := range strings.Lines(string(backend)) {
+		symbol, _, _ := strings.Cut(line, " ")
+		name, isErr := strings.CutPrefix(symbol, "Err")
+		if !isErr {
+			continue
+		}
+		found++
+		assert.True(t, strings.Contains(string(root), "\nErrAVR"+name+" "), "avr.Err%s has no alias in package xkms", name)
+	}
+	assert.NotZero(t, found, "the record of xkms/avr names no error")
 }
 
 // TestAVRSecurityEventReExports proves the SDK's security-event record and its
