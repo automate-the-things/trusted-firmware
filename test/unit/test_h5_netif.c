@@ -4,9 +4,9 @@
  * The STM32H5 netif (hal_eth_netif.c) on the vendored lwIP, built for the
  * host: the PHY, MAC and wire it drives are fakes here, lwIP's netif, DHCP and
  * timers are the real ones. A link flap must not restart DHCP: after the lease
- * runs out with no reply, the address is cleared (#584, Codex round 3). An
+ * runs out with no reply, the address is cleared (#584). An
  * offered address is ARP-probed before it is bound, and declined when another
- * host answers (#584, Codex round 3 on 459ee3f23).
+ * host answers (#584).
  */
 #include <stdint.h>
 #include <string.h>
@@ -116,7 +116,7 @@ int tfw_eth_mac_reset(tfw_eth_mac_t *m, uint32_t spin) { (void)m; (void)spin; re
 void tfw_eth_mac_init(tfw_eth_mac_t *m, const uint8_t mac[6], uint32_t sp) { (void)m; memcpy(mac_seen, mac, 6); mac_cr = sp; }
 void tfw_eth_mac_start(tfw_eth_mac_t *m) { (void)m; mac_running = 1u; }
 void tfw_eth_mac_stop(tfw_eth_mac_t *m) { (void)m; mac_running = 0u; }
-/* #584 Codex P1: a TCP peer on the wire that answers every keepalive probe
+/* #584: a TCP peer on the wire that answers every keepalive probe
  * the device sends, the answer queued in the rx path as the DMA ring would. */
 static const uint8_t ka_peer_mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x30u };
 static const uint8_t ka_peer_ip[4]  = { 192u, 0u, 2u, 30u };
@@ -318,7 +318,7 @@ void tfw_h5_wire_say(const char *s)
 }
 void tfw_h5_wire_say_poll(void) { say_polls++; }
 
-/* --- the network block in EEPROM (#584, Codex round 4, ruling 989) -------- */
+/* --- the network block in EEPROM (#584) ----------------------------------- */
 static uint8_t eeprom_block[TFW_NETCFG_LEN];
 static uint8_t eeprom_fails;
 
@@ -666,7 +666,7 @@ const uint8_t *tfw_platform_id_serial(void)
 
 static void zero_mac_block(void)
 {
-    /* #584 Codex P1: sdk/go DerivedMAC of that serial, the vector
+    /* #584: sdk/go DerivedMAC of that serial, the vector
      * sdk/go/netcfg_test.go's TestDerivedMACIsPinned pins. */
     static const uint8_t want[6] = { 0x86u, 0xC4u, 0x10u, 0x37u, 0x0Au, 0x0Au };
 
@@ -806,7 +806,7 @@ static void offer_and_ack(void)
     run_for(100u);
 }
 
-/* #584 Codex round 3: another host answering the probe for the offered
+/* #584: another host answering the probe for the offered
  * address makes the client decline it, not bind it. */
 static void test_a_conflicting_arp_reply_declines_the_offered_address(void)
 {

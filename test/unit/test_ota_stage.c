@@ -242,7 +242,7 @@ static void test_hash_mismatch_fails_without_a_mark(void)
 
 /* Start-up parks the NOR's select, and the shared bus's others, high and driven
  * without a byte on the bus or the SPI peripheral configured: main.c calls
- * this before the transport's first transfer (review #93 P2). */
+ * this before the transport's first transfer. */
 static void test_init_parks_selects_before_any_transfer(void)
 {
     static const tfw_pin_t sel[] = { TFW_OTA_STORE_CS_PIN, TFW_ETH_CS_PIN, TFW_ETH_SD_CS_PIN };
