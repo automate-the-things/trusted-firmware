@@ -432,6 +432,15 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
     if (!ow_pin_ok(p)) {
         return TFW_ERR_RANGE;
     }
+    /* A line still low after the 9 us rise time a read slot allows is held
+     * down or has no pull-up, and its low is nobody's answer. */
+    *out_presence = 0u;
+    tfw_mps2_gpio_release(1u << TFW_MPS2_OW_BIT);
+    tfw_hal_delay_us(9u);
+    if (!ow_level()) {
+        return TFW_OK;
+    }
+
     saved = tfw_mps2_gpio_irq_save();
     tfw_mps2_gpio_drive_low(1u << TFW_MPS2_OW_BIT);
     tfw_hal_delay_us(480u);

@@ -209,6 +209,27 @@ static void test_ow_reset_no_presence(void)
     TEST_ASSERT_EQUAL_UINT(1u, ow.unmasks);
 }
 
+/* A line already low, shorted to ground or with no pull-up, carries no
+ * presence pulse: nobody is there, and no reset pulse is sent. A pin left
+ * driven low is let go first, so the master's own low is not the line's. */
+static void test_ow_reset_line_held_low_is_no_presence(void)
+{
+    uint8_t presence = 0xEEu;
+
+    ow.hold_to = UINT32_MAX;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_reset(&k_ow_pin, &presence));
+    TEST_ASSERT_EQUAL_UINT8(0u, presence);
+    TEST_ASSERT_EQUAL_UINT(0u, ow.nev);
+    TEST_ASSERT_EQUAL_UINT8(0u, ow.masked);
+
+    setUp();
+    ow.present = 1u;
+    ow.out = 1u;
+    ow.fell = ow.now;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_reset(&k_ow_pin, &presence));
+    TEST_ASSERT_EQUAL_UINT8(1u, presence);
+}
+
 /* 0xA5 goes out least significant bit first: 1 0 1 0 0 1 0 1. A 1 is low for
  * 6 us then 64 us released, a 0 low for 60 us then 10 us released: 70 us a
  * slot. Each slot is masked; between slots interrupts are taken. */
@@ -339,6 +360,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_ow_reset_presence);
     RUN_TEST(test_ow_reset_no_presence);
+    RUN_TEST(test_ow_reset_line_held_low_is_no_presence);
     RUN_TEST(test_ow_write_byte_slots);
     RUN_TEST(test_ow_read_bytes_from_slave);
     RUN_TEST(test_ow_out_of_table_pin_is_range);

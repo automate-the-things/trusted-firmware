@@ -157,7 +157,7 @@ request has two forms (mint vs. page) both are listed.
 | 0x41 | `EEPROM_WRITE` | `TFW_FEATURE_EEPROM` | `[addr:2]bytes[1..8]` (chunk-limited) | none; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) is `TFW_ERR_PROTECTED_REGION`, unconditionally on every tier; a range overlapping the network block takes the auth gate first, `TFW_ERR_AUTH_REQUIRED` outside an operator session on an image that links the auth session ([ota/api.md](../ota/api.md#eeprom_write-on-the-network-block-233)) |
 | 0x50 | `I2C_XFER` | `TFW_FEATURE_I2C` | `[addr7:1][read_len:1]bytes[write...]` | `bytes[read_len]`; `addr7 == 0x60` (`TFW_I2C_RESERVED_ADDR`) or the board profile's element address (`0x36` on the Nano and Mega), or `0x30` on a build that links the OPTIGA Trust M transport, is `TFW_ERR_PROTECTED_REGION` |
 | 0x51 | `SPI_XFER` | `TFW_FEATURE_SPI` | `[cs:1]bytes[write...]` | `bytes[len(write)]`, full duplex, CS held throughout |
-| 0x52 | `ONEWIRE_RESET` | `TFW_FEATURE_ONEWIRE` | `[pin:1]` | `[presence:1]` |
+| 0x52 | `ONEWIRE_RESET` | `TFW_FEATURE_ONEWIRE` | `[pin:1]` | `[presence:1]`; a line already low before the reset pulse answers 0 |
 | 0x53 | `ONEWIRE_WRITE` | `TFW_FEATURE_ONEWIRE` | `[pin:1]bytes[data...]` | none |
 | 0x54 | `ONEWIRE_READ` | `TFW_FEATURE_ONEWIRE` | `[pin:1][n:1]` | `bytes[n]` |
 | 0x55 | `I2C_CONFIG` | `TFW_FEATURE_I2C` | `[hz:4]` | none; `hz` outside `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz) is `TFW_ERR_RANGE`; on a secure-element build, EVERY request is `TFW_ERR_PROTECTED_REGION`, checked first |
