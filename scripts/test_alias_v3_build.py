@@ -6,9 +6,9 @@
 # a change and recompiles what includes it; images that differ in their build
 # identity get different tag-ids; a failing generator or measurement fails the
 # build; make firmware writes the reference with the image, and images that
-# cannot carry version 3 (v1, TF-M, ESP-IDF) are refused. Builds the
-# ATmega2560 in a temporary build directory, so it needs make and avr-gcc, and
-# links one MPS2 image with the Arm toolchain: without a tool its tests fail in
+# cannot carry version 3 (the TZ=1 split, a tier with no certificate builder)
+# are refused. Builds the ATmega2560 in a temporary build directory, so it
+# needs make and avr-gcc, and links one MPS2 image with the Arm toolchain: without a tool its tests fail in
 # CI (CI set) and skip elsewhere (_need).
 
 import fcntl

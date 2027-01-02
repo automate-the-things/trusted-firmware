@@ -137,8 +137,9 @@ both MPS2 boards. CI runs the two in the Cortex-M job (`cortex-m`).
 calls into the secure one, and a non-secure read of secure memory faults.
 `make integration-test-cortex-m` ends with it, so CI runs it.
 `make integration-test-tfm-wire BOARD=mps2-an505` runs CAPS and
-the attestation commands against the application under TF-M on `mps2-an521`; CI
-runs it through `scripts/tfm-qemu-wire-ci.sh`.
+the attestation commands against the application under TF-M on `mps2-an521`, then
+version 3 of the claims set, with the secure image as its layer `"s"`; CI runs it
+through `scripts/tfm-qemu-wire-ci.sh`.
 
 On the host, `make board-sweep` runs `test/unit/test_board_mps2-an505.c`.
 

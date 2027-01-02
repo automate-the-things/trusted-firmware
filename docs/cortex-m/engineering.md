@@ -225,7 +225,18 @@ soft and element tiers' refusals, the firmware-measurement row (BL2
 measures the image here, not tfw-boot), `TestTFMWire/wire`, which the
 certificate and request rows cover, and every non-identity row, which the
 soft image runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
-QEMU. The image store, platform block and application region are in
+QEMU.
+
+The same target then runs `scripts/tfm-wire-layers.sh`, the round for version 3
+of the claims set. It builds the secure and the non-secure image again with
+`ALIAS_UCCS_V3=1`, in `v3` under `TFM_WORK` and on the same TF-M checkout, and boots
+them twice: as built, and after one byte of the secure image changes and it is
+signed again. Each boot holds `"fw"` and `"s"` to the signed images' hashes
+([the layer](../manifest-device-layers/engineering.md#the-secure-sides-layer)).
+With `ALIAS_UCCS_V3=1` on the command line the target is one boot of the images
+it is given, and that round is not run again.
+
+The image store, platform block and application region are in
 TF-M's non-secure memory under `TFM_NS=1`, as above.
 
 ## Firmware update in the TF-M build
