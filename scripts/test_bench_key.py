@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import unittest
 
+import dev_hsslms
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BOARD = "atmega2560"
 ROW = ["BOOT_TIER=soft", "BOOT_MEASURE=soft", "BOOT_SIG=p256-soft",
@@ -236,6 +238,45 @@ class OnlyWhenAsked(TempHome):
         r = self.run_make("bench-sign", f"BENCH_KEY={key}")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("make image-tbs first", r.stderr)
+
+
+class SecondSignature(TempHome):
+    """bench-sign beside the manifest's post-quantum bytes, which only a hybrid board has."""
+
+    def setUp(self):
+        super().setUp()
+        self.key = throwaway_key(self.dir / "keys" / "k.pem")
+        self.out = self.dir / "release" / "image"
+        self.out.parent.mkdir()
+        self.file(".tbs").write_bytes(b"the trailer's span")
+
+    def file(self, suffix):
+        return pathlib.Path(f"{self.out}{suffix}")
+
+    def sign(self):
+        return self.run_make("bench-sign", f"BENCH_KEY={self.key}", f"SUIT_OUT={self.out}")
+
+    def written(self):
+        return sorted(p.name for p in self.out.parent.iterdir())
+
+    def test_bench_sign_signs_the_post_quantum_tbs_of_a_hybrid_board(self):
+        tbs = b"the manifest's post-quantum span"
+        self.file(".suit-tbs-pq").write_bytes(tbs)
+        r = self.sign()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.written(),
+                         ["image.sig", "image.suit-sig-pq", "image.suit-tbs-pq", "image.tbs"])
+        self.assertEqual(self.file(".sig").stat().st_size, 64)
+        self.assertEqual(self.file(".suit-sig-pq").read_bytes(), dev_hsslms.sign(tbs))
+        self.assertIn(str(self.file(".suit-sig-pq")), r.stdout)
+        self.assertIn("development only", r.stdout)
+
+    def test_bench_sign_writes_one_signature_on_a_classical_board(self):
+        r = self.sign()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.written(), ["image.sig", "image.tbs"])
+        self.assertEqual(self.file(".sig").stat().st_size, 64)
+        self.assertNotIn("suit-sig-pq", r.stdout)
 
 
 class BenchImage(unittest.TestCase):
