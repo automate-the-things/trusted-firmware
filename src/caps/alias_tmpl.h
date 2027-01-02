@@ -97,7 +97,8 @@ void tfw_alias_tmpl_measure(uint8_t out[32]);
 
 /* Points p's layer_fw, layer_app and hwmodel at what the last
  * tfw_alias_tmpl_measure kept; NULL on versions 1 and 2, which never read
- * them. The caller checks first that a mint stands behind the request. */
+ * them. layer_s is NULL on every version. The caller checks first that a mint
+ * stands behind the request. */
 void tfw_alias_tmpl_layers(struct tfw_alias_parts *p);
 
 /* Clears what tfw_alias_tmpl_measure kept (tfw_alias_reset_state). */

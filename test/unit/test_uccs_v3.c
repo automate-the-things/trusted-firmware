@@ -4,7 +4,7 @@
  * eat_nonce, ueid, oemid (PEN 29377, uint), hwmodel and
  * measurements (273) with one CoSWID and one file-entry per layer, and submods
  * (266) with the HSM's Detached Submodule Digest on an HSM image. Pins the
- * fw, fw+app and fw+app+HSM vectors byte for byte, and checks that versions 1 and 2, built
+ * fw, fw+app, fw+app+HSM, fw+s and fw+app+s vectors byte for byte, and checks that versions 1 and 2, built
  * beside it with -DTFW_FEATURE_HSM=1, keep the bytes TFWV_UCCS and TFWV_UCCS_V2
  * pin. The tag-id is the caller's, the image's reference CoSWID's.
  */
@@ -23,6 +23,7 @@ static const uint8_t NONCE[]   = TFWV_UCCS_NONCE;
 static const uint8_t UEID[]    = TFWV_UCCS_UEID;
 static const uint8_t FWHASH[]  = TFWV_UCCS_FWHASH;
 static const uint8_t APPHASH[] = TFWV_UCCS_APPHASH;
+static const uint8_t SHASH[]   = TFWV_UCCS_SHASH;
 static const uint8_t HWMODEL[] = TFWV_UCCS_HWMODEL;
 static const uint8_t TAG_ID[]  = TFWV_UCCS_V3_TAG_ID;
 static const uint8_t SWVER[]   = TFWV_UCCS_V3_SWVER;
@@ -31,6 +32,8 @@ static const uint8_t V2[]      = TFWV_UCCS_V2;
 static const uint8_t V3_FW[]   = TFWV_UCCS_V3_FW;
 static const uint8_t V3_APP[]  = TFWV_UCCS_V3_FW_APP;
 static const uint8_t V3_HSM[]  = TFWV_UCCS_V3_FW_APP_HSM;
+static const uint8_t V3_S[]    = TFWV_UCCS_V3_FW_S;
+static const uint8_t V3_APP_S[] = TFWV_UCCS_V3_FW_APP_S;
 
 /* Offsets from the ADR's decision 4 table: map 1, nonce 35, ueid 21. */
 #define OFF_OEMID    57u
@@ -41,6 +44,8 @@ static const uint8_t V3_HSM[]  = TFWV_UCCS_V3_FW_APP_HSM;
 #define LEN_FW       ((uint16_t)TFW_UCCS_V3_LEN(0u, 0u, TFWV_UCCS_V3_SWVER_LEN))
 #define LEN_FW_APP   ((uint16_t)TFW_UCCS_V3_LEN(1u, 0u, TFWV_UCCS_V3_SWVER_LEN))
 #define LEN_HSM      ((uint16_t)TFW_UCCS_V3_LEN(1u, 1u, TFWV_UCCS_V3_SWVER_LEN))
+#define LEN_FW_S     ((uint16_t)TFW_UCCS_V3_S_LEN(0u, 0u, TFWV_UCCS_V3_SWVER_LEN))
+#define LEN_FW_APP_S ((uint16_t)TFW_UCCS_V3_S_LEN(1u, 0u, TFWV_UCCS_V3_SWVER_LEN))
 
 static uint8_t        buf[320];
 static tfw_writer16_t w;
@@ -57,7 +62,7 @@ static tfw_uccs_v3_t parts(const uint8_t *app)
 {
     tfw_uccs_v3_t p = {
         NONCE, TFW_ALIAS_NONCE_LEN, UEID, HWMODEL, TAG_ID,
-        SWVER, TFWV_UCCS_V3_SWVER_LEN, FWHASH, app, NULL
+        SWVER, TFWV_UCCS_V3_SWVER_LEN, FWHASH, app, NULL, NULL
     };
     return p;
 }
@@ -88,6 +93,34 @@ static void test_v3_fw_app_is_the_bytes_the_vector_pins(void)
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, APPHASH));
     TEST_ASSERT_EQUAL_UINT(LEN_FW_APP, tfw_writer16_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_APP, buf, TFWV_UCCS_V3_FW_APP_LEN);
+}
+
+/* The secure side under TF-M: "s" is the last file-entry, and an image without
+ * an application still sends an array, of two. */
+static void secure_side(const uint8_t *app, const uint8_t *want, uint16_t want_len, uint16_t len)
+{
+    tfw_uccs_v3_t p = parts(app);
+
+    p.s_hash = SHASH;
+    TEST_ASSERT_EQUAL_UINT(want_len, len);
+    TEST_ASSERT_EQUAL_UINT(len, tfw_uccs_v3_len(&p));
+    tfw_writer16_init(&w, buf, len);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+    TEST_ASSERT_EQUAL_UINT(len, tfw_writer16_len(&w));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, buf, want_len);
+
+    tfw_writer16_init(&w, buf, (uint16_t)(len - 1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w, &p));
+}
+
+static void test_v3_fw_s_is_the_bytes_the_vector_pins(void)
+{
+    secure_side(NULL, V3_S, TFWV_UCCS_V3_FW_S_LEN, LEN_FW_S);
+}
+
+static void test_v3_fw_app_s_is_the_bytes_the_vector_pins(void)
+{
+    secure_side(APPHASH, V3_APP_S, TFWV_UCCS_V3_FW_APP_S_LEN, LEN_FW_APP_S);
 }
 
 static void test_v3_oemid_is_pen_29377_and_hwmodel_the_callers(void)
@@ -420,11 +453,12 @@ static void test_no_layer_set_names_boot_without_a_hand_over(void)
     }
     TEST_ASSERT_EQUAL_UINT_MESSAGE(TFW_BOOT_HANDOFF_LEN, at, "a new hand-off field: is it the boot stage's hash?");
 
-    for (unsigned set = 0u; set < 3u; set++) {   /* fw, fw+app, fw+app+HSM */
-        tfw_uccs_v3_t p = parts(set == 0u ? NULL : APPHASH);
+    for (unsigned set = 0u; set < 5u; set++) {   /* fw, fw+app, fw+app+HSM, fw+s, fw+app+s */
+        tfw_uccs_v3_t p = parts(set == 0u || set == 3u ? NULL : APPHASH);
         unsigned      layers = 1u;
 
-        p.dsd = set == 2u ? dsd : NULL;
+        p.dsd    = set == 2u ? dsd : NULL;
+        p.s_hash = set >= 3u ? SHASH : NULL;
         tfw_writer16_init(&w, buf, sizeof buf);
         TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
         /* The evidence's file item: one bare file-entry, or an array of them. */
@@ -474,6 +508,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_v3_fw_is_the_bytes_the_vector_pins);
     RUN_TEST(test_v3_fw_app_is_the_bytes_the_vector_pins);
+    RUN_TEST(test_v3_fw_s_is_the_bytes_the_vector_pins);
+    RUN_TEST(test_v3_fw_app_s_is_the_bytes_the_vector_pins);
     RUN_TEST(test_v3_oemid_is_pen_29377_and_hwmodel_the_callers);
     RUN_TEST(test_v3_length_heads_follow_the_layer_set);
     RUN_TEST(test_v3_keeps_the_ueid);

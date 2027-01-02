@@ -444,11 +444,10 @@ cortex-m-qemu-tz-run: tz-firmware
 
 # TF-M boards, whose profile.mk names TFM_PLATFORM (row #608): scripts/tfm-build.sh fetches TF-M at scripts/tfm-pins.sh's pins into TFM_WORK, which must be outside the tree, and builds BL2 and the secure image with the DICE partition (src/tz/tfm), then checks the secure image's symbols.
 TFM_WORK ?= /tmp/tfm-build/$(BOARD)
-# The secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt): its CMake
-# source list is not the firmware's, so the firmware's ALIAS_UCCS_V3=1 checks (mk/firmware.mk) pass on
-# a board whose own image could carry version 3 while the secure image would quietly mint version 1.
-# Refused where make expands the recipe, before any step runs (also under make -n; review #1645 round 5).
-TFM_SECURE_V3_REFUSAL = $(if $(filter 1,$(ALIAS_UCCS_V3)),$(error $@: ALIAS_UCCS_V3=1: the TF-M secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet, so its secure image would mint version 1: build it without ALIAS_UCCS_V3=1))
+# ALIAS_UCCS_V3=1 has the secure partition mint version 3's claims set for this board, the secure image as its
+# layer "s", and writes the secure image's reference CoSWID beside it, TFM_WORK/build/bin/tfm_s.coswid (#1555).
+TFM_SECURE_V3 = $(if $(filter 1,$(ALIAS_UCCS_V3)),--uccs-v3 "$(BOARD)")
+tfm-secure tfm-secure-dev: export TFW_ALIAS_V3_VERSION = $(value VERSION)
 
 # The non-secure images a board builds against the TF-M build just made, TFM_NS_ROWS in its profile.mk, a row's settings separated by commas as in BOARD_ROWS: nothing for a board that names none.
 # What they take from the secure side, TFM_NS_NEEDS, is checked first (scripts/tfm-ns-needs.py), then make tfm-ns-image builds, size-checks and signs each row in a directory of its own, TFM_WORK/tfw-ns-<row>: TFM_NS_OUT holds the image the bench flashes.
@@ -462,18 +461,16 @@ TFM_NS_ROWS_BUILD = set -e; if [ -n "$(strip $(TFM_NS_ROWS))" ]; then \
 
 ## tfm-secure: never run, generated names and the dead-code link assumption unverified; TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition, Initial Attestation closed to the non-secure side and no dummy provisioning data, built in TFM_WORK (default /tmp/tfm-build/BOARD), then the board's TFM_NS_ROWS, each built, size-checked and signed in TFM_WORK/tfw-ns-<row>; needs the network
 tfm-secure:
-	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
-	@scripts/tfm-build.sh "$(TFM_PLATFORM)" "$(TFM_WORK)"
+	@scripts/tfm-build.sh $(TFM_SECURE_V3) "$(TFM_PLATFORM)" "$(TFM_WORK)"
 	@$(TFM_NS_ROWS_BUILD)
 
 ## tfm-secure-dev: never run, generated names and the dead-code link assumption unverified; as tfm-secure, but a development image, never for a shipped board, where the DICE partition runs on fixed test inputs and TF-M on its dummy provisioning data (scripts/tfm-build.sh --dev-inputs)
 tfm-secure-dev:
-	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
-	@scripts/tfm-build.sh --dev-inputs "$(TFM_PLATFORM)" "$(TFM_WORK)"
+	@scripts/tfm-build.sh --dev-inputs $(TFM_SECURE_V3) "$(TFM_PLATFORM)" "$(TFM_WORK)"
 	@$(TFM_NS_ROWS_BUILD)
 
 # Our firmware as TF-M's non-secure image (#608 slice 9), from the TF-M build make tfm-secure left in TFM_WORK: the application links with TFM_NS=1 at the build's non-secure region (scripts/tfm-ns-layout.sh), against its installed interface (TFM_API_NS) and psa_call, and is signed for BL2's non-secure slot by TF-M's own wrapper with the checkout's non-secure key, the arguments test/tfm/ns_dice_smoke signs with. That key is TF-M's public development key (plan Q8): never a provisioned one.
@@ -484,9 +481,18 @@ TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_tz_psa_ns_api.c \
 TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
 TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
 
+# Under ALIAS_UCCS_V3=1 each signed non-secure image has a reference CoSWID of its own (#1555): its tag-id and version from
+# the header its build wrote ($(TFM_NS_ID_H), beside the unsigned image), "fw" the hash MCUboot's signer put in it, and "app"
+# the digest the application names. $(call TFM_NS_REFERENCE,DIR,SIGNED,OUT): shell, DIR holding that header; no other build writes one.
+TFM_NS_ID_H = tfw_ns_id.h
+TFM_NS_REFERENCE = $(if $(filter 1,$(ALIAS_UCCS_V3)),$(REF_COSWID) --from-header "$(1)/$(TFM_NS_ID_H)" --signed-image "fw=$(2)" \
+  $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out "$(3)",:)
+tfm-ns-image tfm-ota-image: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
+
 # The unsigned non-secure image, $(TFM_NS_OUT)/tfw_ns.bin: what tfm-ns-image signs to be flashed and tfm-ota-image signs to be downloaded.
 tfm-ns-bin:
 	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "$@: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
+	@$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(APP_NAME),$(if $(strip $(APP_EVIDENCE_REF)),,1)),echo "$@: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1,:)
 	@set -e; layout=$$(scripts/tfm-ns-layout.sh "$(TFM_WORK)"); \
 	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "$@: $$kv"; exit 1 ;; esac; done; \
 	 if [ $$(( NS_CODE_SIZE )) -lt $(FLASH_BUDGET) ]; then \
@@ -500,13 +506,16 @@ tfm-ns-bin:
 	   TFM_NS_DATA_START=$$NS_DATA_START TFM_NS_DATA_SIZE=$$NS_DATA_SIZE; \
 	 $(MAKE) --no-print-directory firmware "$$@"; \
 	 target=$$($(MAKE) -s --no-print-directory tfm-ns-target "$$@"); \
+	 $(if $(filter 1,$(ALIAS_UCCS_V3)),cp "$$(dirname "$$target")/alias-v3/alias_v3_id.h" "$(TFM_NS_OUT)/$(TFM_NS_ID_H)";) \
 	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"
 
 TFM_NS_SIGN = TFM_PYTHON="$(TFM_PYTHON)" IMAGE_VERSION="$(IMAGE_VERSION)" scripts/tfm-ns-sign.sh
 
 ## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin; IMAGE_VERSION=<n> is its version and security counter, by default the TF-M build's
 tfm-ns-image: tfm-ns-bin
-	@set -e; $(TFM_NS_SIGN) "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	@set -e; out="$(TFM_NS_OUT)"; rm -f "$${out:?}/tfw_ns.coswid"; \
+	 $(TFM_NS_SIGN) "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	 $(call TFM_NS_REFERENCE,$(TFM_NS_OUT),$(TFM_NS_OUT)/tfw_ns_signed.bin,$(TFM_NS_OUT)/tfw_ns.coswid); \
 	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with the build's development non-secure key, scripts/tfm-ns-sign.sh)"; \
 	 sha256sum "$(TFM_NS_OUT)/tfw_ns_signed.bin"
 
@@ -548,12 +557,13 @@ tfm-ota-row:
 tfm-ota-image: tfm-ota-row $(SUIT_EMIT_BIN) $(IMAGE_SEAL_BIN)
 ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
 	@out="$(TFM_NS_OUT)"; mkdir -p "$${out:?}" && \
-	 for f in tbs suit.tbs suit-manifest bin suit stream; do rm -f "$${out:?}/tfw_ns_update.$$f" || exit 1; done
+	 for f in tbs suit.tbs suit-manifest bin coswid suit stream; do rm -f "$${out:?}/tfw_ns_update.$$f" || exit 1; done
 	@set -e; $(TFM_OTA_PRIVATE); \
 	 $(MAKE) --no-print-directory tfm-ns-bin TFM_NS_OUT="$$d"; \
 	 $(TFM_NS_SIGN) --update "$(TFM_WORK)" "$$d/tfw_ns.bin" "$$d/bin"; \
+	 $(call TFM_NS_REFERENCE,$$d,$$d/bin,$$d/coswid); \
 	 $(TFM_OTA_SPANS); \
-	 for f in bin suit-manifest suit.tbs tbs; do \
+	 for f in bin $(if $(filter 1,$(ALIAS_UCCS_V3)),coswid) suit-manifest suit.tbs tbs; do \
 	   ln "$$d/$$f" "$(TFM_OTA_UPDATE).$$f" || { \
 	     echo "tfm-ota-image: $(TFM_OTA_UPDATE).$$f is not this run's: another run wrote it while this one built. Sign nothing there; run this again alone"; exit 1; }; \
 	 done
@@ -691,15 +701,17 @@ tfm-flash:
 .PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-bin tfm-ns-image tfm-ns-target tfm-ota-row tfm-ota-image
 
 # Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the values make tfm-image-expected derives on the host from the partition's development inputs and the signed image's hash. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
+# Then scripts/tfm-wire-layers.sh builds both images with ALIAS_UCCS_V3=1 in TFM_WORK/v3 and runs this target on them, once as built and once with one byte of the secure image changed; under ALIAS_UCCS_V3=1 the target is that one boot and its version-3 rows.
 TFM_WIRE_S_AT  ?= 0x10080000
 TFM_WIRE_NS_AT ?= 0x10100000
 
-## integration-test-tfm-wire: never run; mps2-an505 under TF-M: CAPS, ATTEST, ATTEST_CERT and ATTEST_CSR over the wire from our non-secure image on QEMU mps2-an521, after make tfm-secure-dev and make tfm-ns-image in TFM_WORK
+## integration-test-tfm-wire: never run; mps2-an505 under TF-M: CAPS, ATTEST, ATTEST_CERT and ATTEST_CSR over the wire from our non-secure image on QEMU mps2-an521, after make tfm-secure-dev and make tfm-ns-image in TFM_WORK; then version 3's claims set, from both images built again in TFM_WORK/v3
 integration-test-tfm-wire: TFM_SIGNED = $(TFM_NS_OUT)/tfw_ns_signed.bin
 integration-test-tfm-wire: tfm-image-expected
 	@TFM_WIRE_EXPECTED="$(TFM_NS_OUT)/$(TFM_IMAGE_EXPECTED)" test/integration/cortex-m/qemu_tfm_wire_test.sh \
 	   "$(TFM_WORK)/build/bin/bl2.axf" "$(TFM_WORK)/build/bin/tfm_s_signed.bin@$(TFM_WIRE_S_AT)" \
-	   "$(TFM_NS_OUT)/tfw_ns_signed.bin@$(TFM_WIRE_NS_AT)"
+	   "$(TFM_NS_OUT)/tfw_ns_signed.bin@$(TFM_WIRE_NS_AT)"$(if $(filter 1,$(ALIAS_UCCS_V3)), v3)
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@scripts/tfm-wire-layers.sh "$(TFM_WORK)" "$(TFM_NS_OUT)")
 
 .PHONY: integration-test-tfm-wire
 

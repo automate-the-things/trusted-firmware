@@ -1760,12 +1760,22 @@ $(HOST_DIR)/test_soft_id_p256: test/unit/test_soft_id_p256.c $(SOFT_ID_SRCS) \
 # The secure-world DICE service (#590 slice b) beside the
 # non-secure path it must match byte for byte: the soft P-256 identity and
 # alias.c's certificate. The suite is its own provider and CDI handoff.
-$(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service.c \
-                               src/tz/dice_core.c src/tz/dice_crypto_soft.c $(SOFT_ID_SRCS) \
-                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
-                               src/core/reader.c src/core/writer.c src/core/secure_zero.c \
-                               src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The partition's development inputs run over the same provider.
+DICE_SERVICE_TEST_SRCS := test/unit/test_dice_service.c src/tz/dice_service.c src/tz/tfm/dice_inputs_dev.c \
+                          src/tz/dice_core.c src/tz/dice_crypto_soft.c $(SOFT_ID_SRCS) \
+                          src/caps/alias.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                          src/core/reader.c src/core/writer.c src/core/secure_zero.c src/crypto/sha256.c
+$(HOST_DIR)/test_dice_service: $(DICE_SERVICE_TEST_SRCS) src/caps/alias_tmpl_v1.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -DTFWT_S_LAYER=0 \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+# The same suite over the version 3 template with the secure side's layer, as
+# src/tz/tfm/CMakeLists.txt builds the partition (#1555).
+TFW_V3_S_SRCS := src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
+TFW_V3_S_HDRS := testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h
+TFW_V3_S_DEFS := -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_s.h"' $(TFW_V3_TEST_DEFS)
+$(HOST_DIR)/test_dice_service_v3: $(DICE_SERVICE_TEST_SRCS) $(TFW_V3_S_SRCS) $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o $(TFW_V3_S_HDRS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V3_S_DEFS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -DTFWT_S_LAYER=1 \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 # The DICE core (#608 slice 1): the service's vectors through the core over
 # the soft provider, and a counting provider that refuses on demand.
 $(HOST_DIR)/test_dice_core: test/unit/test_dice_core.c src/tz/dice_core.c src/tz/dice_crypto_soft.c \
@@ -1804,13 +1814,15 @@ $(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/
 # The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
 # own development inputs over the soft provider, never a copied constant.
 TFM_SMOKE_EXPECTED := $(HOST_DIR)/tfm_smoke/tfw_dice_smoke_expected.h
-$(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm/dice_inputs_dev.c \
-                                src/tz/dice_core.c src/tz/dice_crypto_soft.c \
-                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
-                                src/core/reader.c src/core/writer.c \
-                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
-                                $(HOST_DIR)/uECC.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -o $@ $^ $(EXTRA_LDFLAGS)
+TFM_EXPECTED_SRCS := test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm/dice_inputs_dev.c \
+                     src/tz/dice_core.c src/tz/dice_crypto_soft.c \
+                     src/caps/alias.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                     src/core/reader.c src/core/writer.c \
+                     src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                     $(HOST_DIR)/uECC.o
+TFM_EXPECTED_CC = $(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft
+$(HOST_DIR)/tfm_smoke_expected: $(TFM_EXPECTED_SRCS) src/caps/alias_tmpl_v1.c | $(HOST_DIR)
+	@$(TFM_EXPECTED_CC) -DTFW_SMOKE_HASHES=1 -o $@ $^ $(EXTRA_LDFLAGS)
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
 	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
@@ -1819,6 +1831,23 @@ tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
 # The same values for one signed non-secure image, whose hash the evidence carries: written beside the image, for each run anew.
 TFM_IMAGE_EXPECTED := tfw_dice_image_expected.h
+# Under ALIAS_UCCS_V3=1 the request carries version 3's claims set (#1555), with the secure image's hash beside the non-secure one's: the
+# program is built anew against the headers and the board number the secure image was built with (TFM_WORK/alias-v3, scripts/tfm-build.sh),
+# and as that image without the host's own board profile, which names another number.
+TFM_V3_ID = $(TFM_WORK)/alias-v3
+TFM_EXPECTED_V3_CC = $(TFM_EXPECTED_CC) -UTFW_BOARD_HEADER -DTFW_SMOKE_HASHES=2 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_s.h"' -I"$(TFM_V3_ID)" @"$(TFM_V3_ID)/cflags" \
+  $(TFM_EXPECTED_SRCS) $(TFW_V3_S_SRCS) $(EXTRA_LDFLAGS)
+ifeq ($(ALIAS_UCCS_V3),1)
+tfm-image-expected: $(TFM_EXPECTED_SRCS) $(TFW_V3_S_SRCS)
+	@[ -f "$(TFM_SIGNED)" ] || { echo "$@: name the signed non-secure image: TFM_SIGNED=<file>" >&2; exit 1; }
+	@[ -f "$(TFM_V3_ID)/alias_v3_id.h" ] || { echo "$@: $(TFM_WORK) holds no secure image that mints version 3: build it with ALIAS_UCCS_V3=1" >&2; exit 1; }
+	@d=$$(cd "$$(dirname "$(TFM_SIGNED)")" && pwd) && \
+	 ns=$$(python3 -B scripts/tfm-image-hash.py "$(TFM_SIGNED)") && \
+	 s=$$(python3 -B scripts/tfm-image-hash.py "$(TFM_WORK)/build/bin/tfm_s_signed.bin") && \
+	 t=$$(mktemp -d "$${d:?}/$(TFM_IMAGE_EXPECTED).XXXXXX") && trap 'rm -rf "$${t:?}"' EXIT && \
+	 $(TFM_EXPECTED_V3_CC) -o "$${t:?}/expected" && "$${t:?}/expected" "$$ns" "$$s" > "$${t:?}/h" && \
+	 mv -f "$${t:?}/h" "$${d:?}/$(TFM_IMAGE_EXPECTED)" && echo "$@: $$d/$(TFM_IMAGE_EXPECTED)"
+else
 ## tfm-image-expected: never run; the expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest under TF-M for the signed non-secure image TFM_SIGNED=<file>, as a header beside it
 tfm-image-expected: $(HOST_DIR)/tfm_smoke_expected
 	@[ -f "$(TFM_SIGNED)" ] || { echo "$@: name the signed non-secure image: TFM_SIGNED=<file>" >&2; exit 1; }
@@ -1827,6 +1856,7 @@ tfm-image-expected: $(HOST_DIR)/tfm_smoke_expected
 	 t=$$(mktemp "$${d:?}/$(TFM_IMAGE_EXPECTED).XXXXXX") && { \
 	   $< "$$hash" > "$${t:?}" && mv -f "$${t:?}" "$${d:?}/$(TFM_IMAGE_EXPECTED)" && \
 	   echo "$@: $$d/$(TFM_IMAGE_EXPECTED)" || { rm -f "$${t:?}"; exit 1; }; }
+endif
 .PHONY: tfm-smoke-expected tfm-image-expected
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
 # The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
@@ -2270,7 +2300,7 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_tone_2560
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
-HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
+HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS) $(HOST_DIR)/test_dice_service_v3
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_ota_begin_budget
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mcxn_boot_flash

@@ -67,6 +67,7 @@ static const uint8_t SUBMOD_A6[2] TFW_PROGMEM = { 'a', '6' };
 /* The layer fs-names the ADR fixes (decision 2). */
 static const uint8_t FS_FW[2]  TFW_PROGMEM = { 'f', 'w' };
 static const uint8_t FS_APP[3] TFW_PROGMEM = { 'a', 'p', 'p' };
+static const uint8_t FS_S[1]   TFW_PROGMEM = { 's' };
 
 /* The ADR's decision 4 table, row by row: the pieces TFW_UCCS_V3_LEN adds. */
 #define V3_HEAD_LEN    (1u + (1u + 2u + TFW_ALIAS_NONCE_LEN) + (3u + 1u + TFW_UCCS_UEID_LEN))
@@ -90,9 +91,15 @@ _Static_assert(V3_COSWID_ID == 24u + 11u,
                "TFW_UCCS_V3_COSWID_LEN's identity items disagree with the encoder");
 _Static_assert(V3_FILE_LEN(sizeof FS_FW) == 43u && V3_FILE_LEN(sizeof FS_APP) == 44u,
                "TFW_UCCS_V3_COSWID_LEN's file-entries disagree with the encoder");
+_Static_assert(V3_FILE_LEN(sizeof FS_S) == 42u,
+               "TFW_UCCS_V3_COSWID_S_LEN's file-entry disagrees with the encoder");
 
 uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p)
 {
+    if (p->s_hash != NULL) {
+        return (uint16_t)TFW_UCCS_V3_S_LEN(p->app_hash != NULL, p->dsd != NULL,
+                                           (uint16_t)p->sw_version_len);
+    }
     return (uint16_t)TFW_UCCS_V3_LEN(p->app_hash != NULL, p->dsd != NULL,
                                      (uint16_t)p->sw_version_len);
 }
@@ -157,11 +164,12 @@ static void file_entry(tfw_writer16_t *w, const uint8_t *hash,
  * and evidence whose
  * file item is one file-entry per layer. RFC 9393 section 2.9.2 types file as
  * one-or-more<file-entry>, a bare entry or an array of AT LEAST two (section
- * 2), so one layer is the bare map and two are an array: never an array of
- * one. */
+ * 2), so one layer is the bare map and two or three are an array: never an
+ * array of one. */
 static void coswid(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 {
     const uint8_t *app_hash = p->app_hash;
+    uint16_t       layers   = (uint16_t)(1u + (app_hash != NULL) + (p->s_hash != NULL));
 
     head(w, MT_MAP, 6u);
 
@@ -181,12 +189,15 @@ static void coswid(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
     head(w, MT_UINT, CO_EVIDENCE);
     head(w, MT_MAP, 1u);
     head(w, MT_UINT, CO_FILE);
-    if (app_hash != NULL) {
-        head(w, MT_ARRAY, 2u);      /* one-or-more: two entries */
+    if (layers > 1u) {
+        head(w, MT_ARRAY, layers);  /* one-or-more: at least two entries */
     }
     file_entry(w, p->fw_hash, FS_FW, (uint8_t)sizeof FS_FW);
     if (app_hash != NULL) {
         file_entry(w, app_hash, FS_APP, (uint8_t)sizeof FS_APP);
+    }
+    if (p->s_hash != NULL) {
+        file_entry(w, p->s_hash, FS_S, (uint8_t)sizeof FS_S);
     }
 
     head(w, MT_UINT, CO_TAG_VERSION);
@@ -200,11 +211,19 @@ static void coswid(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 
 tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 {
-    const uint8_t *app_hash = p->app_hash;
+    uint16_t coswid_len;
 
     if (p->nonce_len != TFW_ALIAS_NONCE_LEN || p->tag_id == NULL ||
         p->sw_version == NULL || p->sw_version_len == 0u) {
         return TFW_ERR_RANGE;
+    }
+
+    if (p->s_hash != NULL) {
+        coswid_len = (uint16_t)TFW_UCCS_V3_COSWID_S_LEN(p->app_hash != NULL,
+                                                        (uint16_t)p->sw_version_len);
+    } else {
+        coswid_len = (uint16_t)TFW_UCCS_V3_COSWID_LEN(p->app_hash != NULL,
+                                                      (uint16_t)p->sw_version_len);
     }
 
     head(w, MT_MAP, (p->dsd != NULL) ? 6u : 5u);
@@ -230,7 +249,7 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
     head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
     head(w, MT_ARRAY, 2u);          /* [content-type, content] */
     head(w, MT_UINT, CF_SWID_CBOR);
-    head(w, MT_BSTR, (uint16_t)TFW_UCCS_V3_COSWID_LEN(app_hash != NULL, (uint16_t)p->sw_version_len));
+    head(w, MT_BSTR, coswid_len);
     coswid(w, p);
 
     if (!tfw_writer16_ok(w)) {

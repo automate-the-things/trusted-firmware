@@ -9,6 +9,10 @@
  * for the fixed UDS 00..1F. The alias reference is the same P-256 derivation
  * over HMAC-SHA256(CDI, TFW_DICE_ALIAS_LABEL), and alias.c's TBS digest and
  * certificate signed with it: the alias key is never the DeviceID key.
+ *
+ * Built twice (mk/host.mk): over the version 1 template, and as
+ * test_dice_service_v3 over the version 3 template a TF-M build's partition
+ * links, with the layers "fw" and "s" (#1555). TFWT_S_LAYER says which.
  */
 #include <stddef.h>
 #include <string.h>
@@ -23,11 +27,15 @@
 #include "../../src/caps/alias.h"
 #include "../../src/caps/attest.h"
 #include "../../src/tz/dice_service.h"
+#include "../../src/tz/tfm/dice_boot_record.h"
+#include "../../src/tz/tfm/dice_partition.h"
+#include "uccs_vectors.h"
 
 static uint8_t UDS[32];
 static uint8_t CDI[32];
 static uint8_t UEID[TFW_ATTEST_ID_LEN];
 static uint8_t FW_HASH[32];
+static uint8_t S_HASH[32];
 static uint8_t NONCE[32];
 static uint8_t DIGEST[32];
 
@@ -65,11 +73,21 @@ tfw_status_t tfw_app_runner_evidence(uint8_t out[32])
     return TFW_ERR_UNSUPPORTED;
 }
 
+/* What BL2's boot record says, for src/tz/tfm/dice_inputs_dev.c. */
+static tfw_dice_boot_record_t s_record;
+static tfw_status_t           s_record_status;
+
+tfw_status_t tfw_dice_boot_record_hashes(tfw_dice_boot_record_t *out)
+{
+    *out = s_record;
+    return s_record_status;
+}
+
 /* ---- helpers ------------------------------------------------------------- */
 
 static void init_service(void)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, S_HASH };
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_service_init(&in));
 }
 
@@ -84,9 +102,11 @@ static void alias_seed_ref(uint8_t out[32])
 static uint16_t reference_cert(uint8_t *buf, uint16_t cap, uint8_t digest[32],
                                uint8_t sig[64])
 {
-    uint8_t pub[64], seed[32], dev[32], got = 0u;
+    uint8_t pub[64], seed[32], dev[32], hwmodel[TFW_ALIAS_HWMODEL_LEN], got = 0u;
     uint16_t total = 0u, off = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, hwmodel, pub, sig, TFW_CRYPTO_SOFTWARE, S_HASH };
+
+    tfw_alias_hwmodel(TFW_CRYPTO_SOFTWARE, hwmodel);
 
     /* The anchored chain: the alias key is the subject, the DeviceID key
      * signs the TBS. */
@@ -135,14 +155,28 @@ static tfw_status_t cert_page(uint8_t *out, uint32_t cap, uint32_t off)
     return tfw_dice_alias_cert(&s_page);
 }
 
-static int contains(const uint8_t *hay, size_t n, const uint8_t *needle)
+/* Where the 32 bytes at needle start in hay; n when they are not in it. */
+static size_t find(const uint8_t *hay, size_t n, const uint8_t *needle)
 {
     for (size_t i = 0u; i + 32u <= n; i++) {
         if (memcmp(hay + i, needle, 32u) == 0) {
-            return 1;
+            return i;
         }
     }
-    return 0;
+    return n;
+}
+
+static int contains(const uint8_t *hay, size_t n, const uint8_t *needle)
+{
+    return find(hay, n, needle) != n;
+}
+
+/* The length of a certificate up to the end of its TBSCertificate. */
+static size_t tbs_end(const uint8_t *cert)
+{
+    TEST_ASSERT_EQUAL_HEX8(0x30u, cert[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x82u, cert[5]);
+    return 8u + ((size_t)cert[6] << 8 | cert[7]);
 }
 
 void setUp(void)
@@ -151,6 +185,10 @@ void setUp(void)
     memset(CDI, 0xD0, sizeof CDI);
     memset(UEID, 0x5A, sizeof UEID);
     memset(FW_HASH, 0x27, sizeof FW_HASH);
+    memset(S_HASH, 0x53, sizeof S_HASH);
+    memcpy(s_record.non_secure, FW_HASH, sizeof FW_HASH);
+    memcpy(s_record.secure, S_HASH, sizeof S_HASH);
+    s_record_status = TFW_OK;
     for (uint8_t i = 0u; i < sizeof NONCE; i++) { NONCE[i] = (uint8_t)(0xA0u + i); }
     tfw_sha256((const uint8_t *)"dice-590b", 9u, DIGEST);
     init_service();
@@ -285,7 +323,7 @@ static void test_alias_sign_does_not_verify_under_the_deviceid_pub(void)
 static void test_alias_sign_before_alias_derivation_is_refused_untouched(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, S_HASH };
 
     tfw_dice_service_clear();
     memset(buf, 0xEE, sizeof buf);
@@ -370,7 +408,7 @@ static void test_no_answer_carries_a_secret(void)
 static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, S_HASH };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -382,7 +420,7 @@ static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 static void test_an_init_without_a_ueid_is_refused(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, S_HASH };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -394,7 +432,7 @@ static void test_an_init_without_a_ueid_is_refused(void)
 static void test_an_init_without_a_fw_hash_is_refused(void)
 {
     uint8_t           buf[255];
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE, 0u, S_HASH };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -433,6 +471,145 @@ static void test_a_buffer_that_wraps_the_address_space_is_refused(void)
     TEST_ASSERT_EQUAL_HEX32(0xEEEEEEEEu, s_page.got);
 }
 
+/* ---- the secure side's layer (#1555) --------------------------------------- */
+
+/* One changed bit of the secure image's hash changes "s" and no other byte the
+ * DeviceID key signs; of the non-secure image's, "fw" and no other. */
+static void test_the_secure_side_is_a_layer_of_its_own(void)
+{
+    static uint8_t a[1024], b[1024];
+    uint8_t *const hashes[] = { S_HASH, FW_HASH };
+    uint32_t       n        = service_cert(a, sizeof a, 255u);
+    size_t         s_at     = find(a, n, S_HASH);
+
+    TEST_ASSERT_TRUE(contains(a, n, FW_HASH));
+    if (!TFWT_S_LAYER) {
+        /* Version 1 has one measurement, the non-secure image's. */
+        TEST_ASSERT_EQUAL_UINT32(n, s_at);
+        S_HASH[0] ^= 1u;
+        init_service();
+        TEST_ASSERT_EQUAL_UINT32(n, service_cert(b, sizeof b, 255u));
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(a, b, n);
+        return;
+    }
+    TEST_ASSERT_TRUE(s_at < tbs_end(a));
+    for (size_t i = 0u; i < 2u; i++) {
+        size_t at = find(a, n, hashes[i]);
+
+        hashes[i][0] ^= 1u;
+        init_service();
+        (void)service_cert(b, sizeof b, 255u);
+        TEST_ASSERT_EQUAL_HEX8(a[at] ^ 1u, b[at]);
+        b[at] ^= 1u;
+        /* The signed part, past the outer header: that one's length follows
+         * the signature's, whose DER integers are 32 or 33 bytes. */
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(a + 4, b + 4, tbs_end(a) - 4u);
+        hashes[i][0] ^= 1u;
+    }
+}
+
+/* Without the secure image's hash there is no version 3 certificate and no
+ * CSR, never one with zeros; version 1 does not name it. */
+static void test_no_secure_hash_mints_no_certificate_with_the_layer(void)
+{
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, NULL };
+    uint8_t           buf[255], sig[64], pub[64];
+    tfw_status_t      want = TFWT_S_LAYER ? TFW_ERR_BAD_STATE : TFW_OK;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_service_init(&in));
+    memset(buf, 0xEE, sizeof buf);
+    memset(sig, 0xEE, sizeof sig);
+    TEST_ASSERT_EQUAL(want, cert_page(buf, sizeof buf, 0u));
+    TEST_ASSERT_EQUAL(want, tfw_dice_core_csr(NONCE, sig));
+    if (TFWT_S_LAYER) {
+        TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, buf, sizeof buf);
+        TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, sig, sizeof sig);
+        TEST_ASSERT_EQUAL_HEX32(0xEEEEEEEEu, s_page.total);
+        TEST_ASSERT_EQUAL_HEX32(0xEEEEEEEEu, s_page.got);
+    }
+    /* The keys stay: the record was refused, not the crypto provider. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_alias_pub(pub, sizeof pub));
+}
+
+/* The hash of an earlier start does not outlive it. */
+static void test_a_later_init_without_the_secure_hash_forgets_it(void)
+{
+    static uint8_t    buf[255];
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, NULL };
+
+    TEST_ASSERT_EQUAL(TFW_OK, cert_page(buf, sizeof buf, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_service_init(&in));
+    TEST_ASSERT_EQUAL(TFWT_S_LAYER ? TFW_ERR_BAD_STATE : TFW_OK, cert_page(buf, sizeof buf, 0u));
+}
+
+/* The partition's inputs take each image's hash from its own component. */
+static void test_the_partition_takes_both_hashes_from_the_boot_record(void)
+{
+    static uint8_t got[1024];
+    uint32_t       n;
+    size_t         fw_at, s_at;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_inputs());
+    n     = service_cert(got, sizeof got, 255u);
+    fw_at = find(got, n, FW_HASH);
+    s_at  = find(got, n, S_HASH);
+    TEST_ASSERT_TRUE(fw_at < n);
+    TEST_ASSERT_EQUAL(TFWT_S_LAYER, s_at < n);
+    TEST_ASSERT_TRUE(s_at > fw_at);
+}
+
+/* A record the reader refuses mints no certificate with the layers in it, and
+ * the version 1 certificate it always minted, whose zeros match no image. */
+static void test_a_refused_boot_record_mints_no_certificate_with_the_layer(void)
+{
+    static const uint8_t zero[32];
+    static uint8_t       got[1024];
+    uint8_t              sig[64];
+    uint32_t             n;
+
+    memset(&s_record, 0, sizeof s_record);
+    s_record_status = TFW_ERR_BAD_STATE;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_inputs());
+    if (TFWT_S_LAYER) {
+        memset(got, 0xEE, sizeof got);
+        TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, cert_page(got, 255u, 0u));
+        TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, got, sizeof got);
+        TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, tfw_dice_core_csr(NONCE, sig));
+        return;
+    }
+    n = service_cert(got, sizeof got, 255u);
+    TEST_ASSERT_TRUE(contains(got, n, zero));
+}
+
+/* The certificate of each template is the pinned vector, byte for byte. */
+static void test_the_certificate_is_the_pinned_vector(void)
+{
+    static const uint8_t v_nonce[]  = TFWV_UCCS_NONCE;
+    static const uint8_t v_ueid[]   = TFWV_UCCS_UEID;
+    static const uint8_t v_fw[]     = TFWV_UCCS_FWHASH;
+    static const uint8_t v_s[]      = TFWV_UCCS_SHASH;
+    static const uint8_t v_hw[]     = TFWV_UCCS_HWMODEL;
+    static const uint8_t v_pub[]    = TFWV_ALIAS_PUBKEY;
+    static const uint8_t v_sig[]    = TFWV_ALIAS_CERT_SIG;
+    static const uint8_t v_v1[]     = TFWV_ALIAS_CERT;
+    static const uint8_t v_v3[]     = TFWV_ALIAS_V3_FW_S_CERT;
+    static uint8_t       got[1024];
+    const uint8_t       *want = TFWT_S_LAYER ? v_v3 : v_v1;
+    uint16_t             len  = TFWT_S_LAYER ? TFWV_ALIAS_V3_FW_S_CERT_LEN : TFWV_ALIAS_CERT_LEN;
+    uint16_t             off = 0u, total = 0u;
+    uint8_t              n = 0u;
+    tfw_alias_parts_t    p = { v_nonce, v_ueid, v_fw, v_fw, NULL, v_hw, v_pub, v_sig,
+                               TFW_CRYPTO_SECURE_ELEMENT, v_s };
+
+    do {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_cert(&p, off, got + off, 255u, &total, &n));
+        TEST_ASSERT_TRUE(n > 0u && total < sizeof got - 255u);
+        off = (uint16_t)(off + n);
+    } while (off < total);
+    TEST_ASSERT_EQUAL_UINT16(len, total);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, got, len);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -454,5 +631,11 @@ int main(void)
     RUN_TEST(test_an_init_without_a_fw_hash_is_refused);
     RUN_TEST(test_alias_sign_into_a_zero_cap_is_refused);
     RUN_TEST(test_a_buffer_that_wraps_the_address_space_is_refused);
+    RUN_TEST(test_the_secure_side_is_a_layer_of_its_own);
+    RUN_TEST(test_no_secure_hash_mints_no_certificate_with_the_layer);
+    RUN_TEST(test_a_later_init_without_the_secure_hash_forgets_it);
+    RUN_TEST(test_the_partition_takes_both_hashes_from_the_boot_record);
+    RUN_TEST(test_a_refused_boot_record_mints_no_certificate_with_the_layer);
+    RUN_TEST(test_the_certificate_is_the_pinned_vector);
     return UNITY_END();
 }

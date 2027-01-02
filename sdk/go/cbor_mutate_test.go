@@ -190,6 +190,7 @@ func TestApplicationEvidenceMutations(t *testing.T) {
 func TestDeviceLayersMutations(t *testing.T) {
 	fw := Layer{Name: "fw", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_FWHASH"))}
 	app := Layer{Name: "app", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_APPHASH"))}
+	secure := Layer{Name: "s", Measurement: [32]byte(uccsVector(t, "TFWV_UCCS_SHASH"))}
 	for i, seed := range []struct {
 		vector string
 		layers []Layer
@@ -198,6 +199,8 @@ func TestDeviceLayersMutations(t *testing.T) {
 		{"TFWV_UCCS_V3_FW_APP", []Layer{fw, app}},
 		{"TFWV_UCCS_V3_FW_APP_HSM", []Layer{fw, app}},
 		{"TFWV_UCCS_V3_FW_HSM", []Layer{fw}},
+		{"TFWV_UCCS_V3_FW_S", []Layer{fw, secure}},
+		{"TFWV_UCCS_V3_FW_APP_S", []Layer{fw, app, secure}},
 	} {
 		name := seed.vector
 		valid := uccsVector(t, name)

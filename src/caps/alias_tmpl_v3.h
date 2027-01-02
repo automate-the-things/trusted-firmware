@@ -40,6 +40,9 @@
 /* The layer set: 0, "fw" only. alias_tmpl_v3.c passes the application's
  * layer to the encoder only where this is 1. */
 #define TFW_ALIAS_V3_LAYER_APP     0u
+/* The secure image's layer: 0. The certificate the DICE partition mints under
+ * TF-M has it, and names alias_tmpl_v3_s.h instead. */
+#define TFW_ALIAS_V3_LAYER_S       0u
 /* The security-event record: 0, the image keeps none. An image that keeps it
  * names alias_tmpl_v3_hsm.h instead. */
 #define TFW_ALIAS_V3_HSM           0u

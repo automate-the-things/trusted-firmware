@@ -11,7 +11,9 @@ test goes past the boot, to read what make hw-test runs: its stubs stand in
 for QEMU, the QMP exchange and go. No QEMU.
 """
 
+import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -23,12 +25,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SCRIPT = os.path.join(REPO, "test", "integration", "cortex-m", "qemu_tfm_wire_test.sh")
 USAGE = ("usage: qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] "
-         "<tfw_ns_signed.bin>@ADDR\n")
+         "<tfw_ns_signed.bin>@ADDR [v3]\n")
+GO_TEST = os.path.join(REPO, "sdk", "go", "cmd", "tfwctl", "device_layers_qemu_test.go")
 POINT = bytes(range(1, 65))
 CRI = bytes(range(0x80, 0xa0))
 APP_REFERENCE = bytes(range(0xc0, 0xe0))
 # The evidence frame's head: version, challenge, UEID, then the firmware hash.
 HEAD = b"\x01" + b"\xa0" * 16 + b"\xb0" * 16 + APP_REFERENCE
+
+sys.path.insert(0, HERE)
+from test_tfm_image_hash import signed_image  # noqa: E402 (found beside this file)
 
 
 class TestTfmWireArgs(unittest.TestCase):
@@ -101,7 +107,7 @@ class TestTfmWireArgs(unittest.TestCase):
                      "AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement"):
             self.assertNotIn(name, rows)
 
-    def test_hw_test_enrols_the_image_after_the_wire_suite(self):
+    def write_run_stubs(self):
         # The stub QEMU leaves a live process behind its pidfile, as
         # -daemonize does, and python3 answers for qmp_pty.py with a path that
         # exists. make hw-test is the real one; go records each run.
@@ -110,10 +116,18 @@ class TestTfmWireArgs(unittest.TestCase):
         self.write_stub("python3", 'case "$*" in *qmp_pty.py*) echo /dev/null ;; '
                                    f'*) exec "{sys.executable}" "$@" ;; esac\n')
         self.write_stub("go", 'echo "$TFW_HW_BOARD $TFW_HW_DEVICEID $TFW_HW_APP_REFERENCE $*" '
-                              f'>> "{self.path("runs")}"\n')
-        got = self.run_script(*self.images(), MAKE="make", GO=self.path("go"),
-                              PATH=self.dir + os.pathsep + os.environ["PATH"])
+                              f'>> "{self.path("runs")}"\n'
+                              f'echo "$TFW_QEMU_LAYERS" >> "{self.path("layers")}"\n')
+
+    def run_to_the_end(self, *args, **env):
+        self.write_run_stubs()
+        got = self.run_script(*args, MAKE="make", GO=self.path("go"),
+                              PATH=self.dir + os.pathsep + os.environ["PATH"], **env)
         self.assertEqual(got.returncode, 0, got.stderr)
+        return got
+
+    def test_hw_test_enrols_the_image_after_the_wire_suite(self):
+        got = self.run_to_the_end(*self.images())
         self.assertIn("qemu_tfm_wire_test: enrols with ^TestTFMWire$/^enrol$\n", got.stdout)
         with open(self.path("runs")) as f:
             suite, enrol = [l for l in f.read().splitlines() if " test " in l]
@@ -125,6 +139,46 @@ class TestTfmWireArgs(unittest.TestCase):
         self.assertTrue(enrol.startswith(given), enrol)
         self.assertIn(" -run ^TestTFMWire$/^enrol$ ", enrol)
         self.assertTrue(enrol.endswith(" ./e2e/"), enrol)
+
+    def write_secure_image(self, **kw):
+        image = signed_image(b"secure image", **kw)
+        with open(self.path("tfm_s_signed.bin"), "wb") as f:
+            f.write(image)
+        return f"fw={APP_REFERENCE.hex()} s={hashlib.sha256(image[:0x40 + 12]).hexdigest()}"
+
+    def test_version_3s_round_expects_both_images_hashes(self):
+        layers = self.write_secure_image()
+        # make integration-test-tfm-wire's own flags reach the nested makes.
+        for env in ({}, {"MAKEFLAGS": " -- ALIAS_UCCS_V3=1 BOARD=mps2-an505"}):
+            with self.subTest(env=env):
+                for name in ("runs", "layers"):
+                    if os.path.exists(self.path(name)):
+                        os.remove(self.path(name))
+                got = self.run_to_the_end(*self.images(s="tfm_s_signed.bin@0x10080000"), "v3", **env)
+                self.assertIn(f"qemu_tfm_wire_test: LAYERS {layers}\n", got.stdout)
+                self.assertNotIn("enrols with", got.stdout)
+                with open(self.path("runs")) as f:
+                    runs = f.read().splitlines()
+                with open(self.path("layers")) as f:
+                    given = f.read().splitlines()
+                tests = [(r, l) for r, l in zip(runs, given) if " test " in r]
+                self.assertEqual(len(tests), 2, runs)
+                (suite, _), (both, want) = tests
+                self.assertTrue(suite.startswith(f"mps2-an505 {POINT.hex()} "), suite)
+                self.assertIn(" -run ^TestFirmware(AttestCertSignatureVerifiesUnderTheDeviceIDKey"
+                              "|AttestCSRSignatureVerifiesOverTheKnownDigest)$ ", suite)
+                self.assertEqual(want, layers)
+                name = re.search(r" -tags \S*qemu\S* .*-run \^(\w+)\$ ./cmd/tfwctl$", both)
+                self.assertIsNotNone(name, both)
+                with open(GO_TEST, encoding="utf-8") as f:
+                    self.assertIn(f"func {name.group(1)}(t *testing.T)", f.read())
+
+    def test_version_3s_round_refuses_a_secure_image_without_its_own_hash(self):
+        self.write_secure_image(hashes=[b"\0" * 32])
+        got = self.run_script(*self.images(), "v3")
+        self.assertEqual(got.returncode, 1)
+        self.assertIn("carries no hash of its own for the layer s", got.stderr)
+        self.assertFalse(os.path.exists(self.argv))
 
     def test_deviceid_is_the_header_point_without_its_prefix(self):
         for key in (b"\x04" + POINT, POINT):
@@ -194,8 +248,9 @@ class TestTfmWireArgs(unittest.TestCase):
 
     def test_bad_arguments_end_at_the_usage_line(self):
         bl2, s, ns = self.images()
-        for args in ((), (bl2, s), (bl2, s, self.path("tfw_ns_signed.bin")), (bl2, s, ns, ns)):
-            with self.subTest(args=len(args)):
+        for args in ((), (bl2, s), (bl2, s, self.path("tfw_ns_signed.bin")), (bl2, s, ns, ns),
+                     (bl2, s, ns, "v3", "v3"), (bl2, s, ns, "")):
+            with self.subTest(args=args):
                 got = self.run_script(*args)
                 self.assertEqual(got.returncode, 2, got.stderr)
                 self.assertEqual(got.stderr, USAGE)

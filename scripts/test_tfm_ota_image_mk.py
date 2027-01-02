@@ -6,15 +6,24 @@ The recipe, scripts/tfm-ns-sign.sh, suit-emit and image-seal are the real ones.
 Two things are stand-ins, so no TF-M, cross compiler or Python venv is needed:
 MAKE, which the recipe runs for tfm-ns-bin and which writes an unsigned image,
 and TFM_PYTHON, the interpreter tfm-ns-sign.sh runs the signing wrapper with,
-which copies that image behind a header. The board is one whose profile states
+which copies that image behind a header. Where a reference CoSWID is made
+(ALIAS_UCCS_V3=1, version_3) the first also writes the image's id header, and
+the second an image of MCUboot's shape. The board is one whose profile states
 a SUIT class id and which has no tfw-boot row; TFM_OTA_SRCS is given here.
 """
 
+import hashlib
 import os
 import pathlib
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ref_coswid  # noqa: E402 (found beside this file)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BOARD = "frdm-imx95-m7"
@@ -24,6 +33,16 @@ SPE = ("MCUBOOT_IMAGE_NUMBER 2", "MCUBOOT_IMAGE_VERSION_NS 0.0.0+0", "MCUBOOT_AL
        "BL2_HEADER_SIZE 0x400", "MCUBOOT_SECURITY_COUNTER_NS 1", "MCUBOOT_ENC_KEY_LEN 128",
        "MCUBOOT_S_IMAGE_MIN_VER 0.0.0+0")
 FLAGS_BYTE = 7  # include/tfw/boot.h: TFW_BOOT_TR_IMAGE_FLAGS
+TAG_NAME = "tfw:frdm-imx95-m7:none:none:1.2.3"
+# The signer of an image of MCUboot's shape: header, body, IMAGE_TLV_SHA256.
+SIGN = """import hashlib, struct, sys
+body = open(sys.argv[-2], "rb").read()
+data = struct.pack("<IIHHI", 0x96F3B83D, 0, 64, 0, len(body)).ljust(64, b"\\0") + body
+tlvs = struct.pack("<HHHH", 0x6907, 40, 0x10, 32) + hashlib.sha256(data).digest()
+open(sys.argv[-1], "wb").write(data + tlvs)
+"""
+SIGNED_HASH = hashlib.sha256(
+    struct.pack("<IIHHI", 0x96F3B83D, 0, 64, 0, len(PAYLOAD)).ljust(64, b"\0") + PAYLOAD).digest()
 
 
 class TfmOtaImage(unittest.TestCase):
@@ -46,10 +65,7 @@ class TfmOtaImage(unittest.TestCase):
         (api / "image_signing" / "scripts").mkdir(parents=True)
         (api / "cmake" / "spe_config.cmake").write_text(
             "".join(f'set({kv} CACHE STRING "")\n' for kv in SPE))
-        self.make = self.script("make", 'for a in "$@"; do case $a in\n'
-                                'TFM_NS_OUT=*) out=${a#*=} ;; esac; done\n'
-                                f': "${{out:={self.out}}}"\n'
-                                f'mkdir -p "$out" && printf %s "{PAYLOAD.decode()}" >"$out/tfw_ns.bin"\n')
+        self.builder("")
         self.signer("")
         self.sigs = []
         for name in ("SUIT_SIG", "IMAGE_SIG"):
@@ -62,6 +78,26 @@ class TfmOtaImage(unittest.TestCase):
         path.write_text("#!/bin/bash\nset -e\n" + body)
         path.chmod(0o700)
         return path
+
+    def builder(self, then):
+        """The stand-in MAKE: it builds into TFM_NS_OUT, $out."""
+        self.make = self.script("make", 'for a in "$@"; do case $a in\n'
+                                'TFM_NS_OUT=*) out=${a#*=} ;; esac; done\n'
+                                f': "${{out:={self.out}}}"\n'
+                                f'mkdir -p "$out" && printf %s "{PAYLOAD.decode()}" >"$out/tfw_ns.bin"\n' + then)
+
+    def version_3(self):
+        """Tools whose build leaves the image's id header and whose signer
+        writes an image the reference's reader takes."""
+        header, sign = self.dir / "id.h", self.dir / "sign.py"
+        header.write_text(ref_coswid.id_header(TAG_NAME, "1.2.3", False))
+        self.builder(f'cp "{header}" "$out/tfw_ns_id.h"\n')
+        sign.write_text(SIGN)
+        self.python = self.script("python", f'exec "{sys.executable}" -I "{sign}" "$@"\n')
+        subprocess.run([self.make], check=True)
+
+    def reference(self, *layers):
+        return ref_coswid.reference(ref_coswid.tag_id_for(TAG_NAME), "1.2.3", [("fw", SIGNED_HASH), *layers])
 
     def signer(self, then):
         """The stand-in signer: IN and OUT are its last two arguments."""
@@ -164,6 +200,36 @@ class TfmOtaImage(unittest.TestCase):
                 self.assertNotEqual(got.returncode, 0, got.stdout)
                 self.assertIn("nothing on it reads a trailer", got.stdout)
                 self.assertNotIn("tfm-ota-image", got.stdout)
+
+    def test_the_update_image_has_a_reference_of_its_own(self):
+        self.version_3()
+        self.assert_ok(self.run_make("ALIAS_UCCS_V3=1"))
+        self.assertEqual(self.update("coswid").read_bytes(), self.reference())
+        self.assert_ok(self.run_make())
+        self.assertFalse(self.update("coswid").exists(), "an image that mints version 1 has a reference")
+
+    def test_the_flashed_image_has_a_reference_of_its_own(self):
+        self.version_3()
+        ref = self.out / "tfw_ns.coswid"
+        app = hashlib.sha256(b"app").digest()
+        # The image is the one version_3 built: this goal signs it.
+        sign = dict(goal="tfm-ns-image")
+        self.assert_ok(self.run_make("-o", "tfm-ns-bin", "ALIAS_UCCS_V3=1", **sign))
+        self.assertEqual(ref.read_bytes(), self.reference())
+        self.assert_ok(self.run_make("-o", "tfm-ns-bin", "ALIAS_UCCS_V3=1", "APP_DIR=test/app/example",
+                                     "APP_EVIDENCE_REF=" + app.hex(), **sign))
+        self.assertEqual(ref.read_bytes(), self.reference(("app", app)))
+        self.assert_ok(self.run_make("-o", "tfm-ns-bin", **sign))
+        self.assertFalse(ref.exists(), "an image that mints version 1 has a reference")
+
+    def test_an_application_without_a_digest_has_no_version_3_image(self):
+        self.version_3()
+        got = self.run_make("ALIAS_UCCS_V3=1", "APP_DIR=test/app/example", "APP_EVIDENCE_REF=",
+                            "TFM_IDENTITY_SRCS=stand-in.c", "ARCH_CC=false", "ARCH_OBJCOPY=false",
+                            goal="tfm-ns-bin")
+        self.assertNotEqual(got.returncode, 0, got.stdout)
+        self.assertIn("names no APP_EVIDENCE_REF", got.stdout)
+        self.assertNotIn("tfm-ns-layout", got.stderr, "the refused build went on")
 
 
 if __name__ == "__main__":

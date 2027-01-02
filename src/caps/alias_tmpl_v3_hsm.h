@@ -28,6 +28,8 @@
 
 /* The layer set: 0, "fw" only. */
 #define TFW_ALIAS_V3_LAYER_APP     0u
+/* The secure image's layer: 0, the image has no secure side of its own. */
+#define TFW_ALIAS_V3_LAYER_S       0u
 /* The security-event record: 1, the mint takes its digest. */
 #define TFW_ALIAS_V3_HSM           1u
 

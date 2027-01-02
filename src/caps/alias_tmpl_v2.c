@@ -258,6 +258,7 @@ void tfw_alias_tmpl_layers(struct tfw_alias_parts *p)
 {
     p->layer_fw  = NULL;
     p->layer_app = NULL;
+    p->layer_s   = NULL;
     p->hwmodel   = NULL;
 }
 
