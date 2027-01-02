@@ -59,7 +59,8 @@ _Static_assert(TFW_RP_FLASH_SECTOR % TFW_RP_FLASH_PAGE == 0u,
  * board's TFW_FLASH_TOTAL), written so every other byte of each sector they
  * touch keeps its value. A sector whose bytes already hold the data is not
  * erased. TFW_ERR_RANGE for a span outside [TFW_RP_XIP_BASE, flash_end);
- * otherwise the first failing sector's status. The span's range against the
+ * TFW_ERR_INTERNAL for a sector that does not read back as written; otherwise
+ * the first failing sector's status. The span's range against the
  * board's regions is the caller's (boot_hal_cortex-m.c). */
 tfw_status_t tfw_rp_flash_update(uint32_t addr, const uint8_t *data, uint32_t len,
                                  uint32_t flash_end);
@@ -77,5 +78,9 @@ uintptr_t tfw_rp_rom_func(uint32_t code);
  * test's own over a RAM flash. */
 void         tfw_rp_flash_sector_read(uint32_t off, uint8_t *buf);
 tfw_status_t tfw_rp_flash_sector_write(uint32_t off, const uint8_t *buf);
+
+/* 1 when the sector at off reads as buf's TFW_RP_FLASH_SECTOR bytes, 0 when
+ * any differs: the ROM's program call reports no error. Same files. */
+int tfw_rp_flash_sector_holds(uint32_t off, const uint8_t *buf);
 
 #endif /* TFW_BOOT_RP2350_FLASH_H */
