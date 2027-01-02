@@ -402,6 +402,15 @@ class Reference(unittest.TestCase):
         forms, lens = ref_coswid.der_forms(5, True, has_hsm=True)
         self.assertEqual((258, {2}), (lens["CLAIMS"], set(forms.values())))
         self.assertEqual(510, ref_coswid.der_forms(255, True, has_hsm=True)[1]["CLAIMS"])
+        # The secure image's file-entry under TF-M: 43 bytes beside "fw" alone
+        # (the array's head comes with it), 42 as the third entry.
+        forms, lens = ref_coswid.der_forms(5, False, has_s=True)
+        self.assertEqual((213, (1, 1, 1, 1, 2, 2)),
+                         (lens["CLAIMS"], tuple(forms[k] for k in ref_coswid.DER_HEADS)))
+        self.assertEqual(257, ref_coswid.der_forms(5, True, has_s=True)[1]["CLAIMS"])
+        secure = ref_coswid.layout_header(VERSION, False, has_s=True)
+        self.assertIn("#define TFW_ALIAS_V3_FW_S_F_EXTS_TAG 2", secure)
+        self.assertIn(" * layers fw, s */", secure)
         self.assertIn("#define TFW_ALIAS_V3_APP_HSM_F_CLAIMS 2",
                       ref_coswid.layout_header(VERSION, True, has_hsm=True))
 

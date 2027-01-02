@@ -6,7 +6,7 @@
 #define TFW_ALIAS_V3_SW_VERSION_LEN 5u
 /* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the
  * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP,
- * and _HSM with the security-event record). */
+ * _HSM with the security-event record, and _S with the secure image's layer). */
 #define TFW_ALIAS_V3_FW_F_CLAIMS 1
 #define TFW_ALIAS_V3_FW_F_UCCS 1
 #define TFW_ALIAS_V3_FW_F_EVID_OCT 1
@@ -31,3 +31,9 @@
 #define TFW_ALIAS_V3_APP_HSM_F_EVID_EXT 2
 #define TFW_ALIAS_V3_APP_HSM_F_EXTS_SEQ 2
 #define TFW_ALIAS_V3_APP_HSM_F_EXTS_TAG 2
+#define TFW_ALIAS_V3_FW_S_F_CLAIMS 1
+#define TFW_ALIAS_V3_FW_S_F_UCCS 1
+#define TFW_ALIAS_V3_FW_S_F_EVID_OCT 1
+#define TFW_ALIAS_V3_FW_S_F_EVID_EXT 1
+#define TFW_ALIAS_V3_FW_S_F_EXTS_SEQ 2
+#define TFW_ALIAS_V3_FW_S_F_EXTS_TAG 2

@@ -9,8 +9,9 @@
  * One file for every layer set. The makefile names the set's numbers in
  * TFW_ALIAS_TMPL_HEADER: alias_tmpl_v3.h for "fw" alone, alias_tmpl_v3_app.h
  * for "fw" and "app", and alias_tmpl_v3_hsm.h and alias_tmpl_v3_app_hsm.h for
- * the same two in an image that keeps the security-event record. Every length
- * below is computed from the set's claims
+ * the same two in an image that keeps the security-event record, and
+ * alias_tmpl_v3_s.h for "fw" and "s", the certificate the DICE partition mints
+ * under TF-M. Every length below is computed from the set's claims
  * length, and each head around the claims set takes the form its length
  * decides -- 81 under 256 bytes, 82 from 256 -- which the build writes as
  * TFW_ALIAS_V3_F_* (alias_tmpl_v3_der.h) and the asserts below hold to the
@@ -148,8 +149,11 @@ _Static_assert(FORM_FITS(F_EXTS_TAG, EXTS_TAG_LEN) && FORM_FITS(F_EXTS_TAG, EXTS
 _Static_assert(TBS_BODY_LEN > 0xFFu && TBS_BODY_LEN + 1u <= 0xFFFFu,
                "the TBSCertificate left the 82 form");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN
-                   == TFW_UCCS_V3_LEN(TFW_ALIAS_V3_LAYER_APP, TFW_ALIAS_V3_HSM,
-                                      TFW_ALIAS_V3_SW_VERSION_LEN),
+                   == (TFW_ALIAS_V3_LAYER_S
+                           ? TFW_UCCS_V3_S_LEN(TFW_ALIAS_V3_LAYER_APP, TFW_ALIAS_V3_HSM,
+                                               TFW_ALIAS_V3_SW_VERSION_LEN)
+                           : TFW_UCCS_V3_LEN(TFW_ALIAS_V3_LAYER_APP, TFW_ALIAS_V3_HSM,
+                                             TFW_ALIAS_V3_SW_VERSION_LEN)),
                "the header's claims length is not its layer set's");
 _Static_assert(TFW_ALIAS_V3_SW_VERSION_LEN >= 1u && TFW_ALIAS_V3_SW_VERSION_LEN <= 255u,
                "the software version is 1 to 255 bytes");
@@ -319,6 +323,7 @@ void tfw_alias_tmpl_layers(struct tfw_alias_parts *p)
 {
     p->layer_fw  = layer_fw;
     p->layer_app = layer_app;
+    p->layer_s   = NULL;
     p->hwmodel   = hwmodel;
 }
 
@@ -343,7 +348,9 @@ _Static_assert(sizeof v3_sw_version - 1u == TFW_ALIAS_V3_SW_VERSION_LEN,
 /* The application's layer goes to the encoder only in an image whose layer
  * set has it; an image without one encodes "fw" alone whatever p holds. A
  * two-layer image handed no application layer encodes the one-layer set, and
- * tfw_alias_sources refuses its length. */
+ * tfw_alias_sources refuses its length. A certificate whose layer set has "s"
+ * is refused here when the secure image's hash is missing: zeros or another
+ * layer's hash in its place would vouch for an image nobody measured. */
 tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
                                    const struct tfw_alias_parts *p)
 {
@@ -351,6 +358,10 @@ tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
     tfw_writer16_t w16;
     tfw_status_t   st;
 
+    if (TFW_ALIAS_V3_LAYER_S && (p->layer_fw == NULL || p->layer_s == NULL)) {
+        *len = 0u;
+        return TFW_ERR_BAD_STATE;
+    }
     v3.nonce          = p->nonce;
     v3.nonce_len      = TFW_ALIAS_NONCE_LEN;
     v3.ueid           = p->ueid;
@@ -360,6 +371,7 @@ tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
     v3.sw_version_len = (uint8_t)TFW_ALIAS_V3_SW_VERSION_LEN;
     v3.fw_hash        = p->layer_fw;
     v3.app_hash       = TFW_ALIAS_V3_LAYER_APP ? p->layer_app : NULL;
+    v3.s_hash         = TFW_ALIAS_V3_LAYER_S ? p->layer_s : NULL;
     v3.dsd            = TFW_ALIAS_V3_HSM ? dsd : NULL;
     /* The encoder writes through the 16-bit writer: the set may pass 255
      * bytes (claims-layout ADR decision 4). */
