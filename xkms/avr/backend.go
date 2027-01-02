@@ -288,8 +288,11 @@ func (b *Backend) Type() types.BackendType {
 // Ed25519 at all. Callers that want to know what the device can perform ask
 // Algorithms, which answers from the device's bitmap.
 //
-// Attestation is TRUE: AttestKey asks the device to mint an alias certificate
-// carrying the verifier's challenge, which is the DICE evidence path.
+// Attestation follows the device's CAPS reply, read at construction. It is true
+// when the part reports attestation, the alias certificate, ECDSA P-256 and an
+// identity key: AttestKey can then ask it to mint an alias certificate carrying
+// the verifier's challenge, which is the DICE evidence path. It is false when
+// any of the four is absent, and AttestKey then refuses. See canAttest.
 func (b *Backend) Capabilities() types.Capabilities {
 	trust, _ := trustFor(b.caps.CryptoTier)
 	return types.Capabilities{
