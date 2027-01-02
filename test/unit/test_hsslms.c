@@ -2,7 +2,8 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * tfw_hsslms_verify (src/crypto/hsslms.c) on the test cases of RFC 8554
- * Appendix F (testdata/hsslms_vectors.h). Every refusal changes one thing of a
+ * Appendix F and on trees of height 10 and 20, whose making
+ * testdata/hsslms_vectors.h gives. Every refusal changes one thing of a
  * genuine case. A shortened signature is an allocation of its own length, so
  * the address sanitizer sees a read past it.
  *
@@ -35,6 +36,7 @@
 #define LMS_H5       5u
 #define LMS_H10      6u
 #define LMS_H25      9u
+#define H10_LEAVES   1024u
 #define OTS_W4       3u
 #define OTS_W8       4u
 #define ERASED       0xFFFFFFFFu
@@ -131,6 +133,97 @@ static void test_a_tree_of_height_20_verifies(void)
                       tfw_hsslms_verify(HSSLMS_H20_PUB, sizeof HSSLMS_H20_PUB,
                                         HSSLMS_H20_MSG, sizeof HSSLMS_H20_MSG,
                                         changed, sizeof changed));
+}
+
+/* One level of height 10, whose vector says how its key was made. */
+static tfw_status_t verify_h10(const uint8_t *at, uint16_t len)
+{
+    hashes = 0u;
+    return tfw_hsslms_verify(HSSLMS_H10_PUB, sizeof HSSLMS_H10_PUB,
+                             HSSLMS_H10_MSG, sizeof HSSLMS_H10_MSG, at, len);
+}
+
+static void test_a_tree_of_height_10_verifies(void)
+{
+    uint8_t changed[sizeof HSSLMS_H10_SIG];
+    uint8_t i;
+
+    TEST_ASSERT_EQUAL(TFW_OK, verify_h10(HSSLMS_H10_SIG, sizeof HSSLMS_H10_SIG));
+
+    /* The last byte of the last node of the path, then its first. */
+    memcpy(changed, HSSLMS_H10_SIG, sizeof changed);
+    for (i = 1u; i <= TFW_SHA256_LEN; i = (uint8_t)(i + TFW_SHA256_LEN - 1u)) {
+        changed[sizeof changed - i] ^= 0x01u;
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_h10(changed, sizeof changed));
+        changed[sizeof changed - i] ^= 0x01u;
+    }
+}
+
+static void test_a_leaf_number_past_a_tree_of_height_10_is_refused(void)
+{
+    uint8_t changed[sizeof HSSLMS_H10_SIG];
+
+    memcpy(changed, HSSLMS_H10_SIG, sizeof changed);
+    put32(&changed[SIG_Q], H10_LEAVES);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_h10(changed, sizeof changed));
+    TEST_ASSERT_EQUAL_UINT32(0u, hashes);
+    /* The last leaf is in the tree, and is not the one that signed. */
+    put32(&changed[SIG_Q], H10_LEAVES - 1u);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_h10(changed, sizeof changed));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0u, hashes);
+}
+
+/* Each length is an allocation of its own, as in verify_prefix. */
+static void test_a_height_10_signature_of_another_length_is_refused(void)
+{
+    static const uint16_t lens[] = { sizeof HSSLMS_H10_SIG - 1u, sizeof HSSLMS_H10_SIG + 1u };
+    uint8_t i;
+
+    for (i = 0u; i < sizeof lens / sizeof lens[0]; i++) {
+        uint8_t     *own = calloc(lens[i], 1u);
+        tfw_status_t st;
+
+        TEST_ASSERT_NOT_NULL(own);
+        memcpy(own, HSSLMS_H10_SIG,
+               lens[i] < sizeof HSSLMS_H10_SIG ? lens[i] : sizeof HSSLMS_H10_SIG);
+        st = verify_h10(own, lens[i]);
+        free(own);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, st);
+        TEST_ASSERT_EQUAL_UINT32(0u, hashes);
+    }
+}
+
+/* Two levels of different heights: each level's length is its own key's. */
+static tfw_status_t verify_h10_h5(const uint8_t at[sizeof HSSLMS_H10_H5_SIG])
+{
+    memcpy(pub, HSSLMS_H10_PUB, sizeof pub);
+    put32(&pub[PUB_LEVELS], 2u);
+    hashes = 0u;
+    return tfw_hsslms_verify(pub, sizeof pub, HSSLMS_H10_MSG, sizeof HSSLMS_H10_MSG,
+                             at, sizeof HSSLMS_H10_H5_SIG);
+}
+
+static void test_a_tree_of_height_5_under_one_of_height_10_verifies(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, verify_h10_h5(HSSLMS_H10_H5_SIG));
+}
+
+/* The level above signed the key, so only the set it names refuses it. The
+ * second signature names the same set, as in the public key's case. */
+static void test_a_signed_next_key_of_an_unknown_set_is_refused(void)
+{
+    static uint8_t changed[sizeof HSSLMS_H10_H5_SIG];
+    const uint16_t second = SIG_Q + sizeof HSSLMS_H10_NEXT_UNKNOWN;
+
+    memcpy(changed, HSSLMS_H10_H5_SIG, sizeof changed);
+    memcpy(&changed[SIG_Q], HSSLMS_H10_NEXT_UNKNOWN, sizeof HSSLMS_H10_NEXT_UNKNOWN);
+    put32(&changed[second + SIG_LMS - SIG_Q], LMS_H25 + 1u);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, verify_h10_h5(changed));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0u, hashes);
+
+    /* A key that was not signed is no key: its set is not looked at. */
+    changed[second - 1u] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, verify_h10_h5(changed));
 }
 
 static void test_one_changed_byte_of_message_signature_or_key_is_refused(void)
@@ -333,6 +426,11 @@ int main(void)
     RUN_TEST(test_rfc8554_test_case_1_verifies);
     RUN_TEST(test_a_single_tree_verifies);
     RUN_TEST(test_a_tree_of_height_20_verifies);
+    RUN_TEST(test_a_tree_of_height_10_verifies);
+    RUN_TEST(test_a_leaf_number_past_a_tree_of_height_10_is_refused);
+    RUN_TEST(test_a_height_10_signature_of_another_length_is_refused);
+    RUN_TEST(test_a_tree_of_height_5_under_one_of_height_10_verifies);
+    RUN_TEST(test_a_signed_next_key_of_an_unknown_set_is_refused);
     RUN_TEST(test_one_changed_byte_of_message_signature_or_key_is_refused);
     RUN_TEST(test_every_prefix_of_a_signature_is_refused);
     RUN_TEST(test_a_type_code_that_is_not_the_keys_is_refused);
