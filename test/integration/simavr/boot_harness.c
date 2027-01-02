@@ -3426,6 +3426,17 @@ static long soft_genuine_steps;
     (soft_genuine_steps > 0 ? soft_genuine_steps + soft_genuine_steps / 2 \
                             : BUDGET_BOOT_SOFT_MAX)
 
+/* The genuine image's time from reset to its first byte, in seconds of the
+ * part's own clock (cycles over F_CPU_HZ, so the host's speed is not in it):
+ * the figure docs/secure-boot/cli.md states, and the most the row may take.
+ * The bound is the figure and half again. Each run draws a new key and
+ * signature, which moves the number of point additions in the verify by a few
+ * per cent, and a simulator that charges an instruction another cycle moves the
+ * whole run; half again leaves room for both. It stays under the double that a
+ * second P-256 verify in one boot would cost. */
+#define SOFT_FIRST_BYTE_S      303uL
+#define SOFT_FIRST_BYTE_MAX_S  (SOFT_FIRST_BYTE_S + SOFT_FIRST_BYTE_S / 2u)
+
 /* Where soft_why_not's cpu was, and whether it has left it. */
 static uint32_t why_pc;
 
@@ -3514,6 +3525,10 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
                last_run_steps, (unsigned long long)avr->cycle,
                (double)avr->cycle / 16e6);
     }
+    printf("    held to %lu s: the documented %lu s and half again\n",
+           SOFT_FIRST_BYTE_MAX_S, SOFT_FIRST_BYTE_S);
+    check(ran && avr->cycle <= (uint64_t)SOFT_FIRST_BYTE_MAX_S * F_CPU_HZ,
+          "the first byte comes within the soft row's time");
     spoke_n = from_device_n < sizeof spoke ? from_device_n : (unsigned)sizeof spoke;
     memcpy(spoke, from_device, spoke_n);
     refused = find_event(&refusal);
