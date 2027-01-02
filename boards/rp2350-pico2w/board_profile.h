@@ -15,7 +15,7 @@
  * (TFW_CM_PERIPH, PERIPH ?= 1 in profile.mk) and I2C0 (TFW_CM_I2C, I2C ?= 1).
  * PERIPH=0 and I2C=0 build the image without them, GPIO only with both.
  * ETH=1 adds SPI0 (TFW_CM_SPI) for a W5500 or W5100 module on GPIO16-19 and
- * replaces the UART link.
+ * the Ethernet link beside the UART.
  *
  * The board id 0x44 is allocated in docs/boards/board-id-registry.md.
  */
