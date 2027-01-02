@@ -13,12 +13,17 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SCRIPT = os.path.join(HERE, "tfm-image-hash.py")
+
+sys.path.insert(0, os.path.dirname(SCRIPT))
+
+import ref_coswid  # noqa: E402 (found beside this file)
 
 spec = importlib.util.spec_from_file_location("tfm_image_hash", SCRIPT)
 tih = importlib.util.module_from_spec(spec)
@@ -140,6 +145,30 @@ class ExpectedHeaders(unittest.TestCase):
             self.assertEqual(len(got["CRI_DIGEST"]), 32)
             digests.append(got["CRI_DIGEST"])
         self.assertNotEqual(*digests)
+
+    def test_version_3s_request_carries_the_secure_images_hash(self):
+        v3 = ("TFM_WORK=" + self.dir, "BOARD=mps2-an505", "ALIAS_UCCS_V3=1")
+        ns = signed_image(b"our firmware")
+        signed = "TFM_SIGNED=" + self.write("tfw-ns/tfw_ns_signed.bin", ns)
+        v1 = self.header(self.make("tfm-image-expected", signed), "tfm-image-expected")
+        self.write("build/bin/tfm_s_signed.bin", signed_image(b"secure one"))
+        proc = self.make("tfm-image-expected", signed, *v3)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("holds no secure image that mints version 3", proc.stderr)
+        # What scripts/tfm-build.sh --uccs-v3 leaves beside the secure image.
+        self.write("alias-v3/alias_v3_id.h", ref_coswid.id_header("tfw:tfm-s", "1.2.3", False, has_s=True).encode())
+        self.write("alias-v3/alias_v3_layout.h", ref_coswid.layout_header("1.2.3", False, has_s=True).encode())
+        self.write("alias-v3/cflags", b"-DTFW_HWMODEL_BOARD=0x000Au\n")
+        digests = [v1["CRI_DIGEST"]]
+        for body in (b"secure one", b"secure two"):
+            self.write("build/bin/tfm_s_signed.bin", signed_image(body))
+            got = self.header(self.make("tfm-image-expected", signed, *v3), "tfm-image-expected")
+            self.assertEqual(got["ATTEST_HEAD"], v1["ATTEST_HEAD"])
+            self.assertEqual(got["DEVICEID_PUB"], v1["DEVICEID_PUB"])
+            digests.append(got["CRI_DIGEST"])
+        self.assertEqual(len(set(digests)), 3)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, "tfw-ns"))),
+                         ["tfw_dice_image_expected.h", "tfw_ns_signed.bin"])
 
     def test_no_header_is_written_for_an_image_that_carries_another_hash(self):
         signed = self.write("signed.bin", signed_image(hashes=[b"\0" * 32]))

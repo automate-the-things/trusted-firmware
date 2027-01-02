@@ -426,7 +426,9 @@ TARGET     := $(FW_DIR)/trusted-firmware
 ALIAS_V3_ID_DIR   := $(FW_DIR)/alias-v3
 ALIAS_V3_ID_H     := $(ALIAS_V3_ID_DIR)/alias_v3_id.h
 ALIAS_V3_LAYOUT_H := $(ALIAS_V3_ID_DIR)/alias_v3_layout.h
-ALIAS_V3_ID_OBJ   := $(FW_DIR)/src/caps/alias_tmpl_v3.o
+# Under TFM_NS=1 the image mints nothing (TF-M's secure partition does), so no
+# object of it includes the id header: that names the image's reference alone.
+ALIAS_V3_ID_OBJ   := $(if $(filter 1,$(TFM_NS)),,$(FW_DIR)/src/caps/alias_tmpl_v3.o)
 ALIAS_V3_TAG_NAME  = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
 
 # The row, for the bench images that compile with FW_CFLAGS in a directory of their own (mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk): FW_CFLAGS carries every row flag's defines, so a row flag reaches their objects too.
@@ -540,9 +542,12 @@ endif
 # An image that keeps the security-event record (HSM=1) carries its digest too:
 # it names the same header's _hsm counterpart and links src/core/hsm_digest.c.
 # Selection applies where the certificate is minted:
-# an image whose alias builder is not this makefile's version-1 one (TF-M's
-# secure partition, src/tz/tfm/CMakeLists.txt) or that links none is
-# refused, never quietly left on version 1. ESP-IDF's component takes the
+# an image that links no alias builder is refused, never quietly left on
+# version 1. Under TFM_NS=1 the certificate is minted in TF-M's secure
+# partition (make tfm-secure, src/tz/tfm/CMakeLists.txt), so this image keeps
+# its sources and its bytes and gets its tag-id and version alone, for its own
+# reference (make tfm-ns-image); a run of the TF-M goals alone links no image of
+# its own, so no tier of the board is refused there. ESP-IDF's component takes the
 # sources and the template header chosen here (make esp32-build,
 # mk/arch/esp32-targets.mk); the headers, the tag-id and the reference are
 # that build's own, since layer 0 measures a sealed binary and not a HEX.
@@ -569,9 +574,8 @@ endif
 ifeq ($(TZ),1)
 $(error ALIAS_UCCS_V3=1: the TZ=1 split build (tz-firmware) does not measure its own secure and non-secure images yet, so its claims set would name a measurement and tag-id of no image it ships; build without TZ=1)
 endif
-ifeq ($(TFM_NS),1)
-$(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
-endif
+ALIAS_V3_TFM_RUN := $(if $(MAKECMDGOALS),$(if $(filter-out tfm-% integration-test-tfm-wire,$(MAKECMDGOALS)),,1))
+ifeq ($(filter 1,$(TFM_NS) $(ALIAS_V3_TFM_RUN)),)
 ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 $(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
 endif
@@ -580,6 +584,7 @@ ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               $(if $(HSM_DEFS),src/core/hsm_digest.c)
 FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(ALIAS_V3_TMPL_H)"' \
              -I$(ALIAS_V3_ID_DIR)
+endif
 # The software version's length and the DER length forms it decides are in a
 # header the build writes from VERSION and the layer set alone
 # (scripts/ref_coswid.py --layout-header, alias_v3_layout.h), which
@@ -656,7 +661,11 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # A bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
 ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
-ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
+ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(call ALIAS_V3_TFM_PATHLESS,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1)))))
+# Under TFM_NS=1 the link takes files of the TF-M build (its veneers) and of the
+# directory tfm-ns-bin compiles into, which a run of tfm-ota-image draws at
+# random: both are named by what they are, so one build has one tag-id.
+ALIAS_V3_TFM_PATHLESS = $(if $(filter 1,$(TFM_NS)),$(subst $(TFM_WORK)/,tfm/,$(subst $(TFM_NS_OUT)/,tfm-ns/,$(1))),$(1))
 # A tool's command is named by its program's file name (review #1659): the
 # program itself is in the identity by its digest (the tools text), so the
 # same toolchain named by two absolute paths, or by one and through PATH,
@@ -734,14 +743,16 @@ $(firstword $(ALIAS_V3_REL_GOALS)):
 $(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS))
 	@$(if $(ALIAS_V3_REL_RAN),:,echo "$@: not made: it runs in the make of $(firstword $(ALIAS_V3_REL_GOALS)), which this make did not run (make -o?)" >&2; exit 1)
 endif
-$(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
+$(TARGET).elf $(TARGET).hex $(if $(ALIAS_V3_ID_OBJ),$(TARGET).coswid) $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 else
 # The image's readers under the lock publish the pair too, as firmware does:
 # a HEX they rebuild never sits beside another build's reference.
-firmware flash provenance-one size-check: $(TARGET).coswid
+# Under TFM_NS=1 the reference is the signed image's (make tfm-ns-image), so
+# this build ends at the header that reference is made from.
+firmware flash provenance-one size-check: $(if $(ALIAS_V3_ID_OBJ),$(TARGET).coswid,$(ALIAS_V3_ID_H))
 $(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@mkdir -p $(dir $@)
@@ -774,7 +785,7 @@ FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))
 # alone); after that, each object's .d names what it includes.
 ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
 $(FW_OBJS): | $(ALIAS_V3_LAYOUT_H)
-$(ALIAS_V3_ID_OBJ): | $(ALIAS_V3_ID_H)
+$(addsuffix : | $(ALIAS_V3_ID_H),$(ALIAS_V3_ID_OBJ))
 endif
 
 # LwIP is third-party code under its own warnings; the glue is ours and keeps the project's.
@@ -1090,7 +1101,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	$(if $(ALIAS_V3_AT_VARS),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_AT_VARS): an "@" (a response file) in these flags: a response file's options reach the compiler or the linker, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	@mkdir -p $(dir $@)
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
-	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
+	 $(if $(ALIAS_V3_ID_OBJ),$(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c),:) > "$$work/inputs"; \
 	 mkdir "$$work/tmp"; \
 	 LC_ALL=C TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose \
 	   -Wl,--unresolved-symbols=ignore-all -Wl,--noinhibit-exec -o "$$work/probe.elf" \
@@ -1123,6 +1134,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   $(if $(HSM_DEFS),--hsm) \
 	   --input-root obj=$(FW_DIR) --input-root toolchain="$$tcroot" \
+	   $(if $(filter 1,$(TFM_NS)),--input-root "tfm=$(TFM_WORK)" --input-root "tfm-ns=$(TFM_NS_OUT)") \
 	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
