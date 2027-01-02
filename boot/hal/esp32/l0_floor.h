@@ -30,7 +30,7 @@ tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
 
 /*
  * The floor record, written by layer 0 when it settles a confirmed trial: the
- * floor is kept in the confirm record (owner ruling 316 b). Two copies, so one
+ * floor is kept in the confirm record. Two copies, so one
  * torn write never loses it; the record's home in flash is the wiring slice's.
  *
  *   [magic 0xF1][floor u32 LE][CRC16 LE (tfw_crc16) of the 5 bytes before]

@@ -57,7 +57,7 @@
 #define TFW_IMX95_LPUART7_IRQ 68u
 
 _Static_assert(TFW_IMX95_LPUART7_BASE == 0x42690000u && TFW_IMX95_LPUART7_IRQ == 68u,
-               "the i.MX 95 M7 console is LPUART7 (owner ruling 1243, #474)");
+               "the i.MX 95 M7 console is LPUART7 (#474)");
 
 /* ---- RGPIO: the port registers, offsets from a bank's base */
 #define TFW_IMX95_GPIO_PSOR 0x44u   /* set */
