@@ -14,6 +14,8 @@
  * converter (GPIO26-28, ADC0-2), the tone and the flash EEPROM
  * (TFW_CM_PERIPH, PERIPH ?= 1 in profile.mk) and I2C0 (TFW_CM_I2C, I2C ?= 1).
  * PERIPH=0 and I2C=0 build the image without them, GPIO only with both.
+ * ETH=1 adds SPI0 (TFW_CM_SPI) for a W5500 or W5100 module on GPIO16-19 and
+ * replaces the UART link.
  *
  * The board id 0x44 is allocated in docs/boards/board-id-registry.md.
  */
@@ -27,7 +29,12 @@
 #define TFW_PIN_COUNT  24u
 #define TFW_PORT_COUNT 1u      /* SIO's one bank, bit n GPIOn */
 #if defined(TFW_CM_PERIPH)
+/* GPIO16 is SPI0's MISO in the Ethernet rows and has no PWM there (board.c). */
+#if defined(TFW_CM_SPI)
+#define TFW_PWM_COUNT  7u
+#else
 #define TFW_PWM_COUNT  8u
+#endif
 #define TFW_ADC_COUNT  3u      /* ADC0-2, GPIO26-28 (src/hal/cortex-m/rp2350/hal_adc.c) */
 /* tfw-boot's span [0, TFW_BOOT_EE_LEN 0x140) in the platform window, then
  * the 4 KiB user sector (TFW_CM_USER_EE_BASE): 0x140 + 0x1000. */
@@ -55,8 +62,20 @@
 #else
 #define TFW_FEATURE_I2C     0
 #endif
+/* SPI0 carries the Ethernet link only: no row offers the host's SPI family. */
 #define TFW_FEATURE_SPI     0
 #define TFW_FEATURE_ONEWIRE 0
+
+/* The W5x00 module of the Ethernet rows, on SPI0
+ * (src/hal/cortex-m/rp2350/pl022.c): the select on GP17, SCK on GP18, MOSI on
+ * GP19, as logical pins. MISO is GP16, logical pin 14, which no macro names:
+ * board.c marks it taken. The module has one select and no SD card, so the SD
+ * select the driver parks high is the chip's own. TFW_SPI_PIN_SS, the host's
+ * select, keeps config.h's "none". */
+#define TFW_ETH_CS_PIN      15u
+#define TFW_ETH_SD_CS_PIN   15u
+#define TFW_SPI_PIN_SCK     16u
+#define TFW_SPI_PIN_MOSI    17u
 
 /* The tone's pin: logical 5, GP7, a plain SIO pin that TIMER1 alarm 0
  * toggles (hal_tone.c). Not a PWM, I2C0 or ADC pin. */

@@ -163,7 +163,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_none_variants.c test/unit/test_none_standins.c \
                             test/unit/test_none_mutate.c \
                             test/unit/test_noboot_wire.c test/unit/test_noboot_ota.c \
-                            test/unit/test_pin_coord.c test/unit/test_mcxn_lpuart.c test/unit/test_mcxn_lpi2c.c \
+                            test/unit/test_pin_coord.c test/unit/test_rp2350_w5x00.c test/unit/test_mcxn_lpuart.c test/unit/test_mcxn_lpi2c.c \
                             test/unit/test_mcxn_ctimer_pwm.c test/unit/test_mcxn_pwm_cmd.c \
                             test/unit/test_mcxn94x_gpio.c \
                             test/unit/test_mcxn_soc.c \
@@ -1180,7 +1180,7 @@ $(HOST_DIR)/test_board_frdm-imx95-m7_adc: test/unit/test_board_frdm-imx95-m7.c \
 
 # The Pico 2 W's descriptor test in the soft:PERIPH=0 row. board-sweep takes
 # its flags from mk/firmware.mk's feature-defs, which omits BOARD_DEFS, so it
-# builds only the GPIO-only descriptor: these three targets build the rows
+# builds only the GPIO-only descriptor: these four targets build the rows
 # profile.mk ships. Here GP4 and GP5 are taken as I2C0's SDA and SCL, and no PWM, converter, tone or EEPROM.
 $(HOST_DIR)/test_board_rp2350-pico2w_i2c: test/unit/test_board_rp2350-pico2w.c \
                         src/core/board_lookup.c boards/rp2350-pico2w/board.c \
@@ -1201,6 +1201,13 @@ $(HOST_DIR)/test_board_rp2350-pico2w_default: test/unit/test_board_rp2350-pico2w
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Iboards/rp2350-pico2w $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) \
 	    -DTFW_CM_I2C=1 -DTFW_CM_PERIPH=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# And in the Ethernet rows, the default one with SPI0 on GP16-19: those pins
+# are taken and GP16 has no PWM. Either chip's row has this descriptor.
+$(HOST_DIR)/test_board_rp2350-pico2w_eth: test/unit/test_board_rp2350-pico2w.c \
+                        src/core/board_lookup.c boards/rp2350-pico2w/board.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/rp2350-pico2w $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) \
+	    -DTFW_CM_I2C=1 -DTFW_CM_PERIPH=1 -DTFW_CM_SPI=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The LPI2C master (hal_bus.c) against the LPI2C register model in the test
 # file itself, not imx95_model.c, compiled as test_imx95_hal's SoC files are.
@@ -2192,7 +2199,8 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_imx95_adc $(HOST_DIR)/test_imx95_adc_nobase \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_adc \
                     $(HOST_DIR)/test_board_rp2350-pico2w_i2c $(HOST_DIR)/test_board_rp2350-pico2w_periph \
-                    $(HOST_DIR)/test_board_rp2350-pico2w_default \
+                    $(HOST_DIR)/test_board_rp2350-pico2w_default $(HOST_DIR)/test_board_rp2350-pico2w_eth \
+                    $(HOST_DIR)/test_rp2350_w5100 $(HOST_DIR)/test_rp2350_w5500 \
                     $(HOST_DIR)/test_imx95_lpi2c \
                     $(HOST_DIR)/test_imx95_ele_mu $(HOST_DIR)/test_imx95_hsm_port \
                     $(HOST_DIR)/test_ele_crypto_provider \
@@ -4219,6 +4227,35 @@ $(HOST_DIR)/test_rp2350_spi: test/unit/test_rp2350_spi.c src/hal/cortex-m/rp2350
                              test/model/cortex-m/rp2350/spi_model.c $(HOST_DIR)/rp2350_bus_nospi.o \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) -DTFW_CM_SPI=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The Pico 2 W's Ethernet rows over that model: the W5x00 link and one chip
+# file on the port's own SPI and GPIO HAL, with the board's pins. The chips'
+# model stands in for the HAL in test_w5x00.c, so it is compiled apart here
+# with its HAL functions renamed wire_*.
+HOST_RP2350_W5X_CFLAGS = $(HOST_RP2350_SPI_CFLAGS) -Itest/model -Isrc/caps \
+                         -DTFW_CM_SPI=1 -DTFW_CM_I2C=1 -DTFW_CM_PERIPH=1
+HOST_RP2350_W5X_SRCS  := test/unit/test_rp2350_w5x00.c src/net/w5x00.c src/caps/bus.c \
+                         src/caps/gpio.c src/caps/pwm_none.c src/caps/tone_none.c \
+                         src/caps/bus_held_none.c src/core/board_lookup.c \
+                         src/core/reader.c src/core/writer.c \
+                         boards/rp2350-pico2w/board.c \
+                         src/hal/cortex-m/rp2350/hal_bus.c src/hal/cortex-m/rp2350/pl022.c \
+                         src/hal/cortex-m/rp2350/hal_gpio.c test/model/cortex-m/rp2350/spi_model.c
+
+$(HOST_DIR)/rp2350_w5x00_model.o: test/model/w5x00_model.c test/model/w5x00_model.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) \
+	    $(foreach f,spi_init spi_xfer gpio_mode gpio_write,-Dtfw_hal_$(f)=wire_$(f)) \
+	    -c -o $@ $<
+
+$(HOST_DIR)/test_rp2350_w5100: $(HOST_RP2350_W5X_SRCS) src/net/w5100.c \
+                               $(HOST_DIR)/rp2350_w5x00_model.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) -DW5X_TEST_CHIP=1 \
+	    -o $@ $^ $(EXTRA_LDFLAGS)
+
+$(HOST_DIR)/test_rp2350_w5500: $(HOST_RP2350_W5X_SRCS) src/net/w5500.c \
+                               $(HOST_DIR)/rp2350_w5x00_model.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) -DW5X_TEST_CHIP=2 \
+	    -o $@ $^ $(EXTRA_LDFLAGS)
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the
