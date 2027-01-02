@@ -321,6 +321,14 @@ $(HOST_DIR)/test_i2c_pins_32u4: $(filter-out src/caps/tone.c,$(I2C_PINS_SRCS)) \
 	@$(HOST_CC) $(I2C_PINS_32U4_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The same suite on a board with I2C whose profile names neither pin.
+I2C_PINS_NONE_CFLAGS  := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/mps2-an505 ,\
+                           $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) -DTFW_CM_I2C=1
+$(HOST_DIR)/test_i2c_pins_none: $(I2C_PINS_SRCS) boards/mps2-an505/board.c \
+                                $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(I2C_PINS_NONE_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # TONE on those pins, on the two of the boards that have it. The pattern rule
 # builds test_i2c_pins_tone for the ATmega328P.
 $(HOST_DIR)/test_i2c_pins_tone_2560: test/unit/test_i2c_pins_tone.c \
@@ -2261,7 +2269,8 @@ $(HOST_DIR)/test_tfwsim_boot_option: test/unit/main/test_tfwsim_boot_option.c to
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim -Iboot/hal/host -Iboot -Itest/mock \
 	  -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
-HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4
+HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4 \
+                   $(HOST_DIR)/test_i2c_pins_none
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_tone_2560
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
 HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)

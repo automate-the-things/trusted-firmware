@@ -78,7 +78,9 @@ static uint8_t pin_busy(tfw_pin_t pin)
 
 uint8_t tfw_bus_i2c_holds(tfw_pin_t pin)
 {
-    return (uint8_t)(g_i2c && (pin == TFW_I2C_PIN_SDA || pin == TFW_I2C_PIN_SCL));
+    /* 0xFF, config.h's number for a pin the board has not, is no pin. */
+    return (uint8_t)(g_i2c && pin < TFW_PIN_COUNT &&
+                     (pin == TFW_I2C_PIN_SDA || pin == TFW_I2C_PIN_SCL));
 }
 
 static uint8_t spi_pin(tfw_pin_t pin)
