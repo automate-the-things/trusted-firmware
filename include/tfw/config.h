@@ -114,14 +114,20 @@
 #endif
 /* The operator-signature AUTH_CHALLENGE/AUTH_RESPONSE session -- issue #4.
  *
- * DEFAULT 0, turned on by the Makefile only for CRYPTO=atecc608a, the same
- * gate-by-file-selection shape as TFW_FEATURE_ALIAS_CERT just above and for a
- * related reason: the only software-tier primitive that could check an
- * external P-256/Ed25519 signature, ed25519-donna, does not fit this device
- * family (see docs/security/threat-model.md). A soft-tier or CRYPTO=none
- * image compiles in neither AUTH_CHALLENGE/AUTH_RESPONSE nor the gate they
- * would otherwise require on reserved-region EEPROM_READ -- an accepted gap on
- * those tiers, not a hidden one. */
+ * DEFAULT 0. mk/firmware.mk (AUTH_DEFS) turns it on, from the tier and the
+ * board together:
+ *   atecc608a, auto, optiga   on, unless the board's board_profile.h says 0,
+ *                             as the ATmega328P's does
+ *   a tier the architecture   on only when the board's profile.mk lists
+ *   provides (the ESP32's)    AUTH_SESSION in BOARD_FEATURES_ON, as
+ *                             esp32p4-poe's does
+ *   soft, none                off
+ *
+ * An image without it answers TFW_ERR_UNKNOWN_CMD to both commands, and the
+ * operations the session gates, reserved-region EEPROM_READ among them, are
+ * not gated by it. tfw-boot's software P-256 verifier (BOOT_SIG=p256-soft)
+ * checks images and opens no session. docs/security/threat-model.md lists the
+ * gated operations and states the accepted gap. */
 #ifndef TFW_FEATURE_AUTH_SESSION
 #define TFW_FEATURE_AUTH_SESSION 0
 #endif
