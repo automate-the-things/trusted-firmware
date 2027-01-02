@@ -9,7 +9,9 @@ ota_ctl.c's and app_runner.c's entry points, and no flash helper. The I2C=0
 and PERIPH=0 rows drop their -D switch (TFW_CM_I2C, TFW_CM_PERIPH) and the
 sources it names: the I2C bus for bus_none.c, and PWM and the tone. No row,
 and no tfw-boot beside one, links the write of the device secret's OTP page or
-the generator it draws from. The AVR
+the generator it draws from. The ETH=1 rows, one for a W5500 and one for a
+W5100, link the W5x00 link, that chip's file and SPI0's driver pl022.c; no
+other row links any of the three. The AVR
 gate does not hold rp2350, so `make flash` refuses no row.
 Make variables and recipes only: nothing is compiled, so no cross toolchain is
 needed."""
@@ -53,7 +55,10 @@ class Rp2350RowDirectory(unittest.TestCase):
         for row, suffix in (((), "soft-i2c-analog-pwm-tone-eeprom"),
                             (("I2C=0",), "soft-analog-pwm-tone-eeprom"),
                             (("PERIPH=0",), "soft-i2c"),
-                            (("I2C=0", "PERIPH=0"), "soft")):
+                            (("I2C=0", "PERIPH=0"), "soft"),
+                            (("ETH=1",), "soft-eth-w5500-i2c-analog-pwm-tone-eeprom"),
+                            (("ETH=1", "ETH_CHIP=w5100"),
+                             "soft-eth-w5100-i2c-analog-pwm-tone-eeprom")):
             with self.subTest(row=row):
                 fw_dir, err = var("FW_DIR", *row)
                 self.assertEqual(fw_dir, "build/rp2350-pico2w/" + suffix)
@@ -75,7 +80,8 @@ class Rp2350EepromSelection(unittest.TestCase):
                     self.assertNotIn(helper, srcs)
 
     def test_the_eeprom_rows_link_the_flash_eeprom_and_its_helper(self):
-        for row in ((), ("PERIPH=1",), ("I2C=0",)):
+        for row in ((), ("PERIPH=1",), ("I2C=0",), ("ETH=1",),
+                    ("ETH=1", "ETH_CHIP=w5100")):
             with self.subTest(row=row):
                 srcs = self.srcs(*row)
                 self.assertIn(SOC_EEPROM, srcs)
@@ -105,7 +111,11 @@ class Rp2350RowSwitches(unittest.TestCase):
         for row, defs in (((), ["-DTFW_CM_I2C=1", "-DTFW_CM_PERIPH=1"]),
                           (("I2C=0",), ["-DTFW_CM_PERIPH=1"]),
                           (("PERIPH=0",), ["-DTFW_CM_I2C=1"]),
-                          (("I2C=0", "PERIPH=0"), [])):
+                          (("I2C=0", "PERIPH=0"), []),
+                          (("ETH=1",), ["-DTFW_CM_I2C=1", "-DTFW_CM_PERIPH=1",
+                                        "-DTFW_CM_SPI=1"]),
+                          (("ETH=1", "ETH_CHIP=w5100"),
+                           ["-DTFW_CM_I2C=1", "-DTFW_CM_PERIPH=1", "-DTFW_CM_SPI=1"])):
             with self.subTest(row=row):
                 self.assertEqual(var("BOARD_DEFS", *row)[0].split(), defs)
 
@@ -125,6 +135,35 @@ class Rp2350RowSwitches(unittest.TestCase):
                     self.assertNotIn(src, srcs)
 
 
+SPI_DRIVER = "src/hal/cortex-m/rp2350/pl022.c"
+
+
+class Rp2350EthernetRows(unittest.TestCase):
+
+    def test_the_ethernet_rows_link_the_w5x00_link_and_the_pl022(self):
+        for row, chip, other in ((("ETH=1",), "w5500", "w5100"),
+                                 (("ETH=1", "ETH_CHIP=w5100"), "w5100", "w5500")):
+            with self.subTest(row=row):
+                self.assertIn("soft:" + ",".join(row), var("BOARD_ROWS")[0].split())
+                srcs = var("FW_SRCS", *row)[0].split()
+                for src in ("src/proto/link_eth.c", "src/net/w5x00.c",
+                            f"src/net/{chip}.c", "src/caps/bus.c",
+                            "src/hal/cortex-m/rp2350/hal_bus.c", SPI_DRIVER):
+                    self.assertEqual(srcs.count(src), 1, src)
+                self.assertNotIn(f"src/net/{other}.c", srcs)
+
+    def test_the_serial_rows_link_no_spi_driver(self):
+        self.assertTrue(os.path.isfile(os.path.join(REPO, SPI_DRIVER)))
+        for row in ((), ("I2C=0",), ("PERIPH=0",), ("I2C=0", "PERIPH=0"),
+                    ("PROVISION=1",)):
+            with self.subTest(row=row):
+                srcs = var("FW_SRCS", *row)[0].split()
+                self.assertIn("src/hal/cortex-m/rp2350/hal_soc.c", srcs)
+                self.assertNotIn(SPI_DRIVER, srcs)
+                self.assertNotIn("src/net/w5x00.c", srcs)
+                self.assertNotIn("-DTFW_CM_SPI=1", var("BOARD_DEFS", *row)[0].split())
+
+
 OTP_WRITE = ("rp_otp_prov.c", "rp_trng.c")
 
 
@@ -135,7 +174,7 @@ class Rp2350OtpWrite(unittest.TestCase):
             self.assertTrue(os.path.isfile(
                 os.path.join(REPO, "boot/hal/cortex-m/rp2350", name)), name)
         for row in ((), ("I2C=0",), ("PERIPH=0",), ("I2C=0", "PERIPH=0"),
-                    ("PROVISION=1",)):
+                    ("PROVISION=1",), ("ETH=1",), ("ETH=1", "ETH_CHIP=w5100")):
             for srcs, beside in (("FW_SRCS", "src/hal/cortex-m/rp2350/hal_soc.c"),
                                  ("BOOT_SRCS", "boot/hal/cortex-m/rp2350/boot_flash.c")):
                 with self.subTest(row=row, srcs=srcs):
@@ -211,7 +250,8 @@ def stand_in(fw_dir, *row):
 class Rp2350FlashRows(unittest.TestCase):
 
     def test_every_row_reaches_the_write_path(self):
-        for row in ((), ("I2C=1",), ("PERIPH=1",), ("I2C=0",), ("PERIPH=0",)):
+        for row in ((), ("I2C=1",), ("PERIPH=1",), ("I2C=0",), ("PERIPH=0",),
+                    ("ETH=1",), ("ETH=1", "ETH_CHIP=w5100")):
             with tempfile.TemporaryDirectory() as fw_dir:
                 stand_in(fw_dir, *row)
                 self.write_path(fw_dir, row)
