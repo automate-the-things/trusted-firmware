@@ -59,8 +59,11 @@ recorded it (`test/data/release-images/`, named with the release), signed
 with the trailer that release wrote. From the host the Go SDK stages this build's image into it and
 activates it; the current tfw-boot takes it from the external store and the
 EEPROM the earlier image left, the new image comes up on trial, is confirmed
-and settles. The run fails if the earlier image does not boot, does not answer
-the current SDK, or leaves a store or EEPROM the current code does not take.
+and settles. Each recorded image goes to this build's image in one hop, with no
+release between them; the run names that hop for each image and ends with the
+number of images it took. The run fails if no image is recorded, or if the
+earlier image does not boot, does not answer the current SDK, or leaves a store
+or EEPROM the current code does not take.
 
 `make boot-release-image RELEASE=<tag>` records a release's image as
 `<tag>-atmega2560-store.bin`; `RELEASE` defaults to `v$(VERSION)`. A
