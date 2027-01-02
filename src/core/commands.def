@@ -111,11 +111,9 @@ TFW_CMD_ENTRY(TFW_CMD_ATTEST_CERT, ATTEST_CERT, tfw_alias_cmd, 1u, TFW_ALIAS_NON
 TFW_CMD_ENTRY(TFW_CMD_ATTEST_CSR, ATTEST_CSR, tfw_csr_cmd, TFW_ALIAS_NONCE_LEN, TFW_ALIAS_NONCE_LEN)
 #endif
 
-/* The operator-signature auth session -- issue #4. Gated by CRYPTO tier,
- * exactly as TFW_FEATURE_ALIAS_CERT is just above and for a related reason:
- * see TFW_FEATURE_AUTH_SESSION in config.h. A soft or CRYPTO=none image has no
- * entry here at all and answers TFW_ERR_UNKNOWN_CMD, same as any other absent
- * feature. */
+/* The operator-signature auth session -- issue #4. The tier and the board
+ * decide together: see TFW_FEATURE_AUTH_SESSION in config.h. An image without
+ * it has no entry here and answers TFW_ERR_UNKNOWN_CMD. */
 #if TFW_FEATURE_AUTH_SESSION
 TFW_CMD_ENTRY(TFW_CMD_AUTH_CHALLENGE, AUTH_CHALLENGE, tfw_auth_cmd_challenge, 0u, 0u)
 TFW_CMD_ENTRY(TFW_CMD_AUTH_RESPONSE,  AUTH_RESPONSE,  tfw_auth_cmd_response, TFW_AUTH_SIG_LEN, TFW_AUTH_SIG_LEN)

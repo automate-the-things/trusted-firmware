@@ -50,7 +50,7 @@ type template struct {
 // The cost of parsing it by hand is one function, and the cost of not doing so
 // is a third-party parser in the dependency graph of every consumer.
 func loadTemplate(path string) (*template, error) {
-	f, err := os.Open(path) // #nosec G304 -- path is the operator's own --template argument; tfwprov runs as the operator and can open nothing they could not
+	f, err := os.Open(path) // #nosec G304 -- path is the operator's own --config argument; tfwprov runs as the operator and can open nothing they could not
 	if err != nil {
 		return nil, err
 	}

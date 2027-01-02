@@ -13,8 +13,8 @@
  *
  * THIS IS A SECURITY BOUNDARY, not a convention. The low bytes hold the
  * bootloader's public-key hash, the device serial, the boot counter, the OTA
- * state and -- element tier only, since issue #4 -- the operator public key
- * the auth session verifies against. Without the write refusal below, the
+ * state and, where the image has the operator session, the operator public key
+ * that session verifies against. Without the write refusal below, the
  * generic EEPROM primitive would let anyone with access to the serial line
  * overwrite the hash the bootloader verifies against, or the operator key that
  * gates reserved-region reads -- either one the entire root of trust, defeated
@@ -25,23 +25,23 @@
  * IS the application. The protection has to be in the firmware or it does not
  * exist.
  *
- * READS WERE ONCE UNCONDITIONALLY PERMITTED, on the reasoning that the region
- * held only a hash and a serial number -- public by nature, so refusing to
- * read them bought nothing. That stopped being true the moment the region
- * could also hold an operator public key that GATES something: a key is still
- * public information once trusted, but a host that has not yet proven it holds
- * the matching private key has no business confirming what the anchor even is
- * before it tries, and the wire's shape should not hand out reconnaissance for
- * free. So a read below TFW_EEPROM_RESERVED_END now requires the very session
- * this region's own key anchors -- tfw_auth_gate() below -- on the tier that
- * can enforce it.
+ * Reads are gated as well as writes. The region can hold an operator public
+ * key that GATES something: a key is public information once trusted, but a
+ * host that has not yet proven it holds the matching private key has no
+ * business confirming what the anchor even is before it tries. So a read below
+ * TFW_EEPROM_RESERVED_END requires the very session this region's own key
+ * anchors: tfw_auth_gate() below.
  *
- * ON THE SOFT AND CRYPTO=NONE TIERS THIS GATE IS A NO-OP: tfw_auth_gate() is
- * auth_session_none.c's permissive stub there (see TFW_FEATURE_AUTH_SESSION in
- * config.h), so reads of this region remain exactly as unconditional as they
- * always were. That is an accepted gap, not an oversight -- the only
- * software-tier verify primitive available (ed25519-donna) does not fit this
- * device family, so there is nothing on those tiers left to gate with. See
+ * THE GATE IS A NO-OP IN AN IMAGE WITHOUT THE OPERATOR SESSION, that is, one
+ * built with TFW_FEATURE_AUTH_SESSION 0 (config.h): tfw_auth_gate() is then
+ * auth_session_none.c's permissive stub, and reads of this region are
+ * unconditional. The crypto tier and the board decide the feature together
+ * (AUTH_SRCS and AUTH_DEFS in mk/firmware.mk): the soft and CRYPTO=none tiers
+ * never have it, the element tiers have it unless the board turns it off, and a
+ * tier of the architecture has it where the board's profile.mk names
+ * AUTH_SESSION in BOARD_FEATURES_ON. An image without it leaves
+ * TFW_CAPBIT_AUTH_SESSION clear in its CAPS Features, so a host can tell that
+ * any host may read this region. The gap is accepted; it is recorded in
  * docs/security/threat-model.md.
  */
 #define TFW_EEPROM_RESERVED_END TFW_BOOT_EE_LEN   /* [0x000, TFW_BOOT_EE_LEN) is bootloader-owned */
@@ -53,8 +53,8 @@
 #define TFW_EEPROM_CHUNK 8u
 
 /* Whether [addr, addr + len) touches bootloader-owned EEPROM: the platform
- * block, or any range a board's bootloader declares above it
- * (TFW_BOOT_EE_EXTRA_BASE/_LEN, include/tfw/config.h; none does since #125).
+ * block, or any further range its board's bootloader declares
+ * (TFW_BOOT_EE_EXTRA_BASE/_LEN, include/tfw/config.h; the mps2 A/B builds do).
  * A board that keeps none declares an empty range at the block's end, and its
  * half of the test folds away. */
 static uint8_t boot_owned(uint16_t addr, uint8_t len)

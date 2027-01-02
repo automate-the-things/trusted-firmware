@@ -11,10 +11,14 @@
  * pages (§5.4.8.9-.11). The model holds each call to the order the ROM
  * requires: nothing but connect while XIP is on, erase and program only with
  * XIP off and interrupts masked, and XIP back on before the write returns.
+ * The reads go through the XIP window, so their test maps one sector there.
  */
+#define _DEFAULT_SOURCE
+
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "unity.h"
 #include "cm_regs.h"
@@ -270,6 +274,25 @@ static void test_a_rom_without_any_one_function_is_refused_untouched(void)
     }
 }
 
+/* The read-back sees a difference in the sector's first byte and its last. */
+static void test_a_sector_holds_what_its_xip_window_reads(void)
+{
+    const uint32_t off = 0x00008000u;
+    void *const    at  = (void *)(uintptr_t)(TFW_RP_XIP_BASE + off);
+    uint8_t       *xip = mmap(at, SECTOR, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+
+    TEST_ASSERT_EQUAL_PTR(at, xip);
+    memcpy(xip, buf, SECTOR);
+    TEST_ASSERT_TRUE(tfw_rp_flash_sector_holds(off, buf));
+    xip[0] ^= 0x01u;
+    TEST_ASSERT_FALSE(tfw_rp_flash_sector_holds(off, buf));
+    xip[0] ^= 0x01u;
+    xip[SECTOR - 1u] ^= 0x80u;
+    TEST_ASSERT_FALSE(tfw_rp_flash_sector_holds(off, buf));
+    TEST_ASSERT_EQUAL_INT(0, munmap(xip, SECTOR));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -280,5 +303,6 @@ int main(void)
     RUN_TEST(test_an_offset_inside_a_sector_is_refused_untouched);
     RUN_TEST(test_a_sector_past_the_flash_is_refused_untouched);
     RUN_TEST(test_a_rom_without_any_one_function_is_refused_untouched);
+    RUN_TEST(test_a_sector_holds_what_its_xip_window_reads);
     return UNITY_END();
 }

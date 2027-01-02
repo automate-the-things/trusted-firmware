@@ -82,7 +82,7 @@ one packet layout and one CRC-16.
 | `Random` | the entropy source of DICE Hardware Requirements §6.2.4.1(6) |
 | `Counter` | the monotonic boot count and the anti-rollback floor |
 
-`PrivWrite` has its opcode in the header and is never sent.
+`PrivWrite` is never sent, and the header has no opcode for it.
 
 ## Consequences
 
