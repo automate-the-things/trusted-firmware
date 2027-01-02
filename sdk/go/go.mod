@@ -1,23 +1,12 @@
 // trusted-firmware/sdk/go -- the host side of the AVR wire protocol.
 //
-// A LAYER 0 ORDINARY LIBRARY, and the dependency list is the whole point.
-// This repository's own xkms/ module requires it; go-xkms (Layer 3) and
-// go-trusted-platform (Layer 5) are the intended consumers outside it, and all
-// sit ABOVE it. So it must depend on nothing in the stack: a Layer 0 module that
-// reached upward would invert the graph and make itself unimportable by the very
-// projects it exists for.
+// A Layer 0 library. go-trusted-platform and this repository's xkms adapter
+// module import it, and both sit above it, so it requires no module of the
+// stack (make sdk-verify).
 //
-// The comparison that makes this concrete: go-xkms/sdk/go resolves to 237
-// modules and go-quicbaas/sdk/go to 222, because each replaces in its parent
-// and inherits the AWS, Azure, GCP, Pebble and MongoDB closures. Neither is a
-// thing a device client can import. go-auth is the model instead -- fourteen
-// direct requires and nothing in-house.
-//
-// One consequence worth stating so it is a decision rather than an accident:
-// this package TRANSPORTS attestation evidence and never holds a private key.
-// If that ever changes, go-enclave becomes a mandatory dependency -- the
-// constitution is absolute that no project hand-rolls locked-memory handling --
-// and this module stops being dependency-free.
+// It transports attestation evidence and never holds a private key. Holding
+// one would need go-enclave's locked memory, and the module would no longer
+// be free of in-house dependencies.
 module github.com/jeremyhahn/trusted-firmware/sdk/go
 
 go 1.27.5
