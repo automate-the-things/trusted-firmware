@@ -20,7 +20,7 @@ says the same with the bench runs beside it.
 | Frames, command ids and wire vectors do not change | done | `src/proto/frame.c`, `src/proto/transport.c` (one framer for both links) | `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide` |
 | The Ethernet link accepts only `CAPS`, `APP_INFO`, the three attestation reads, the OTA staging ids 0x68–0x6B (OTA ADR decision 8) and 0x6D–0x6F; an authorization is held only by its connection | done | the allow-list table `tfw_link_eth_allows` in `src/proto/link_eth.h`, checked by `src/proto/link_eth.c` (and by `src/hal/cortex-m/stm32h5/hal_eth_wire.c`); `tfw_link_new_conn` (`include/tfw/link.h`) in `src/proto/transport.c` | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP`; `e2e_links_test.go` `TestE2ELinksOTAControlState` |
 | Provisioning and the capabilities stay on serial, which the host SDK keeps | done | `src/proto/link_eth.c` (only Ethernet frames go through `tfw_link_eth_allows`, `src/proto/link_eth.h`) | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
-| One driver file per controller, chosen by the board profile, over the HAL's SPI | done | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in `boards/atmega2560/profile.mk` and `boards/atmega328p/profile.mk`, checked by `mk/firmware.mk` | `test/unit/test_w5x00.c` `test_start_refuses_the_other_chip_and_never_writes_to_it` (built as `test_w5100` and `test_w5500`); `scripts/test_board_rows.py` `test_every_avr_ethernet_row_links_its_shields_driver` |
+| One driver file per controller, chosen by the board profile, over the HAL's SPI | done | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in the `profile.mk` of `boards/atmega2560`, `boards/atmega328p` and `boards/rp2350-pico2w`, checked by `mk/firmware.mk` | `test/unit/test_w5x00.c` `test_start_refuses_the_other_chip_and_never_writes_to_it` (built as `test_w5100` and `test_w5500`); `scripts/test_board_rows.py` `test_every_avr_ethernet_row_links_its_shields_driver`; `scripts/test_rp2350_rows_mk.py` `test_the_ethernet_rows_link_the_w5x00_link_and_the_pl022` |
 | No IP stack, TLS or ACME client of ours on the device | done (an absence: the Ethernet objects are `LINK_SRCS` in `mk/firmware.mk`, the controller's sockets only) | `include/tfw/eth.h`, `src/net/w5x00.c` | `scripts/test_board_rows.py` `test_every_avr_ethernet_row_links_its_shields_driver`, `test_every_avr_row_without_ethernet_links_no_network_driver`, `test_a_vendored_source_is_compared_too`; `test_w5x00.c` `test_send_puts_each_reply_on_the_wire` |
 | The device's evidence is signed and nonce-bound end to end | done | `src/caps/attest.c`, `src/caps/csr.c` | `e2e_ethernet_test.go` `TestEthernetDeviceAttestsOverTCP`, `TestEthernetDeviceSignsTheCSRDigestOverTCP` |
 | Address, MAC and endpoint are configuration, never hardcoded in `src/` | done | `src/net/netcfg.c`, `sdk/go/netcfg.go` | `test_link_eth.c` `test_every_field_the_controller_is_given_comes_from_the_block`, `test_the_block_from_eeprom_is_what_the_controller_is_given`; `sdk/go/cmd/tfwctl/e2e_netcfg_test.go` `TestE2ENetcfgSetPointsTheDeviceAtTheWrittenEndpoint` |
@@ -126,6 +126,7 @@ When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's stat
 | `include/tfw/eth.h` | Socket API a controller provides |
 | `src/net/w5x00.c` | Socket logic shared by both chips |
 | `src/net/w5100.c`, `src/net/w5500.c` | One per chip: SPI framing and identity check |
+| `src/hal/cortex-m/rp2350/pl022.c` | The Pico 2 W's SPI0 master, under either chip's driver |
 | `src/net/netcfg.c` | Reads and checks the network block |
 | `src/net/dhcp.c` | DHCP client (RFC 2131) on socket 1 in UDP mode, beside the connection; linked with `DHCP=1` |
 | `src/net/dhcp_none.c` | The block's own addresses; refuses a block that asks for DHCP |
@@ -252,6 +253,11 @@ oscillators, the PLLs, the prescalers and the system clock switch Non-secure
   builds: the drivers' register values at 64 MHz and at 240 MHz.
 - `test_w5100` and `test_w5500`: the socket logic and each chip's driver against
   the register model, including the wrong-chip refusal.
+- `test_rp2350_w5100` and `test_rp2350_w5500`: the same link and drivers over
+  the Pico 2 W's SPI0 master and a register model of it, with the one chip
+  select parked high and SCK and MOSI held from the start. The module's pins are
+  on [the board's page](../boards/rp2350-pico2w.md#the-port); no board has run an
+  Ethernet row.
 - `test_link_eth`: the allow-list over every id, frame binding, events to serial
   only, a dropped connection, the reconnect backoff, and a block asking for
   DHCP refused by an image without the client.

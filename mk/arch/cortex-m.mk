@@ -80,10 +80,10 @@ ARCH_BOOT_SRCS = $(BOOT_HAL_DIR)/boot_factory$(if $(filter 1,$(BOOT_AB)),,_none)
 # The portable CRC update the host and the bootloaders link.
 ARCH_FW_SRCS := src/proto/crc16_update.c
 
-# The SBCon's and the PL022's register access, linked beside the SoC's hal_bus.c when a bus is on (mk/firmware.mk BUS_SRCS) and kept out of the HAL wildcard otherwise.
-ARCH_BUS_SRCS      = $(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/sbcon.c $(HAL_SOC_DIR)/pl022.c))
+# The SBCon's and the PL022's register access, linked beside the SoC's hal_bus.c when a bus is on (mk/firmware.mk BUS_SRCS) and kept out of the HAL wildcard otherwise. A board whose bus needs neither names them in BOARD_HAL_OPTIONAL.
+ARCH_BUS_SRCS      = $(filter-out $(BOARD_HAL_OPTIONAL),$(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/sbcon.c $(HAL_SOC_DIR)/pl022.c)))
 ARCH_HAL_OPTIONAL  = $(ARCH_BUS_SRCS) $(BOARD_HAL_OPTIONAL)
-# BOARD_HAL_OPTIONAL: SoC-directory sources a board's profile.mk leaves out of an image (frdm-imx95-m7: the resource table under IMX_BOOT=1); the profile is read before this file, so it names them there.
+# BOARD_HAL_OPTIONAL: SoC-directory sources a board's profile.mk leaves out of an image (frdm-imx95-m7: the resource table under IMX_BOOT=1; rp2350-pico2w: the PL022 without ETH=1); the profile is read before this file, so it names them there.
 
 # Writing
 CM_PROBE_SERIAL ?=
