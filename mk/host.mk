@@ -4211,9 +4211,9 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 SPI master over SPI0's register model, the same way. TFW_CM_SPI
-# is what turns the master on, and no board row sets it: hal_bus.c is linked a
+# is what turns the master on, and only the Ethernet rows set it: hal_bus.c is linked a
 # second time without it, its functions renamed nospi_*, to hold the answer of
-# every image built today.
+# the serial rows.
 HOST_RP2350_SPI_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
                          -DTFW_RP_SPI_POLLS=2000uL -Iboot/hal/cortex-m/test \
                          -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m
