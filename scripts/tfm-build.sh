@@ -6,13 +6,21 @@
 # (src/tz/tfm) and TF-M's Initial Attestation service, closed to the
 # non-secure side, for one TF-M platform (row #608 slice 4; make tfm-secure).
 #
-# scripts/tfm-build.sh [--dev-inputs] PLATFORM [WORK]
+# scripts/tfm-build.sh [--dev-inputs] [--uccs-v3 BOARD] PLATFORM [WORK]
 #
 # --dev-inputs (make tfm-secure-dev) builds a development image: the partition
 # initialises its DICE core from fixed test inputs (-DTFW_DICE_DEV_INPUTS=ON).
 # Without it the core stays unprovisioned. The symbol check holds each build
 # to its kind: tfw_dice_dev_inputs_marker is refused in a non-development
 # image and required in a development one.
+#
+# --uccs-v3 (make tfm-secure ALIAS_UCCS_V3=1) has the partition mint version 3's
+# claims set, with the secure image as the layer "s" (#1555). BOARD names the
+# board's number (boards/BOARD/board_profile.h). The image's tag-id is drawn
+# over this build's inputs once it is configured and before it compiles, and
+# WORK/alias-v3 holds it; its version is TFW_ALIAS_V3_VERSION of the
+# environment, by default the VERSION file's. The secure image's reference
+# CoSWID is build/bin/tfm_s.coswid, its "s" the signed image's hash.
 #
 # The partition reads the image hashes BL2 recorded from the attestation
 # service's token (#1555), on every platform. TF-M is handed a copy of its
@@ -53,7 +61,15 @@ if [ "${1:-}" = --dev-inputs ]; then
 	DEV_INPUTS=ON
 	shift
 fi
-[ $# -ge 1 ] && [ -n "$1" ] || die "usage: tfm-build.sh [--dev-inputs] PLATFORM [WORK]"
+V3_BOARD=
+if [ "${1:-}" = --uccs-v3 ]; then
+	V3_BOARD=${2:-}
+	case $V3_BOARD in
+	"" | *[!a-z0-9-]*) die "--uccs-v3: '$V3_BOARD' is not a board" ;;
+	esac
+	shift 2
+fi
+[ $# -ge 1 ] && [ -n "$1" ] || die "usage: tfm-build.sh [--dev-inputs] [--uccs-v3 BOARD] PLATFORM [WORK]"
 PLATFORM=$1
 
 # The work directory, absolute, refused inside the tree before anything is
@@ -132,6 +148,26 @@ if [ "$DEV_INPUTS" != ON ]; then
 		BL2_ARGS=("${BL2_ARGS[0]};$HERE/tfm-bl2-no-dummy-otp.cmake")
 fi
 
+# Version 3's claims set. alias_v3_layout.h follows from the version alone;
+# the tag-id's header needs the configured build. The switch is always given,
+# so a WORK that built one version builds the other when asked.
+V3_ARGS=(-DTFW_DICE_UCCS_V3=OFF)
+V3_DIR=$WORK/alias-v3
+REFERENCE=$BUILD/bin/tfm_s.coswid
+rm -f "${REFERENCE:?}"
+rm -rf "${V3_DIR:?}"
+if [ -n "$V3_BOARD" ]; then
+	number=$(sed -n 's/^#define TFW_HWMODEL_BOARD  *\(0x[0-9A-F]*u\).*$/\1/p' \
+		"$REPO/boards/$V3_BOARD/board_profile.h" 2>/dev/null) || true
+	[ -n "$number" ] || die "$V3_BOARD states no TFW_HWMODEL_BOARD in its board_profile.h"
+	version=${TFW_ALIAS_V3_VERSION:-$(<"$REPO/VERSION")}
+	mkdir -p "$V3_DIR"
+	python3 -B "$HERE/ref_coswid.py" --layout-header "$V3_DIR/alias_v3_layout.h" \
+		--version "$version" --secure || die "cannot lay out version 3's claims set"
+	echo "-DTFW_HWMODEL_BOARD=$number" >"${V3_DIR:?}/cflags"
+	V3_ARGS=(-DTFW_DICE_UCCS_V3=ON -DTFW_HWMODEL_BOARD="$number" -DTFW_DICE_ID_DIR="$V3_DIR")
+fi
+
 # CMAKE_EXPORT_COMPILE_COMMANDS leaves build/compile_commands.json: how BL2 was
 # compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's
 # BL2_SETS_OB and BL2_PROTECTED).
@@ -152,8 +188,21 @@ cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	"${EXTRA_CRYPTO[@]}" \
 	"${FWU_ARGS[@]}" \
 	"${BL2_ARGS[@]}" \
+	"${V3_ARGS[@]}" \
 	>"$LOGS/configure.log" 2>&1 ||
 	die "configure failed; see $LOGS/configure.log"
+if [ -n "$V3_BOARD" ]; then
+	# The manifests handed to TF-M are made from its checkout by the script
+	# named here, and hold this WORK's path.
+	(cd "$REPO" && TFW_ALIAS_V3_IDENTITY="platform=$PLATFORM profile=$PROFILE type=$BUILD_TYPE dev-inputs=$DEV_INPUTS tf-m=$TFM_TAG $TFM_COMMIT" \
+		python3 -B "$HERE/ref_coswid.py" --id-header "$V3_DIR/alias_v3_id.h" --secure \
+		--tag-name "tfw:$V3_BOARD:tfm-s:$version" --version "$version" \
+		--identity-env TFW_ALIAS_V3_IDENTITY --tfm-build "$BUILD" --input-tree src/tz/tfm \
+		--identity-file scripts/tfm-build.sh --identity-file scripts/tfm-pins.sh \
+		--identity-file scripts/tfm-attest-manifest.py \
+		--input-root tfm="$WORK/tf-m" --input-root work="$WORK") ||
+		die "cannot draw the secure image's tag-id"
+fi
 cmake --build "$BUILD" -- install >"$LOGS/build.log" 2>&1 ||
 	die "build failed; see $LOGS/build.log"
 
@@ -205,6 +254,11 @@ fi
 		TFM_ENABLE_SET_OB TFM_WRP_PROTECT_ENABLE TFM_HDP_PROTECT_ENABLE ||
 	die "the $PLATFORM build's BL2 programs option bytes, or stops where WRP or HDP is not set"
 
+[ -z "$V3_BOARD" ] ||
+	python3 -B "$HERE/ref_coswid.py" --from-header "$V3_DIR/alias_v3_id.h" \
+		--signed-image "s=$BUILD/bin/tfm_s_signed.bin" --out "$REFERENCE" ||
+	die "no reference CoSWID of $BUILD/bin/tfm_s_signed.bin"
+
 # TF-M's secure_fw/CMakeLists.txt has the link write its map to bin/tfm_s.map.
 # The partition's archive is our own code.
 SBOM=$BUILD/bin/tfm_s.cdx.json
@@ -231,3 +285,4 @@ fi
 echo "BL2: $BL2"
 echo "secure image: $SECURE"
 echo "SBOM: $SBOM"
+[ -z "$V3_BOARD" ] || echo "reference: $REFERENCE"

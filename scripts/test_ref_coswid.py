@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """scripts/ref_coswid.py: an image's reference CoSWID (#1555)."""
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ref_coswid  # noqa: E402
+from test_tfm_image_hash import signed_image  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIGEST = bytes(range(0xE0, 0x100))
@@ -597,6 +601,170 @@ class Reference(unittest.TestCase):
         self.assertIn("top/b", got)
         self.assertIn("/r2/c", got)
         self.assertNotIn("/r/", got)
+
+
+class UnderTfm(unittest.TestCase):
+    """An image under TF-M is two signed images, each with a reference of its own."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = os.path.realpath(d.name)
+        self.repo = os.path.join(self.dir, "repo")
+        self.secure_id = os.path.join(self.dir, "s_id.h")
+        put = self.put
+        # The checkout: the partition, a header it reaches, and the
+        # non-secure image's own files.
+        put("repo/src/tz/core.c", '#include "core.h"\n#include TMPL\n')
+        put("repo/src/tz/core.h", "#define A 1\n")
+        put("repo/src/tz/tmpl.h", '#include <deep.h>\n')
+        put("repo/include/deep.h", "#define B 1\n")
+        put("repo/src/tz/tfm/CMakeLists.txt", "add_library(p)\n")
+        put("repo/src/main.c", '#include "app.h"\n')
+        put("repo/src/app.h", "#define C 1\n")
+        put("work/tf-m/spm/spm.c", "int s;\n")
+        put("work/tf-m/spm/spm.h", "#define D 1\n")
+        put("work/build/lib/ext/mcuboot-src/boot.h", "#define E 1\n")
+        put("work/build/CMakeCache.txt", "MCUBOOT_IMAGE_VERSION_S:STRING=2.3.1\nOTHER:STRING=x\n")
+        put("work/build/build.ninja",
+            "build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o\n"
+            "  LINK_FLAGS = -Wl,--gc-sections\n  LINK_LIBRARIES = -lgcc\n")
+        self.cc = os.path.realpath(shutil.which("gcc"))
+        self.commands("-Os")
+
+    def put(self, name, text):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb" if isinstance(text, bytes) else "w") as f:
+            f.write(text)
+        return path
+
+    def commands(self, flag):
+        at = lambda *n: os.path.join(self.dir, *n)
+        build = at("work", "build")
+        said = [self.cc, flag, "-DTMPL=\\\"tmpl.h\\\"", "-I" + at("repo", "include")]
+        self.put("work/build/compile_commands.json", json.dumps([
+            {"directory": build, "file": f, "command": " ".join(said + ["-c", f])}
+            for f in (at("repo", "src", "tz", "core.c"), at("work", "tf-m", "spm", "spm.c"),
+                      at("work", "build", "generated", "made.c"))]))
+
+    def run_tool(self, *args, rc=0):
+        """scripts/ref_coswid.py in the stand-in checkout, as scripts/tfm-build.sh runs it."""
+        p = subprocess.run([sys.executable, "-B", ref_coswid.__file__, *args], cwd=self.repo,
+                           env=dict(os.environ, TFW_ID="platform"), stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True)
+        self.assertEqual(rc, p.returncode, p.stderr)
+        return p.stderr
+
+    def secure_tag(self):
+        """The secure image's id header, drawn anew, and the tag-id in it."""
+        self.run_tool("--id-header", self.secure_id, "--secure", "--tag-name", "tfw:b:tfm-s:" + VERSION,
+                      "--version", VERSION, "--identity-env", "TFW_ID",
+                      "--tfm-build", os.path.join(self.dir, "work", "build"),
+                      "--input-tree", "src/tz/tfm",
+                      "--input-root", "tfm=" + os.path.join(self.dir, "work", "tf-m"),
+                      "--input-root", "build=" + os.path.join(self.dir, "work", "build"))
+        return ref_coswid.read_id_header(self.secure_id)[0]
+
+    def sign(self, name, body):
+        """A signed image on disk, and the hash its boot record would state."""
+        image = signed_image(body)
+        return self.put(name, image), hashlib.sha256(image[:0x40 + len(body)]).digest()
+
+    def reference(self, header, *args):
+        out = os.path.join(self.dir, "ref.coswid")
+        self.run_tool("--from-header", header, *args, "--out", out)
+        with open(out, "rb") as f:
+            return f.read()
+
+    def test_a_signed_image_whose_hash_does_not_match_is_refused(self):
+        tag = self.secure_tag()
+        image = signed_image(b"secure" + tag)
+        out = os.path.join(self.dir, "ref.coswid")
+        for name, change in (("body", 0x42), ("header", 0x10), ("hash", image.index(
+                hashlib.sha256(image[:0x40 + 6 + 16]).digest()))):
+            with self.subTest(name):
+                bad = bytearray(image)
+                bad[change] ^= 1
+                path = self.put("bad.bin", bytes(bad))
+                err = self.run_tool("--from-header", self.secure_id, "--signed-image", "s=" + path,
+                                    "--out", out, rc=2)
+                self.assertIn("bad.bin", err)
+                self.assertIn("IMAGE_TLV_SHA256 is not the image's SHA-256", err)
+                self.assertFalse(os.path.exists(out))
+
+    def test_each_image_under_tfm_has_its_own_reference(self):
+        tag = self.secure_tag()
+        s, s_hash = self.sign("s.bin", b"secure" + tag)
+        ns, ns_hash = self.sign("ns.bin", b"non-secure")
+        ns_id = os.path.join(self.dir, "ns_id.h")
+        self.run_tool("--id-header", ns_id, "--tag-name", "tfw:b:t:none:0.6.0", "--version", "0.6.0")
+        ns_tag = ref_coswid.read_id_header(ns_id)[0]
+        self.assertNotEqual(tag, ns_tag)
+        self.assertEqual(ref_coswid.reference(tag, VERSION, [("s", s_hash)]),
+                         self.reference(self.secure_id, "--signed-image", "s=" + s))
+        self.assertEqual(ref_coswid.reference(ns_tag, "0.6.0", [("fw", ns_hash)]),
+                         self.reference(ns_id, "--signed-image", "fw=" + ns))
+        # The application's evidence comes after the image that links it.
+        self.assertEqual(ref_coswid.reference(ns_tag, "0.6.0", [("fw", ns_hash), ("app", DIGEST)]),
+                         self.reference(ns_id, "--signed-image", "fw=" + ns, "--layer", "app=" + DIGEST.hex()))
+        # A secure image of another build does not carry this build's tag-id.
+        other, _ = self.sign("other.bin", b"secure")
+        out = os.path.join(self.dir, "none.coswid")
+        for args, why in ((["--signed-image", "s=" + other], "does not carry the tag-id"),
+                          (["--signed-image", "fw=" + ns, "--layer", "fw=" + DIGEST.hex()], "given twice"),
+                          (["--signed-image", ns], "wants FS=FILE"),
+                          (["--signed-image", "fw=" + ns + ".gone"], "No such file")):
+            with self.subTest(why):
+                self.assertIn(why, self.run_tool("--from-header", self.secure_id, *args, "--out", out, rc=2))
+        self.assertIn("--signed-image needs --from-header", self.run_tool(
+            "--tag-name", "n", "--version", VERSION, "--signed-image", "fw=" + ns, "--out", out, rc=2))
+        self.assertFalse(os.path.exists(out))
+
+    def test_a_new_non_secure_image_leaves_the_secure_reference(self):
+        tag = self.secure_tag()
+        s, _ = self.sign("s.bin", b"secure" + tag)
+        before = self.reference(self.secure_id, "--signed-image", "s=" + s)
+        # The non-secure image's sources and headers, and what the secure
+        # build itself writes, are no input of the secure image.
+        self.put("repo/src/main.c", "int main;\n")
+        self.put("repo/src/app.h", "#define C 2\n")
+        self.put("repo/include/new.h", "#define F 1\n")
+        self.put("work/build/generated/made.c", "int g;\n")
+        self.sign("ns.bin", b"another non-secure")
+        self.assertEqual(tag, self.secure_tag())
+        self.assertEqual(before, self.reference(self.secure_id, "--signed-image", "s=" + s))
+        # Each input of its own moves its tag-id.
+        for name, text in (("repo/src/tz/core.c", '#include "core.h"\n#include TMPL\nint x;\n'),
+                           ("repo/src/tz/core.h", "#define A 2\n"),
+                           ("repo/src/tz/tmpl.h", '#include <deep.h>\n\n'),
+                           ("repo/include/deep.h", "#define B 2\n"),
+                           ("repo/src/tz/tfm/CMakeLists.txt", "add_library(q)\n"),
+                           ("work/tf-m/spm/spm.c", "int t;\n"),
+                           ("work/tf-m/spm/spm.h", "#define D 2\n"),
+                           ("work/build/lib/ext/mcuboot-src/boot.h", "#define E 2\n"),
+                           ("work/build/CMakeCache.txt", "MCUBOOT_IMAGE_VERSION_S:STRING=2.3.2\n"),
+                           ("work/build/build.ninja",
+                            "build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o\n"
+                            "  LINK_LIBRARIES = -lc\n")):
+            with self.subTest(name):
+                self.put(name, text)
+                now = self.secure_tag()
+                self.assertNotEqual(tag, now)
+                tag = now
+        self.commands("-O2")
+        self.assertNotEqual(tag, self.secure_tag())
+
+    def test_the_tfm_build_is_taken_only_where_it_means_something(self):
+        build = os.path.join(self.dir, "work", "build")
+        made = ["--id-header", self.secure_id, "--tag-name", "n", "--version", VERSION]
+        for args, why in ((made + ["--tfm-build", build], "--tfm-build needs"),
+                          (made + ["--identity-env", "TFW_ID", "--tfm-build", build], "--input-root tfm=DIR"),
+                          (made + ["--identity-env", "TFW_ID", "--tfm-build", build, "--esp-idf-build", build,
+                                   "--sdkconfig", build], "exclusive")):
+            with self.subTest(why):
+                self.assertIn(why, self.run_tool(*args, rc=2))
+        self.assertFalse(os.path.exists(self.secure_id))
 
 
 if __name__ == "__main__":
