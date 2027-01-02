@@ -3052,17 +3052,20 @@ lint-no-delay:
 #                pointer in the contract headers themselves;
 #   hal-address  a HAL function's name that is not a call, outside parentheses
 #                or inside ones that only group a value, which follow "=", ","
-#                or "{" or a unary "&", open a macro body or sit directly in
-#                such a pair: its address kept in a table or a variable. An "&"
-#                after ")" is taken for unary, as a cast may come before it.
+#                or "{", a unary "&", a return or a cast, open a macro body or sit
+#                directly in such a pair: its address kept in a table or a
+#                variable, or returned. An "&" after ")" is taken for unary, as
+#                a cast may come before it.
 # A parameter is neither, so a callback parameter of any name, and a HAL
 # function passed as an argument, stay legal, and so does a table of anything
 # else: the ROM entry points and the DICE core's crypto provider are not the
 # HAL. A one-word name (reset, init) counts only with its prefix. The body of a
 # #define is read as code of its own, so a macro may call a HAL function and may
-# not stand for one; no other preprocessor line is read. Parentheses after
-# anything else, a cast or a return among them, are taken for a call's. A
-# finding names the line of the identifier. The gate fails closed, as
+# not stand for one; no other preprocessor line is read. A cast is a pair that
+# holds only names, with "*" after them, or that ends in a (*)(...) declarator;
+# so (any)(x), a call through a parenthesised name, reads as one too, unless the
+# name is a HAL function's. Parentheses after anything else are taken for a
+# call's. A finding names the line of the identifier. The gate fails closed, as
 # lint-no-delay does, and on a contract that declares no function.
 #
 # In the awk, `plain` counts the outermost open parentheses that only group: a
@@ -3070,11 +3073,13 @@ lint-no-delay:
 # is held until they close, as (name)(x) is a call, and so is one with only "*"
 # before it (`lead`), as (*name)(x) is. `decl` marks a group that follows "," or
 # opens a macro body: a (*name)(x) there may declare a pointer, so it is
-# refused. `addr` is set on the token after a unary "&".
+# refused. `addr` is set on the token after a unary "&". `cast` follows a pair
+# that may be a cast: 1 opened, 2 names read, 3 "*" read, 4 closed, which only
+# the token after it sees. `fnp` is the depth inside a pair that holds "(*)".
 LINT_HAL_CONTRACT := include/tfw/hal.h boot/boot_hal.h
 LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	function fresh() { depth = 0; plain = 0; level = 0; group = 0; name = ""; kept = ""; alone = 0; prev = ""; \
-	  lead = 0; decl = 0; addr = 0 } \
+	  lead = 0; decl = 0; addr = 0; cast = 0; fnp = 0 } \
 	function start() { fresh(); macro = 0; \
 	  contract = (index(" " contracts " ", " " FILENAME " ") > 0) } \
 	function token(t, at) { \
@@ -3090,12 +3095,18 @@ LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	  else if (t == ")" && group == 3) group = 5; \
 	  else group = 0; \
 	  if (t ~ /^tfw_/ && (t in hal) && plain == depth) { kept = at ": hal-address"; alone = (prev == "(" || (lead && !decl)) } \
-	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^[=,{(]$$/ || addr)) { \
+	  if (t == "(") { if (plain == depth && (prev == "" || prev ~ /^([=,{(]|return)$$/ || addr || cast == 4)) { \
 	      if (prev != "(") decl = (prev == "" || prev == ","); plain++ } depth++ } \
 	  else if (t == ")") { if (depth > 0) depth--; if (plain > depth) plain = depth } \
 	  else if (t == "{") { outer[macro, level] = depth; outer_plain[macro, level++] = plain; depth = 0; plain = 0 } \
 	  else if (t == "}") { if (level > 0) { depth = outer[macro, --level]; plain = outer_plain[macro, level] } else { depth = 0; plain = 0 } } \
 	  else if (t == ";" && level == 0) { depth = 0; plain = 0 } \
+	  if (t == "(") cast = (cast == 4 || prev == "return" || prev !~ /^[]A-Za-z0-9_)]/) ? 1 : 0; \
+	  else if (t == "*") cast = (cast == 2 || cast == 3) ? 3 : 0; \
+	  else if (t == ")") { cast = (cast == 2 || cast == 3 || depth < fnp) ? 4 : 0; \
+	    if (depth < fnp) fnp = 0; else if (prev == "*" && lead) fnp = depth } \
+	  else if (cast == 3) cast = (t ~ /^(const|volatile|restrict)$$/) ? 3 : 0; \
+	  else cast = (cast && t ~ /^[A-Za-z_]/ && !(t in hal)) ? 2 : 0; \
 	  lead = (t == "(" || (t == "*" && lead)); \
 	  addr = (t == "&" && prev != "&" && (prev !~ /^[]A-Za-z0-9_]/ || prev ~ /^(return|else|do|case)$$/)); \
 	  prev = t } \
@@ -3103,11 +3114,12 @@ LINT_NO_VTABLE_AWK := $(LINT_C_AWK) \
 	  while (match(out, /[A-Za-z0-9_]+|[^A-Za-z0-9_[:space:]]/)) { \
 	    token(substr(out, RSTART, RLENGTH), f ":" phys(o + RSTART)); \
 	    o += RSTART + RLENGTH - 1; out = substr(out, RSTART + RLENGTH) } } \
-	function body(out, f, o,   d, p, l, g, n, w, k, a, v, ld, dc, ad) { \
+	function body(out, f, o,   d, p, l, g, n, w, k, a, v, ld, dc, ad, ca, fp) { \
 	  d = depth; p = plain; l = level; g = group; n = name; w = where; k = kept; a = alone; v = prev; ld = lead; dc = decl; ad = addr; \
+	  ca = cast; fp = fnp; \
 	  fresh(); macro = 1; tokens(out, f, o); token(";", ""); macro = 0; \
 	  depth = d; plain = p; level = l; group = g; name = n; where = w; kept = k; alone = a; prev = v; \
-	  lead = ld; decl = dc; addr = ad } \
+	  lead = ld; decl = dc; addr = ad; cast = ca; fnp = fp } \
 	function scan(out, f) { \
 	  if (out !~ /^[[:space:]]*\#/) tokens(out, f, 0); \
 	  else if (match(out, /^[[:space:]]*\#[[:space:]]*define[[:space:]]+[A-Za-z0-9_]+([(][^)]*[)])?/)) \
