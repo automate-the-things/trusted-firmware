@@ -31,8 +31,8 @@ static const uint8_t pq_prot[4]    = { 0xA1u, 0x01u, 0x38u, (uint8_t)(-1 - (TFW_
 
 /* The longest envelope this class reads, counted from its encoding: a key id
  * of the longest length in both blocks, the board's longest second signature,
- * and a sequence number and an image size of four bytes. A byte or head of
- * one byte counts as 1. */
+ * the longest component identifier, and a sequence number and an image size of
+ * four bytes. A byte or head of one byte counts as 1. */
 #define BSTR(n)         ((n) + ((n) < 24u ? 1u : (n) < 256u ? 2u : 3u))
 #define UINT32_LONGEST  5u
 #define SUIT_DIGEST     (1u + 1u + BSTR(TFW_SHA256_LEN))               /* [-16, h] */
@@ -42,7 +42,8 @@ static const uint8_t pq_prot[4]    = { 0xA1u, 0x01u, 0x38u, (uint8_t)(-1 - (TFW_
                          BSTR(SIGN1(pq_prot, TFW_SUIT_PQ_SIG_MAX)))
 #define SHARED          (1u + 1u + 1u + 1u + BSTR(16u) + 1u + BSTR(16u) + \
                          1u + BSTR(SUIT_DIGEST) + 1u + UINT32_LONGEST)  /* [20, {1: vendor, 2: class, 3: digest, 14: size}] */
-#define COMMON          (1u + 1u + 1u + 1u + BSTR(1u) + 1u + BSTR(SHARED))  /* {2: [[h'00']], 4: shared} */
+#define COMPONENT       (1u + TFW_SUIT_COMPONENT_PARTS_MAX * BSTR(TFW_SUIT_COMPONENT_PART_MAX))  /* [part, ...] */
+#define COMMON          (1u + 1u + 1u + COMPONENT + 1u + BSTR(SHARED))  /* {2: [component], 4: shared} */
 #define MANIFEST        (1u + 1u + 1u + 1u + UINT32_LONGEST + 1u + BSTR(COMMON))  /* {1: 1, 2: seq, 3: common} */
 #define ENVELOPE        (2u + 1u + 1u + BSTR(AUTH) + 1u + BSTR(MANIFEST))   /* 107({2: auth, 3: manifest}) */
 

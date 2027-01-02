@@ -23,6 +23,7 @@
 #include "tfw/config.h"
 #include "tfw/crypto.h"
 #include "suit.h"
+#include "suit_cbor.h"
 #include "suit_vectors.h"
 #include "suit_hybrid_vectors.h"
 
@@ -33,6 +34,7 @@
 #define PQ_SIG_LEN  TFW_SUIT_PQ_SIG_MAX
 #define OLD_SIG_AT  57u     /* in an envelope of suit_vectors.h */
 #define KID_LEN     32u     /* the longest key id read */
+#define SHARED_AT   19u     /* in SUIT_MANIFEST: the shared sequence, to its end */
 
 static uint8_t test_handoff[TFW_BOOT_HANDOFF_LEN];
 uint8_t *tfw_hal_handoff_block(void) { return test_handoff; }
@@ -40,6 +42,10 @@ uint8_t *tfw_hal_handoff_block(void) { return test_handoff; }
 static uint8_t  pq_pub[TFW_HSSLMS_PUB_LEN];
 static uint8_t  env[2u * TFW_SUIT_ENVELOPE_LIMIT];
 static uint16_t env_len;
+/* For a manifest this file makes, which no vector signs: the bytes the second
+ * signature would be over. Empty, the second check is HSS/LMS. */
+static uint8_t  pq_tbs[64];
+static size_t   pq_tbs_len;
 
 static const uint8_t ES256[]     = { 0xA1u, 0x01u, 0x26u };           /* {1: -7} */
 static const uint8_t HSS_LMS[]   = { 0xA1u, 0x01u, 0x38u, 0x2Du };    /* {1: -46} */
@@ -47,6 +53,9 @@ static const uint8_t HSS_LMS[]   = { 0xA1u, 0x01u, 0x38u, 0x2Du };    /* {1: -46
 tfw_status_t tfw_crypto_verify_image_pq(const uint8_t *tbs, uint16_t tbs_len,
                                         const uint8_t *sig, uint16_t sig_len)
 {
+    if (pq_tbs_len != 0u) {
+        return tbs_len == pq_tbs_len && memcmp(tbs, pq_tbs, tbs_len) == 0 ? TFW_OK : TFW_ERR_CRYPTO;
+    }
     return tfw_hsslms_verify(pq_pub, sizeof pq_pub, tbs, tbs_len, sig, sig_len);
 }
 
@@ -58,6 +67,7 @@ void setUp(void)
     memcpy(pq_pub, SUIT_HYBRID_PQ_PUB, sizeof pq_pub);
     memcpy(env, SUIT_HYBRID_ENVELOPE, sizeof SUIT_HYBRID_ENVELOPE);
     env_len = sizeof SUIT_HYBRID_ENVELOPE;
+    pq_tbs_len = 0u;
 }
 
 void tearDown(void) {}
@@ -137,6 +147,13 @@ static uint16_t put_bstr_head(uint8_t *at, uint16_t n)
     return 3u;
 }
 
+static uint16_t put_bstr(uint8_t *at, const uint8_t *from, uint16_t n)
+{
+    uint16_t head = put_bstr_head(at, n);
+
+    return (uint16_t)(head + put(&at[head], from, n));
+}
+
 static uint16_t put_block(uint8_t *at, const block_t *b)
 {
     static const uint8_t kid[KID_LEN + 1u];
@@ -161,20 +178,25 @@ static uint16_t put_block(uint8_t *at, const block_t *b)
     memset(&cose[n], 0, b->tail);
     n = (uint16_t)(n + b->tail);
 
-    return (uint16_t)(put_bstr_head(at, n) + put(&at[put_bstr_head(at, n)], cose, n));
+    return put_bstr(at, cose, n);
+}
+
+/* env: the wrapper `auth` and the wrapped manifest `man`. */
+static void put_members(const uint8_t *auth, uint16_t auth_len, const uint8_t *man, uint16_t man_len)
+{
+    static const uint8_t head[4] = { 0xD8u, 0x6Bu, 0xA2u, 0x02u };
+
+    env_len = put(env, head, sizeof head);
+    env_len = (uint16_t)(env_len + put_bstr(&env[env_len], auth, auth_len));
+    env[env_len++] = 0x03u;
+    env_len = (uint16_t)(env_len + put(&env[env_len], man, man_len));
 }
 
 /* env: the wrapper `auth` and the manifest that ends `from`. */
 static void put_envelope(const uint8_t *auth, uint16_t auth_len, const uint8_t *from)
 {
-    static const uint8_t head[4] = { 0xD8u, 0x6Bu, 0xA2u, 0x02u };
-
-    env_len = put(env, head, sizeof head);
-    env_len = (uint16_t)(env_len + put_bstr_head(&env[env_len], auth_len));
-    env_len = (uint16_t)(env_len + put(&env[env_len], auth, auth_len));
-    env[env_len++] = 0x03u;
-    env_len = (uint16_t)(env_len + put(&env[env_len], &from[sizeof SUIT_ENVELOPE - sizeof SUIT_MANIFEST],
-                                       sizeof SUIT_MANIFEST));
+    put_members(auth, auth_len, &from[sizeof SUIT_ENVELOPE - sizeof SUIT_MANIFEST],
+                sizeof SUIT_MANIFEST);
 }
 
 /* env: the digest and the manifest of `from`, an envelope of suit_vectors.h,
@@ -230,6 +252,78 @@ static void test_a_key_id_in_both_blocks_reads(void)
     both[1].kid_len = KID_LEN + 1u;
     build(both, 2u);
     assert_refused(TFW_ERR_RANGE, "a key id one byte too long");
+}
+
+/* env: the vector's manifest with a component identifier of `parts` parts of
+ * `part_len` bytes, the largest sequence number and size, and the longest key
+ * id in both blocks, signed by a key made here. */
+static void build_component(uint8_t parts, uint8_t part_len)
+{
+    static const uint8_t u32_max[] = { 0x1Au, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    static const uint8_t part[24];
+    static uint8_t       auth[sizeof env];
+    uint8_t              inner[128], common[256], body[256], man[256], tbs[64];
+    uint8_t              priv[32], pub[64], hash[32], sig[TFW_SIG_LEN];
+    block_t              both[] = { ES, PQ };
+    uint16_t             n, k;
+
+    n = put(inner, &SUIT_MANIFEST[SHARED_AT], sizeof SUIT_MANIFEST - SHARED_AT - 2u);
+    n = (uint16_t)(n + put(&inner[n], u32_max, sizeof u32_max));          /* 14: size */
+
+    k = put(common, (const uint8_t[]){ 0xA2u, 0x02u, 0x81u, (uint8_t)(0x80u + parts) }, 4u);
+    while (parts-- != 0u) {
+        k = (uint16_t)(k + put_bstr(&common[k], part, part_len));
+    }
+    common[k++] = 0x04u;
+    k = (uint16_t)(k + put_bstr(&common[k], inner, n));
+
+    n = put(body, (const uint8_t[]){ 0xA3u, 0x01u, 0x01u, 0x02u }, 4u);
+    n = (uint16_t)(n + put(&body[n], u32_max, sizeof u32_max));
+    body[n++] = 0x03u;
+    n = (uint16_t)(n + put_bstr(&body[n], common, k));
+    k = put_bstr(man, body, n);
+
+    tfw_model_p256_key("the component test's image key", priv, pub);
+    tfw_model_set_stored_pubkey(TFW_ATECC_SLOT_IMAGE, pub);
+    n = (uint16_t)tfw_suit_emit_tbs(tbs, sizeof tbs, man, k);
+    TEST_ASSERT_NOT_EQUAL(0u, n);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(tbs, n, hash));
+    TEST_ASSERT_EQUAL_INT(1, tfw_model_p256_sign(priv, hash, sig));
+    pq_tbs_len = tfw_suit_emit_tbs_pq(pq_tbs, sizeof pq_tbs, man, k, TFW_SUIT_PQ_ALG);
+    TEST_ASSERT_NOT_EQUAL(0u, pq_tbs_len);
+
+    both[0].sig     = sig;
+    both[0].kid_len = KID_LEN;
+    both[1].kid_len = KID_LEN;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sha256(man, k, hash));
+    n = 0u;
+    auth[n++] = 0x83u;
+    n = (uint16_t)(n + put(&auth[n], &SUIT_ENVELOPE[DIGEST_AT - 1u], DIGEST_LEN - sizeof hash));
+    n = (uint16_t)(n + put(&auth[n], hash, sizeof hash));
+    n = (uint16_t)(n + put_block(&auth[n], &both[0]));
+    n = (uint16_t)(n + put_block(&auth[n], &both[1]));
+    put_members(auth, n, man, k);
+}
+
+/* The longest envelope of all: every member at its longest. */
+static void test_the_longest_component_identifier_reads(void)
+{
+    tfw_suit_manifest_t m;
+
+    build_component(TFW_SUIT_COMPONENT_PARTS_MAX, TFW_SUIT_COMPONENT_PART_MAX);
+    TEST_ASSERT_EQUAL_UINT16(2157u, env_len);            /* as src/core/suit.h states */
+    TEST_ASSERT_TRUE(env_len <= TFW_SUIT_ENVELOPE_MAX);
+    TEST_ASSERT_EQUAL(TFW_OK, read_len(env_len, &m));
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, m.seq);
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, m.image_size);
+    TEST_ASSERT_EQUAL_MEMORY(SUIT_IMAGE_DIGEST, m.image_digest, sizeof m.image_digest);
+
+    build_component(TFW_SUIT_COMPONENT_PARTS_MAX, TFW_SUIT_COMPONENT_PART_MAX + 1u);
+    TEST_ASSERT_TRUE(env_len <= TFW_SUIT_ENVELOPE_MAX);
+    assert_refused(TFW_ERR_RANGE, "a part one byte too long");
+    build_component(TFW_SUIT_COMPONENT_PARTS_MAX + 1u, TFW_SUIT_COMPONENT_PART_MAX);
+    TEST_ASSERT_TRUE(env_len <= TFW_SUIT_ENVELOPE_MAX);
+    assert_refused(TFW_ERR_UNSUPPORTED, "a part too many");
 }
 
 static void test_without_the_second_block_is_refused(void)
@@ -426,6 +520,7 @@ int main(void)
     RUN_TEST(test_the_builder_gives_the_vector);
     RUN_TEST(test_a_hybrid_envelope_reads);
     RUN_TEST(test_a_key_id_in_both_blocks_reads);
+    RUN_TEST(test_the_longest_component_identifier_reads);
     RUN_TEST(test_without_the_second_block_is_refused);
     RUN_TEST(test_without_the_first_block_is_refused);
     RUN_TEST(test_swapped_blocks_are_refused);

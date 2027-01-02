@@ -37,6 +37,9 @@
 #define TFW_SUIT_SIMPLE_NIL     22u
 #define TFW_SUIT_DIGEST_MAX     40u   /* a SUIT_Digest: [-16, bstr(32)] is 36 */
 #define TFW_SUIT_KID_MAX        32u   /* a key id, read and not trusted */
+/* The component identifier: its parts, and the bytes of one. */
+#define TFW_SUIT_COMPONENT_PARTS_MAX 4u
+#define TFW_SUIT_COMPONENT_PART_MAX  16u
 
 typedef struct {
     const uint8_t *p;
