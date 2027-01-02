@@ -70,8 +70,10 @@ func AliasUCCS(der []byte) ([]byte, error) {
 // the firmware's hash in the application's place.
 //
 // The bytes are opaque. Which bytes they are is the device's choice: those a
-// running application supplied through tfw_app_evidence, or, where none did,
-// the firmware's own measurement, so that 273 is never absent and never zeros.
+// running application supplied through tfw_app_evidence. Where none did, a
+// version-1 or version-2 claims set carries the firmware's own measurement, and
+// the "app" layer of a version-3 one is 32 zero bytes, returned without an
+// error: they match no reference.
 // What they mean is decided by matching them against a registered reference,
 // which is go-xkms's. Any other width, and any other shape, is an
 // *EvidenceError: there is no shorter or longer evidence to fall back on.
