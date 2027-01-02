@@ -73,6 +73,7 @@ static void enclave(struct tfw_imx95_model *mm)
 void setUp(void)
 {
     tfw_imx95_model_reset();
+    tfw_ele_init();
     m = tfw_imx95_model_get();
     m->ele.mu_base = MU;
     m->ele.par     = 0x00000408u;   /* 8 transmit registers, 4 receive */
@@ -231,14 +232,18 @@ static void test_a_refused_response_is_drained_for_the_next_call(void)
     }
 }
 
-static void test_a_drain_stops_at_the_longest_message(void)
+static void test_a_drain_takes_every_word_sent_of_too_long_a_response(void)
 {
     m->ele.enclave = enclave_too_long;
     reply[0] = 0xE1DAFF06u;   /* 255 words */
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_info(&chan, 0u, NULL));
     m = tfw_imx95_model_get();
-    TEST_ASSERT_EQUAL_UINT32(TFW_ELE_MSG_WORDS, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(TFW_IMX95_MODEL_ELE_WORDS, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    /* The header promised more, so the rest is owed. */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_get_info(&chan, 0u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.requests);
 }
 
 static void test_a_drain_ends_where_the_response_does(void)
@@ -3243,6 +3248,153 @@ void test_a_late_word_does_not_answer_the_next_call(void)
     }
 }
 
+/* Answers each request with three words, the handle the count of the
+ * requests taken: an answer names the request it belongs to. */
+#define TURN 0x3AC00000u
+static uint32_t turn;
+
+static void enclave_by_turn(struct tfw_imx95_model *mm)
+{
+    turn++;
+    mm->ele.rsp[0]  = 0xE1000306u | (mm->ele.req[0] & 0x00FF0000u);
+    mm->ele.rsp[1]  = 0x000000D6u;
+    mm->ele.rsp[2]  = TURN + turn;
+    mm->ele.rsp_len = 3u;
+    mm->ele.rsp_pos = 0u;
+    mm->ele.req_len = 0u;
+}
+
+static void by_turn(uint32_t late_word, uint32_t late_reads)
+{
+    setUp();
+    turn = 0u;
+    m->ele.enclave    = enclave_by_turn;
+    m->ele.late_word  = late_word;
+    m->ele.late_reads = late_reads;
+}
+
+static void opens(uint32_t request)
+{
+    uint32_t handle = 0u;
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_mac_open(&chan, 0x5EC0057Au, &handle, NULL));
+    TEST_ASSERT_EQUAL_HEX32(TURN + request, handle);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(request, m->ele.requests);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.early);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void times_out(const struct tfw_ele_chan *c)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0xA5A5A5A5u;
+
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_mac_open(c, 0x5EC0057Au, &handle, &status));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, status);
+}
+
+/* The late answer has the next request's command and size: only that it was
+ * taken first keeps it from answering. */
+static void test_an_owed_reply_is_taken_before_the_next_request_is_sent(void)
+{
+    static const uint32_t after[] = { 0u, 1u, 5u, TFW_IMX95_ELE_POLLS - 1u };
+    uint32_t word, i;
+
+    for (word = 0u; word < 3u; word++) {
+        for (i = 0u; i < sizeof after / sizeof after[0]; i++) {
+            by_turn(word, TFW_IMX95_ELE_POLLS + after[i]);   /* 0: before the next call */
+            times_out(&chan);
+            opens(2u);
+            opens(3u);
+        }
+    }
+}
+
+static void test_nothing_is_sent_while_the_owed_reply_does_not_come(void)
+{
+    const struct tfw_ele_chan same = { MU };
+    uint32_t word;
+
+    for (word = 0u; word < 3u; word++) {
+        by_turn(word, 0xFFFFFFFFu);
+        times_out(&chan);
+        times_out(&chan);
+        times_out(&same);   /* the unit's state, whoever calls */
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_settle());
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(1u, m->ele.requests);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->ele.early);
+        TEST_ASSERT_EQUAL_UINT32(word, m->ele.rsp_pos);
+
+        m->ele.late_reads = 1u;   /* it comes after all */
+        TEST_ASSERT_EQUAL_INT32(0, tfw_ele_settle());
+        opens(2u);
+    }
+}
+
+static void test_an_owed_reply_ends_where_its_own_header_says(void)
+{
+    static const uint32_t headers[] = { 0xE1DA0006u, 0xE1DA0106u, 0xE1DA0506u };
+    static const uint32_t words[]   = { 1u, 1u, 5u };
+    uint32_t i;
+
+    for (i = 0u; i < sizeof headers / sizeof headers[0]; i++) {
+        setUp();
+        m->ele.late_reads = TFW_IMX95_ELE_POLLS;
+        reply[0] = headers[i];
+        reply_n  = words[i];
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_get_info(&chan, 0u, NULL));
+        TEST_ASSERT_EQUAL_INT32(0, tfw_ele_settle());
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(words[i], m->ele.rsp_pos);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    }
+}
+
+static void test_the_rest_of_a_refused_response_is_owed(void)
+{
+    by_turn(2u, TFW_IMX95_ELE_POLLS + 50u);
+    /* GET_INFO's response is two words, this enclave's three */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_info(&chan, 0u, NULL));
+    opens(2u);
+}
+
+static void test_a_request_sent_in_part_refuses_every_call_until_init(void)
+{
+    uint32_t words;
+
+    for (words = 1u; words < TFW_ELE_MAC_OPEN_CMD_WORDS; words++) {
+        by_turn(0u, 0u);
+        m->ele.tx_stall = words;
+        times_out(&chan);
+        m = tfw_imx95_model_get();
+        m->ele.tx_stall = 0u;   /* the registers empty: too late */
+        times_out(&chan);
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_settle());
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(words, m->ele.req_len);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+
+        m->ele.req_len = 0u;    /* the unit, reset */
+        tfw_ele_init();
+        opens(1u);
+    }
+}
+
+static void test_a_request_of_which_nothing_was_sent_owes_nothing(void)
+{
+    by_turn(0u, 0u);
+    m->ele.tx_busy = 1u;
+    times_out(&chan);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_settle());
+    m = tfw_imx95_model_get();
+    m->ele.tx_busy = 0u;
+    opens(1u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3255,7 +3407,7 @@ int main(void)
     RUN_TEST(test_a_wrong_version_is_refused);
     RUN_TEST(test_a_wrong_size_is_refused_unread);
     RUN_TEST(test_a_refused_response_is_drained_for_the_next_call);
-    RUN_TEST(test_a_drain_stops_at_the_longest_message);
+    RUN_TEST(test_a_drain_takes_every_word_sent_of_too_long_a_response);
     RUN_TEST(test_a_drain_ends_where_the_response_does);
     RUN_TEST(test_a_response_to_another_command_is_refused);
     RUN_TEST(test_a_response_that_never_comes_times_out);
@@ -3429,5 +3581,11 @@ int main(void)
     RUN_TEST(test_mac_refuses_a_short_or_failed_reply);
     RUN_TEST(test_an_hmac_key_is_asked_for_without_a_public_key);
     RUN_TEST(test_a_late_word_does_not_answer_the_next_call);
+    RUN_TEST(test_an_owed_reply_is_taken_before_the_next_request_is_sent);
+    RUN_TEST(test_nothing_is_sent_while_the_owed_reply_does_not_come);
+    RUN_TEST(test_an_owed_reply_ends_where_its_own_header_says);
+    RUN_TEST(test_the_rest_of_a_refused_response_is_owed);
+    RUN_TEST(test_a_request_sent_in_part_refuses_every_call_until_init);
+    RUN_TEST(test_a_request_of_which_nothing_was_sent_owes_nothing);
     return UNITY_END();
 }

@@ -23,6 +23,8 @@ import subprocess
 import tempfile
 import unittest
 
+from test_tfm_build import write_tfm_manifests
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SCRIPT = os.environ.get("TFM_MEASURE_SCRIPT") or os.path.join(REPO, "scripts", "tfm-measure.sh")
@@ -164,7 +166,8 @@ def table(sizes, map_sizes=MAP_SIZES):
         row("BL2 (MCUboot)", *b),
         row("secure image, Profile Medium", *s),
         row("secure image with the DICE partition", *p),
-        row("the DICE partition (difference)", *(x - y for x, y in zip(p, s))),
+        row("the DICE partition and the attestation service (difference)",
+            *(x - y for x, y in zip(p, s))),
         row("the DICE partition (link map, %s)" % LIB, *map_sizes),
         row("BL2 + secure image with the DICE partition", *(x + y for x, y in zip(b, p))),
     ]
@@ -188,6 +191,7 @@ class TfmMeasureTest(unittest.TestCase):
         stub = os.path.join(tmp.name, "stub")
         exe = stat.S_IRWXU
         os.makedirs(os.path.join(work, "tf-m", ".git"))
+        write_tfm_manifests(os.path.join(work, "tf-m"))
         write(os.path.join(work, "venv", "bin", "python"), OK, exe)
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
         args = [work]
@@ -235,17 +239,20 @@ class TfmMeasureTest(unittest.TestCase):
         self.assertIn("| the DICE partition (link map, %s) | 4680 | 16 | 1056 | "
                       "4696 (4.5 KiB) | 1072 (1.0 KiB) |" % LIB, proc.stdout.splitlines())
 
-    def test_both_trees_drop_initial_attestation_and_dice_names_the_partition(self):
+    def test_only_the_dice_tree_has_the_attestation_service_and_the_partition(self):
         proc, work, cmake_calls = self.run_script()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         configure = [c.split() for c in cmake_calls if c.startswith("-S ")]
         self.assertEqual(len(configure), 2, cmake_calls)
-        for args in configure:
-            self.assertIn("-DTFM_PARTITION_INITIAL_ATTESTATION=OFF", args)
+        for args, attestation in zip(configure, ("OFF", "ON")):
+            self.assertEqual([a for a in args if "INITIAL_ATTESTATION" in a],
+                             ["-DTFM_PARTITION_INITIAL_ATTESTATION=" + attestation])
+            self.assertIn("-DTFM_DUMMY_PROVISIONING=OFF", args)
         base, dice = configure
         self.assertIn("%s/build-base" % work, base)
         self.assertNotIn("-DTFW_PARTITION_DICE=ON", base)
         self.assertIn("%s/build-dice" % work, dice)
+        self.assertIn("-DTFM_MANIFEST_LIST=%s/attest/tfm_manifest_list.yaml" % work, dice)
         self.assertIn("-DTFW_PARTITION_DICE=ON", dice)
         self.assertIn("-DTFW_DICE_DEV_INPUTS=OFF", dice)
         self.assertIn("-DTFM_EXTRA_PARTITION_PATHS=%s" % PARTITION, dice)

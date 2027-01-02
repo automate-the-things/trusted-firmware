@@ -155,7 +155,7 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   "$(ESP_SECURE_VERSION)" >> $(ESP_OUT)/sdkconfig.build,true)
 	@# Regenerated from the defaults every time: a stale sdkconfig would keep
 	@# a setting the defaults no longer say.
-	@rm -f $(ESP_OUT)/sdkconfig
+	@rm -f $(ESP_OUT)/sdkconfig $(ESP_OUT)/trusted-firmware.cdx.json
 	$(ESP_V3_BEFORE_BUILD)
 	@$(ESP_IDF_RUN) \
 	   build > $(ESP_OUT)/build.log 2>&1 || $(ESP_IDF_FAILED)
@@ -163,7 +163,14 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   --board-profile $(BOARD_DIR)/board_profile.h --version $(ESP_IMAGE_VERSION) \
 	   --image-key $(ESP_IMAGE_KEY) --sign-key $(ESP_SIGN_KEY) --suit-emit $(SUIT_EMIT_BIN)
 	$(ESP_V3_AFTER_SEAL)
+	@# The SBOM: the archives the link's map names, and for libmain.a, our own component, the
+	@# sources idf.py compiled into it. The esp32 image has no cyclonedx to validate it with.
+	@cc=$$(sed -n 's/^ *"c_compiler": *"\(.*\)",*$$/\1/p' $(ESP_OUT)/idf/project_description.json); \
+	   $(call sbom-write,$(ESP_OUT)/trusted-firmware.cdx.json,--name "$(REL_NAME)-$(ESP_TARGET)" --cc "$$cc" \
+	   --build esp_idf --map "$(ESP_OUT)/idf/trusted-firmware.map" --own libmain.a \
+	   $(addprefix --source ,$(abspath $(FW_SRCS) $(ARCH_EXTRA_SRCS)) $(ESP_APP_SRCS)),:)
 	@echo "built $(ESP_OUT)/trusted-firmware.bin ($(BOARD) on $(ESP_TARGET), $(CRYPTO) tier) and $(ESP_OUT)/tfw_plat.bin"
+	@echo "built $(ESP_OUT)/trusted-firmware.cdx.json, the image's SBOM"
 	@# With no APP_DIR, the image above must hold none of an application's
 	@# symbols, and the example application is then built and linked as well
 	@# (app-firmware-check, mk/app.mk), into a build directory of its own
@@ -180,6 +187,8 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   echo "esp32-build: then app-firmware-check BOARD=$(BOARD)", \
 	   start=$$(date +%s); $(MAKE) --no-print-directory app-firmware-check BOARD=$(BOARD) && \
 	   echo "esp32-build: the example application's image took $$(( $$(date +%s) - start )) s"),true)
+
+esp32-build: export TFW_REL_VERSION = $(value VERSION)
 
 # What version 3's steps read from the environment, never through a shell's quotes.
 ifeq ($(ALIAS_UCCS_V3),1)

@@ -259,7 +259,7 @@ func main() {
 func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recordPath string) error {
 	info, efuse, err := readTier(ctx, dev)
 	if efuse {
-		fmt.Println("tier      eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED")
+		fmt.Println("tier      " + unsupportedParts)
 		if tmpl != nil {
 			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it. " +
 				"If it is a secure element whose older firmware answers PROV_INFO with UNSUPPORTED, flash a current PROVISION=1 image first")
@@ -295,6 +295,9 @@ func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recor
 	return nil
 }
 
+// unsupportedParts names the two parts that answer PROV_INFO with UNSUPPORTED.
+const unsupportedParts = "eFuse UDS, or a secure element whose older firmware answers UNSUPPORTED"
+
 // readTier asks the part its tier with ProvInfo, a read. UNSUPPORTED is efuse,
 // with no info and no error: the backend with no element answers it, and so does
 // older firmware on an element, which passes the element's execution error
@@ -308,7 +311,8 @@ func readTier(ctx context.Context, dev *tfw.Device) (info *tfw.ElementInfo, efus
 	return info, false, err
 }
 
-// provisionUDS runs mode's steps on a part of the eFuse-UDS tier.
+// provisionUDS runs mode's steps on a part that answers PROV_INFO with
+// UNSUPPORTED.
 func provisionUDS(ctx context.Context, dev *tfw.Device, mode, recordPath string) error {
 	switch mode {
 	case "--dry-run":
@@ -317,7 +321,7 @@ func provisionUDS(ctx context.Context, dev *tfw.Device, mode, recordPath string)
 		if err := udsVerifyRecorded(ctx, dev, recordPath); err != nil {
 			return err
 		}
-		fmt.Println("verify: the part holds a UDS and its DeviceID point is on P-256")
+		fmt.Println("verify: the part holds " + deviceIDKeyOf + ", and its point is on P-256")
 	case "--commit":
 		if err := udsCommitRecorded(ctx, dev, recordPath); err != nil {
 			return err

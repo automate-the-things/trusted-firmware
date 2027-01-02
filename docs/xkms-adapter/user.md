@@ -82,8 +82,9 @@ device says about its own root of trust.
   protocol **major** differs from this host's. Nothing past the capability reply
   can be trusted to mean what it appears to mean. Upgrade one end.
 - `avr backend: unrecognised crypto tier` — the firmware is newer than this
-  host. The device still attaches; its keys are reported `unattested` until the
-  host learns the tier, which is the safe direction to be wrong in.
+  host. The device still attaches, and `AttestLevel` answers `unattested` with
+  this error. No key of it is listed or attested until the host learns the tier
+  (the next entry). Upgrade the host.
 - `avr backend: device has no crypto provider` — there is no identity key this
   host can address: the device reports no crypto provider, or a crypto tier this
   host does not recognise. `ListKeys` returns none, and `GetKey` and `AttestKey`
@@ -144,7 +145,10 @@ The backend's own refusals here are these:
   the evidence frame and means runtime freshness, not enrolment.
 - `avr backend: the alias certificate does not carry the provisioned DeviceID key`
   — the certificate's subject key is not the DeviceID key
-  `AttestationConfig.DeviceIDKey` pins.
+  `AttestationConfig.DeviceIDKey` pins: the device that answered is not the one
+  the configured key was recorded for. Check that the port or address reaches
+  the device you mean, and that the key is from that device's provisioning
+  record. If both are right, do not enrol or trust the device.
 - `avr backend: unsupported on this build or part` — the device's
   `CAPS` lists no alias certificate on an ECDSA P-256 signer, such as the
   ATmega32U4 software-tier image, whose HMAC identity has no public half to

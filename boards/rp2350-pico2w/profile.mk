@@ -39,9 +39,13 @@ BOARD_TIERS    := soft
 # I2C on I2C0 (GPIO4 SDA, GPIO5 SCL), PWM, the converter, the tone and the flash EEPROM (src/hal/cortex-m/rp2350/), on by default.
 I2C               ?= 1
 PERIPH            ?= 1
-BOARD_DEFS        = $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1) $(if $(filter 1,$(PERIPH)),-DTFW_CM_PERIPH=1)
+# ETH=1 puts the link on a W5x00 module on SPI0 (GPIO16 MISO, GPIO17 select, GPIO18 SCK, GPIO19 MOSI); the board carries no Ethernet controller of its own.
+ETH_CHIP          ?= w5500
+BOARD_DEFS        = $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1) $(if $(filter 1,$(PERIPH)),-DTFW_CM_PERIPH=1) $(if $(filter 1,$(ETH)),-DTFW_CM_SPI=1)
+# SPI0's driver is in the Ethernet rows only.
+BOARD_HAL_OPTIONAL = $(if $(filter 1,$(ETH)),,src/hal/cortex-m/rp2350/pl022.c)
 BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C) $(if $(filter 1,$(PERIPH)),ANALOG PWM TONE EEPROM)
-BOARD_ROWS        := soft:I2C=0 soft:PERIPH=0
+BOARD_ROWS        := soft:I2C=0 soft:PERIPH=0 soft:ETH=1 soft:ETH=1,ETH_CHIP=w5100
 
 # Written over USB with picotool, the board in BOOTSEL mode, as the onboarding ADR has it: the Pico 2 W has no on-board debug probe.
 CM_FLASH_TOOL  := picotool

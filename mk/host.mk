@@ -163,7 +163,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_none_variants.c test/unit/test_none_standins.c \
                             test/unit/test_none_mutate.c \
                             test/unit/test_noboot_wire.c test/unit/test_noboot_ota.c \
-                            test/unit/test_pin_coord.c test/unit/test_mcxn_lpuart.c test/unit/test_mcxn_lpi2c.c \
+                            test/unit/test_pin_coord.c test/unit/test_rp2350_w5x00.c test/unit/test_mcxn_lpuart.c test/unit/test_mcxn_lpi2c.c \
                             test/unit/test_mcxn_ctimer_pwm.c test/unit/test_mcxn_pwm_cmd.c \
                             test/unit/test_mcxn94x_gpio.c \
                             test/unit/test_mcxn_soc.c \
@@ -206,7 +206,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c test/unit/test_dice_core.c \
                             test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c test/unit/test_dice_client_psa.c \
                             test/unit/test_ota_fwu_psa.c test/unit/test_mcuboot_image.c test/unit/test_attest_root.c \
-                            test/unit/test_ota_gate_trailer.c test/unit/test_hsslms.c, \
+                            test/unit/test_ota_gate_trailer.c test/unit/test_ota_fwu_record.c test/unit/test_hsslms.c, \
                             $(wildcard test/unit/test_*.c))
 TEST_BINS   := $(patsubst test/unit/%.c,$(HOST_DIR)/%,$(TEST_SRCS))
 # The crypto tiers' mutation suites (#163) have their own links below.
@@ -1180,7 +1180,7 @@ $(HOST_DIR)/test_board_frdm-imx95-m7_adc: test/unit/test_board_frdm-imx95-m7.c \
 
 # The Pico 2 W's descriptor test in the soft:PERIPH=0 row. board-sweep takes
 # its flags from mk/firmware.mk's feature-defs, which omits BOARD_DEFS, so it
-# builds only the GPIO-only descriptor: these three targets build the rows
+# builds only the GPIO-only descriptor: these four targets build the rows
 # profile.mk ships. Here GP4 and GP5 are taken as I2C0's SDA and SCL, and no PWM, converter, tone or EEPROM.
 $(HOST_DIR)/test_board_rp2350-pico2w_i2c: test/unit/test_board_rp2350-pico2w.c \
                         src/core/board_lookup.c boards/rp2350-pico2w/board.c \
@@ -1201,6 +1201,13 @@ $(HOST_DIR)/test_board_rp2350-pico2w_default: test/unit/test_board_rp2350-pico2w
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Iboards/rp2350-pico2w $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) \
 	    -DTFW_CM_I2C=1 -DTFW_CM_PERIPH=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# And in the Ethernet rows, the default one with SPI0 on GP16-19: those pins
+# are taken and GP16 has no PWM. Either chip's row has this descriptor.
+$(HOST_DIR)/test_board_rp2350-pico2w_eth: test/unit/test_board_rp2350-pico2w.c \
+                        src/core/board_lookup.c boards/rp2350-pico2w/board.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/rp2350-pico2w $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS)) \
+	    -DTFW_CM_I2C=1 -DTFW_CM_PERIPH=1 -DTFW_CM_SPI=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The LPI2C master (hal_bus.c) against the LPI2C register model in the test
 # file itself, not imx95_model.c, compiled as test_imx95_hal's SoC files are.
@@ -1790,9 +1797,9 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# A slot of TF-M's Measured Boot service, as the DICE partition checks it.
+# The image hashes in TF-M's Initial Attestation token, as the DICE partition reads them.
 $(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/dice_boot_record.c \
-                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
+                                   src/core/secure_zero.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
 # own development inputs over the soft provider, never a copied constant.
@@ -1807,10 +1814,20 @@ $(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
 	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
-## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest header, from the partition's development inputs on the host
+## tfm-smoke-expected: the TF-M DICE smoke's header of expected values, its DeviceID key and ATTEST frame head up to the firmware hash, from the partition's development inputs on the host
 tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
-.PHONY: tfm-smoke-expected
+# The same values for one signed non-secure image, whose hash the evidence carries: written beside the image, for each run anew.
+TFM_IMAGE_EXPECTED := tfw_dice_image_expected.h
+## tfm-image-expected: never run; the expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest under TF-M for the signed non-secure image TFM_SIGNED=<file>, as a header beside it
+tfm-image-expected: $(HOST_DIR)/tfm_smoke_expected
+	@[ -f "$(TFM_SIGNED)" ] || { echo "$@: name the signed non-secure image: TFM_SIGNED=<file>" >&2; exit 1; }
+	@d=$$(cd "$$(dirname "$(TFM_SIGNED)")" && pwd) && \
+	 hash=$$(python3 -B scripts/tfm-image-hash.py "$(TFM_SIGNED)") && \
+	 t=$$(mktemp "$${d:?}/$(TFM_IMAGE_EXPECTED).XXXXXX") && { \
+	   $< "$$hash" > "$${t:?}" && mv -f "$${t:?}" "$${d:?}/$(TFM_IMAGE_EXPECTED)" && \
+	   echo "$@: $$d/$(TFM_IMAGE_EXPECTED)" || { rm -f "$${t:?}"; exit 1; }; }
+.PHONY: tfm-smoke-expected tfm-image-expected
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
 # The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
 # device-attest-01 test runs (#608 slice 6).
@@ -1824,15 +1841,23 @@ $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_c
                                   $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The stager over the PSA Firmware Update API, against a fake of TF-M's service
-# (#1692), with the real install gate and the soft tier's verify.
+# and one of its storage (#1692), with the real install gate and the soft tier's
+# verify, for a security counter as large as TF-M's default store holds.
 $(HOST_DIR)/test_ota_fwu_psa: test/unit/test_ota_fwu_psa.c src/tz/ota_fwu_psa.c src/tz/mcuboot_image.c \
+                              src/tz/ota_fwu_record.c \
                               boot/boot_image.c src/core/ota_auth.c \
                               src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c boot/boot_cose.c \
                               tools/suit-emit/emit.c src/crypto/soft/verify_p256.c \
-                              test/mock/psa_fwu_fake.c boot/boot_platform.c src/crypto/sha256.c \
+                              test/mock/psa_fwu_fake.c test/mock/psa_its_fake.c \
+                              boot/boot_platform.c src/crypto/sha256.c \
                               src/core/reader.c src/core/writer.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FWU_COUNTER_MAX=511u -Itools/suit-emit \
+	    $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The update record over a fake of PSA Internal Trusted Storage (#1692).
+$(HOST_DIR)/test_ota_fwu_record: test/unit/test_ota_fwu_record.c src/tz/ota_fwu_record.c test/mock/psa_its_fake.c \
+                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The install gate of a board with no tfw-boot, its signatures made by micro-ecc
 # and checked by the soft tier's verify (#1692).
 $(HOST_DIR)/test_ota_gate_trailer: test/unit/test_ota_gate_trailer.c src/core/ota_gate_trailer.c src/core/suit.c src/core/suit_sig_classical.c \
@@ -2174,7 +2199,8 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_imx95_adc $(HOST_DIR)/test_imx95_adc_nobase \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_adc \
                     $(HOST_DIR)/test_board_rp2350-pico2w_i2c $(HOST_DIR)/test_board_rp2350-pico2w_periph \
-                    $(HOST_DIR)/test_board_rp2350-pico2w_default \
+                    $(HOST_DIR)/test_board_rp2350-pico2w_default $(HOST_DIR)/test_board_rp2350-pico2w_eth \
+                    $(HOST_DIR)/test_rp2350_w5100 $(HOST_DIR)/test_rp2350_w5500 \
                     $(HOST_DIR)/test_imx95_lpi2c \
                     $(HOST_DIR)/test_imx95_ele_mu $(HOST_DIR)/test_imx95_hsm_port \
                     $(HOST_DIR)/test_ele_crypto_provider \
@@ -2212,6 +2238,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
                     $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition $(HOST_DIR)/test_dice_client_psa \
                     $(HOST_DIR)/test_ota_fwu_psa $(HOST_DIR)/test_mcuboot_image $(HOST_DIR)/test_ota_gate_trailer \
+                    $(HOST_DIR)/test_ota_fwu_record \
                     $(HOST_DIR)/test_dice_core_els \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \
@@ -4184,9 +4211,9 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 	    -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 SPI master over SPI0's register model, the same way. TFW_CM_SPI
-# is what turns the master on, and no board row sets it: hal_bus.c is linked a
+# is what turns the master on, and only the Ethernet rows set it: hal_bus.c is linked a
 # second time without it, its functions renamed nospi_*, to hold the answer of
-# every image built today.
+# the serial rows.
 HOST_RP2350_SPI_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,$(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS))) \
                          -DTFW_RP_SPI_POLLS=2000uL -Iboot/hal/cortex-m/test \
                          -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m
@@ -4200,6 +4227,35 @@ $(HOST_DIR)/test_rp2350_spi: test/unit/test_rp2350_spi.c src/hal/cortex-m/rp2350
                              test/model/cortex-m/rp2350/spi_model.c $(HOST_DIR)/rp2350_bus_nospi.o \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_RP2350_SPI_CFLAGS) -DTFW_CM_SPI=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The Pico 2 W's Ethernet rows over that model: the W5x00 link and one chip
+# file on the port's own SPI and GPIO HAL, with the board's pins. The chips'
+# model stands in for the HAL in test_w5x00.c, so it is compiled apart here
+# with its HAL functions renamed wire_*.
+HOST_RP2350_W5X_CFLAGS = $(HOST_RP2350_SPI_CFLAGS) -Itest/model -Isrc/caps \
+                         -DTFW_CM_SPI=1 -DTFW_CM_I2C=1 -DTFW_CM_PERIPH=1
+HOST_RP2350_W5X_SRCS  := test/unit/test_rp2350_w5x00.c src/net/w5x00.c src/caps/bus.c \
+                         src/caps/gpio.c src/caps/pwm_none.c src/caps/tone_none.c \
+                         src/caps/bus_held_none.c src/core/board_lookup.c \
+                         src/core/reader.c src/core/writer.c \
+                         boards/rp2350-pico2w/board.c \
+                         src/hal/cortex-m/rp2350/hal_bus.c src/hal/cortex-m/rp2350/pl022.c \
+                         src/hal/cortex-m/rp2350/hal_gpio.c test/model/cortex-m/rp2350/spi_model.c
+
+$(HOST_DIR)/rp2350_w5x00_model.o: test/model/w5x00_model.c test/model/w5x00_model.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) \
+	    $(foreach f,spi_init spi_xfer gpio_mode gpio_write,-Dtfw_hal_$(f)=wire_$(f)) \
+	    -c -o $@ $<
+
+$(HOST_DIR)/test_rp2350_w5100: $(HOST_RP2350_W5X_SRCS) src/net/w5100.c \
+                               $(HOST_DIR)/rp2350_w5x00_model.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) -DW5X_TEST_CHIP=1 \
+	    -o $@ $^ $(EXTRA_LDFLAGS)
+
+$(HOST_DIR)/test_rp2350_w5500: $(HOST_RP2350_W5X_SRCS) src/net/w5500.c \
+                               $(HOST_DIR)/rp2350_w5x00_model.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_RP2350_W5X_CFLAGS) $(EXTRA_CFLAGS) -DW5X_TEST_CHIP=2 \
+	    -o $@ $^ $(EXTRA_LDFLAGS)
 
 # hal_pwm.c against the flat register model: its cm_regs.h stands in for the
 # real one, and the Cortex-M hal_types.h and the Pico 2 W profile replace the

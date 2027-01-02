@@ -19,12 +19,14 @@
 # ours) and DEVICEID to the development DeviceID key.
 #
 # That key is the one the partition derives from src/tz/tfm/dice_inputs_dev.c,
-# read from the header `make tfm-smoke-expected` writes on the host (slice
-# 9a; TFM_WIRE_EXPECTED, default build/host/tfm_smoke/tfw_dice_smoke_expected.h),
+# read from the header `make tfm-image-expected` writes on the host for our
+# signed image (TFM_WIRE_EXPECTED, default tfw_dice_image_expected.h beside it),
 # so the evidence frame and the certificate are verified against a key the host
-# computed, not one the guest reported. The certification request is signed by
-# the certificate's subject, the per-boot alias key, over a digest the host
-# computed with that key in it (slice 9g).
+# computed, not one the guest reported. The firmware measurement is the signed
+# image's hash, which the partition can know from BL2's boot record alone. The
+# certification request is signed by the certificate's subject, the per-boot
+# alias key, over a digest the host computed with that key and that hash in it
+# (slice 9g).
 #
 # The rows this image serves, the identity commands answered by the DICE
 # partition through our non-secure client (src/tz/dice_client_psa.c):
@@ -47,7 +49,7 @@
 #   same header carries;
 #   TestTFMWire/enrol (xkms/e2e/tfm_wire_test.go, hw-test's HW_TFM=1): go-xkms
 #   enrols the image through device-attest-01 under DEVICEID, with APP_REFERENCE
-#   the development inputs' firmware hash, both from the same header.
+#   the signed image's hash, both from the same header.
 #
 # Left out by name, each with its reason:
 #
@@ -80,7 +82,7 @@ make=${MAKE:-make}
 machine=mps2-an521
 board=mps2-an505
 here=$(cd "$(dirname "$0")" && pwd)
-expected=${TFM_WIRE_EXPECTED:-build/host/tfm_smoke/tfw_dice_smoke_expected.h}
+expected=${TFM_WIRE_EXPECTED:-$(dirname "${3%@*}")/tfw_dice_image_expected.h}
 die() { echo "qemu_tfm_wire_test: $*" >&2; exit 1; }
 
 [ -f "$bl2" ] || die "no image $bl2"
@@ -102,7 +104,7 @@ for arg in "$2" "$3"; do
 done
 
 # DEVICEID: the header's byte list as hex, the 0x04 prefix dropped, 64 bytes.
-[ -f "$expected" ] || die "no expected key header $expected (make tfm-smoke-expected writes it)"
+[ -f "$expected" ] || die "no header of expected values $expected (make tfm-image-expected writes it)"
 deviceid=$(sed -n 's/.*DEVICEID_PUB {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
 [ ${#deviceid} -eq 130 ] && [ "${deviceid#04}" != "$deviceid" ] && deviceid=${deviceid#04}
 [ ${#deviceid} -eq 128 ] || die "$expected holds no 64-byte (or 0x04-prefixed 65-byte) DeviceID point"
@@ -110,9 +112,9 @@ deviceid=$(sed -n 's/.*DEVICEID_PUB {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g;
 # for b = 00 01 .. 1f, which the same header carries, as hex.
 cri=$(sed -n 's/.*CRI_DIGEST {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
 [ ${#cri} -eq 64 ] || die "$expected holds no 32-byte CertificationRequestInfo digest"
-# APP_REFERENCE: the firmware hash, which claim 273 carries for this image. It
-# is the last 32 bytes of the header's 65-byte evidence frame head (version,
-# challenge, UEID, firmware hash).
+# APP_REFERENCE: the signed image's hash, which claim 273 carries. It is the
+# last 32 bytes of the header's 65-byte evidence frame head (version, challenge,
+# UEID, firmware hash); make tfm-smoke-expected's head ends before it.
 head=$(sed -n 's/.*ATTEST_HEAD {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
 [ ${#head} -eq 130 ] || die "$expected holds no 65-byte evidence frame head"
 appref=${head:66}

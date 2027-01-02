@@ -127,7 +127,11 @@ optee-tools:
 	@$(MAKE) --no-print-directory $(OPTEE_TOOLS)
 	@echo "optee-tools: OP-TEE $(OPTEE_RELEASE) and its toolchains are in $(OPTEE_ROOT)"
 
-# The TA against the TA dev kit the first pass exported, and tfw-ta-check against the libteec Buildroot staged, each with the toolchain the pinned build fetched, both read from its make; then both into OPTEE_OVERLAY.
+# $(call optee-ta-sbom,DIR,UUID): the SBOM of the TA built into DIR, from the map the dev kit's link
+# leaves there (ta/link.mk). The optee image has no cyclonedx to validate it with.
+optee-ta-sbom = $(call sbom-write,$(OPTEE_TFW)/$(1)/$(2).cdx.json,--name "$(2)" \
+   --map "$(OPTEE_TFW)/$(1)/$(2).map" --cc "$${cc}gcc" --build optee --own 'tfw_*.o',:)
+# The TA against the TA dev kit the first pass exported, and tfw-ta-check against the libteec Buildroot staged, each with the toolchain the pinned build fetched, both read from its make; then both into OPTEE_OVERLAY, each TA's SBOM beside its build.
 define optee-tfw-build
 	@set -e; vars=$$($(OPTEE_MAKE) -s \
 	   --eval 'tfw-ta-vars: ; @:$$(info $$(AARCH64_CROSS_COMPILE) $$(OPTEE_OS_TA_DEV_KIT_DIR))' \
@@ -145,6 +149,8 @@ define optee-tfw-build
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
 	   -C $(CURDIR)/optee/check CROSS_COMPILE="$$cc" TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) \
 	   SYSROOT=$(OPTEE_STAGING) TEEC_EXPORT=$(OPTEE_STAGING)/usr O=$(OPTEE_TFW)/check; \
+	$(call optee-ta-sbom,ta,$(OPTEE_TA_UUID)); \
+	$(call optee-ta-sbom,vault,$(OPTEE_VAULT_UUID)); \
 	install -D -m 0444 $(OPTEE_TFW)/ta/$(OPTEE_TA_UUID).ta \
 	   $(OPTEE_OVERLAY)/lib/optee_armtz/$(OPTEE_TA_UUID).ta; \
 	install -D -m 0444 $(OPTEE_TFW)/vault/$(OPTEE_VAULT_UUID).ta \
@@ -158,6 +164,7 @@ define optee-tfw-fresh
 endef
 
 ## optee-qemu: build the pinned OP-TEE stack for QEMU virt (v8): TF-A, OP-TEE OS, Linux, Buildroot with xtest, and QEMU, the TA and tfw-ta-check in its root filesystem
+optee-qemu: export TFW_REL_VERSION = $(value VERSION)
 optee-qemu: optee-tools
 	$(optee-tfw-fresh)
 	@rm -f $(OPTEE_PREBUILT_STAMP)

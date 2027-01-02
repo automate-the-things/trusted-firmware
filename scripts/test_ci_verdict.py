@@ -836,12 +836,12 @@ class Esp32Paths(unittest.TestCase):
     """#1368 Codex P1: preflight's ESP32_PATHS names every input of the
     esp32-qemu-test images, so a change to one runs the queue's QEMU test."""
 
-    def paths(self):
+    def paths(self, name="ESP32_PATHS"):
         for step in load(CI)["jobs"]["preflight"]["steps"]:
             env = step.get("env") or {}
-            if "ESP32_PATHS" in env:
-                return re.compile(env["ESP32_PATHS"]), re.compile(env["ESP32_PATHS_EXCLUDE"])
-        self.fail("no ESP32_PATHS in preflight")
+            if name in env:
+                return re.compile(env[name]), re.compile(env[name + "_EXCLUDE"])
+        self.fail(f"no {name} in preflight")
 
     def test_heartbeat_app_is_an_esp32_path(self):
         # mk/arch/esp32-targets.mk builds test/app/example/ (app-firmware-check)
@@ -850,6 +850,28 @@ class Esp32Paths(unittest.TestCase):
         for path in ("test/app/example/example.c", "test/app/example/app.mk"):
             with self.subTest(path=path):
                 self.assertTrue(inc.search(path) and not exc.search(path))
+
+    def test_key_version_and_scripts_are_in_both_sets(self):
+        # Each is read by esp32-build: the image key (ESP_DEV_KEY_DIR), VERSION
+        # (the Makefile), ref_coswid.py (ESP_REF_COSWID), app_symbols.py
+        # (APP_SYMBOLS) and docker-tag.sh (docker_tag, the image's name).
+        keys = ["test/testdata/keys/" + n for n in sorted(os.listdir(os.path.join(REPO, "test", "testdata", "keys")))
+                if not n.endswith(".md")]
+        self.assertTrue(keys)
+        for name in ("ESP32_PATHS", "ESP32_PR_PATHS"):
+            inc, exc = self.paths(name)
+            for path in [*keys, "VERSION", "scripts/ref_coswid.py", "scripts/app_symbols.py",
+                         "scripts/docker-tag.sh"]:
+                with self.subTest(set=name, path=path):
+                    self.assertTrue(os.path.isfile(os.path.join(REPO, path)))
+                    self.assertTrue(inc.search(path) and not exc.search(path))
+
+    def test_a_file_no_esp32_build_reads_is_in_neither_set(self):
+        for name in ("ESP32_PATHS", "ESP32_PR_PATHS"):
+            inc, exc = self.paths(name)
+            for path in ("scripts/release_alpha.py", "docs/VERSION", "test/unit/test_crc.c"):
+                with self.subTest(set=name, path=path):
+                    self.assertFalse(inc.search(path) and not exc.search(path))
 
 
 if __name__ == "__main__":

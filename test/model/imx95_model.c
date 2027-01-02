@@ -143,6 +143,16 @@ static uint32_t ele_count_rr(const struct tfw_imx95_model *m)
     return n == 0u ? 1u : n;
 }
 
+/* The response's next word, or the whole response, is still to come. */
+static int ele_late(const struct tfw_imx95_model *m)
+{
+    if (m->ele.late_reads == 0u) {
+        return 0;
+    }
+    return m->ele.due != 0u || (m->ele.late_word != 0u && m->ele.rsp_pos < m->ele.rsp_len &&
+                                m->ele.rsp_pos == m->ele.late_word);
+}
+
 static uint32_t view(enum reg r, uint32_t idx)
 {
     struct tfw_imx95_model *m = &tfw_imx95_model;
@@ -178,9 +188,13 @@ static uint32_t view(enum reg r, uint32_t idx)
     case R_GCR:    return m->scmi.gcr;
     case R_SHM:    return m->scmi.shm[idx];
     case R_PAR:    return m->ele.par;
-    case R_TSR:    return m->ele.tx_busy ? 0u : ele_mask(m->ele.par & 0xFFu);
+    case R_TSR:
+        if (m->ele.tx_busy || (m->ele.tx_stall != 0u && m->ele.req_len >= m->ele.tx_stall)) {
+            return 0u;
+        }
+        return ele_mask(m->ele.par & 0xFFu);
     case R_RSR:
-        if (m->ele.rsp_pos < m->ele.rsp_len) {
+        if (m->ele.rsp_pos < m->ele.rsp_len && !ele_late(m)) {
             return 1u << (m->ele.rsp_pos % ele_count_rr(m));
         }
         return 0u;
@@ -214,6 +228,13 @@ static void on_read(enum reg r, uint32_t idx)
 
     if (r == R_DATA && m->lpuart.rx_pos < m->lpuart.rx_len) {
         m->lpuart.rx_pos++;
+    }
+
+    if (r == R_RSR && ele_late(m)) {
+        if (--m->ele.late_reads == 0u && m->ele.due != 0u) {
+            m->ele.due = 0u;
+            m->ele.enclave(m);
+        }
     }
 
     if (r == R_RR) {
@@ -289,6 +310,10 @@ static void ele_write_tr(uint32_t idx, uint32_t v)
     uint32_t ntr = m->ele.par & 0xFFu;
     uint32_t size;
 
+    if (ele_late(m)) {
+        m->ele.early++;
+        return;
+    }
     if (ntr == 0u || idx != m->ele.req_len % ntr || m->ele.req_len >= TFW_IMX95_MODEL_ELE_WORDS) {
         m->ele.out_of_turn++;
         return;
@@ -297,6 +322,10 @@ static void ele_write_tr(uint32_t idx, uint32_t v)
     size = (m->ele.req[0] >> 8) & 0xFFu;
     if (m->ele.req_len == size && m->ele.enclave != NULL) {
         m->ele.requests++;
+        if (m->ele.late_reads != 0u && m->ele.late_word == 0u) {
+            m->ele.due = 1u;
+            return;
+        }
         m->ele.enclave(m);
     }
 }

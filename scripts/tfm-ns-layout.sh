@@ -9,7 +9,8 @@
 #
 #   NS_CODE_START NS_CODE_SIZE NS_DATA_START NS_DATA_SIZE
 #
-# read from the platform's partition/region_defs.h in the TF-M checkout
+# read from the platform's region_defs.h, in its partition/ directory or, as
+# the STM32 platforms have it, in include/, in the TF-M checkout
 # WORK/tf-m (default WORK: $TFM_WORK), through the C preprocessor, with the
 # definitions the build in WORK/build configured (its CMakeCache.txt: the
 # platform, BL2, MCUBOOT_IMAGE_NUMBER, BL2_HEADER_SIZE and BL2_TRAILER_SIZE), so the numbers are the build's and
@@ -44,7 +45,13 @@ case "$PLATFORM" in
 /*) PLAT_DIR=$PLATFORM ;;
 *) PLAT_DIR=$TFM/platform/ext/target/$PLATFORM ;;
 esac
-[ -f "$PLAT_DIR/partition/region_defs.h" ] || die "no partition/region_defs.h under $PLAT_DIR"
+REGION_DIR=
+for d in partition include; do
+	[ -f "$PLAT_DIR/$d/region_defs.h" ] || continue
+	[ -z "$REGION_DIR" ] || die "two region_defs.h under $PLAT_DIR: $REGION_DIR and $PLAT_DIR/$d"
+	REGION_DIR=$PLAT_DIR/$d
+done
+[ -n "$REGION_DIR" ] || die "no partition/region_defs.h or include/region_defs.h under $PLAT_DIR"
 
 DEFS=()
 case "$(cache BL2 || true)" in
@@ -66,8 +73,8 @@ for name in "${NAMES[@]}"; do
 done
 
 out=$(printf '%s' "$src" | "${TFM_CPP:-cpp}" -P -undef -x c "${DEFS[@]}" \
-	-I"$PLAT_DIR/partition" -I"$PLAT_DIR" -I"$TFM/platform/include" -) ||
-	die "the preprocessor failed on $PLAT_DIR/partition/region_defs.h"
+	-I"$REGION_DIR" -I"$PLAT_DIR" -I"$TFM/platform/include" -) ||
+	die "the preprocessor failed on $REGION_DIR/region_defs.h"
 
 result=
 for name in "${NAMES[@]}"; do
@@ -78,7 +85,7 @@ for name in "${NAMES[@]}"; do
 		esac
 	done <<<"$out"
 	expr=${expr//[[:space:]]/}
-	[ -n "$expr" ] && [ "$expr" != "$name" ] || die "$name is not defined by $PLAT_DIR/partition/region_defs.h"
+	[ -n "$expr" ] && [ "$expr" != "$name" ] || die "$name is not defined by $REGION_DIR/region_defs.h"
 	# Only numbers, their U and L suffixes, parentheses and operators: any
 	# name left in the expansion is a macro the build did not define.
 	[[ "$expr" =~ ^[0-9a-fA-FxXuUlL()+*/%\<\>\&\|~^-]+$ ]] || die "$name does not expand to a number: $expr"

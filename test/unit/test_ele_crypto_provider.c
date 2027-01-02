@@ -50,6 +50,8 @@ static uint32_t gen_count;
 static uint8_t  msg[300];            /* a message hmac hands the enclave */
 static uint8_t  block[TFW_BOOT_EE_BLOCK_LEN]; /* the platform block */
 static tfw_status_t nvm_status;      /* what the NVM window answers */
+static uint8_t  late_cmd;            /* the command whose status word is late */
+static uint32_t late_after;          /* by the bound and these reads */
 
 /* Copies the block whatever it answers: a caller that ignores the status
  * reads a block that parses. */
@@ -84,6 +86,11 @@ static void enclave(struct tfw_imx95_model *mm)
     if (fail_cmd != 0u && cmd == fail_cmd && mm->ele.rsp_len > 1u) {
         mm->ele.rsp[1] = TFW_ELE_STATUS_FAIL;
     }
+    if (late_cmd != 0u && cmd == late_cmd) {
+        late_cmd           = 0u;   /* once */
+        mm->ele.late_word  = 1u;
+        mm->ele.late_reads = TFW_IMX95_ELE_POLLS + late_after;
+    }
 }
 
 static uint32_t count_cmd(uint8_t cmd)
@@ -108,6 +115,7 @@ void setUp(void)
     struct tfw_ele_provider_dma *d = tfw_ele_provider_dma();
 
     /* Forget any provider state left by the last test; sends nothing. */
+    tfw_ele_init();
     (void)tfw_ele_provider_init_on(0u);
 
     tfw_imx95_model_reset();
@@ -122,6 +130,7 @@ void setUp(void)
                                                      msg, sizeof msg));
     memset(msg, 0, sizeof msg);
     fail_cmd = 0u;
+    late_cmd = 0u;
     memset(log_cmd, 0, sizeof log_cmd);
     log_n = 0u;
     memset(gen_req, 0xFF, sizeof gen_req);
@@ -542,6 +551,195 @@ void test_tier_is_soc_enclave(void)
     TEST_ASSERT_EQUAL(TFW_CRYPTO_SOC_ENCLAVE, tfw_crypto_tier());
 }
 
+/* The MAC may go where the message is: the enclave reads the message before
+ * anything is written there, and a refusal leaves zeros. */
+void test_hmac_out_may_be_the_message(void)
+{
+    uint8_t want[32];
+    uint32_t i;
+
+    up();
+    for (i = 0u; i < sizeof msg; i++) {
+        msg[i] = (uint8_t)(i + 1u);
+    }
+    tfw_imx95_ele_model_hmac(tfw_imx95_ele_model_get()->mac_key, 32u, msg, 64u, want);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_hmac(0u, msg, 64u, msg));
+    TEST_ASSERT_EQUAL_MEMORY(want, msg, sizeof want);
+
+    memset(msg, 0xA5, sizeof msg);
+    fail_cmd = TFW_ELE_MAC_ONE_GO;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 64u, msg));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, msg, 32u);
+    TEST_ASSERT_EACH_EQUAL_UINT8(0xA5u, &msg[32], 32u);
+}
+
+void test_hmac_clears_out_on_every_refusal(void)
+{
+    uint8_t out[32];
+
+    memset(out, 0xA5, sizeof out);   /* not up */
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 32u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, out, sizeof out);
+    up();
+    memset(out, 0xA5, sizeof out);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_crypto_hmac(1u, msg, 32u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, out, sizeof out);
+    memset(out, 0xA5, sizeof out);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, NULL, 32u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, out, sizeof out);
+    m = tfw_imx95_model_get();
+    m->ele.late_reads = 0xFFFFFFFFu;
+    memset(out, 0xA5, sizeof out);   /* sent, no answer */
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 32u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, out, sizeof out);
+    memset(out, 0xA5, sizeof out);   /* not sent, an answer owed */
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 32u, out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, out, sizeof out);
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_model_get()->ele.early);
+}
+
+/* The next request's answer comes `after` reads past the call that asks. */
+static void answer_late(uint32_t after)
+{
+    m = tfw_imx95_model_get();
+    m->ele.late_word  = 0u;
+    m->ele.late_reads = TFW_IMX95_ELE_POLLS + after;
+}
+
+static void sent_nothing_early(void)
+{
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.early);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_ele_model_get()->refused);
+}
+
+void test_a_late_result_is_not_a_later_calls(void)
+{
+    static const uint32_t after[] = { 0u, 5u };   /* before the next call, during it */
+    const struct tfw_ele_provider_dma *d = tfw_ele_provider_dma();
+    uint8_t want[32], out[32], one[32], two[32], sig[64], pub[64];
+    uint32_t i;
+
+    for (i = 0u; i < sizeof after / sizeof after[0]; i++) {
+        setUp();
+        up();
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_pubkey(pub));
+
+        memset(msg, 0x11, 32u);
+        memset(&msg[32], 0x22, 32u);
+        tfw_imx95_ele_model_hmac(tfw_imx95_ele_model_get()->mac_key, 32u, &msg[32], 32u, want);
+        answer_late(after[i]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 32u, out));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_hmac(0u, &msg[32], 32u, out));
+        TEST_ASSERT_EQUAL_MEMORY(want, out, sizeof out);
+        sent_nothing_early();
+
+        digest_of("one", one);
+        digest_of("two", two);
+        answer_late(after[i]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_sign(one, sig, NULL));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sign(two, sig, NULL));
+        TEST_ASSERT_EQUAL_INT(1, uECC_verify(pub, two, 32u, sig, uECC_secp256r1()));
+        sent_nothing_early();
+
+        /* a verdict: the late one holds, the next one does not */
+        answer_late(after[i]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(two, sig, pub));
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(one, sig, pub));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(two, sig, pub));
+        sent_nothing_early();
+
+        /* what the enclave wrote late is wiped once its reply is taken */
+        answer_late(after[i]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 32u, out));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_random(out, sizeof out));
+        TEST_ASSERT_EACH_EQUAL_UINT8(0u, d->mac, sizeof d->mac);
+        answer_late(after[i]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_random(one, sizeof one));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_hmac(0u, &msg[32], 32u, out));
+        TEST_ASSERT_EQUAL_MEMORY(want, out, sizeof out);
+        TEST_ASSERT_EACH_EQUAL_UINT8(0u, d->rnd, sizeof d->rnd);
+        sent_nothing_early();
+    }
+}
+
+/* While its reply is owed the enclave may read the request's buffers, so no
+ * call changes them. */
+void test_no_buffer_is_reused_while_a_reply_is_owed(void)
+{
+    struct tfw_ele_provider_dma *d = tfw_ele_provider_dma();
+    static struct tfw_ele_provider_dma held;
+    uint8_t digest[32], other[32], sig[64], bad[64], out[32];
+    uint32_t requests;
+
+    image_signed(digest, sig);
+    digest_of("other", other);
+    memset(bad, 0x5A, sizeof bad);
+    m = tfw_imx95_model_get();
+    m->ele.late_reads = 0xFFFFFFFFu;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
+    TEST_ASSERT_EQUAL_MEMORY(digest, d->digest, sizeof digest);
+    memset(d->rnd, 0x3C, sizeof d->rnd);   /* as the enclave would, late */
+    memset(d->mac, 0x3C, sizeof d->mac);
+    held     = *d;
+    requests = tfw_imx95_model_get()->ele.requests;
+
+    memset(slot, 0x77, sizeof slot);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(other, bad));
+    TEST_ASSERT_EQUAL_MEMORY(&held, d, sizeof held);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(other, bad, bad));
+    TEST_ASSERT_EQUAL_MEMORY(&held, d, sizeof held);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_sign(other, bad, NULL));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, bad, sizeof bad);
+    TEST_ASSERT_EQUAL_MEMORY(&held, d, sizeof held);
+    memset(out, 0xA5, sizeof out);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_random(out, sizeof out));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, out, sizeof out);
+    TEST_ASSERT_EQUAL_MEMORY(&held, d, sizeof held);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_hmac(0u, msg, 32u, out));
+    TEST_ASSERT_EQUAL_MEMORY(&held, d, sizeof held);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_ele_provider_init_on(MU));
+    TEST_ASSERT_EQUAL_MEMORY(&held, d, sizeof held);
+    reports_no_tier();
+    sent_nothing_early();
+    TEST_ASSERT_EQUAL_UINT32(requests, m->ele.requests);
+
+    /* The reply comes and the enclave has no session: the provider comes up. */
+    tfw_imx95_ele_model_reset();
+    TEST_ASSERT_EQUAL_INT(0, tfw_imx95_ele_model_map(tfw_ele_provider_addr(d), d, sizeof *d));
+    m->ele.late_reads = 1u;
+    up();
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, d->mac, sizeof d->mac);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_random(out, sizeof out));
+}
+
+/* A bring-up whose last answer is late takes it before it closes what it
+ * opened, so every close is sent and the next bring-up finds no session. */
+void test_init_after_a_timeout_takes_the_owed_reply(void)
+{
+    static const uint32_t after[] = { 0u, 50u };
+    uint8_t digest[32], sig[64], pub[64];
+    uint32_t i;
+
+    for (i = 0u; i < sizeof after / sizeof after[0]; i++) {
+        setUp();
+        late_cmd   = TFW_ELE_PUB_KEY_EXPORT;
+        late_after = after[i];
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_ele_provider_init_on(MU));
+        reports_no_tier();
+        TEST_ASSERT_EQUAL_UINT32(1u, count_cmd(TFW_ELE_MAC_CLOSE));
+        TEST_ASSERT_EQUAL_HEX32(0u, tfw_imx95_ele_model_get()->session);
+        sent_nothing_early();
+        up();
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_pubkey(pub));
+        digest_of("again", digest);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sign(digest, sig, NULL));
+        TEST_ASSERT_EQUAL_INT(1, uECC_verify(pub, digest, 32u, sig, uECC_secp256r1()));
+        sent_nothing_early();
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -563,5 +761,10 @@ int main(void)
     RUN_TEST(test_enclave_error_fails_closed);
     RUN_TEST(test_no_persistent_key_is_requested);
     RUN_TEST(test_tier_is_soc_enclave);
+    RUN_TEST(test_hmac_out_may_be_the_message);
+    RUN_TEST(test_hmac_clears_out_on_every_refusal);
+    RUN_TEST(test_a_late_result_is_not_a_later_calls);
+    RUN_TEST(test_no_buffer_is_reused_while_a_reply_is_owed);
+    RUN_TEST(test_init_after_a_timeout_takes_the_owed_reply);
     return UNITY_END();
 }

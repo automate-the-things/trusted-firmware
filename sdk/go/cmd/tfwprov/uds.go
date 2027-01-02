@@ -21,6 +21,14 @@ import (
 // PROV_GENKEY cannot be undone. It is sent only after PROV_PUBKEY has said
 // that the part is empty, and at most once in a run, whatever its answer.
 
+// deviceIDKeyOf is what a DeviceID point proves the part holds. A secure
+// element whose older firmware answers PROV_INFO with UNSUPPORTED gets these
+// steps too, and answers PROV_PUBKEY with the point of the key in its DeviceID
+// slot (src/caps/provision_atecc.c). It never answers NOT_PROVISIONED, so
+// nothing is burned on it, and a text that follows that answer names the UDS
+// alone.
+const deviceIDKeyOf = "a DeviceID key (" + unsupportedParts + ")"
+
 // udsPresence is what one PROV_PUBKEY says of the part. The zero value is
 // "not known", which permits no burn.
 type udsPresence int
@@ -28,13 +36,14 @@ type udsPresence int
 const (
 	udsUnknown udsPresence = iota
 	udsEmpty
+	// udsPresent is a DeviceID point: a deviceIDKeyOf.
 	udsPresent
 )
 
-// udsState reads whether the part holds a UDS. It burns nothing. The point is
-// set for udsPresent only and lies on P-256; the error is set for udsUnknown
-// only: a status other than NOT_PROVISIONED, no reply, a short reply or bytes
-// that are not a point on the curve.
+// udsState reads whether the part holds a DeviceID key. It burns nothing. The
+// point is set for udsPresent only and lies on P-256; the error is set for
+// udsUnknown only: a status other than NOT_PROVISIONED, no reply, a short reply
+// or bytes that are not a point on the curve.
 func udsState(ctx context.Context, dev *tfw.Device) (udsPresence, []byte, error) {
 	point, err := dev.ProvPubKey(ctx, tfw.SlotDeviceID)
 	if errors.Is(err, tfw.StatusErrNotProvisioned) {
@@ -56,10 +65,10 @@ func udsPlan(ctx context.Context, dev *tfw.Device) error {
 	if err != nil {
 		return fmt.Errorf("%w; --commit would burn nothing", err)
 	}
-	fmt.Print("\nplan (eFuse-UDS part) -- DRY RUN, nothing will be written\n\n")
+	fmt.Print("\nplan -- DRY RUN, nothing will be written\n\n")
 	if state == udsPresent {
-		fmt.Printf("  the part holds a UDS; deviceid %s\n", hex.EncodeToString(point))
-		fmt.Println("  NOTE: --commit will refuse this part: its UDS is burned once and cannot be replaced.")
+		fmt.Printf("  the part holds %s; deviceid %s\n", deviceIDKeyOf, hex.EncodeToString(point))
+		fmt.Println("  NOTE: --commit will refuse this part: an eFuse UDS is burned once and cannot be replaced.")
 		return nil
 	}
 	fmt.Println("  the part holds no UDS")
@@ -67,7 +76,7 @@ func udsPlan(ctx context.Context, dev *tfw.Device) error {
 	return nil
 }
 
-// runUDSVerify passes a part that holds a UDS whose DeviceID point is on the
+// runUDSVerify passes a part that holds a DeviceID key whose point is on the
 // curve, and returns the point. It burns nothing.
 func runUDSVerify(ctx context.Context, dev *tfw.Device) ([]byte, error) {
 	state, point, err := udsState(ctx, dev)
@@ -92,8 +101,8 @@ func runUDSCommit(ctx context.Context, dev *tfw.Device) ([]byte, error) {
 		return nil, fmt.Errorf("%w; nothing was burned", err)
 	}
 	if state != udsEmpty {
-		return nil, &commitError{fmt.Sprintf("the part already holds a UDS, which cannot be replaced; its DeviceID is %s; "+
-			"--verify --record joins it to a record", hex.EncodeToString(point))}
+		return nil, &commitError{fmt.Sprintf("the part already holds %s; an eFuse UDS cannot be replaced; its DeviceID is %s; "+
+			"--verify --record joins it to a record", deviceIDKeyOf, hex.EncodeToString(point))}
 	}
 
 	fmt.Println("  burning the UDS eFuse key (irreversible)")

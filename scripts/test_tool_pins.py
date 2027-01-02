@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SCRIPT = os.environ.get("TOOL_PINS_FILE") or os.path.join(REPO, "scripts", "tool-pins.sh")
 DEPS_CHECK = os.path.join(REPO, "scripts", "deps-check.py")
+DOCKERFILE = os.path.join(REPO, "build", "docker", "devcontainer", "Dockerfile")
 ESP32_MK = os.path.join(REPO, "mk", "arch", "esp32.mk")
 
 LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
@@ -115,14 +116,16 @@ class TestValues(unittest.TestCase):
         self.pins = pins()
 
     def test_base_digest(self):
-        self.assertRegex(self.pins.get("BASE_DIGEST", ""), r"^sha256:[0-9a-f]{64}$")
+        for name in ("BASE_DIGEST", "ESP_BASE_DIGEST"):
+            with self.subTest(name):
+                self.assertRegex(self.pins.get(name, ""), r"^sha256:[0-9a-f]{64}$")
 
     def test_go_image_names_go_version(self):
         go = self.pins.get("GO_VERSION", "")
         self.assertTrue(go, "GO_VERSION is empty")
         self.assertRegex(self.pins.get("GO_IMAGE", ""),
-                         r"^golang:" + re.escape(go) + r"-[a-z0-9.]+@sha256:[0-9a-f]{64}$",
-                         "GO_IMAGE must name GO_VERSION's Go, pinned by digest")
+                         r"^golang:" + re.escape(go) + r"-alpine[0-9.]+@sha256:[0-9a-f]{64}$",
+                         "GO_IMAGE must name GO_VERSION's Go on Alpine (the Dockerfile runs apk), pinned by digest")
 
     def test_sha256_pins_are_hex(self):
         names = [n for n in self.pins if n == "GO_SHA256" or "_SHA256_" in n]
@@ -151,6 +154,32 @@ class TestValues(unittest.TestCase):
         for n, name, raw in held:
             self.assertTrue(len(raw) >= 2 and raw[0] == raw[-1] == '"', f"{SCRIPT}:{n}: {name} is not quoted")
             self.assertTrue(raw[1:-1].strip(), f"{SCRIPT}:{n}: {name} gives no reason")
+
+
+class TestEsp32Stage(unittest.TestCase):
+    """The esp32 stage of the devcontainer Dockerfile, FROM ESP_BASE_IMAGE."""
+
+    def first_run(self):
+        """(the lines before the stage's first RUN, that RUN on one line)."""
+        with open(DOCKERFILE, encoding="utf-8") as f:
+            text = f.read()
+        stages = [st for st in re.split(r"(?m)^(?=FROM )", text) if re.match(r"FROM \S+ AS esp32\n", st)]
+        self.assertEqual(len(stages), 1, "one stage is named esp32")
+        before, _, rest = stages[0].partition("\nRUN ")
+        self.assertTrue(rest, "the esp32 stage has no RUN")
+        return before, re.split(r"(?<!\\)\n", rest)[0].replace("\\\n", " ")
+
+    def test_it_upgrades_the_base_before_it_installs(self):
+        _, run = self.first_run()
+        steps = [" ".join(step.split()[:2]) for step in run.split("&&")]
+        apt = [step for step in steps if step.startswith("apt-get ")]
+        self.assertEqual(apt, ["apt-get update", "apt-get upgrade", "apt-get install"])
+
+    def test_a_new_refresh_value_changes_that_run(self):
+        # The cache keeps a layer until its RUN, or an ARG the RUN uses, changes.
+        before, run = self.first_run()
+        self.assertRegex(before, r"(?m)^ARG UBUNTU_REFRESH=\S+$")
+        self.assertIn("${UBUNTU_REFRESH}", run)
 
 
 if __name__ == "__main__":

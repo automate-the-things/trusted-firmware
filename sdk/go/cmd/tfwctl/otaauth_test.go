@@ -65,22 +65,23 @@ func TestTakeOTASigWithoutAFlagReturnsTheArgs(t *testing.T) {
 }
 
 // TestTakeOTASigRefusals covers each refusal: a second flag, a hex of the wrong
-// length, a raw file of the wrong length and a file that cannot be read.
+// length, a raw file of the wrong length and a file that cannot be read. The
+// texts are written out, so that a flag left out of a message fails here.
 func TestTakeOTASigRefusals(t *testing.T) {
 	good := "--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen)
 	missing := "--sig-file=" + filepath.Join(t.TempDir(), "absent")
+	const wrongLength = "the authorization is 64 bytes: --sig=<128 hex digits> or --sig-file=<path>"
 
 	cases := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"twice", []string{good, good}, "give the authorization once"},
-		{"126 hex digits", []string{"--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen-1)}, "the authorization is 64 bytes"},
-		{"130 hex digits", []string{"--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen+1)}, "the authorization is 64 bytes"},
-		{"63-byte file", []string{"--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen-1, 0xEE))}, "the authorization is 64 bytes"},
-		{"65-byte file", []string{"--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen+1, 0xEE))}, "the authorization is 64 bytes"},
-		{"missing file", []string{missing}, missing + ": "},
+		{"twice", []string{good, good}, "give the authorization once: --sig=<128 hex digits> or --sig-file=<path>"},
+		{"126 hex digits", []string{"--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen-1)}, wrongLength},
+		{"130 hex digits", []string{"--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen+1)}, wrongLength},
+		{"63-byte file", []string{"--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen-1, 0xEE))}, wrongLength},
+		{"65-byte file", []string{"--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen+1, 0xEE))}, wrongLength},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,22 +89,23 @@ func TestTakeOTASigRefusals(t *testing.T) {
 			require.Error(t, err)
 			assert.False(t, found)
 			assert.Nil(t, rest)
-			assert.Contains(t, err.Error(), tc.want)
+			assert.Equal(t, tc.want, err.Error())
 		})
 	}
 
 	t.Run("missing file wraps the os error", func(t *testing.T) {
-		_, _, _, err := takeOTASig([]string{missing})
+		_, rest, found, err := takeOTASig([]string{missing})
 		require.Error(t, err)
-		assert.True(t, strings.HasPrefix(err.Error(), missing), err.Error())
+		assert.False(t, found)
+		assert.Nil(t, rest)
+		assert.True(t, strings.HasPrefix(err.Error(), missing+": "), err.Error())
 		assert.True(t, errors.Is(err, fs.ErrNotExist), err.Error())
 	})
 }
 
 // TestNeedOTASigNamesTheVerbAndBothForms: the refusal names the verb and both
-// ways to give the authorization.
+// ways to give the authorization, in a text written out here.
 func TestNeedOTASigNamesTheVerbAndBothForms(t *testing.T) {
-	msg := needOTASig("ota-confirm").Error()
-	assert.True(t, strings.HasPrefix(msg, "ota-confirm needs the row key's authorization"), msg)
-	assert.Contains(t, msg, otaSigUsage)
+	assert.EqualError(t, needOTASig("ota-confirm"),
+		"ota-confirm needs the row key's authorization, sent as OTA_AUTH first: --sig=<128 hex digits> or --sig-file=<path>")
 }

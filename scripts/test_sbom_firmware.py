@@ -15,6 +15,9 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+
+import sbom_firmware
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -173,7 +176,8 @@ class SbomOne(unittest.TestCase):
                 if name != "micro-ecc":
                     self.assertNotIn("patches", found[name]["pedigree"])
                 reference, = found[name]["externalReferences"]
-                digest = hashlib.sha256(read(pin_file).encode()).hexdigest()
+                with open(os.path.join(_ROOT, pin_file), "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
                 self.assertEqual((reference["url"], reference["hashes"]),
                                  (pin_file, [{"alg": "SHA-256", "content": digest}]))
 
@@ -219,6 +223,174 @@ esac
             with self.subTest(source):
                 out = self.refused(self._object("x", "src/main.c", source))
                 self.assertIn(os.path.dirname(source), out)
+
+
+class Entry(unittest.TestCase):
+    """One entry, over a repository that holds its pin file and nothing else."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        patch = mock.patch.object(sbom_firmware, "ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def entry(self, pins, **keys):
+        with open(os.path.join(self.root, "PINS"), "wb") as f:
+            f.write(pins)
+        return {"name": "part", "pin_file": "PINS", "version_key": "KEY", **keys}
+
+    def test_a_patched_tree_needs_no_commit(self):
+        os.makedirs(os.path.join(self.root, "part/patches"))
+        with open(os.path.join(self.root, "part/patches/1.patch"), "wb"):
+            pass
+        found = sbom_firmware.component(self.entry(b"KEY=1.2\n", tree="part"), "1.2")
+        self.assertEqual(found["pedigree"],
+                         {"patches": [{"type": "unofficial", "diff": {"url": "part/patches/1.patch"}}]})
+
+    def test_a_version_is_the_whole_value_and_nothing_else(self):
+        for line in ("KEY=1.2", 'KEY="1.2"', "KEY='1.2' # why", "KEY := 1.2", "KEY = 1.2",
+                     "KEY ?= 1.2", "KEY ::= 1.2", "    KEY   1.2", "part 1, KEY 1.2, more"):
+            with self.subTest(line):
+                self.assertEqual(sbom_firmware.pin(self.entry(line.encode() + b"\n"), "KEY"), "1.2")
+        for line in ("KEY += 1.2", "KEY != echo 1.2", 'KEY="1.2', 'KEY="1.2 rc"', "KEY=", "OTHER_KEY=1.2"):
+            with self.subTest(line), self.assertRaisesRegex(sbom_firmware.Refused, "PINS gives 0 values"):
+                sbom_firmware.pin(self.entry(line.encode() + b"\n"), "KEY")
+
+    def test_the_digest_is_of_the_bytes_of_the_pin_file(self):
+        pins = b"KEY=1.2\r\n"
+        reference, = sbom_firmware.component(self.entry(pins, tree="part"), "1.2")["externalReferences"]
+        self.assertEqual(reference["hashes"],
+                         [{"alg": "SHA-256", "content": hashlib.sha256(pins).hexdigest()}])
+
+
+class OtherImages(unittest.TestCase):
+    """The images ESP-IDF, TF-M and OP-TEE link, by the map each link leaves."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.map = os.path.join(self.tmp, "image.map")
+        self.cc = self._tool("fake-gcc", FAKE_CC % "none")
+        # The owner of an archive is the first directory of its name.
+        self.dpkg_query = self._tool("dpkg-query", """#!/bin/sh
+for last; do :; done
+if [ "$1" = -S ]; then p=${last#"%s/"}; echo "${p%%%%/*}: $last"; else echo "installed 9.9-$last"; fi
+""" % os.path.realpath(self.tmp))
+
+    def _tool(self, name, body):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="ascii") as f:
+            f.write(body)
+        os.chmod(path, 0o755)
+        return path
+
+    def link(self, *inputs):
+        """The map of a link of inputs, in the two forms GNU ld gives a section."""
+        with open(self.map, "w", encoding="ascii") as f:
+            f.write("Archive member included to satisfy reference by file (symbol)\n\n"
+                    "Discarded input sections\n\n"
+                    f" .bss           0x00000000        0x0 {inputs[0]}\n\n"
+                    "Linker script and memory map\n\nLOAD linker stubs\n"
+                    ".text           0x08000000      0x100 load address 0x20000000\n")
+            f.writelines(f" .text          0x08000000       0x10 {i}\n" if n % 2 else
+                         f" .text.a_name_longer_than_its_column\n                0x08000000       0x10 {i}\n"
+                         for n, i in enumerate(inputs))
+
+    def run_sbom(self, build, *args):
+        return subprocess.run(
+            ["python3", "-B", os.path.join(_HERE, "sbom_firmware.py"), "--name", "image", "--version", "1",
+             "--source-commit", "0", "--dpkg-query", self.dpkg_query, "--cc", self.cc, "--build", build,
+             "--map", self.map, *args], capture_output=True, text=True, check=False)
+
+    def versions(self, build, *args):
+        run = self.run_sbom(build, *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        found = {c["name"]: c["version"] for c in json.loads(run.stdout)["components"]}
+        self.assertEqual(found.pop("fake-gcc"), "0.0.0-fake")
+        return found
+
+    def refused(self, build, *args):
+        run = self.run_sbom(build, *args)
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        return run.stderr
+
+    def test_the_esp_idf_image_lists_the_components_it_links(self):
+        self.link("esp-idf/main/libmain.a(main.c.obj)", "esp-idf/main/libmain.a(uECC.c.obj)",
+                  "esp-idf/esp_system/libesp_system.a(panic.c.obj)", "esp-idf/heap/libheap.a(tlsf.c.obj)",
+                  "esp-idf/heap/libheap.a(heap_caps.c.obj)", "esp-idf/freertos/libfreertos.a(tasks.c.obj)",
+                  "esp-idf/mbedtls/mbedtls/library/libmbedcrypto.a(aes.c.obj)",
+                  "/tools/xtensa-esp-elf/lib/libc.a(libc_a-memcpy.o)",
+                  "CMakeFiles/trusted-firmware.elf.dir/project_elf_src_esp32.c.obj")
+        idf = re.search(r"^ESP_IDF_VERSION *:= (\S+)", read("mk/arch/esp32.mk"), re.M)[1]
+        found = self.versions("esp_idf", "--own", "libmain.a", "--source", "src/main.c",
+                              "--source", os.path.join(_ROOT, UECC, "uECC.c"))
+        self.assertRegex(found.pop("micro-ecc"), r"^v")
+        self.assertEqual(found, dict.fromkeys(
+            ("ESP-IDF", "esp-idf/tlsf", "esp-idf/freertos", "esp-idf/mbedtls", "esp-idf/newlib"), idf))
+        # A vendored tree of ours is in libmain.a, so its sources are what names it.
+        self.assertIn("third_party/other", self.refused(
+            "esp_idf", "--own", "libmain.a", "--source", "src/third_party/other/x.c"))
+
+    def test_the_tfm_secure_image_lists_the_components_it_links(self):
+        newlib, gcc = "libnewlib-arm-none-eabi", "gcc-arm-none-eabi"
+        dice = "secure_fw/libtfm_app_rot_partition_tfw_dice.a"
+        own = ("--own", "libtfm_app_rot_partition_tfw_dice.a")
+        objects = "secure_fw/CMakeFiles/tfm_s.dir"
+        inputs = [f"{dice}(tfw_dice.o)", f"{objects}/generated/load_info_tfw_dice.o",
+                  f"{objects}/startup_stm32h5xx_s.o", "platform/libplatform_s.a(uart_stdout.o)"]
+        self.link(*inputs)
+        tag = re.search(r"^TFM_TAG=(\S+)", read("scripts/tfm-pins.sh"), re.M)[1]
+        self.assertEqual(self.versions("tfm", *own), {"TF-M": tag})
+        # ST's drivers are compiled into every archive that links the platform's, the partition's too.
+        self.link(*inputs, f"{dice}(stm32h5xx_hal_hash.o)", "lib/libtfpsacrypto.a(sha256.o)",
+                  "lib/ext/qcbor-build/libqcbor.a(ieee754.o)", "lib/libtfm_t_cose_s.a(t_cose_key.o)",
+                  "secure_fw/libtfm_psa_rot_partition_fwu.a(bootutil_public.o)",
+                  f"{self.tmp}/{newlib}/libc_nano.a(libc_a-memcpy.o)", f"{self.tmp}/{gcc}/libgcc.a(_udivdi3.o)")
+        self.assertEqual(self.versions("tfm", *own), {
+            **dict.fromkeys(("TF-M", "tf-m/stm32h5-hal", "tf-m/tf-psa-crypto", "tf-m/qcbor", "tf-m/t_cose",
+                             "tf-m/mcuboot"), tag),
+            "newlib-nano": "9.9-" + newlib, "libgcc-arm-none-eabi": "9.9-" + gcc})
+        self.link(f"{self.tmp}/another-libc/libc_nano.a(libc_a-memcpy.o)")
+        self.assertIn("is of the package another-libc", self.refused("tfm"))
+
+    def test_a_trusted_application_lists_its_kit(self):
+        self.link("/out/ta/tfw_ta.o", "/out/ta/user_ta_header.o", "/kit/lib/libutee.a(tee_api.o)",
+                  "/kit/lib/libutils.a(memcpy.o)", "/tools/lib/gcc/libgcc.a(lse-init.o)",
+                  # libutee's big-number calls take members of the kit's Mbed TLS.
+                  "/kit/lib/libmbedtls.a(bignum.o)")
+        release = re.search(r"^OPTEE_RELEASE *:= (\S+)", read("mk/optee.mk"), re.M)[1]
+        self.assertEqual(self.versions("optee", "--own", "tfw_*.o"),
+                         dict.fromkeys(("OP-TEE", "op-tee/libgcc", "op-tee/mbedtls"), release))
+
+    def test_a_linked_component_with_no_table_entry_fails_the_target(self):
+        for build, linked in (("esp_idf", "esp-idf/bt/libbt.a(host.c.obj)"),
+                              ("tfm", "lib/libother.a(uart_stdout.o)"), ("optee", "/out/ta/other.o")):
+            with self.subTest(build):
+                self.link(linked)
+                self.assertIn(linked, self.refused(build, "--own", "libmain.a"))
+
+    def test_a_build_without_its_link_record_fails(self):
+        self.assertIn("image.map", self.refused("optee"))
+        for text in ("", "Linker script and memory map\n",  # nothing linked, and a link that stopped
+                     " .text          0x08000000       0x10 /kit/lib/libutee.a(tee_api.o)\n"):
+            with self.subTest(text):
+                with open(self.map, "w", encoding="ascii") as f:
+                    f.write(text)
+                self.assertIn("no record of a link", self.refused("optee"))
+
+    def test_the_two_pins_of_esp_idf_are_the_same(self):
+        with open(_TABLE, encoding="utf-8") as f:
+            entry, = (e for e in json.load(f) if e["name"] == "ESP-IDF")
+        pinned = {entry["pin_file"]: "ESP_IDF_VERSION := v1\n", entry["also_pinned"]: "ESP_IDF_VERSION=v1\n"}
+        self.assertEqual(set(pinned), {"mk/arch/esp32.mk", "scripts/tool-pins.sh"})
+        with mock.patch.object(sbom_firmware, "read", pinned.get):
+            self.assertEqual(sbom_firmware.pinned(entry), "v1")
+            pinned["scripts/tool-pins.sh"] = "ESP_IDF_VERSION=v2\n"
+            with self.assertRaisesRegex(sbom_firmware.Refused, "v1.*v2"):
+                sbom_firmware.pinned(entry)
 
 
 class Table(unittest.TestCase):
@@ -269,8 +441,8 @@ class Table(unittest.TestCase):
     def test_every_pin_and_package_has_an_entry(self):
         known = {(e["pin_file"], e[key]) for e in self.table if "pin_file" in e
                  for key in ("version_key", "commit_key") if key in e}
-        # mk/arch/esp32.mk pins the same ESP-IDF, and BASE_DIGEST is what the BASE_IMAGE tag named.
-        known |= {("scripts/tool-pins.sh", "ESP_IDF_VERSION"), ("scripts/tool-pins.sh", "BASE_IMAGE")}
+        # mk/arch/esp32.mk pins the same ESP-IDF, and each base's digest is what its tag named.
+        known |= {("scripts/tool-pins.sh", key) for key in ("ESP_IDF_VERSION", "BASE_IMAGE", "ESP_BASE_IMAGE")}
         pins = {(path, key) for path in ("scripts/tool-pins.sh", "scripts/tfm-pins.sh",
                                          "mk/optee.mk", "mk/arch/esp32.mk")
                 for key in re.findall(r"(?m)^([A-Z]\w*_(?:VERSION|IMAGE|DIGEST|TAG|RELEASE|COMMIT|PIN)) *:?=", read(path))}
@@ -296,7 +468,8 @@ class Table(unittest.TestCase):
 
     def test_no_entry_holds_a_version(self):
         keys = {"name", "tree", "package", "pin_file", "pin_section", "version_key",
-                "commit_key", "licence", "licence_file", "scope", "sbom"}
+                "commit_key", "licence", "licence_file", "scope", "sbom", "also_pinned",
+                "link_esp_idf", "link_tfm", "link_optee"}
         for c in self.table:
             with self.subTest(c["name"]):
                 self.assertLessEqual(set(c), keys)
