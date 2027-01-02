@@ -115,6 +115,13 @@ timers, GPIO with pin-change interrupts and the watchdog. `qemu-system-avr` was
 rejected for this — it is limited to the USART and the 16-bit timer, and stubs
 the rest.
 
+simavr does not enforce the boot lock bits: an `LPM` from the application
+section reads the boot section whatever the lock byte holds, and a lock-bit
+write by `SPM` is ignored. So no test shows that the application cannot read the
+soft root's UDS once `BLB11` and `BLB12` are programmed. That property rests on
+the part ([fuses-and-lockbits.md](../security/fuses-and-lockbits.md)) and is not
+shown in simulation.
+
 Every harness carries a hard cycle-count bound, so a firmware that stops
 answering fails the job instead of hanging it.
 

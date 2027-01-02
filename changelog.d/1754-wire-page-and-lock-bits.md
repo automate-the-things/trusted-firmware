@@ -6,3 +6,9 @@
   commands that apply the time first; `HSM_RECORD_READ` does not.
 - **The head comment of `sdk/go/go.mod` names who imports the module** (#1754):
   it said nothing did. go-trusted-platform and the `xkms` adapter module do.
+
+### Added
+
+- **The testing page says what simavr does not show about the boot lock bits**
+  (#1754): it does not enforce them, so that the application cannot read the
+  soft root's UDS rests on the part.
