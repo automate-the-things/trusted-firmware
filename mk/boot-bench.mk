@@ -106,6 +106,7 @@ boot-bench: $(BOOT_BENCH).hex
 	@echo "built $<: the bench key's public half in tfw_boot_p256_key, development only"
 
 ## bench-sign: sign image-tbs's .tbs with the bench key, writing the r||s image-seal takes (development only)
+# On a hybrid board suit-tbs writes .suit-tbs-pq too, the manifest's bytes for the second signature: scripts/dev_hsslms.py signs it, under its own published seed and never BENCH_KEY.
 bench-sign:
 	@$(BENCH_KEY_THERE); if [ ! -f $(SUIT_OUT).tbs ]; then \
 	   echo "bench-sign: there is no $(SUIT_OUT).tbs to sign: make image-tbs first" >&2; exit 1; \
@@ -124,6 +125,10 @@ bench-sign:
 	 printf '%s' "$$rs" | basenc --base16 -d > $(SUIT_OUT).sig
 	@echo "  $(SUIT_OUT).sig"
 	@echo "  then: make image-seal BOARD=$(BOARD) CRYPTO=$(CRYPTO) IMAGE_SIG=$(SUIT_OUT).sig"
+	@if [ -f $(SUIT_OUT).suit-tbs-pq ]; then \
+	   python3 -B scripts/dev_hsslms.py sign $(SUIT_OUT).suit-tbs-pq $(SUIT_OUT).suit-sig-pq || exit 1; \
+	   echo "  $(SUIT_OUT).suit-sig-pq (HSS/LMS over the manifest, development only)"; \
+	 fi
 
 # The soft tier's UDS (boot/tier/cdi_soft.c's uds_slot): one per image, placed at provisioning.
 BOOT_UDS_RECORD := $(BOOT_DIR_OUT)/uds-flashed.sha256

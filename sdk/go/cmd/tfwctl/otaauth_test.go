@@ -65,7 +65,8 @@ func TestTakeOTASigWithoutAFlagReturnsTheArgs(t *testing.T) {
 }
 
 // TestTakeOTASigRefusals covers each refusal: a second flag, a hex of the wrong
-// length, a raw file of the wrong length and a file that cannot be read. The
+// length, a raw file of the wrong length and a file that cannot be read. Each
+// comes after a positional argument, which the refusal must not return. The
 // texts are written out, so that a flag left out of a message fails here.
 func TestTakeOTASigRefusals(t *testing.T) {
 	good := "--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen)
@@ -77,11 +78,11 @@ func TestTakeOTASigRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"twice", []string{good, good}, "give the authorization once: --sig=<128 hex digits> or --sig-file=<path>"},
-		{"126 hex digits", []string{"--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen-1)}, wrongLength},
-		{"130 hex digits", []string{"--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen+1)}, wrongLength},
-		{"63-byte file", []string{"--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen-1, 0xEE))}, wrongLength},
-		{"65-byte file", []string{"--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen+1, 0xEE))}, wrongLength},
+		{"twice", []string{"now", good, good}, "give the authorization once: --sig=<128 hex digits> or --sig-file=<path>"},
+		{"126 hex digits", []string{"now", "--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen-1)}, wrongLength},
+		{"130 hex digits", []string{"now", "--sig=" + strings.Repeat("ee", tfw.OTAAuthSigLen+1)}, wrongLength},
+		{"63-byte file", []string{"now", "--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen-1, 0xEE))}, wrongLength},
+		{"65-byte file", []string{"now", "--sig-file=" + writeSigFile(t, fill(tfw.OTAAuthSigLen+1, 0xEE))}, wrongLength},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +95,7 @@ func TestTakeOTASigRefusals(t *testing.T) {
 	}
 
 	t.Run("missing file wraps the os error", func(t *testing.T) {
-		_, rest, found, err := takeOTASig([]string{missing})
+		_, rest, found, err := takeOTASig([]string{"now", missing})
 		require.Error(t, err)
 		assert.False(t, found)
 		assert.Nil(t, rest)

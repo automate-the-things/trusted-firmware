@@ -32,7 +32,7 @@ This reason decides alone. CryptoAuthLib's `license.txt` opens:
 > Software and any derivatives **exclusively with Microchip products**.
 
 That restricts the field of use, and it follows the code into derivatives.
-This project is offered under AGPL-3.0-or-later or a commercial licence. AGPL
+This project is offered under AGPL-3.0-only or a commercial licence. AGPL
 §7 permits no further restriction on the rights it grants, and a recipient may
 run the firmware on any maker's part. A distributed image that links
 CryptoAuthLib would break one licence or the other.

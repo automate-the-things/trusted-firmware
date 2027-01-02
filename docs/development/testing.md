@@ -449,6 +449,28 @@ include the other's, and without the gate the two would drift.
 They are literals **on purpose**. A failure there is a wire break, not a test to
 update.
 
+## The development HSS/LMS signer
+
+A hybrid board's manifest carries an HSS/LMS signature beside the ES256 one.
+`scripts/dev_hsslms.py` makes it for builds and tests. It is for development
+only: its seed is a literal in the script, so anyone can sign as this key, and
+no image that trusts the key belongs in a product.
+
+```sh
+python3 scripts/dev_hsslms.py sign <message> <signature>   # the raw HSS signature
+python3 scripts/dev_hsslms.py public-key [<out>]           # the 60-byte public key
+```
+
+The key is one tree of height 5 with `w` = 8, and the leaf follows from the
+message, so leaves repeat. That would break a key whose seed is secret. The
+script takes no key and no seed, so it cannot sign with a release key.
+
+`make bench-sign` runs it when `.suit-tbs-pq` stands beside the image's `.tbs`,
+and writes `.suit-sig-pq`. On a classical board there is no such file, and
+`bench-sign` writes the ES256 signature alone. `scripts/test_dev_hsslms.py`
+checks the signer against the device's own verifier, `src/crypto/hsslms.c`,
+built for the host.
+
 ## Running one thing
 
 ```sh

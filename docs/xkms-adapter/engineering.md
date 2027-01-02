@@ -137,11 +137,9 @@ The boards `device-enrollment` names as device classes:
 
 The root package re-exports these from `xkms/backends_avr.go` under an `AVR`
 prefix — `AVRBackend`, `AVRConfig`, `NewAVRBackend`, `DefaultAVRConfig`,
-`AVRSecurityEventRecord`, `ErrAVR<Name>` (among them
-`ErrAVRSecurityEventMismatch`; `ErrDeviceIDKeyMismatch` and
-`ErrSecurityEventsUnavailable` have no `ErrAVR` alias) — and `xkms/register.go`
-adds `AVRBackendType`, `AVRConfigKeyDevice`, `AVRConfigKeyConfig` and
-`RegisterAVRBackend`. They are not in `sdk/go`: that module carries no AVR backend symbols, because it must not
+`AVRSecurityEventRecord`, and an `ErrAVR<Name>` for each `Err<Name>` — and
+`xkms/register.go` adds `AVRBackendType`, `AVRConfigKeyDevice`,
+`AVRConfigKeyConfig` and `RegisterAVRBackend`. They are not in `sdk/go`: that module carries no AVR backend symbols, because it must not
 depend on go-xkms. The device itself comes from `trusted-firmware/sdk/go`, which
 a consumer imports directly.
 

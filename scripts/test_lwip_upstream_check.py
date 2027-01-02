@@ -10,6 +10,7 @@ import shutil
 import socket
 import socketserver
 import ssl
+import struct
 import subprocess
 import sys
 import tarfile
@@ -60,6 +61,16 @@ class PlainHandler(socketserver.StreamRequestHandler):
         header = self.rfile.read(5)
         self.rfile.read(int.from_bytes(header[3:5], "big"))
         self.wfile.write(b"this is not TLS\r\n")
+
+
+class ResetHandler(socketserver.BaseRequestHandler):
+    """Resets the connection once the TLS ClientHello has begun to arrive."""
+
+    def handle(self):
+        self.request.recv(1)
+        # A linger of 0 s makes close send a reset, not an orderly end.
+        self.request.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        self.request.close()
 
 
 class LoopbackServer(http.server.HTTPServer):
@@ -282,6 +293,13 @@ class LwipUpstreamCheckTest(unittest.TestCase):
         self.assertIn("SSL", out)
         self.assertNotIn("SKIP", out)
 
+    def test_a_connection_reset_during_the_handshake_skips_with_its_reason(self):
+        url = "https://%s/release.zip" % self.serve(handler=ResetHandler)
+        rc, out = self.check_archive(url, "0" * 64)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SKIP (no network: %s: " % url, out)
+        self.assertIn("reset", out)
+
     def test_a_refused_connection_skips_with_its_reason(self):
         self.bypass_proxy()
         # Bound but not listening: the port refuses, and nothing else takes it.
@@ -298,6 +316,8 @@ class LwipUpstreamCheckTest(unittest.TestCase):
         for error, want in (
                 (ssl.SSLError(1, "bad record mac"), 1),
                 (urllib.error.URLError(ssl.SSLError(1, "bad record mac")), 1),
+                (urllib.error.URLError(ssl.SSLEOFError(8, "EOF occurred in violation of protocol")), 1),
+                (urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer")), 0),
                 (ssl.SSLError(late), 0),
                 (urllib.error.URLError(ssl.SSLError(late)), 0),
                 (TimeoutError(late), 0),

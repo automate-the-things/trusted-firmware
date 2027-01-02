@@ -513,6 +513,10 @@ other way round, a third, and the same algorithm twice are refused with
 an extra member and is refused like any other
 (`test/unit/test_suit.c`: `test_a_second_block_is_refused_on_a_classical_board`).
 
+`TFW_SUIT_ENVELOPE_LIMIT` is that 2176. `src/core/suit_sig_hybrid.c` counts the
+longest envelope from its encoding and does not compile when a board's
+`TFW_SUIT_PQ_SIG_MAX` makes it longer than the limit.
+
 **An unsupported command, condition or parameter is refused**, never skipped
 (§6.1), whether the draft defines it or not and whether
 `suit-parameter-soft-failure` is set or not. That holds in the shared sequence,
@@ -541,8 +545,14 @@ The vendor id is UUIDv5(URL, `https://github.com/jeremyhahn/trusted-firmware`)
 in `include/tfw/config.h`; each class id is UUIDv5(vendor, board name) in the
 board's `board_profile.h`. The build emits the bytes to sign: `make suit-tbs
 IMAGE_VERSION=<n>` writes `.suit-manifest` and `.suit-tbs` beside the image,
-and `make suit-envelope SUIT_SIG=<r||s>` wraps go-xkms's signature. No signing
-code is in this tree. The vectors are literals in `testdata/suit_vectors.h`,
+and `make suit-envelope SUIT_SIG=<r||s>` wraps go-xkms's signature. For a
+hybrid board `suit-tbs` also writes `.suit-tbs-pq`, the Sig_structure of the
+second block: the same payload under the protected header of the board's
+algorithm. `suit-envelope` takes that signature as `SUIT_SIG_PQ=<file>` and
+writes the ES256 block, then the board's. `tools/suit-emit/` is built per board
+and knows the class, so the two rules are the same for every board
+(`scripts/test_suit_mk.py`). No signing code is in this tree. The vectors are
+literals in `testdata/suit_vectors.h`,
 and the hybrid ones in `testdata/suit_hybrid_vectors.h`.
 
 Of the AVR boards only the ATmega2560 links the reader (`OTA_MANIFEST := 1` in

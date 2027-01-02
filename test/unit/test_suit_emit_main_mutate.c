@@ -10,8 +10,10 @@
  * the sequence, the board's ids -- and writes exactly what it returned, and
  * that every refusal is a refusal with its exit code.
  *
- * Built twice: against the ATmega2560's profile, which states a SUIT class id,
- * and against the ATtiny85's, which states none and so must emit nothing.
+ * Built three times: against the ATmega2560's profile, which states a SUIT
+ * class id; against the same profile as a hybrid board's, whose manifest takes
+ * two signatures; and against the ATtiny85's, which states no class id and so
+ * must emit nothing.
  */
 #define _XOPEN_SOURCE 700             /* mkdtemp, ftruncate, dup: before any header */
 #define main suit_emit_main
@@ -29,6 +31,8 @@ static const uint8_t board_vendor[16] = TFW_SUIT_VENDOR_ID;
 
 static char dir[64];
 static char p_img[96], p_man[96], p_tbs[96], p_sig[96], p_env[96], p_bad[96];
+static char p_tbs_pq[96], p_sig_pq[96];
+static uint8_t pq_sig[TFW_SUIT_PQ_SIG_MAX + 1u];
 static char errbuf[1024];
 
 static int bound(void)
@@ -47,11 +51,14 @@ void setUp(void)
     snprintf(p_sig, sizeof p_sig, "%s/sig.bin", dir);
     snprintf(p_env, sizeof p_env, "%s/env.cbor", dir);
     snprintf(p_bad, sizeof p_bad, "%s/no/such/file", dir);
+    snprintf(p_tbs_pq, sizeof p_tbs_pq, "%s/tbs-pq.cbor", dir);
+    snprintf(p_sig_pq, sizeof p_sig_pq, "%s/sig-pq.bin", dir);
 }
 
 void tearDown(void)
 {
     unlink(p_img); unlink(p_man); unlink(p_tbs); unlink(p_sig); unlink(p_env);
+    unlink(p_tbs_pq); unlink(p_sig_pq);
     rmdir(dir);
 }
 
@@ -101,11 +108,11 @@ static int run_args(int argc, char **argv)
 }
 
 /* argv strings are writable in a real main(); give it writable copies. */
-static char av[7][128];
+static char av[8][128];
 
 static int run_strs(int argc, const char *const *s)
 {
-    char *argv[7];
+    char *argv[8];
     int   i;
 
     for (i = 0; i < argc; i++) {
@@ -116,16 +123,25 @@ static int run_strs(int argc, const char *const *s)
     return run_args(argc, argv);
 }
 
+/* The command line this build's board takes: a hybrid one names both files. */
 static int tbs(const char *img, const char *seq, const char *man, const char *tb)
 {
-    const char *const s[] = { "suit-emit", "tbs", img, seq, man, tb };
-    return run_strs(6, s);
+    const char *const s[] = { "suit-emit", "tbs", img, seq, man, tb, p_tbs_pq };
+    return run_strs(HYBRID ? 7 : 6, s);
 }
 
 static int envelope(const char *man, const char *sig, const char *env)
 {
-    const char *const s[] = { "suit-emit", "envelope", man, sig, env };
-    return run_strs(5, s);
+    const char *const s[] = { "suit-emit", "envelope", man, sig, env, p_sig_pq };
+    return run_strs(HYBRID ? 6 : 5, s);
+}
+
+/* What envelope writes on this build's board, around make_inputs' pq_sig. */
+static size_t wrap(uint8_t *out, size_t cap, const uint8_t *man, size_t mn, const uint8_t *sig)
+{
+    return HYBRID ? tfw_suit_emit_envelope_hybrid(out, cap, man, mn, sig, TFW_SUIT_PQ_ALG,
+                                                  pq_sig, TFW_SUIT_PQ_SIG_MAX)
+                  : tfw_suit_emit_envelope(out, cap, man, mn, sig);
 }
 
 static uint8_t img[3u * 4096u + 7u];
@@ -162,19 +178,21 @@ static void expect_tbs(const uint8_t *image, size_t n, uint32_t seq)
 
 static void test_a_wrong_command_line_is_usage_and_2(void)
 {
-    char *a[] = { "suit-emit", "tbs", "a", "b", "c", "d", "e", NULL };
-    char *b[] = { "suit-emit", "envelope", "a", "b", "c", "d", NULL };
+    char *a[] = { "suit-emit", "tbs", "a", "b", "c", "d", "e", "f", NULL };
+    char *b[] = { "suit-emit", "envelope", "a", "b", "c", "d", "e", NULL };
     char *c[] = { "suit-emit", "tb", "a", "b", "c", "d", NULL };
     char *d[] = { "suit-emit", "envelopes", "a", "b", "c", NULL };
     char *e[] = { "suit-emit", "tbs", "a", "b", "c", NULL };
+    char *f[] = { "suit-emit", "envelope", "a", "b", NULL };
 
-    TEST_ASSERT_EQUAL_INT(2, run_args(7, a));
-    TEST_ASSERT_NOT_NULL(strstr(errbuf, "usage: suit-emit tbs <image.bin> <seq> <manifest.out> <tbs.out>\n"));
-    TEST_ASSERT_NOT_NULL(strstr(errbuf, "suit-emit envelope <manifest> <sig.bin> <envelope.out>\n"));
-    TEST_ASSERT_EQUAL_INT(2, run_args(6, b));
+    TEST_ASSERT_EQUAL_INT(2, run_args(8, a));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "usage: suit-emit tbs <image.bin> <seq> <manifest.out> <tbs.out> [<tbs-pq.out>]\n"));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "suit-emit envelope <manifest> <sig.bin> <envelope.out> [<sig-pq.bin>]\n"));
+    TEST_ASSERT_EQUAL_INT(2, run_args(7, b));
     TEST_ASSERT_EQUAL_INT(2, run_args(6, c));
     TEST_ASSERT_EQUAL_INT(2, run_args(5, d));
     TEST_ASSERT_EQUAL_INT(2, run_args(5, e));
+    TEST_ASSERT_EQUAL_INT(2, run_args(4, f));
 }
 
 /* ---- tbs --------------------------------------------------------------- */
@@ -304,17 +322,19 @@ static void make_inputs(size_t mn, size_t sn)
     for (i = 0; i < sizeof b; i++) { b[i] = (uint8_t)(0xA0u + i); }
     put(p_man, b, mn);
     put(p_sig, b + 3, sn);
+    for (i = 0; i < sizeof pq_sig; i++) { pq_sig[i] = (uint8_t)(i * 5u + (i >> 8)); }
+    put(p_sig_pq, pq_sig, TFW_SUIT_PQ_SIG_MAX);
 }
 
 static void test_envelope_wraps_the_manifest_and_signature(void)
 {
-    uint8_t man[40], sig[64], want[OUT_MAX], got[OUT_MAX + 1u];
+    uint8_t man[40], sig[64], want[ENV_MAX], got[ENV_MAX + 1u];
     size_t  en;
 
     make_inputs(40u, 64u);
     TEST_ASSERT_EQUAL_UINT(40u, get(p_man, man, sizeof man));
     TEST_ASSERT_EQUAL_UINT(64u, get(p_sig, sig, sizeof sig));
-    en = tfw_suit_emit_envelope(want, sizeof want, man, 40u, sig);
+    en = wrap(want, sizeof want, man, 40u, sig);
     TEST_ASSERT_NOT_EQUAL(0u, en);
     TEST_ASSERT_EQUAL_INT(0, envelope(p_man, p_sig, p_env));
     TEST_ASSERT_EQUAL_UINT(en, get(p_env, got, sizeof got));
@@ -413,17 +433,17 @@ static void test_slurp_and_spill_close_every_file_they_open(void)
 
 static void test_envelope_takes_an_output_of_exactly_the_cap(void)
 {
-    uint8_t man[OUT_MAX], sig[64], want[OUT_MAX], got[OUT_MAX + 1u];
+    uint8_t man[OUT_MAX], sig[64], want[ENV_MAX], got[ENV_MAX + 1u];
     size_t  mn, en = 0u;
 
     make_inputs(OUT_MAX, 64u);
     TEST_ASSERT_EQUAL_UINT(OUT_MAX, get(p_man, man, sizeof man));
     TEST_ASSERT_EQUAL_UINT(64u, get(p_sig, sig, sizeof sig));
     for (mn = OUT_MAX; mn > 0u; mn--) {
-        en = tfw_suit_emit_envelope(want, sizeof want, man, mn, sig);
+        en = wrap(want, sizeof want, man, mn, sig);
         if (en != 0u) { break; }
     }
-    TEST_ASSERT_EQUAL_UINT(OUT_MAX, en);
+    TEST_ASSERT_EQUAL_UINT(ENV_MAX, en);
     put(p_man, man, mn);
     TEST_ASSERT_EQUAL_INT(0, envelope(p_man, p_sig, p_env));
     TEST_ASSERT_EQUAL_UINT(en, get(p_env, got, sizeof got));
@@ -436,6 +456,105 @@ static void test_envelope_names_one_fault_for_a_long_signature(void)
     TEST_ASSERT_EQUAL_INT(1, envelope(p_man, p_sig, p_env));
     TEST_ASSERT_NOT_NULL(strstr(errbuf, "must be exactly 64 bytes, r||s"));
     TEST_ASSERT_NULL(strstr(errbuf, "is larger than"));
+}
+
+/* ---- the signature class ------------------------------------------------- */
+
+static void test_a_hybrid_board_writes_two_tbs_files(void)
+{
+    const char *const one[] = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs };
+    const char *const bad[] = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs, p_bad };
+    uint8_t           man[OUT_MAX], want[OUT_MAX], got[OUT_MAX];
+    size_t            mn, n;
+
+    if (!HYBRID) { return; }
+    fill_image(700u);
+    put(p_img, img, 700u);
+
+    /* The second file is never left out in silence. */
+    TEST_ASSERT_EQUAL_INT(1, run_strs(6, one));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "takes two signatures"));
+    TEST_ASSERT_FALSE(exists(p_man));
+    TEST_ASSERT_FALSE(exists(p_tbs));
+    TEST_ASSERT_EQUAL_INT(1, run_strs(7, bad));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "cannot write"));
+
+    TEST_ASSERT_EQUAL_INT(0, tbs(p_img, "9", p_man, p_tbs));
+    TEST_ASSERT_EQUAL_STRING("", errbuf);
+    expect_tbs(img, 700u, 9u);
+    mn = get(p_man, man, sizeof man);
+    n  = tfw_suit_emit_tbs_pq(want, sizeof want, man, mn, TFW_SUIT_PQ_ALG);
+    TEST_ASSERT_NOT_EQUAL(0u, n);
+    TEST_ASSERT_EQUAL_UINT(n, get(p_tbs_pq, got, sizeof got));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, got, n);
+}
+
+static void test_a_hybrid_envelope_needs_both_signatures(void)
+{
+    const char *const one[]  = { "suit-emit", "envelope", p_man, p_sig, p_env };
+    const char *const none[] = { "suit-emit", "envelope", p_man, p_sig, p_env, p_bad };
+
+    if (!HYBRID) { return; }
+    make_inputs(40u, 64u);
+    TEST_ASSERT_EQUAL_INT(1, run_strs(5, one));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "SUIT_SIG_PQ=<file>"));
+    TEST_ASSERT_EQUAL_INT(1, run_strs(6, none));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "cannot open "));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, p_bad));
+
+    put(p_sig_pq, pq_sig, 0u);
+    TEST_ASSERT_EQUAL_INT(1, envelope(p_man, p_sig, p_env));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, p_sig_pq));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "is empty"));
+    put(p_sig_pq, pq_sig, TFW_SUIT_PQ_SIG_MAX + 1u);
+    TEST_ASSERT_EQUAL_INT(1, envelope(p_man, p_sig, p_env));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, p_sig_pq));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "is larger than 1776 bytes"));
+    TEST_ASSERT_NULL(strstr(errbuf, "encoding overflowed"));
+
+    make_inputs(40u, 63u);
+    TEST_ASSERT_EQUAL_INT(1, envelope(p_man, p_sig, p_env));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, p_sig));
+    TEST_ASSERT_FALSE(exists(p_env));
+}
+
+static void test_a_classical_board_takes_one_signature(void)
+{
+    const char *const two[] = { "suit-emit", "envelope", p_man, p_sig, p_env, p_sig_pq };
+
+    if (HYBRID) { return; }
+    make_inputs(40u, 64u);
+    TEST_ASSERT_EQUAL_INT(1, run_strs(6, two));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "takes one signature"));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, p_sig_pq));
+    TEST_ASSERT_FALSE(exists(p_env));
+    TEST_ASSERT_EQUAL_INT(0, envelope(p_man, p_sig, p_env));
+    TEST_ASSERT_EQUAL_STRING("", errbuf);
+}
+
+/* A file an earlier hybrid build left would be signed for a board that takes
+ * no second signature. */
+static void test_a_classical_board_leaves_no_second_tbs_file(void)
+{
+    const char *const s[]     = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs, p_tbs_pq };
+    const char *const stuck[] = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs, "/dev/null/x" };
+
+    if (HYBRID || !bound()) { return; }
+    fill_image(700u);
+    put(p_img, img, 700u);
+
+    /* One that cannot be removed stops the step before it writes. */
+    TEST_ASSERT_EQUAL_INT(1, run_strs(7, stuck));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "cannot remove /dev/null/x"));
+    TEST_ASSERT_FALSE(exists(p_man));
+
+    put(p_tbs_pq, img, 56u);
+    TEST_ASSERT_EQUAL_INT(0, run_strs(7, s));
+    TEST_ASSERT_EQUAL_STRING("", errbuf);
+    TEST_ASSERT_FALSE(exists(p_tbs_pq));
+    expect_tbs(img, 700u, 9u);
+    TEST_ASSERT_EQUAL_INT(0, run_strs(7, s));
+    TEST_ASSERT_FALSE(exists(p_tbs_pq));
 }
 
 int main(void)
@@ -460,5 +579,9 @@ int main(void)
     RUN_TEST(test_slurp_and_spill_close_every_file_they_open);
     RUN_TEST(test_envelope_takes_an_output_of_exactly_the_cap);
     RUN_TEST(test_envelope_names_one_fault_for_a_long_signature);
+    RUN_TEST(test_a_hybrid_board_writes_two_tbs_files);
+    RUN_TEST(test_a_hybrid_envelope_needs_both_signatures);
+    RUN_TEST(test_a_classical_board_takes_one_signature);
+    RUN_TEST(test_a_classical_board_leaves_no_second_tbs_file);
     return UNITY_END();
 }
