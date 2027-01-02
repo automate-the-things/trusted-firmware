@@ -2230,6 +2230,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
                     $(HOST_DIR)/test_suit_emit_main_hybrid $(HOST_DIR)/test_image_seal_cli_hybrid \
+                    $(HOST_DIR)/test_image_seal_classes_hybrid \
                     $(HOST_DIR)/test_app_none $(HOST_DIR)/test_app_example \
                     $(HOST_DIR)/test_app_cmd_none $(HOST_DIR)/test_app_cmd_gate \
                     $(HOST_DIR)/test_w5100 $(HOST_DIR)/test_w5500 \
@@ -2810,8 +2811,9 @@ coverage:
 	@# soft root's identities, id_p256.c (test_soft_id_p256) and id_hmac.c
 	@# (test_dice_evidence), and the OPTIGA Trust M driver, optiga_i2c.c,
 	@# optiga_cmd.c and optiga_crypto.c, on the software part (test_optiga_*).
-	@# The image sealer, tools/image-seal/seal.c, is in (test_image_seal and
-	@# test_image_seal_cli). So is tfwsim's Ethernet stand-in,
+	@# The image sealer, tools/image-seal/seal.c and classes.c, is in
+	@# (test_image_seal, test_image_seal_cli and test_image_seal_classes).
+	@# So is tfwsim's Ethernet stand-in,
 	@# tools/tfwsim/eth_socket.c, against a loopback peer (test_eth_socket_mutate).
 	@# So is the soft tier's operator check, src/crypto/soft/verify_p256.c
 	@# (test_verify_p256), and the MPS2 boards' memory image store,
@@ -2828,7 +2830,7 @@ coverage:
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
 	       --filter 'src/store/(spi_nor|mem)\.c' --filter 'src/crypto/soft/verify_p256\.c' \
-	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|tier_atecc608a|image_key)\.c' \
+	       --filter 'tools/image-seal/(seal|classes)\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|tier_atecc608a|image_key)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
 	       --filter 'boot/verify/((verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c|p256_key\.h)' \

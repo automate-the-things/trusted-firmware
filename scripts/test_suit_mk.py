@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
-"""make suit-tbs and make suit-envelope, for both signature classes (make scripts-test).
+"""make suit-tbs, suit-envelope and image-seal, for both signature classes (make scripts-test).
 
 The rules and suit-emit are the real ones. The image is a stand-in: provenance-one,
 which builds it, is held (make -o) and its publisher file is written here, so no
@@ -9,6 +9,7 @@ compiler; each class has its own BUILD_DIR, and one REL_DIR is used by both.
 """
 
 import hashlib
+import json
 import os
 import pathlib
 import subprocess
@@ -112,6 +113,34 @@ class SuitRules(unittest.TestCase):
         self.assert_refused(self.run_make("classical", "suit-envelope"), "SUIT_SIG=<file>")
         self.assert_wrote(self.run_make("classical", "suit-envelope", one),
                           "suit-manifest", "suit-tbs", "suit")
+
+    def seal(self, signature_class):
+        """The steps up to make image-seal, which writes the record."""
+        sigs = [f"SUIT_SIG={self.sig}"]
+        if signature_class == "hybrid":
+            sigs.append(f"SUIT_SIG_PQ={self.pq_sig}")
+        for goal, *args in (("suit-tbs",), ("suit-envelope", *sigs), ("image-tbs",),
+                            ("image-seal", f"IMAGE_SIG={self.sig}")):
+            got = self.run_make(signature_class, goal, *args)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn(f"{self.output('signatures.json')}\n", got.stdout)
+        return json.loads(self.output("signatures.json").read_text())["signatures"]
+
+    def test_image_seal_records_the_class_of_each_signature(self):
+        trailer = {"covers": "trailer", "algorithm": "ECDSA-SHA256", "class": "classical"}
+        self.assertEqual(self.seal("hybrid"), [
+            trailer,
+            {"covers": "manifest", "algorithm": "ECDSA-SHA256+HSS-LMS", "class": "hybrid"}])
+        self.assertEqual(self.seal("classical"), [
+            trailer,
+            {"covers": "manifest", "algorithm": "ECDSA-SHA256", "class": "classical"}])
+
+    def test_a_refused_seal_leaves_no_earlier_record(self):
+        self.seal("classical")
+        short = self.file("short.sig", os.urandom(63))
+        got = self.run_make("classical", "image-seal", f"IMAGE_SIG={short}")
+        self.assertNotEqual(got.returncode, 0, got.stdout)
+        self.assertFalse(self.output("signatures.json").exists())
 
 
 if __name__ == "__main__":
