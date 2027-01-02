@@ -228,6 +228,17 @@ static void ow_release(const tfw_pinref_t *p)
 
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
 {
+    /* Released with its latch low, so the part's own pull-up cannot stand in
+     * for the bus's. A line still low after the 9 us rise time a read slot
+     * allows is held down or has no pull-up, and its low is nobody's answer. */
+    ow_release(p);
+    PORT_REG(p->port) &= (uint8_t)~PIN_MASK(p);
+    *out_presence = 0u;
+    _delay_us(9);
+    if (!pin_level(p)) {
+        return TFW_OK;
+    }
+
     line_low(p);
     _delay_us(480);
     ow_release(p);
