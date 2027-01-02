@@ -7,14 +7,25 @@
  * number: GPIO2-22, then GPIO26-28. The UART's GPIO0-1 and the radio's
  * GPIO23-25 and 29 are never pins, no pin is an LED (the Pico 2 W's is the
  * radio's). GP26-28 are ADC channels 0-2 and one pin per PWM slice offers a
- * compare unit; the PERIPH=0 row offers neither.
+ * compare unit; the PERIPH=0 row offers neither. The Ethernet rows take
+ * GP16-19 for SPI0, and GP16 offers no compare unit there.
  *
- * Runs under `make board-sweep`, against this board's own profile.
+ * Runs under `make board-sweep`, against this board's own profile, and once
+ * per row in `make host-test` (mk/host.mk).
  */
 
 #include "unity.h"
 #include "tfw/board.h"
+#include "tfw/config.h"
 #include "board_profile.h"
+
+#if defined(TFW_CM_SPI)
+#define SPI0_TAKEN      1
+#define LAST_PWM_GPIO  14u
+#else
+#define SPI0_TAKEN      0
+#define LAST_PWM_GPIO  16u
+#endif
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -55,7 +66,8 @@ static void test_no_pin_is_the_uart_or_the_radio(void)
     }
 }
 
-/* GP26-GP28 are ADC0-2 and no other pin has an ADC. The even GPIOs 2-16 offer PWM, one per slice (board.c;
+/* GP26-GP28 are ADC0-2 and no other pin has an ADC. The even GPIOs 2-16 offer PWM, one per slice, and GP16
+ * none on the Ethernet rows (board.c;
  * the next test checks each row's fields, and test_rp2350_pwm.c checks
  * hal_pwm.c refuses a mismatched row);
  * no other pin does. */
@@ -80,7 +92,7 @@ static void test_adc_on_gp26_to_gp28_and_pwm_on_one_pin_per_slice(void)
             TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_board_adc_channel(i, &ch));
             TEST_ASSERT_FALSE(tfw_board_pin_flags(i) & TFW_PIN_ADC);
         }
-        if (gpio >= 2u && gpio <= 16u && (gpio & 1u) == 0u) {
+        if (gpio >= 2u && gpio <= LAST_PWM_GPIO && (gpio & 1u) == 0u) {
             TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pwm(i, &p));
             TEST_ASSERT_TRUE(tfw_board_pin_flags(i) & TFW_PIN_PWM);
             row++;
@@ -100,7 +112,8 @@ static void test_adc_on_gp26_to_gp28_and_pwm_on_one_pin_per_slice(void)
 /* On the host a row's four fields land positionally in test/mock/hal_types.h's
  * ctl, duty, bit and wide as board.c's { slice, channel, port, GPIO }: each
  * row is its own GPIO's slice (n >> 1) & 7 and channel n & 1 on port 0, and
- * the eight rows are the eight slices, once each. */
+ * the eight rows are the eight slices, once each. On the Ethernet rows
+ * slice 0, GP16's, is not offered. */
 static void test_each_pwm_row_is_its_own_gpios_slice_and_no_slice_is_shared(void)
 {
     uint8_t seen = 0u;
@@ -122,7 +135,7 @@ static void test_each_pwm_row_is_its_own_gpios_slice_and_no_slice_is_shared(void
         TEST_ASSERT_EQUAL_HEX8(0u, seen & (1u << p.ctl));
         seen = (uint8_t)(seen | (1u << p.ctl));
     }
-    TEST_ASSERT_EQUAL_HEX8(0xFFu, seen);
+    TEST_ASSERT_EQUAL_HEX8(SPI0_TAKEN ? 0xFEu : 0xFFu, seen);
 }
 #else
 /* The PERIPH=0 row is GPIO only: no converter input, no PWM row, no tone and
@@ -159,7 +172,8 @@ static void test_a_pin_beyond_the_board_is_refused(void)
 /* GP4 (pin 2) and GP5 (pin 3) are I2C0's SDA and SCL in the I2C=1 row: taken,
  * so GPIO_MODE and PIN_SCHED_SET (src/caps/gpio.c, src/caps/sched.c) refuse
  * them with TFW_ERR_RESERVED_PIN instead of switching them to SIO. In the
- * I2C=0 row, and for every other pin, nothing is taken. */
+ * I2C=0 row, and for every other pin, nothing is taken; the Ethernet rows'
+ * pins 14-17 have their own case below. */
 static void test_the_i2c_row_takes_sda_and_scl_and_nothing_else(void)
 {
     for (uint8_t i = 0u; i < TFW_PIN_COUNT; i++) {
@@ -167,11 +181,48 @@ static void test_the_i2c_row_takes_sda_and_scl_and_nothing_else(void)
 
         if ((TFW_FEATURE_I2C) && (i == 2u || i == 3u)) {
             TEST_ASSERT_EQUAL_HEX8(TFW_PIN_IN_USE, taken);
-        } else {
+        } else if (!SPI0_TAKEN || i < 14u || i > 17u) {
             TEST_ASSERT_EQUAL_HEX8(0u, taken);
         }
     }
 }
+
+#if defined(TFW_CM_SPI)
+/* SPI0 on the header: MISO GP16, the select GP17, SCK GP18, MOSI GP19, wire
+ * pins 14-17, all taken by the link. The module has one select and no SD
+ * card, so both select macros name GP17, and the host's SPI has none. */
+static void test_the_ethernet_pins_are_gp16_to_gp19(void)
+{
+    for (uint8_t i = 14u; i <= 17u; i++) {
+        tfw_pinref_t r;
+
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pin(i, &r));
+        TEST_ASSERT_EQUAL_UINT8(i + 2u, r.bit);
+        TEST_ASSERT_EQUAL_HEX8(TFW_PIN_IN_USE, tfw_board_pin_flags(i) &
+                                               (TFW_PIN_RESERVED | TFW_PIN_IN_USE));
+    }
+    TEST_ASSERT_EQUAL_UINT8(15u, TFW_ETH_CS_PIN);
+    TEST_ASSERT_EQUAL_UINT8(15u, TFW_ETH_SD_CS_PIN);
+    TEST_ASSERT_EQUAL_UINT8(16u, TFW_SPI_PIN_SCK);
+    TEST_ASSERT_EQUAL_UINT8(17u, TFW_SPI_PIN_MOSI);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, TFW_SPI_PIN_SS);
+    TEST_ASSERT_EQUAL_INT(0, TFW_FEATURE_SPI);
+}
+
+/* GP16 is the chip's MISO: PWM on it would drive against the chip. */
+static void test_gp16_has_no_pwm_on_an_ethernet_row(void)
+{
+    tfw_pinref_t r;
+    tfw_pwmref_t p;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pin(14u, &r));
+    TEST_ASSERT_EQUAL_UINT8(16u, r.bit);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_board_pwm(14u, &p));
+    TEST_ASSERT_FALSE(tfw_board_pin_flags(14u) & TFW_PIN_PWM);
+    TEST_ASSERT_EQUAL_UINT32(7u, TFW_PWM_COUNT);
+    TEST_ASSERT_EQUAL_INT(1, TFW_FEATURE_PWM);
+}
+#endif
 
 int main(void)
 {
@@ -187,5 +238,9 @@ int main(void)
 #endif
     RUN_TEST(test_a_pin_beyond_the_board_is_refused);
     RUN_TEST(test_the_i2c_row_takes_sda_and_scl_and_nothing_else);
+#if defined(TFW_CM_SPI)
+    RUN_TEST(test_the_ethernet_pins_are_gp16_to_gp19);
+    RUN_TEST(test_gp16_has_no_pwm_on_an_ethernet_row);
+#endif
     return UNITY_END();
 }
