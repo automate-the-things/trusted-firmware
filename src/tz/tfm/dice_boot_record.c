@@ -286,21 +286,21 @@ tfw_status_t tfw_dice_boot_record_read(const uint8_t *token, size_t len, tfw_dic
     return TFW_OK;
 }
 
-void tfw_dice_boot_record_fw_hash(uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN])
+tfw_status_t tfw_dice_boot_record_hashes(tfw_dice_boot_record_t *out)
 {
     /* Fixed: the token is read here, never sent, so nothing asks it to be fresh. */
     static const uint8_t challenge[CHALLENGE_LEN] = { 0 };
     /* Static: the partition's stack is 0x1000 bytes (tfw_dice.yaml). */
-    static uint8_t         token[TOKEN_MAX];
-    tfw_dice_boot_record_t record;
-    size_t                 len = 0;
+    static uint8_t token[TOKEN_MAX];
+    size_t         len = 0;
+    tfw_status_t   st;
 
     if (psa_initial_attest_get_token(challenge, sizeof challenge, token, sizeof token, &len) != PSA_SUCCESS ||
         len > sizeof token) {
         len = 0;
     }
     /* No token is refused as a truncated one is, and a refusal leaves zeros. */
-    (void)tfw_dice_boot_record_read(token, len, &record);
-    memcpy(out, record.non_secure, sizeof record.non_secure);
+    st = tfw_dice_boot_record_read(token, len, out);
     tfw_secure_zero(token, sizeof token);
+    return st;
 }

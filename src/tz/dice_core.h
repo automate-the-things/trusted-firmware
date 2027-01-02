@@ -45,6 +45,11 @@ typedef struct {
      * (DiceTcbInfo notSecure set, the software root type) whatever tier
      * holds the key, since a public UDS is no hardware root (SPEC.md). */
     uint8_t           dev_inputs;
+    /* 32 bytes, the secure image's own hash: the layer "s" of a version 3
+     * certificate (#1555). NULL when the boot record did not give it: a build
+     * with that layer then mints no certificate and no CSR
+     * (TFW_ERR_BAD_STATE). The version 1 certificate does not name it. */
+    const uint8_t    *s_hash;
 } tfw_dice_inputs_t;
 
 /* Clears, then derives the DeviceID key from the UDS and the alias key from

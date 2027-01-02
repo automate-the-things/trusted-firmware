@@ -94,7 +94,7 @@ tfw_status_t tfw_app_runner_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN])
 
 static void init_core(void)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u, NULL };
 
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&tfw_dice_crypto_soft, &in));
 }

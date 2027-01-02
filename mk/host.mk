@@ -1753,12 +1753,22 @@ $(HOST_DIR)/test_soft_id_p256: test/unit/test_soft_id_p256.c $(SOFT_ID_SRCS) \
 # The secure-world DICE service (#590 slice b) beside the
 # non-secure path it must match byte for byte: the soft P-256 identity and
 # alias.c's certificate. The suite is its own provider and CDI handoff.
-$(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service.c \
-                               src/tz/dice_core.c src/tz/dice_crypto_soft.c $(SOFT_ID_SRCS) \
-                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
-                               src/core/reader.c src/core/writer.c src/core/secure_zero.c \
-                               src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The partition's development inputs run over the same provider.
+DICE_SERVICE_TEST_SRCS := test/unit/test_dice_service.c src/tz/dice_service.c src/tz/tfm/dice_inputs_dev.c \
+                          src/tz/dice_core.c src/tz/dice_crypto_soft.c $(SOFT_ID_SRCS) \
+                          src/caps/alias.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                          src/core/reader.c src/core/writer.c src/core/secure_zero.c src/crypto/sha256.c
+$(HOST_DIR)/test_dice_service: $(DICE_SERVICE_TEST_SRCS) src/caps/alias_tmpl_v1.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -DTFWT_S_LAYER=0 \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+# The same suite over the version 3 template with the secure side's layer, as
+# src/tz/tfm/CMakeLists.txt builds the partition (#1555).
+TFW_V3_S_SRCS := src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
+TFW_V3_S_HDRS := testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h
+TFW_V3_S_DEFS := -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_s.h"' $(TFW_V3_TEST_DEFS)
+$(HOST_DIR)/test_dice_service_v3: $(DICE_SERVICE_TEST_SRCS) $(TFW_V3_S_SRCS) $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o $(TFW_V3_S_HDRS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V3_S_DEFS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -DTFWT_S_LAYER=1 \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 # The DICE core (#608 slice 1): the service's vectors through the core over
 # the soft provider, and a counting provider that refuses on demand.
 $(HOST_DIR)/test_dice_core: test/unit/test_dice_core.c src/tz/dice_core.c src/tz/dice_crypto_soft.c \
@@ -1803,7 +1813,7 @@ $(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm
                                 src/core/reader.c src/core/writer.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                 $(HOST_DIR)/uECC.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -DTFW_SMOKE_HASHES=1 -o $@ $^ $(EXTRA_LDFLAGS)
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
 	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
@@ -2262,7 +2272,7 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_none_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_2560 $(HOST_DIR)/test_i2c_pins_32u4
 HOST_EXTRA_BINS += $(HOST_DIR)/test_i2c_pins_tone_2560
 HOST_EXTRA_BINS += $(CRYPTO_MUTATE_BINS)
-HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS)
+HOST_EXTRA_BINS += $(TFW_V3_HSM_BINS) $(HOST_DIR)/test_dice_service_v3
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_ota_mutate
 HOST_EXTRA_BINS += $(HOST_DIR)/test_ota_begin_budget
 HOST_EXTRA_BINS += $(HOST_DIR)/test_mcxn_boot_flash

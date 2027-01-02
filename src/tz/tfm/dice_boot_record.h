@@ -44,10 +44,10 @@ typedef struct {
  * SHA-256's. */
 tfw_status_t tfw_dice_boot_record_read(const uint8_t *token, size_t len, tfw_dice_boot_record_t *out);
 
-/* The hash of the running non-secure image, from a token asked of the
- * attestation service over a fixed challenge. It is all zeros, which match no
- * image, when the service gives no token or the reader refuses it. The token
- * is cleared on every path. */
-void tfw_dice_boot_record_fw_hash(uint8_t out[TFW_DICE_BOOT_RECORD_VALUE_LEN]);
+/* Both running images' hashes, from one token asked of the attestation service
+ * over a fixed challenge. TFW_ERR_BAD_STATE, with both hashes zero, which
+ * match no image, when the service gives no token or the reader refuses it.
+ * The token is cleared on every path. */
+tfw_status_t tfw_dice_boot_record_hashes(tfw_dice_boot_record_t *out);
 
 #endif /* TFW_TZ_TFM_DICE_BOOT_RECORD_H */
