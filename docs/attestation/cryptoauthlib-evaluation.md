@@ -97,7 +97,7 @@ uses (`src/crypto/atecc608a/atecc.h`):
 |---|---|
 | `Wake` / `Sleep` | a zero byte written to address 0x00 at 100 kHz holds SDA low past the 60 us the part needs, then tWHI; no bit-banging |
 | `Read` | config zone, serial number, lock state |
-| `Write` | provisioning only, behind `tfwprov --commit`. `PrivWrite` has its opcode in the header and is never sent: `GenKey` makes the DeviceID key inside the element |
+| `Write` | provisioning only, behind `tfwprov --commit`. `PrivWrite` is never sent, and the header has no opcode for it: `GenKey` makes the DeviceID key inside the element |
 | `Lock` | provisioning only, irreversible |
 | `Nonce` + `GenKey` / `Sign` | DeviceID and the attestation signature |
 | `SHA` | HMAC mode: CDI = HMAC(UDS, H(firmware)) without the UDS leaving the element. SHA-256 mode: the hash of an element-tier tfw-boot |

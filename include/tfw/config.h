@@ -114,14 +114,20 @@
 #endif
 /* The operator-signature AUTH_CHALLENGE/AUTH_RESPONSE session -- issue #4.
  *
- * DEFAULT 0, turned on by the Makefile only for CRYPTO=atecc608a, the same
- * gate-by-file-selection shape as TFW_FEATURE_ALIAS_CERT just above and for a
- * related reason: the only software-tier primitive that could check an
- * external P-256/Ed25519 signature, ed25519-donna, does not fit this device
- * family (see docs/security/threat-model.md). A soft-tier or CRYPTO=none
- * image compiles in neither AUTH_CHALLENGE/AUTH_RESPONSE nor the gate they
- * would otherwise require on reserved-region EEPROM_READ -- an accepted gap on
- * those tiers, not a hidden one. */
+ * DEFAULT 0. mk/firmware.mk (AUTH_DEFS) turns it on, from the tier and the
+ * board together:
+ *   atecc608a, auto, optiga   on, unless the board's board_profile.h says 0,
+ *                             as the ATmega328P's does
+ *   a tier the architecture   on only when the board's profile.mk lists
+ *   provides (the ESP32's)    AUTH_SESSION in BOARD_FEATURES_ON, as
+ *                             esp32p4-poe's does
+ *   soft, none                off
+ *
+ * An image without it answers TFW_ERR_UNKNOWN_CMD to both commands, and the
+ * operations the session gates, reserved-region EEPROM_READ among them, are
+ * not gated by it. tfw-boot's software P-256 verifier (BOOT_SIG=p256-soft)
+ * checks images and opens no session. docs/security/threat-model.md lists the
+ * gated operations and states the accepted gap. */
 #ifndef TFW_FEATURE_AUTH_SESSION
 #define TFW_FEATURE_AUTH_SESSION 0
 #endif
@@ -326,11 +332,12 @@
 /* EEPROM a bootloader keeps ABOVE the reserved end (include/tfw/boot.h's
  * TFW_BOOT_EE_LEN, the wire's EEPROMReservedEnd), which EEPROM_WRITE refuses
  * as it refuses the reserved span itself and EEPROM_READ gates the same way. A
- * board whose bootloader keeps state there names the range. The ATmega2560
- * names none since the end moved to 0x140 (#125): its swap journal and confirm
- * request now lie below it. The mps2-an500 and mps2-an505 A/B builds name
- * [0x0E0, 0x0F5), their swap record, below the end (their board_profile.h).
- * The rest say nothing and get an empty
+ * board whose bootloader keeps state there names the range, and no board keeps
+ * any there today. The mps2-an500 and mps2-an505 A/B builds name one all the
+ * same, [0x0E0, 0x0F5), where their swap record and confirm request start
+ * (their board_profile.h); it lies below the end, so it refuses nothing more.
+ * The ATmega2560's swap journal and confirm request lie below the end too, and
+ * it names none. A board that says nothing gets an empty
  * range at the reserved end, which the block's own check already covers, so the test
  * folds away; an empty range at 0 would be a comparison against zero that
  * -Wtype-limits rejects. Read only where include/tfw/boot.h is in scope. */

@@ -221,10 +221,10 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 # `make bootloader-candidate` builds and sizes a row before it joins (below).
 #
 #   328P / 32U4  4 KB section  element hash + element verify, no OTA in boot
-#   328P         4 KB section  the same plus the store: the copy and the
-#                              activation's signature check, no PREV restore and
-#                              no confirm (BOOT_PREV=0, owner queue 176 (a));
-#                              measured 1498 bytes over: not a supported row
+#                              or the external store: the 328P's store row does
+#                              not fit, even with the copy and the activation's
+#                              signature check alone, no PREV restore and no
+#                              confirm (BOOT_PREV=0), so it is not a row
 #   2560         8 KB section  the same, plus OTA in boot or the external store
 #   mps2-an505   32 KB region  soft hash + P-256 in software, no OTA, no store
 #                              (#161, QEMU's Cortex-M33; mk/arch/cortex-m.mk);
@@ -255,43 +255,35 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 #                              its writes go through the boot ROM's flash
 #                              driver (boot/hal/cortex-m/mcxn94x/mcxn_flash.c)
 #   frdm-mcxn947 enclave row   the same with the CDI in the ELS (#426 slice 5,
-#                              boot_els.c); not yet measured, no Arm toolchain
-#                              in the lane that added it
+#                              boot_els.c)
 #
-# The MPS2 OTA, store and A/B rows are not yet measured: no lane that added
-# them had an Arm toolchain, so their bytes used are this target's first run.
-#
-# Flash used, avr-gcc 14.2.0 with ARCH_BOOT_OPT_CFLAGS (issue #75): 328P 3 746,
-# 32U4 3 816, 2560 3 906; 2560 with OTA (session, swap-move, trial) 7 666, was
-# 8 190; 2560 with the store 6 256.
+# The measured sizes of the AVR rows and of the mps2-an505 base row are in
+# docs/ota/engineering.md, the table of the split gate. This target prints the
+# size of every row it builds.
 #
 # The last field is BOOT_STORE. The 2560 with both OTA and the store does not
-# fit (8 916 / 8 192 on the element tier with ARCH_BOOT_OPT_CFLAGS; 9 616 at
-# c319f07 without), so it is not a row, and each image takes one update path
-# (#52): the gate below refuses the pair by name.
+# fit, so it is not a row, and each image takes one update path (#52): the gate
+# below refuses the pair by name.
 #
 # The soft tier (#130) has no row without a signature check: every image is
-# verified on every row (CA m453, owner item 79). An unverified OTA image is
-# remote code execution. docs/dice-attestation/architecture.md, "The soft
-# tfw-boot", has the design and the measurements.
+# verified on every row. An unverified OTA image is remote code execution.
+# docs/dice-attestation/architecture.md, "The soft tfw-boot", has the design and
+# the measurements.
 #
 # Soft rows, BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft at the default
-# UECC_OPT, measured by lane-verify at 935494f with ld's own overflow message:
+# UECC_OPT, on the AVR boards:
 #
-#   2560, no OTA, no store   fits, 8 190 / 8 192 -- 2 bytes spare. A row.
-#                            8 064 / 8 192 with the DeviceID seed, after #173's
-#                            rewrites and BOOT_SIG_OPT_CFLAGS (avr-gcc 14.2).
-#   2560 with the store      2 680 bytes over. Not a row.
-#   2560 with OTA            3 836 bytes over. Not a row.
-#   328P, no OTA, no store   4 030 bytes over. Not a row.
+#   2560, no OTA, no store   fits. A row.
+#   2560 with the store      does not fit. Not a row.
+#   2560 with OTA            does not fit. Not a row.
+#   328P, no OTA, no store   does not fit. Not a row.
 #   32U4                     not a row.
 #
-# The 2560's store and OTA rows shed OTA, never verification (CA m467): with
-# OTA shed they are the base row.
+# A soft image that does not fit gives up OTA or the store, never the signature
+# check.
 #
-# A row that stops fitting is a build failure here, which is the point: the
-# margin on a 4 KB part is 1 728 bytes and it is the kind of thing that
-# disappears one commit at a time.
+# A row that stops fitting is a build failure here, which is the point: a margin
+# this small disappears one commit at a time.
 BOOT_SUPPORTED := \
   atmega328p:atecc608a:atecc608a:atecc608a:0:0 \
   atmega32u4:atecc608a:atecc608a:atecc608a:0:0 \
@@ -733,9 +725,9 @@ $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate: test/unit/boot/test_boot_hal_esp32_
 	   -Itools/suit-emit -Isrc/third_party/micro-ecc -DCONFIG_IDF_TARGET_ESP32P4=0 \
 	   $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The same over the host eFuse simulation tier (#618 slice 11, owner ruling
-# 1881) with TFW_L0_FUSE_FLOOR=1: tfw_l0_fuse_floor_read and layer 0's floor
-# store read the simulated secure version; no fuse on a board is burned.
+# The same over the host eFuse simulation tier (#618) with TFW_L0_FUSE_FLOOR=1:
+# tfw_l0_fuse_floor_read and layer 0's floor store read the simulated secure
+# version; no fuse on a board is burned.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse
 $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse: test/unit/boot/test_boot_hal_esp32_mutate.c \
         $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_fuse.c boot/hal/esp32/l0_floor_store.c \
