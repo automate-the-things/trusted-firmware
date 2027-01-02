@@ -94,6 +94,17 @@ class SuitRules(unittest.TestCase):
         self.assertLess(envelope.find(self.sig.read_bytes()),
                         envelope.find(self.pq_sig.read_bytes()))
 
+    def test_a_signature_file_may_have_a_space_in_its_name(self):
+        one = f"SUIT_SIG={self.file('es256 of image.sig', os.urandom(64))}"
+        two = f"SUIT_SIG_PQ={self.file('pq of image.sig', os.urandom(1776))}"
+        self.assert_wrote(self.run_make("hybrid", "suit-tbs"),
+                          "suit-manifest", "suit-tbs", "suit-tbs-pq")
+        self.assert_wrote(self.run_make("hybrid", "suit-envelope", one, two), *OUTPUTS)
+        self.assert_wrote(self.run_make("classical", "suit-tbs"),
+                          "suit-manifest", "suit-tbs", "suit")
+        self.assert_wrote(self.run_make("classical", "suit-envelope", one),
+                          "suit-manifest", "suit-tbs", "suit")
+
     def test_a_classical_board_drops_a_hybrid_builds_second_file(self):
         self.assert_wrote(self.run_make("hybrid", "suit-tbs"),
                           "suit-manifest", "suit-tbs", "suit-tbs-pq")

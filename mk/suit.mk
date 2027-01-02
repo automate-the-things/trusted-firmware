@@ -70,7 +70,8 @@ suit-envelope: $(SUIT_EMIT_BIN)
 	  echo "suit-envelope: name go-xkms's signature over $(SUIT_OUT).suit-tbs: SUIT_SIG=<file>"; \
 	  exit 1; \
 	fi
-	@$(SUIT_EMIT_BIN) envelope $(SUIT_OUT).suit-manifest $(SUIT_SIG) $(SUIT_OUT).suit $(SUIT_SIG_PQ)
+	@$(SUIT_EMIT_BIN) envelope $(SUIT_OUT).suit-manifest "$(SUIT_SIG)" $(SUIT_OUT).suit \
+	   $(if $(SUIT_SIG_PQ),"$(SUIT_SIG_PQ)")
 	@echo "  $(SUIT_OUT).suit"
 
 .PHONY: suit-tbs suit-envelope
