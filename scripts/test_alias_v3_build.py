@@ -2347,13 +2347,7 @@ class AliasV3BuildTest(unittest.TestCase):
         p = self._make("coswid-ref", _BOARD, ok=False)
         self.assertNotEqual(0, p.returncode)
         self.assertIn("ALIAS_UCCS_V3=1", p.stdout + p.stderr)
-        psa = os.path.join(self.build, "tfm-include")
-        os.makedirs(os.path.join(psa, "psa"))
-        open(os.path.join(psa, "psa", "client.h"), "w").close()
-        for args, why in ((("BOARD=mps2-an505", "TFM_NS=1", "TFM_NS_INCLUDE=" + psa, "TFM_NS_CODE_START=0x00100000",
-                            "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000",
-                            "TFM_NS_DATA_SIZE=0x00040000"), "secure DICE partition"),
-                          (("BOARD=esp32-qemu", "CRYPTO=none"), "no alias certificate builder"),
+        for args, why in ((("BOARD=esp32-qemu", "CRYPTO=none"), "no alias certificate builder"),
                           # Review #1644 item 7: refused while make parses, so
                           # no Cortex-M toolchain is needed to see it.
                           (("BOARD=nucleo-h563zi", "TZ=1"), "the TZ=1 split build"),
@@ -2362,17 +2356,6 @@ class AliasV3BuildTest(unittest.TestCase):
                 p = self._make("-n", "firmware", "ALIAS_UCCS_V3=1", *args, ok=False)
                 self.assertNotEqual(0, p.returncode)
                 self.assertIn(why, p.stderr)
-        # Review #1645 round 5: the TF-M secure image's entry points, whose
-        # partition links alias_tmpl_v1.c from its own CMake list, refuse
-        # version 3 on a board whose firmware passes every check above; the
-        # same targets without it still expand.
-        tfm = ("BOARD=stm32h573i-dk", "CRYPTO=stm32h5")
-        for goal in ("tfm-secure", "tfm-secure-dev"):
-            with self.subTest(goal=goal):
-                p = self._make("-n", goal, "ALIAS_UCCS_V3=1", *tfm, ok=False)
-                self.assertNotEqual(0, p.returncode)
-                self.assertIn(goal + ": ALIAS_UCCS_V3=1: the TF-M secure partition", p.stderr)
-                self._make("-n", goal, *tfm)
         # Review #1645 round 7: the split images' entry points refuse it too,
         # without TZ=1, on a board and tier whose firmware carries version 3.
         tz = ("BOARD=mps2-an505", "CRYPTO=atecc608a", "I2C=1")
@@ -2386,6 +2369,58 @@ class AliasV3BuildTest(unittest.TestCase):
                 # Cortex-M toolchain, which this host may not have).
                 p = self._make("-n", goal, *tz, ok=False)
                 self.assertNotIn("ALIAS_UCCS_V3", p.stdout + p.stderr)
+
+    def test_the_secure_images_build_takes_the_boards_claims_set(self):
+        # The board's default tier links no alias builder of its own: the
+        # partition mints, so only the board's own firmware is refused there.
+        board = "BOARD=stm32h573i-dk"
+        for goal in ("tfm-secure", "tfm-secure-dev"):
+            with self.subTest(goal=goal):
+                self.assertIn(' --uccs-v3 "stm32h573i-dk" ',
+                              self._make("-n", goal, "ALIAS_UCCS_V3=1", board).stdout)
+                self.assertNotIn("--uccs-v3", self._make("-n", goal, board).stdout)
+                p = self._make("-n", goal, "firmware", "ALIAS_UCCS_V3=1", board, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("no alias certificate builder", p.stderr)
+
+    def _non_secure(self, goal, *args, work="work", out=None, ok=True):
+        """make -n of the non-secure image's own build, as tfm-ns-bin runs it
+        under the image directory's lock, with stand-in cross tools."""
+        include, tools = os.path.join(self.build, "inc"), os.path.join(self.build, "tools")
+        if not os.path.isdir(tools):
+            os.makedirs(os.path.join(include, "psa"))
+            open(os.path.join(include, "psa", "client.h"), "w").close()
+            os.makedirs(tools)
+            for tool in ("gcc", "objcopy", "size"):
+                os.symlink("/bin/true", os.path.join(tools, "arm-none-eabi-" + tool))
+        work = os.path.join(self.build, work)
+        out = os.path.join(work, out or "tfw-ns")
+        args = ("BOARD=mps2-an505", "TFM_NS=1", "TFM_NS_INCLUDE=" + include, "TFM_NS_CODE_START=0x00100000",
+                "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000", "TFM_NS_DATA_SIZE=0x00040000",
+                "TFM_WORK=" + work, "TFM_NS_OUT=" + out,
+                "TFM_NS_LIBS=%s/veneers.o %s/api.o" % (work, out), *args)
+        env = {"PATH": tools + os.pathsep + os.environ["PATH"]}
+        target = self._make("tfm-ns-target", *args, env=env).stdout.strip()
+        env["TFW_ALIAS_V3_LOCKED"] = os.path.join(os.path.dirname(target), "build.lock")
+        return self._make("-n", goal, *args, ok=ok, env=env), target
+
+    def test_the_non_secure_image_gets_an_id_header_and_mints_nothing(self):
+        p, target = self._non_secure("firmware", "ALIAS_UCCS_V3=1")
+        self.assertIn(self._header(os.path.dirname(target)), p.stdout)
+        self.assertNotIn("alias_tmpl_v3", p.stdout)
+        self.assertNotIn("TFW_ALIAS_TMPL_HEADER", p.stdout)
+        # Its reference is the signed image's, which this build does not see.
+        self.assertNotIn("--from-header", p.stdout)
+        p, _ = self._non_secure("coswid-ref", "ALIAS_UCCS_V3=1")
+        self.assertIn("run make tfm-ns-image", p.stdout)
+        self.assertNotIn("--from-header", p.stdout)
+
+    def test_the_non_secure_images_identity_names_no_work_directory(self):
+        show = ("ALIAS_UCCS_V3=1", "--eval", "tfw-id: ; $(info $(ALIAS_V3_IDENTITY))", )
+        texts = [self._non_secure("tfw-id", *show, work=w, out=o)[0].stdout
+                 for w, o in (("work", None), ("other", None), ("work", ".update.a1b2c3"))]
+        self.assertIn(" tfm/veneers.o tfm-ns/api.o", texts[0])
+        self.assertEqual([texts[0]] * 2, texts[1:])
 
 
 class AliasV3ToolsTest(unittest.TestCase):

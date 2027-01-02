@@ -1807,13 +1807,15 @@ $(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/
 # The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
 # own development inputs over the soft provider, never a copied constant.
 TFM_SMOKE_EXPECTED := $(HOST_DIR)/tfm_smoke/tfw_dice_smoke_expected.h
-$(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm/dice_inputs_dev.c \
-                                src/tz/dice_core.c src/tz/dice_crypto_soft.c \
-                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
-                                src/core/reader.c src/core/writer.c \
-                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
-                                $(HOST_DIR)/uECC.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -DTFW_SMOKE_HASHES=1 -o $@ $^ $(EXTRA_LDFLAGS)
+TFM_EXPECTED_SRCS := test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm/dice_inputs_dev.c \
+                     src/tz/dice_core.c src/tz/dice_crypto_soft.c \
+                     src/caps/alias.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                     src/core/reader.c src/core/writer.c \
+                     src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                     $(HOST_DIR)/uECC.o
+TFM_EXPECTED_CC = $(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft
+$(HOST_DIR)/tfm_smoke_expected: $(TFM_EXPECTED_SRCS) src/caps/alias_tmpl_v1.c | $(HOST_DIR)
+	@$(TFM_EXPECTED_CC) -DTFW_SMOKE_HASHES=1 -o $@ $^ $(EXTRA_LDFLAGS)
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
 	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
@@ -1822,6 +1824,23 @@ tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
 # The same values for one signed non-secure image, whose hash the evidence carries: written beside the image, for each run anew.
 TFM_IMAGE_EXPECTED := tfw_dice_image_expected.h
+# Under ALIAS_UCCS_V3=1 the request carries version 3's claims set (#1555), with the secure image's hash beside the non-secure one's: the
+# program is built anew against the headers and the board number the secure image was built with (TFM_WORK/alias-v3, scripts/tfm-build.sh),
+# and as that image without the host's own board profile, which names another number.
+TFM_V3_ID = $(TFM_WORK)/alias-v3
+TFM_EXPECTED_V3_CC = $(TFM_EXPECTED_CC) -UTFW_BOARD_HEADER -DTFW_SMOKE_HASHES=2 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_s.h"' -I"$(TFM_V3_ID)" @"$(TFM_V3_ID)/cflags" \
+  $(TFM_EXPECTED_SRCS) $(TFW_V3_S_SRCS) $(EXTRA_LDFLAGS)
+ifeq ($(ALIAS_UCCS_V3),1)
+tfm-image-expected: $(TFM_EXPECTED_SRCS) $(TFW_V3_S_SRCS)
+	@[ -f "$(TFM_SIGNED)" ] || { echo "$@: name the signed non-secure image: TFM_SIGNED=<file>" >&2; exit 1; }
+	@[ -f "$(TFM_V3_ID)/alias_v3_id.h" ] || { echo "$@: $(TFM_WORK) holds no secure image that mints version 3: build it with ALIAS_UCCS_V3=1" >&2; exit 1; }
+	@d=$$(cd "$$(dirname "$(TFM_SIGNED)")" && pwd) && \
+	 ns=$$(python3 -B scripts/tfm-image-hash.py "$(TFM_SIGNED)") && \
+	 s=$$(python3 -B scripts/tfm-image-hash.py "$(TFM_WORK)/build/bin/tfm_s_signed.bin") && \
+	 t=$$(mktemp -d "$${d:?}/$(TFM_IMAGE_EXPECTED).XXXXXX") && trap 'rm -rf "$${t:?}"' EXIT && \
+	 $(TFM_EXPECTED_V3_CC) -o "$${t:?}/expected" && "$${t:?}/expected" "$$ns" "$$s" > "$${t:?}/h" && \
+	 mv -f "$${t:?}/h" "$${d:?}/$(TFM_IMAGE_EXPECTED)" && echo "$@: $$d/$(TFM_IMAGE_EXPECTED)"
+else
 ## tfm-image-expected: never run; the expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest under TF-M for the signed non-secure image TFM_SIGNED=<file>, as a header beside it
 tfm-image-expected: $(HOST_DIR)/tfm_smoke_expected
 	@[ -f "$(TFM_SIGNED)" ] || { echo "$@: name the signed non-secure image: TFM_SIGNED=<file>" >&2; exit 1; }
@@ -1830,6 +1849,7 @@ tfm-image-expected: $(HOST_DIR)/tfm_smoke_expected
 	 t=$$(mktemp "$${d:?}/$(TFM_IMAGE_EXPECTED).XXXXXX") && { \
 	   $< "$$hash" > "$${t:?}" && mv -f "$${t:?}" "$${d:?}/$(TFM_IMAGE_EXPECTED)" && \
 	   echo "$@: $$d/$(TFM_IMAGE_EXPECTED)" || { rm -f "$${t:?}"; exit 1; }; }
+endif
 .PHONY: tfm-smoke-expected tfm-image-expected
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
 # The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's

@@ -60,6 +60,8 @@ FWHASH_SIZE ?= $(FLASH_TOTAL)
 # sealed image, $(ESP_OUT)/trusted-firmware.coswid, with "fw" the SHA-256 layer 0 measures
 # (ESP_V3_AFTER_SEAL, mk/arch/esp32-targets.mk), and coswid-ref on such a board stops with
 # firmware's own message, which names esp32-build.
+# Under TFM_NS=1 TF-M's boot loader states the signed image's hash, never the HEX's: make
+# tfm-ns-image writes that reference beside the signed image, and none is written here.
 REF_COSWID ?= python3 -B scripts/ref_coswid.py
 .PHONY: coswid-ref
 ifeq ($(ALIAS_UCCS_V3),1)
@@ -81,7 +83,10 @@ endif
 # A stale reference is removed only when it is a regular file (review #1645 round 5): a FIFO, a
 # device, a directory or a symbolic link at its path is what the writer refuses, and stays as it is.
 REF_COSWID_DROP = if [ -f $@ ] && [ ! -L $@ ]; then rm -f $@; fi
-ifeq ($(ALIAS_V3_OUTER),)
+ifeq ($(TFM_NS),1)
+$(TARGET).coswid: FORCE
+	@echo "coswid-ref: under TFM_NS=1 the evidence carries the signed image's hash, so its reference is made from that image: run make tfm-ns-image" >&2; exit 1
+else ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
 $(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
 	@$(if $(APP_NAME),if [ -z "$$TFW_APP_EVIDENCE_REF" ]; then echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; $(REF_COSWID_DROP); exit 1; fi)
