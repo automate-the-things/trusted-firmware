@@ -90,7 +90,7 @@ class NsRows(unittest.TestCase):
         (api / "image_signing" / "scripts").mkdir(parents=True)
         tfm.write(str(api / "interface" / "include" / "psa" / "client.h"), "")
         self.target = self.work / "tf-m" / "platform" / "ext" / "target"
-        tfm.write(str(self.target / tfm.PLATFORM / "partition" / "region_defs.h"), REGION_DEFS)
+        tfm.write(str(self.target / tfm.PLATFORM / "include" / "region_defs.h"), REGION_DEFS)
         for name, text in needs.SOURCES.items():
             self.secure_source(name, text)
 
