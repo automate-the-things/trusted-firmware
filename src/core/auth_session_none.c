@@ -1,21 +1,20 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The no-session stub, linked instead of auth_session.c on the soft and
- * CRYPTO=none tiers -- issue #4's owner ruling. AUTH_CHALLENGE/AUTH_RESPONSE
- * are not compiled into either tier at all (mk/firmware.mk's AUTH_DEFS
- * leaves them out of commands.def), so tfw_auth_cmd_challenge/_response are
- * never referenced and --gc-sections drops them from this file's object
- * entirely if they were
- * ever pulled in; only tfw_auth_session_init and tfw_auth_gate are called
- * unconditionally, from main.c and from storage.c respectively, which
- * is why those two stay real symbols here.
+ * The operator session (issue #4) for an image that has none, linked instead
+ * of auth_session.c. mk/firmware.mk picks it for:
+ *   - the soft and none tiers, always;
+ *   - the atecc608a, auto and optiga tiers, on a board whose profile turns
+ *     AUTH_SESSION off (the ATmega328P's);
+ *   - a tier the architecture provides (the ESP32's hmac-p256), unless the
+ *     board's BOARD_FEATURES_ON names AUTH_SESSION.
+ * Such an image does not compile AUTH_CHALLENGE and AUTH_RESPONSE in, so a
+ * host has no way to open a session.
  *
- * tfw_auth_gate() answers TFW_OK always. That is not an oversight: the owner
- * ruling for issue #4 is that reserved-EEPROM reads are NOT gated on these tiers, because the only element-free primitive that
- * could gate them (ed25519-donna) does not fit this device family -- see
- * docs/security/threat-model.md for the accepted-gap statement and
- * changelog.d/ for the measurement that ruled it out.
+ * tfw_auth_gate() therefore answers TFW_OK always: a gate that refused would
+ * refuse every host for ever. What the session gates elsewhere is open here to
+ * any peer on the link. docs/security/threat-model.md ("What it does not
+ * defend against, today") states that accepted gap.
  */
 #include "auth_session.h"
 
