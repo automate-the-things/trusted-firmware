@@ -38,16 +38,16 @@ SPE = tfm.SPE_CONFIG + "".join(f'set({kv} CACHE STRING "")\n' for kv in (
     "MCUBOOT_IMAGE_VERSION_NS 0.0.0+0", "MCUBOOT_ALIGN_VAL 1", "BL2_HEADER_SIZE 0x400",
     "MCUBOOT_SECURITY_COUNTER_NS 1", "MCUBOOT_ENC_KEY_LEN 128", "MCUBOOT_S_IMAGE_MIN_VER 0.0.0+0"))
 
-# A link's output is its command line; a compile's is empty.
+# The output of a link, and of a compile, is its command line.
 GCC = """#!/bin/bash
-out= link=1
+out=
 for a in "$@"; do
-	case $a in '-###' | -v | -print-prog-name=*) exit 0 ;; -c) link= ;; esac
+	case $a in '-###' | -v | -print-prog-name=*) exit 0 ;; esac
 done
 case $# in 0 | 1) echo 13.2.1; exit 0 ;; esac
 while [ $# -gt 0 ]; do [ "$1" != -o ] || out=$2; args+=" $1"; shift; done
 [ -n "$out" ] || exit 0
-if [ -n "$link" ]; then echo "$args" >"${out:?}"; else : >"${out:?}"; fi
+echo "$args" >"${out:?}"
 """
 
 
@@ -162,6 +162,30 @@ class NsRows(unittest.TestCase):
                 # The MAC's driver, and TF-M's clock and DICE client.
                 for source in ("hal_eth_mac", "hal_clock_tfm", "dice_client_psa"):
                     self.assertIn(f"/{source}.o", image)
+
+    def test_the_random_words_are_tf_ms_only_in_the_image_it_boots(self):
+        rc, out = self.make()
+        self.assertEqual(rc, 0, out)
+        row = self.signed()[0].read_text()
+        plain = self.dir / "plain"
+        tfm.write(str(self.stub / "image.hex"), ihex(0x08008000, b"image"))  # tfw-boot's application slot
+        rc, out = self.make("ETH_MAC=1", "TFM_NS=0", f"BUILD_DIR={plain}", goal="firmware")
+        self.assertEqual(rc, 0, out)
+        own = next(plain.rglob("*.elf")).read_text()
+        for image, linked, left_out in ((row, ("hal_rng_psa", "tfm_crypto_api"), ("hal_rng",)),
+                                        (own, ("hal_rng",), ("hal_rng_psa", "tfm_crypto_api"))):
+            with self.subTest(linked=linked):
+                self.assertEqual([s for s in linked + left_out if f"/{s}.o" in image], list(linked))
+
+    def test_what_includes_tf_ms_psa_crypto_h_is_compiled_as_its_client(self):
+        """Without these TF-M v2.3.1's installed header stops on a file its install leaves out."""
+        rc, out = self.make()
+        self.assertEqual(rc, 0, out)
+        for name in ("hal_rng_psa.o", "tfm_crypto_api.o"):
+            compiled = next(self.dir.rglob(name)).read_text()
+            for flag in ("-DTFM_PSA_CRYPTO_CLIENT_ONLY", "-DPLATFORM_DEFAULT_CRYPTO_KEYS",
+                         '-DTF_PSA_CRYPTO_CONFIG_FILE="mbedtls/tf_psa_crypto_config.h"'):
+                self.assertIn(f" {flag} ", compiled, name)
 
     def test_a_row_over_its_budget_fails_the_target(self):
         for what, size in (("FLASH", {"flash": 131073}), ("RAM", {"ram": 65537})):
