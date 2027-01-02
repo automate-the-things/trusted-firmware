@@ -19,9 +19,10 @@
  * integer; hwmodel is the caller's 3 bytes, the go-xkms EAT profile's value
  * (its section 3): the board number, 16-bit big-endian, then the crypto tier;
  * measurements holds ONE evidence CoSWID whose file item holds one file-entry
- * per layer: "fw" always, "app" when the image has one. One layer is the bare
- * file-entry and two an array of them, RFC 9393's one-or-more (an array of
- * one is not valid). On an image with an HSM, submods (266) carries the
+ * per layer: "fw" always, "app" when the image has one, and "s", the secure
+ * image under TF-M, when the secure side writes the set. One layer is the bare
+ * file-entry and two or more an array of them, RFC 9393's one-or-more (an
+ * array of one is not valid). On an image with an HSM, submods (266) carries the
  * HSM's Detached Submodule Digest under "a6", as version 2 does (RFC 9711
  * section 4.2.18): the same 36 bytes, the same submodule name.
  *
@@ -62,6 +63,15 @@
     (70u + ((has_hsm) ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 8u +                \
      TFW_UCCS_V3_HEAD_LEN(TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)) +        \
      TFW_UCCS_V3_COSWID_LEN(has_app, ver_len))
+/* The same two lengths for an image under TF-M: one more file-entry, "s" (42),
+ * and, where the image has no application, the array head (1) the second entry
+ * brings. */
+#define TFW_UCCS_V3_COSWID_S_LEN(has_app, ver_len)                        \
+    (TFW_UCCS_V3_COSWID_LEN(has_app, ver_len) + ((has_app) ? 42u : (1u + 42u)))
+#define TFW_UCCS_V3_S_LEN(has_app, has_hsm, ver_len)                      \
+    (70u + ((has_hsm) ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 8u +                \
+     TFW_UCCS_V3_HEAD_LEN(TFW_UCCS_V3_COSWID_S_LEN(has_app, ver_len)) +      \
+     TFW_UCCS_V3_COSWID_S_LEN(has_app, ver_len))
 /* The UEID bstr's bytes: the map head is one byte, as in versions 1 and 2. */
 #define TFW_UCCS_V3_OFF_UEID    40u
 
@@ -80,6 +90,8 @@
  * firmware's SHA-256; app_hash the application's, or NULL for an image
  * without one (the layer set is the image's, never chosen per call). A
  * missing measurement in a layer the image has is passed as 32 zero bytes.
+ * s_hash is the secure image's own hash under TF-M, NULL for every other
+ * image; the secure side refuses to mint without it, and never passes zeros.
  * dsd is the HSM's Detached Submodule Digest, TFW_HSM_DSD_LEN bytes
  * (tfw_hsm_claims_dsd), taken fresh per call as in version 2; NULL on an
  * image without an HSM.
@@ -94,11 +106,12 @@ typedef struct {
     uint8_t        sw_version_len;
     const uint8_t *fw_hash;
     const uint8_t *app_hash;
+    const uint8_t *s_hash;
     const uint8_t *dsd;
 } tfw_uccs_v3_t;
 
-/* The length of the set p encodes: TFW_UCCS_V3_LEN for its layers, its HSM
- * and its version. */
+/* The length of the set p encodes: TFW_UCCS_V3_LEN, or TFW_UCCS_V3_S_LEN with
+ * "s", for its layers, its HSM and its version. */
 uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p);
 
 /*

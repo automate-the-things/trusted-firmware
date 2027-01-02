@@ -384,7 +384,7 @@ void test_csr_verifies_under_the_alias_key_only(void)
     uint8_t           digest[TFW_SHA256_LEN];
     const uint8_t    *sig;
     size_t            len;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, alias, NULL, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, alias, NULL, TFW_CRYPTO_SOFTWARE, NULL };
 
     init_core();
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_pub(alias));

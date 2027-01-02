@@ -156,6 +156,8 @@ type Vectors struct {
 	// The two layer sets in an image that keeps the security-event record.
 	V3FwHSMTBSDigest, V3FwHSMCert   []byte
 	V3AppHSMTBSDigest, V3AppHSMCert []byte
+	// The DICE partition's certificate under TF-M: "fw" and "s".
+	V3FwSTBSDigest, V3FwSCert []byte
 }
 
 // TestKey is the TEST DeviceID key.
@@ -177,7 +179,7 @@ func Derive(h []byte) (v *Vectors, err error) {
 	}()
 	in := map[string][]byte{}
 	for _, n := range []string{"TFWV_UCCS_NONCE", "TFWV_ALIAS_PUBKEY", "TFWV_ALIAS_SIG_PAD", "TFWV_UCCS", "TFWV_UCCS_V2", "TFWV_UCCS_V3_FW", "TFWV_UCCS_V3_FW_APP",
-		"TFWV_UCCS_V3_FW_HSM", "TFWV_UCCS_V3_FW_APP_HSM"} {
+		"TFWV_UCCS_V3_FW_HSM", "TFWV_UCCS_V3_FW_APP_HSM", "TFWV_UCCS_V3_FW_S"} {
 		b, err := defineBytes(h, n)
 		if err != nil {
 			return nil, err
@@ -232,6 +234,9 @@ func Derive(h []byte) (v *Vectors, err error) {
 	d3fh, d3ah := sha256.Sum256(tbs3fh), sha256.Sum256(tbs3ah)
 	v.V3FwHSMTBSDigest, v.V3AppHSMTBSDigest = d3fh[:], d3ah[:]
 	v.V3FwHSMCert, v.V3AppHSMCert = cert(tbs3fh, sig), cert(tbs3ah, sig)
+	tbs3fs := tbs(nonce, pub, tcb, in["TFWV_UCCS_V3_FW_S"])
+	d3fs := sha256.Sum256(tbs3fs)
+	v.V3FwSTBSDigest, v.V3FwSCert = d3fs[:], cert(tbs3fs, sig)
 
 	if err := check(v, key, tcb, d1[:]); err != nil {
 		return nil, err
@@ -254,7 +259,7 @@ func check(v *Vectors, key *ecdsa.PrivateKey, tcb, digest []byte) error {
 		return errors.New("the signature does not verify over the TBS")
 	}
 	for name, der := range map[string][]byte{"cert": v.Cert, "cert_pad": v.CertPad, "v2_cert": v.V2Cert, "v3_fw_cert": v.V3FwCert, "v3_fw_app_cert": v.V3AppCert,
-		"v3_fw_hsm_cert": v.V3FwHSMCert, "v3_fw_app_hsm_cert": v.V3AppHSMCert} {
+		"v3_fw_hsm_cert": v.V3FwHSMCert, "v3_fw_app_hsm_cert": v.V3AppHSMCert, "v3_fw_s_cert": v.V3FwSCert} {
 		c, err := x509.ParseCertificate(der)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -457,6 +462,8 @@ func SpliceHeader(h []byte, v *Vectors) ([]byte, error) {
 		{"TFWV_ALIAS_V3_FW_HSM_CERT", v.V3FwHSMCert, true},
 		{"TFWV_ALIAS_V3_FW_APP_HSM_TBS_DIGEST", v.V3AppHSMTBSDigest, false},
 		{"TFWV_ALIAS_V3_FW_APP_HSM_CERT", v.V3AppHSMCert, true},
+		{"TFWV_ALIAS_V3_FW_S_TBS_DIGEST", v.V3FwSTBSDigest, false},
+		{"TFWV_ALIAS_V3_FW_S_CERT", v.V3FwSCert, true},
 	} {
 		if h, err = replaceDefine(h, d.name, d.val); err != nil {
 			return nil, err

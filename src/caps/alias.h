@@ -40,6 +40,11 @@ typedef struct tfw_alias_parts {
      * at the mint. TFW_CRYPTO_SOFTWARE sets notSecure in the DiceTcbInfo flags;
      * every other tier leaves them clear. */
     tfw_crypto_tier_t tier;
+    /* Version 3's "s" layer, TFW_SHA256_LEN bytes: the secure image's own
+     * hash, for the certificate the DICE partition mints under TF-M. Only a
+     * template whose layer set has it reads it (alias_tmpl_v3_s.h), and that
+     * one mints nothing where it is NULL. */
+    const uint8_t *layer_s;
 } tfw_alias_parts_t;
 
 /*
@@ -117,6 +122,8 @@ tfw_status_t tfw_alias_measurement_for(const uint8_t *b,
  * hwmodel at the values the certificate last minted for the nonce b carried,
  * kept from that mint, and refuses exactly as tfw_alias_measurement_for does.
  * An image on version 1 or 2 keeps no layers, and gets the three NULL.
+ * layer_s is NULL in every image: the DICE partition alone has one, and it
+ * fills its parts itself (src/tz/dice_core.c).
  */
 tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p);
 

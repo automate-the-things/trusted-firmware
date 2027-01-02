@@ -86,7 +86,7 @@ static uint16_t reference_cert(uint8_t *buf, uint16_t cap, uint8_t digest[32],
 {
     uint8_t pub[64], seed[32], dev[32], got = 0u;
     uint16_t total = 0u, off = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE, NULL };
 
     /* The anchored chain: the alias key is the subject, the DeviceID key
      * signs the TBS. */
