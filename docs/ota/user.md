@@ -49,7 +49,17 @@ make image-seal BOARD=atmega2560 CRYPTO=<tier> IMAGE_SIG=<sig.bin>
 # build/release/atmega2560-<tier>.stream  what ota-stage sends
 # build/release/atmega2560-<tier>.region  the application region, for
 #                                         tfw-boot's serial session
+# build/release/atmega2560-<tier>.signatures.json  the signature class record
 ```
+
+The signature class record is read from the sealed stream. It has one entry
+for the trailer's signature and, where the stream carries an envelope, one for
+the manifest's: what it covers, its algorithm, and its class, `classical` or
+`hybrid`. The two signatures of a hybrid manifest are one entry,
+`ECDSA-SHA256+HSS-LMS`. The record does not say that a signature verifies: the
+sealer holds no public key, and the device checks. A stream that does not parse
+leaves no record. `image-seal classes <stream> <signatures.json>` writes the
+record of a stream on its own.
 
 On the `atecc608a` and `auto` tiers the board sets `OTA_MANIFEST := 1`
 (`boards/atmega2560/profile.mk`), so the stream carries the SUIT envelope,

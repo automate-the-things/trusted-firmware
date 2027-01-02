@@ -532,29 +532,30 @@ static void test_a_classical_board_takes_one_signature(void)
     TEST_ASSERT_EQUAL_STRING("", errbuf);
 }
 
-/* A file an earlier hybrid build left would be signed for a board that takes
- * no second signature. */
-static void test_a_classical_board_leaves_no_second_tbs_file(void)
+/* The path may be one typed by hand: the tool removes nothing it is given. */
+static void test_a_classical_board_refuses_a_second_tbs_file(void)
 {
-    const char *const s[]     = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs, p_tbs_pq };
-    const char *const stuck[] = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs, "/dev/null/x" };
+    const char *const s[] = { "suit-emit", "tbs", p_img, "9", p_man, p_tbs, p_tbs_pq };
 
     if (HYBRID || !bound()) { return; }
     fill_image(700u);
     put(p_img, img, 700u);
-
-    /* One that cannot be removed stops the step before it writes. */
-    TEST_ASSERT_EQUAL_INT(1, run_strs(7, stuck));
-    TEST_ASSERT_NOT_NULL(strstr(errbuf, "cannot remove /dev/null/x"));
-    TEST_ASSERT_FALSE(exists(p_man));
-
     put(p_tbs_pq, img, 56u);
-    TEST_ASSERT_EQUAL_INT(0, run_strs(7, s));
-    TEST_ASSERT_EQUAL_STRING("", errbuf);
-    TEST_ASSERT_FALSE(exists(p_tbs_pq));
-    expect_tbs(img, 700u, 9u);
-    TEST_ASSERT_EQUAL_INT(0, run_strs(7, s));
-    TEST_ASSERT_FALSE(exists(p_tbs_pq));
+
+    TEST_ASSERT_EQUAL_INT(1, run_strs(7, s));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, "takes one signature"));
+    TEST_ASSERT_NOT_NULL(strstr(errbuf, p_tbs_pq));
+    TEST_ASSERT_TRUE(exists(p_tbs_pq));
+    TEST_ASSERT_FALSE(exists(p_man));
+    TEST_ASSERT_FALSE(exists(p_tbs));
+}
+
+static void test_class_takes_no_other_argument(void)
+{
+    const char *const s[] = { "suit-emit", "class", p_img };
+
+    TEST_ASSERT_EQUAL_INT(0, run_strs(2, s));
+    TEST_ASSERT_EQUAL_INT(2, run_strs(3, s));
 }
 
 int main(void)
@@ -582,6 +583,7 @@ int main(void)
     RUN_TEST(test_a_hybrid_board_writes_two_tbs_files);
     RUN_TEST(test_a_hybrid_envelope_needs_both_signatures);
     RUN_TEST(test_a_classical_board_takes_one_signature);
-    RUN_TEST(test_a_classical_board_leaves_no_second_tbs_file);
+    RUN_TEST(test_a_classical_board_refuses_a_second_tbs_file);
+    RUN_TEST(test_class_takes_no_other_argument);
     return UNITY_END();
 }

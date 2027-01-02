@@ -47,17 +47,18 @@ ifeq ($(ALIAS_V3_OUTER),)
 ifeq ($(words $(sort $(filter suit-tbs image-tbs,$(MAKECMDGOALS)))),2)
 .NOTPARALLEL:
 endif
-# The tool is this board's, so it knows the signature class and make does not ask: a hybrid board's
-# writes the .suit-tbs-pq, a classical board's removes the one an earlier hybrid build left.
+# The tool is this board's, so it names the signature class: a hybrid board's writes the
+# .suit-tbs-pq, and for a classical board the one an earlier hybrid build left is removed.
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
 	  echo "  The manifest's sequence number must equal it, or the device refuses the image."; \
 	  exit 1; \
 	fi
-	@$(SUIT_REL_BIN_LOCKED); \
+	@$(SUIT_REL_BIN_LOCKED); class=$$($(SUIT_EMIT_BIN) class); pq="$(SUIT_OUT).suit-tbs-pq"; \
+	 if [ "$$class" != hybrid ]; then rm -f "$${pq:?}"; pq=; fi; \
 	 $(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs \
-	   $(SUIT_OUT).suit-tbs-pq
+	   $${pq:+"$$pq"}
 	@echo "  $(SUIT_OUT).suit-manifest"
 	@echo "  $(SUIT_OUT).suit-tbs"
 	@if [ -f "$(SUIT_OUT).suit-tbs-pq" ]; then echo "  $(SUIT_OUT).suit-tbs-pq"; fi
@@ -70,7 +71,8 @@ suit-envelope: $(SUIT_EMIT_BIN)
 	  echo "suit-envelope: name go-xkms's signature over $(SUIT_OUT).suit-tbs: SUIT_SIG=<file>"; \
 	  exit 1; \
 	fi
-	@$(SUIT_EMIT_BIN) envelope $(SUIT_OUT).suit-manifest $(SUIT_SIG) $(SUIT_OUT).suit $(SUIT_SIG_PQ)
+	@$(SUIT_EMIT_BIN) envelope $(SUIT_OUT).suit-manifest "$(SUIT_SIG)" $(SUIT_OUT).suit \
+	   $(if $(SUIT_SIG_PQ),"$(SUIT_SIG_PQ)")
 	@echo "  $(SUIT_OUT).suit"
 
 .PHONY: suit-tbs suit-envelope
@@ -78,9 +80,10 @@ suit-envelope: $(SUIT_EMIT_BIN)
 # The trailer's to-be-signed bytes, and the signed images (row ota; ADR decision 2): what every tfw-boot row reads before it measures,
 # and what the application of a board that names TFM_OTA_SRCS in its profile.mk checks before MCUboot takes the image.
 IMAGE_SEAL_BIN  := $(BUILD_DIR)/tools/image-seal-$(BOARD)
-IMAGE_SEAL_SRCS := tools/image-seal/main.c tools/image-seal/seal.c \
+IMAGE_SEAL_SRCS := tools/image-seal/main.c tools/image-seal/seal.c tools/image-seal/classes.c src/core/suit.c \
                    boot/boot_image.c boot/boot_platform.c src/crypto/sha256.c \
                    src/proto/crc16.c src/proto/crc16_update.c
+IMAGE_SEAL_CLASS_SRCS := src/core/suit_sig_classical.c src/core/suit_sig_hybrid.c
 IMAGE_SEAL_ROW  := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # The bytes a board's stager takes: its store's staging area, or with no store the application region.
 IMAGE_SEAL_STAGE := $(if $(OTA_STORE),TFW_OTA_STORE_STAGE_LEN,TFW_BOOT_APP_SIZE)
@@ -88,13 +91,16 @@ IMAGE_SEAL_STAGE := $(if $(OTA_STORE),TFW_OTA_STORE_STAGE_LEN,TFW_BOOT_APP_SIZE)
 IMAGE_SEAL_REGION = $(SUIT_OUT).region
 IMAGE_SEAL_SUIT   = $(MANIFEST_SRCS)
 
-$(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) tools/image-seal/seal.h boot/boot_image.h include/tfw/boot.h \
+# One of the two class files is linked, as in the board's image: suit-emit, built for the board, names it.
+$(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) $(IMAGE_SEAL_CLASS_SRCS) $(SUIT_EMIT_BIN) \
+                   tools/image-seal/seal.h tools/image-seal/classes.h boot/boot_image.h include/tfw/boot.h \
                    src/core/suit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
 	@mkdir -p $(dir $@)
-	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
+	@class=$$($(SUIT_EMIT_BIN) class) || exit 1; \
+	 $(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Iboot -Isrc/core -Isrc/crypto -Isrc/proto -Itools/image-seal -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_SEAL_STAGE_LEN=$(IMAGE_SEAL_STAGE) \
-	   -o $@ $(IMAGE_SEAL_SRCS)
+	   -o $@ $(IMAGE_SEAL_SRCS) src/core/suit_sig_$$class.c
 # The headers it read, written by mk/ccdeps.sh ($(HOST_CC)).
 -include $(IMAGE_SEAL_BIN).d
 
@@ -131,10 +137,14 @@ image-seal: image-seal-row $(IMAGE_SEAL_BIN)
 	  echo "  and refuses a stream without one: make suit-tbs and suit-envelope first."; \
 	  exit 1; \
 	fi
+# The record of an earlier stream goes before this one is written, so none is left beside a stream it does not describe.
+	@rm -f "$(SUIT_OUT).signatures.json"
 	@$(IMAGE_SEAL_BIN) seal $(SUIT_OUT).bin $(SUIT_OUT).tbs $(IMAGE_SIG) \
 	   $(SUIT_OUT).stream $(IMAGE_SEAL_REGION) $(if $(IMAGE_SEAL_SUIT),$(SUIT_OUT).suit)
+	@$(IMAGE_SEAL_BIN) classes $(SUIT_OUT).stream $(SUIT_OUT).signatures.json
 	@echo "  $(SUIT_OUT).stream"
 	@echo "  $(IMAGE_SEAL_REGION)"
+	@echo "  $(SUIT_OUT).signatures.json"
 
 # The sealer's test, test/unit/test_image_seal.c: its trailer, signed as go-xkms signs, through tfw-boot's own tfw_boot_evaluate with the p256-soft backend.
 $(HOST_DIR)/test_image_seal: test/unit/test_image_seal.c tools/image-seal/seal.c \
@@ -144,10 +154,15 @@ $(HOST_DIR)/test_image_seal: test/unit/test_image_seal.c tools/image-seal/seal.c
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) $(UECC_HOST_DEFS) -Itools/image-seal \
 	   -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The sealer's command line, test/unit/test_image_seal_cli.c: main.c as make image-tbs and make image-seal run it, included into the suite (its main renamed), so it is a prerequisite and not linked on its own. Built twice: for the 2560, and for it as a hybrid board, whose envelope holds two signatures.
-$(HOST_DIR)/test_image_seal_cli_hybrid: IMAGE_SEAL_CLI_CLASS := -DTFW_SUIT_PQ_ALG=-46
-$(HOST_DIR)/test_image_seal_cli $(HOST_DIR)/test_image_seal_cli_hybrid: \
-        test/unit/test_image_seal_cli.c tools/image-seal/main.c tools/image-seal/seal.c \
+# The sealer's command line, test/unit/test_image_seal_cli.c, and its class record, test/unit/test_image_seal_classes.c: main.c as make image-tbs and make image-seal run it, included into the suite (its main renamed), so it is a prerequisite and not linked on its own. Each is built twice: for the 2560, and for it as a hybrid board, whose envelope holds two signatures.
+IMAGE_SEAL_CLI_TESTS        := $(HOST_DIR)/test_image_seal_cli $(HOST_DIR)/test_image_seal_classes
+IMAGE_SEAL_CLI_HYBRID_TESTS := $(IMAGE_SEAL_CLI_TESTS:%=%_hybrid)
+$(IMAGE_SEAL_CLI_HYBRID_TESTS): IMAGE_SEAL_CLI_CLASS := -DTFW_SUIT_PQ_ALG=-46
+$(IMAGE_SEAL_CLI_TESTS): $(HOST_DIR)/%: test/unit/%.c src/core/suit_sig_classical.c
+$(IMAGE_SEAL_CLI_HYBRID_TESTS): $(HOST_DIR)/%_hybrid: test/unit/%.c src/core/suit_sig_hybrid.c
+$(IMAGE_SEAL_CLI_TESTS) $(IMAGE_SEAL_CLI_HYBRID_TESTS): \
+        tools/image-seal/main.c tools/image-seal/seal.c \
+        tools/image-seal/classes.c src/core/suit.c \
         boot/boot_policy.c boot/boot_image.c boot/boot_platform.c boot/measure/measure_soft.c \
         boot/verify/verify_p256_soft.c src/crypto/sha256.c src/proto/crc16.c src/proto/crc16_update.c \
         test/mock/boot_hal_mock.c $(BOOT_TEST_DIR)/uecc.o $(HOST_DIR)/unity.o | $(HOST_DIR)

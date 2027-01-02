@@ -105,29 +105,41 @@ $(BOOT_BENCH).hex: $(BOOT_BENCH).elf
 boot-bench: $(BOOT_BENCH).hex
 	@echo "built $<: the bench key's public half in tfw_boot_p256_key, development only"
 
-## bench-sign: sign image-tbs's .tbs with the bench key, writing the r||s image-seal takes (development only)
-# On a hybrid board suit-tbs writes .suit-tbs-pq too, the manifest's bytes for the second signature: scripts/dev_hsslms.py signs it, under its own published seed and never BENCH_KEY.
+# $(call BENCH_ES256,<in>,<out>): the bench key's signature over the file <in>, r || s, to <out>.
+BENCH_ES256 = \
+  set -o pipefail; \
+  openssl dgst -sha256 -sign "$$BENCH_KEY" -out "$(2).der" "$(1)" || exit 1; \
+  set -- $$(openssl asn1parse -inform DER -in "$(2).der" | awk -F: '/ INTEGER / { print $$NF }'); \
+  rm -f "$(2).der"; \
+  if [ $$\# -ne 2 ]; then echo "bench-sign: openssl's signature is not two INTEGERs" >&2; exit 1; fi; \
+  rs=""; \
+  for v in "$$1" "$$2"; do \
+    v=$${v\#"$${v%%[!0]*}"}; \
+    if [ $${\#v} -gt 64 ]; then echo "bench-sign: an INTEGER of the signature is over 32 bytes" >&2; exit 1; fi; \
+    rs="$$rs$$(printf '%64s' "$$v" | tr ' ' 0)"; \
+  done; \
+  printf '%s' "$$rs" | basenc --base16 -d > "$(2)" || exit 1; \
+  echo "  $(2)"
+
+## bench-sign: sign what suit-tbs and image-tbs wrote, for suit-envelope and image-seal (development only)
+# Each file that is there: the manifest's .suit-tbs and the trailer's .tbs with the bench key. A hybrid board's .suit-tbs-pq, the manifest's bytes for the second signature, is signed by scripts/dev_hsslms.py, under its own published seed and never BENCH_KEY.
 bench-sign:
-	@$(BENCH_KEY_THERE); if [ ! -f $(SUIT_OUT).tbs ]; then \
-	   echo "bench-sign: there is no $(SUIT_OUT).tbs to sign: make image-tbs first" >&2; exit 1; \
+	@$(BENCH_KEY_THERE); \
+	 if [ ! -f $(SUIT_OUT).tbs ] && [ ! -f $(SUIT_OUT).suit-tbs ] && [ ! -f $(SUIT_OUT).suit-tbs-pq ]; then \
+	   echo "bench-sign: there is no $(SUIT_OUT).tbs, .suit-tbs or .suit-tbs-pq to sign: make image-tbs first, or make suit-tbs for a manifest" >&2; exit 1; \
 	 fi
-	@set -o pipefail; \
-	 openssl dgst -sha256 -sign "$$BENCH_KEY" -out $(SUIT_OUT).sig.der $(SUIT_OUT).tbs || exit 1; \
-	 set -- $$(openssl asn1parse -inform DER -in $(SUIT_OUT).sig.der | awk -F: '/ INTEGER / { print $$NF }'); \
-	 rm -f $(SUIT_OUT).sig.der; \
-	 if [ $$# -ne 2 ]; then echo "bench-sign: openssl's signature is not two INTEGERs" >&2; exit 1; fi; \
-	 rs=""; \
-	 for v in "$$1" "$$2"; do \
-	   v=$${v#"$${v%%[!0]*}"}; \
-	   if [ $${#v} -gt 64 ]; then echo "bench-sign: an INTEGER of the signature is over 32 bytes" >&2; exit 1; fi; \
-	   rs="$$rs$$(printf '%64s' "$$v" | tr ' ' 0)"; \
-	 done; \
-	 printf '%s' "$$rs" | basenc --base16 -d > $(SUIT_OUT).sig
-	@echo "  $(SUIT_OUT).sig"
-	@echo "  then: make image-seal BOARD=$(BOARD) CRYPTO=$(CRYPTO) IMAGE_SIG=$(SUIT_OUT).sig"
-	@if [ -f $(SUIT_OUT).suit-tbs-pq ]; then \
+	@pq=; if [ -f $(SUIT_OUT).suit-tbs-pq ]; then \
 	   python3 -B scripts/dev_hsslms.py sign $(SUIT_OUT).suit-tbs-pq $(SUIT_OUT).suit-sig-pq || exit 1; \
 	   echo "  $(SUIT_OUT).suit-sig-pq (HSS/LMS over the manifest, development only)"; \
+	   pq=" SUIT_SIG_PQ=$(SUIT_OUT).suit-sig-pq"; \
+	 fi; \
+	 if [ -f $(SUIT_OUT).suit-tbs ]; then \
+	   $(call BENCH_ES256,$(SUIT_OUT).suit-tbs,$(SUIT_OUT).suit-sig); \
+	   echo "  then: make suit-envelope BOARD=$(BOARD) CRYPTO=$(CRYPTO) SUIT_SIG=$(SUIT_OUT).suit-sig$$pq"; \
+	 fi
+	@if [ -f $(SUIT_OUT).tbs ]; then \
+	   $(call BENCH_ES256,$(SUIT_OUT).tbs,$(SUIT_OUT).sig); \
+	   echo "  then: make image-seal BOARD=$(BOARD) CRYPTO=$(CRYPTO) IMAGE_SIG=$(SUIT_OUT).sig"; \
 	 fi
 
 # The soft tier's UDS (boot/tier/cdi_soft.c's uds_slot): one per image, placed at provisioning.

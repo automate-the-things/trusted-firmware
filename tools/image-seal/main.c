@@ -11,15 +11,20 @@
  *       suit-emit assembled, if named, goes in the stream after the image.
  *       `-` for <region.out> is an image tfw-boot does not start: no region
  *       is written, and the envelope must be named
+ *   image-seal classes <stream> <signatures.json>
+ *       what each signature of the stream covers, its algorithm and its class
+ *       (classes.h). A stream that does not parse leaves no record
  *
  * Built per board: byte 6 is this build's TFW_BOARD_ID (the board's profile),
  * the id the board compares against. mk/suit.mk gives TFW_SEAL_STAGE_LEN, the
  * bytes the board's stager takes.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "classes.h"
 #include "seal.h"
 #include "suit.h"
 #include "tfw/config.h"
@@ -96,6 +101,10 @@ static int refused(tfw_status_t st)
 /* The image file, up to the region; tfw_seal_tbs bounds it by the trailer. */
 static uint8_t image[TFW_BOOT_APP_SIZE];
 
+/* The largest image with the largest envelope, its two length bytes and the
+ * padding to a page: no stream is longer. */
+#define STREAM_MAX (TFW_BOOT_APP_SIZE + 2u + TFW_SUIT_ENVELOPE_MAX + TFW_OTA_PAGE_MAX)
+
 static int cmd_tbs(char **argv)
 {
     uint8_t       tbs[TFW_BOOT_TR_SIGNED_LEN];
@@ -126,9 +135,7 @@ static int cmd_tbs(char **argv)
 
 static int cmd_seal(int argc, char **argv)
 {
-    /* The largest image with the largest envelope, its two length bytes and
-     * the padding to a page: no stream is longer. */
-    static uint8_t out[TFW_BOOT_APP_SIZE + 2u + TFW_SUIT_ENVELOPE_MAX + TFW_OTA_PAGE_MAX];
+    static uint8_t out[STREAM_MAX];
     uint8_t        tbs[TFW_BOOT_TR_SIGNED_LEN], sig[TFW_BOOT_SIG_LEN];
     uint8_t        trailer[TFW_BOOT_TRAILER_LEN];
     uint8_t        env[TFW_SUIT_ENVELOPE_MAX];
@@ -177,6 +184,34 @@ static int cmd_seal(int argc, char **argv)
     return spill(argv[6], out, TFW_BOOT_APP_SIZE);
 }
 
+static int cmd_classes(char **argv)
+{
+    static uint8_t stream[STREAM_MAX];
+    const char    *json = NULL;
+    size_t         len  = slurp(argv[2], stream, sizeof stream);
+    tfw_status_t   st;
+
+    /* Before the stream is judged: a record an earlier run left is not this
+     * stream's. */
+    if (remove(argv[3]) != 0 && errno != ENOENT) {
+        fprintf(stderr, "image-seal: cannot remove %s, which an earlier run left\n", argv[3]);
+        return 1;
+    }
+    if (len == 0u) {
+        return 1;
+    }
+    st = tfw_seal_classes(stream, (uint32_t)len, &json);
+    if (st != TFW_OK) {
+        fprintf(stderr, "image-seal: %s is no stream of this board, status %d\n", argv[2], (int)st);
+        return 1;
+    }
+    if (spill(argv[3], (const uint8_t *)json, strlen(json))) {
+        (void)remove(argv[3]);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 6 && strcmp(argv[1], "tbs") == 0) {
@@ -185,8 +220,12 @@ int main(int argc, char **argv)
     if ((argc == 7 || argc == 8) && strcmp(argv[1], "seal") == 0) {
         return cmd_seal(argc, argv);
     }
+    if (argc == 4 && strcmp(argv[1], "classes") == 0) {
+        return cmd_classes(argv);
+    }
     fprintf(stderr, "usage: image-seal tbs <image.bin> <image_version> <image_flags> <tbs.out>\n"
                     "       image-seal seal <image.bin> <tbs> <sig.bin> <stream.out> <region.out>"
-                    " [<envelope.suit>]\n");
+                    " [<envelope.suit>]\n"
+                    "       image-seal classes <stream> <signatures.json>\n");
     return 2;
 }

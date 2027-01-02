@@ -45,6 +45,12 @@ At a release, record its store-row image for the
 run `make boot-release-image RELEASE=<tag>` on the release's tree and commit the
 file when it differs from the newest recorded one.
 
+A released OTA stream goes out with its signature class record, the
+`.signatures.json` that `make image-seal` writes beside it. The record names
+the class of each signature, `classical` or `hybrid`
+([ADR](../ota/adr-ota-image-format-and-trust.md), decision 3, "Signature class
+per board").
+
 `DRY_RUN=1` runs every check, including the fetch, and prints the tags and the
 post-tag step without cutting or pushing anything.
 

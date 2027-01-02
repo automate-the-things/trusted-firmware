@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
 # The compiler. An output's header is <output>.h, made when a rule names it. -MMD writes the .d beside the output; -MM prints the rule and
-# compiles nothing, as mk/ccdeps.sh asks.
+# compiles nothing, as mk/ccdeps.sh asks. An output can be run, as a linked one can, and says nothing: image-seal's rule runs suit-emit.
 CC = """#!%s
 import os, sys
 args = sys.argv[1:]
@@ -35,6 +35,7 @@ if "-MM" in args:
 elif "-o" in args:
     out = args[args.index("-o") + 1]
     open(out, "w").close()
+    os.chmod(out, 0o755)
     with open(os.environ["STUB_LOG"], "a") as f:
         f.write(out + "\\n")
     if "-MMD" in args:

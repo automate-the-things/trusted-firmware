@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
-"""make suit-tbs and make suit-envelope, for both signature classes (make scripts-test).
+"""make suit-tbs, suit-envelope and image-seal, for both signature classes (make scripts-test).
 
 The rules and suit-emit are the real ones. The image is a stand-in: provenance-one,
 which builds it, is held (make -o) and its publisher file is written here, so no
@@ -9,6 +9,7 @@ compiler; each class has its own BUILD_DIR, and one REL_DIR is used by both.
 """
 
 import hashlib
+import json
 import os
 import pathlib
 import subprocess
@@ -21,6 +22,24 @@ CLASS = {"classical": "", "hybrid": " -DTFW_SUIT_PQ_ALG=-46"}
 IMAGE = b"the stand-in image"
 MAKE_ID = "stand-in-make"
 OUTPUTS = ("suit-manifest", "suit-tbs", "suit-tbs-pq", "suit")
+# The longest envelope is 2157 bytes of the limit's 2176 with a second signature of 1776
+# (test/unit/test_suit_hybrid.c), so 19 more is the longest signature that fits.
+PQ_SIG_FITS = 1776 + 2176 - 2157
+
+
+class EnvelopeLimit(unittest.TestCase):
+    def test_a_second_signature_too_long_for_the_limit_does_not_compile(self):
+        def compiled(sig_max):
+            return subprocess.run(
+                [os.environ.get("CC", "cc"), "-std=c11", "-fsyntax-only", "-Iinclude",
+                 "-Isrc/core", "-DTFW_SUIT_PQ_ALG=-46", f"-DTFW_SUIT_PQ_SIG_MAX={sig_max}u",
+                 "src/core/suit_sig_hybrid.c"],
+                cwd=ROOT, capture_output=True, text=True)
+        got = compiled(PQ_SIG_FITS)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        got = compiled(PQ_SIG_FITS + 1)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("fits TFW_SUIT_ENVELOPE_LIMIT", got.stderr)
 
 
 class SuitRules(unittest.TestCase):
@@ -93,6 +112,17 @@ class SuitRules(unittest.TestCase):
         self.assertLess(envelope.find(self.sig.read_bytes()),
                         envelope.find(self.pq_sig.read_bytes()))
 
+    def test_a_signature_file_may_have_a_space_in_its_name(self):
+        one = f"SUIT_SIG={self.file('es256 of image.sig', os.urandom(64))}"
+        two = f"SUIT_SIG_PQ={self.file('pq of image.sig', os.urandom(1776))}"
+        self.assert_wrote(self.run_make("hybrid", "suit-tbs"),
+                          "suit-manifest", "suit-tbs", "suit-tbs-pq")
+        self.assert_wrote(self.run_make("hybrid", "suit-envelope", one, two), *OUTPUTS)
+        self.assert_wrote(self.run_make("classical", "suit-tbs"),
+                          "suit-manifest", "suit-tbs", "suit")
+        self.assert_wrote(self.run_make("classical", "suit-envelope", one),
+                          "suit-manifest", "suit-tbs", "suit")
+
     def test_a_classical_board_drops_a_hybrid_builds_second_file(self):
         self.assert_wrote(self.run_make("hybrid", "suit-tbs"),
                           "suit-manifest", "suit-tbs", "suit-tbs-pq")
@@ -112,6 +142,34 @@ class SuitRules(unittest.TestCase):
         self.assert_refused(self.run_make("classical", "suit-envelope"), "SUIT_SIG=<file>")
         self.assert_wrote(self.run_make("classical", "suit-envelope", one),
                           "suit-manifest", "suit-tbs", "suit")
+
+    def seal(self, signature_class):
+        """The steps up to make image-seal, which writes the record."""
+        sigs = [f"SUIT_SIG={self.sig}"]
+        if signature_class == "hybrid":
+            sigs.append(f"SUIT_SIG_PQ={self.pq_sig}")
+        for goal, *args in (("suit-tbs",), ("suit-envelope", *sigs), ("image-tbs",),
+                            ("image-seal", f"IMAGE_SIG={self.sig}")):
+            got = self.run_make(signature_class, goal, *args)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn(f"{self.output('signatures.json')}\n", got.stdout)
+        return json.loads(self.output("signatures.json").read_text())["signatures"]
+
+    def test_image_seal_records_the_class_of_each_signature(self):
+        trailer = {"covers": "trailer", "algorithm": "ECDSA-SHA256", "class": "classical"}
+        self.assertEqual(self.seal("hybrid"), [
+            trailer,
+            {"covers": "manifest", "algorithm": "ECDSA-SHA256+HSS-LMS", "class": "hybrid"}])
+        self.assertEqual(self.seal("classical"), [
+            trailer,
+            {"covers": "manifest", "algorithm": "ECDSA-SHA256", "class": "classical"}])
+
+    def test_a_refused_seal_leaves_no_earlier_record(self):
+        self.seal("classical")
+        short = self.file("short.sig", os.urandom(63))
+        got = self.run_make("classical", "image-seal", f"IMAGE_SIG={short}")
+        self.assertNotEqual(got.returncode, 0, got.stdout)
+        self.assertFalse(self.output("signatures.json").exists())
 
 
 if __name__ == "__main__":
