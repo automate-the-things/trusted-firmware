@@ -40,6 +40,10 @@ uint8_t tfw_hal_uart_tx_try(uint8_t byte)
     return 1u;
 }
 
+static uint8_t uart_idle;
+
+uint8_t tfw_hal_uart_tx_idle(void) { return uart_idle; }
+
 /* --- fake listener ------------------------------------------------------- */
 static uint8_t  sent[2048];
 static unsigned sent_len;
@@ -83,6 +87,10 @@ void tfw_h5_wire_finish(void)
     tfw_h5_wire_drop();
 }
 
+static uint8_t acked;                   /* the peer has acknowledged all it was sent */
+
+uint8_t tfw_h5_wire_sent(void) { return acked; }
+
 static void uart_feed(const char *s)
 {
     uart_in_len = (unsigned)strlen(s);
@@ -105,6 +113,8 @@ void setUp(void)
     fake_ms = 1000u;
     send_room = 0xFFFFu;
     send_over = 0u;
+    uart_idle = 1u;
+    acked     = 1u;
     tfw_h5_wire_drop();
     /* Leave the link on the UART, as a fresh boot is. */
     uart_feed("x");
@@ -113,6 +123,54 @@ void setUp(void)
 }
 
 void tearDown(void) { }
+
+/* A reply TCP has not taken keeps the link busy though all sent before it is
+ * acknowledged; once taken, the link waits for its acknowledgement. */
+static void test_the_link_is_busy_until_a_reply_is_taken_and_acknowledged(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_idle());
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    send_room = 0u;
+    (void)tfw_link_tx_try('R', 0u);
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_link_tx_idle());
+
+    send_room = 1u;
+    acked     = 0u;
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(1, sent_len);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_link_tx_idle());
+    acked = 1u;
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_idle());
+}
+
+/* The bound runs beside the UART's own wait, not after it, and ends only the
+ * network's half: a byte still on the UART holds the answer past it. */
+static void test_the_network_bound_runs_beside_the_uart_wait(void)
+{
+    tfw_h5_wire_open();
+    acked     = 0u;
+    uart_idle = 0u;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_link_tx_idle());
+    fake_ms += TFW_H5_WIRE_TX_STALL_MS;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_link_tx_idle());
+    uart_idle = 1u;
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_idle());
+}
+
+/* With no connection the link is as idle as its UART. */
+static void test_with_no_connection_the_link_is_idle_when_the_uart_is(void)
+{
+    acked     = 0u;
+    uart_idle = 0u;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_link_tx_idle());
+    uart_idle = 1u;
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_link_tx_idle());
+}
 
 static void test_tcp_bytes_are_read_and_the_reply_goes_back_on_tcp(void)
 {
@@ -863,6 +921,9 @@ static void test_a_line_that_fills_the_room_exactly_is_kept_and_one_more_is_drop
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_link_is_busy_until_a_reply_is_taken_and_acknowledged);
+    RUN_TEST(test_the_network_bound_runs_beside_the_uart_wait);
+    RUN_TEST(test_with_no_connection_the_link_is_idle_when_the_uart_is);
     RUN_TEST(test_tcp_bytes_are_read_and_the_reply_goes_back_on_tcp);
     RUN_TEST(test_events_stay_on_the_uart);
     RUN_TEST(test_hold_keeps_the_frame_on_its_wire);

@@ -826,6 +826,50 @@ static void test_the_connection_sends_at_once_and_reopens_the_window_it_read(voi
     TEST_ASSERT_EQUAL_UINT(8, recved_total);
 }
 
+/* A reset latched behind a TCP reply waits until the peer has acknowledged it:
+ * a reset before that takes lwIP's queue, and the reply, with it. */
+static void test_a_reset_waits_until_the_reply_is_acknowledged(void)
+{
+    request_is_answered(18u);
+    TEST_ASSERT_NOT_EQUAL(0u, conn.snd_queuelen);
+    tfw_sys_reset_soon();
+    tfw_sys_poll();
+    tfw_mock_advance(TFW_H5_WIRE_TX_STALL_MS - 1u);
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(0, tfw_mock_reset_count());
+
+    conn.snd_queuelen = 0u;
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(1, tfw_mock_reset_count());
+}
+
+/* No acknowledgement at all holds the reset for the stall bound, no longer. */
+static void test_a_reply_never_acknowledged_holds_a_reset_to_the_bound(void)
+{
+    request_is_answered(19u);
+    tfw_sys_reset_soon();
+    tfw_sys_poll();
+    tfw_mock_advance(TFW_H5_WIRE_TX_STALL_MS - 1u);
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(0, tfw_mock_reset_count());
+    tfw_mock_advance(1u);
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(1, tfw_mock_reset_count());
+}
+
+/* A connection that has gone owes nothing: the reset comes at once. */
+static void test_a_reset_does_not_wait_for_a_connection_that_has_gone(void)
+{
+    request_is_answered(20u);
+    tfw_sys_reset_soon();
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(0, tfw_mock_reset_count());
+    tfw_h5_wire_abort();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_h5_wire_sent());
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(1, tfw_mock_reset_count());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -860,5 +904,8 @@ int main(void)
     RUN_TEST(test_an_error_on_the_connection_leaves_its_deferred_close_to_lwip);
     RUN_TEST(test_an_abort_resets_the_connection_once_and_redials_after_the_wait);
     RUN_TEST(test_the_connection_sends_at_once_and_reopens_the_window_it_read);
+    RUN_TEST(test_a_reset_waits_until_the_reply_is_acknowledged);
+    RUN_TEST(test_a_reply_never_acknowledged_holds_a_reset_to_the_bound);
+    RUN_TEST(test_a_reset_does_not_wait_for_a_connection_that_has_gone);
     return UNITY_END();
 }

@@ -7,6 +7,7 @@
 #include "tfw/hal.h"
 #include "tfw/crypto.h"
 #include "tfw/board.h"
+#include "tfw/link.h"
 #include "../core/dispatch.h"
 #include "../core/auth_session.h"
 #include "../core/update_request.h"
@@ -157,8 +158,8 @@ tfw_status_t tfw_sys_cmd_ping(tfw_reader_t *r, tfw_writer_t *w)
  * element tier (TFW_ERR_AUTH_REQUIRED otherwise).
  *
  * It latches the request and returns normally, so the response is framed and
- * queued like any other. tfw_sys_poll() then waits for the UART to go idle and
- * only then pulls the trigger.
+ * queued like any other. tfw_sys_poll() then waits until the link the request
+ * came in on has sent it (tfw_link_tx_idle) and only then pulls the trigger.
  *
  * The firmware being replaced called delay(100) and hoped. That is a guess that
  * is too long on every healthy link and too short on a busy one; this waits for
@@ -228,7 +229,7 @@ tfw_status_t tfw_sys_cmd_sys_info(tfw_reader_t *r, tfw_writer_t *w)
 
 void tfw_sys_poll(void)
 {
-    if (reset_pending && tfw_hal_uart_tx_idle()) {
+    if (reset_pending && tfw_link_tx_idle()) {
         /* The application stops here, after the reply has drained and before
          * anything is armed: its hooks can neither delay the reply nor see a
          * request half-made. A RESET(0) that superseded a RESET(1) is a plain
