@@ -469,8 +469,10 @@ class TfmBuildTest(unittest.TestCase):
             if body is not None:
                 with open(os.path.join(work, "build", "bin", image), "wb") as f:
                     f.write(body)
-        # The SBOM an earlier build left.
+        # What an earlier build left: the SBOM, and version 3's id header and reference.
         write(os.path.join(work, "build", "bin", "tfm_s.cdx.json"), "stale")
+        write(os.path.join(work, "alias-v3", "alias_v3_id.h"), "stale")
+        write(os.path.join(work, "build", "bin", "tfm_s.coswid"), "stale")
         if linked is not None:
             write(os.path.join(work, "build", "bin", "tfm_s.map"), "Linker script and memory map\n\n"
                   + "".join(" .text  0x0c000000  0x10 %s\n" % i for i in linked))
@@ -492,8 +494,6 @@ class TfmBuildTest(unittest.TestCase):
             write(os.path.join(work, "build", "build.ninja"),
                   "build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o\n"
                   "  LINK_LIBRARIES = -lgcc\n")
-            # What an earlier build left.
-            write(os.path.join(work, "build", "bin", "tfm_s.coswid"), "stale")
         env = dict(os.environ, **(env or {}))
         env["PATH"] = os.path.join(stub, "bin") + os.pathsep + env.get("PATH", "")
         env["STUB"] = stub
@@ -548,7 +548,9 @@ class TfmBuildTest(unittest.TestCase):
         self.assertIn('TFW_ALIAS_V3_SW_VERSION "9.8.7"', text)
         self.assertNotIn(work, text)
         with open(os.path.join(ids, "alias_v3_layout.h"), encoding="utf-8") as f:
-            self.assertRegex(f.read(), r"(?m)^#define TFW_ALIAS_V3_SW_VERSION_LEN +5u$")
+            layout = f.read()
+        self.assertRegex(layout, r"(?m)^#define TFW_ALIAS_V3_SW_VERSION_LEN +5u$")
+        self.assertIn("#define TFW_ALIAS_V3_FW_S_F_CLAIMS ", layout)
         with open(os.path.join(ids, "cflags"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "-DTFW_HWMODEL_BOARD=0x000Au\n")
         # The reference: the header's tag-id, and "s" alone, the signed image's hash.
@@ -592,6 +594,7 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual([a for a in self.configure(cmake_calls) if re.search("UCCS|HWMODEL|ID_DIR", a)],
                          ["-DTFW_DICE_UCCS_V3=OFF"])
         self.assertFalse(os.path.exists(os.path.join(work, "alias-v3")))
+        self.assertFalse(os.path.exists(os.path.join(work, "build", "bin", "tfm_s.coswid")))
         self.assertNotIn("reference:", proc.stdout)
 
     def test_the_secure_image_gets_its_sbom(self):
