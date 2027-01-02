@@ -219,6 +219,14 @@ class ProvenanceSnapshot(unittest.TestCase):
         self.assertIn("are not one build's image", run.stdout + run.stderr)
         self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
 
+    def test_a_provisioning_image_publishes_nothing(self):
+        # The pair is one provenance-one publishes without PROVISION=1
+        # (test_the_recorded_pair_publishes).
+        run = provenance(self.tmp, self.target, "atmega328p", "PROVISION=1")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("a provisioning image is not for release", run.stderr)
+        self.assertFalse(os.path.exists(self.rel))
+
     def test_every_field_is_read_from_one_snapshot(self):
         # The measurement step is where the other build lands: it replaces
         # both files as provenance-one reads the HEX.
