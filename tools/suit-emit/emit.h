@@ -31,10 +31,26 @@ size_t tfw_suit_emit_manifest(uint8_t *out, size_t cap,
 size_t tfw_suit_emit_tbs(uint8_t *out, size_t cap,
                          const uint8_t *manifest, size_t manifest_len);
 
+/* The same structure for a hybrid board's second block: the same payload under
+ * the protected header {1: alg}. `alg` is the board's TFW_SUIT_PQ_ALG, a
+ * negative COSE algorithm id; 0, a classical board's, writes nothing. */
+size_t tfw_suit_emit_tbs_pq(uint8_t *out, size_t cap,
+                            const uint8_t *manifest, size_t manifest_len,
+                            int32_t alg);
+
 /* 107({2: auth, 3: manifest}) around a 64-byte r||s signature over the TBS. */
 size_t tfw_suit_emit_envelope(uint8_t *out, size_t cap,
                               const uint8_t *manifest, size_t manifest_len,
                               const uint8_t sig[64]);
+
+/* A hybrid board's envelope: the ES256 block, then the block under `alg`
+ * around `pq_sig`, the raw signature over tfw_suit_emit_tbs_pq's bytes. An
+ * empty second signature, or an `alg` that is not negative, writes nothing:
+ * the board refuses an envelope with one signature. */
+size_t tfw_suit_emit_envelope_hybrid(uint8_t *out, size_t cap,
+                                     const uint8_t *manifest, size_t manifest_len,
+                                     const uint8_t sig[64], int32_t alg,
+                                     const uint8_t *pq_sig, size_t pq_sig_len);
 
 /* The integrated-payload form (src/core/suit.h, tfw_suit_read_integrated):
  * the manifest names the payload by the fragment-only `uri` and holds its

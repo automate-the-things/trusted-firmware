@@ -424,16 +424,17 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
 
 # The same reader with the class file of a hybrid board, whose second signature
 # is HSS/LMS (COSE -46). No board states it yet, so the class is this rule's,
-# and the suite gives the tfw_crypto_verify_image_pq a provider will.
+# and the suite gives the tfw_crypto_verify_image_pq a provider will. The
+# emitter is linked for the envelope the build writes to be read here.
 $(HOST_DIR)/test_suit_hybrid: test/unit/test_suit_hybrid.c $(ELEMENT_MODEL) \
-                       src/core/suit.c src/core/suit_sig_hybrid.c src/crypto/hsslms.c \
+                       src/core/suit.c src/core/suit_sig_hybrid.c src/crypto/hsslms.c tools/suit-emit/emit.c \
                        boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 -Itools/suit-emit $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The i.MX 95 M7's install-time OTA gate (#1440 slice 11), the same link plus
@@ -558,11 +559,16 @@ $(HOST_DIR)/test_suit_emit_mutate: test/unit/test_suit_emit_mutate.c tools/suit-
 # redefine them.
 SUIT_UNBOUND_CFLAGS := $(filter-out -DTFW_FEATURE_%,$(subst -Iboards/$(HOST_BOARD) ,-Iboards/attiny85 ,$(HOST_CFLAGS)))
 # The emitter's command line (tools/suit-emit/main.c), included by the test
-# with its main() renamed, killing its mutants (#163). Built twice: for the
-# 2560, which states a class id, and for the ATtiny85, which states none.
+# with its main() renamed, killing its mutants (#163). Built three times: for
+# the 2560, which states a class id, for the 2560 as a hybrid board, which no
+# board is yet, and for the ATtiny85, which states no class id.
 $(HOST_DIR)/test_suit_emit_main_mutate: test/unit/test_suit_emit_main_mutate.c tools/suit-emit/main.c \
                                         tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ \
+	   test/unit/test_suit_emit_main_mutate.c tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_suit_emit_main_hybrid: test/unit/test_suit_emit_main_mutate.c tools/suit-emit/main.c \
+                                        tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -DTFW_SUIT_PQ_ALG=-46 -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ \
 	   test/unit/test_suit_emit_main_mutate.c tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_suit_emit_main_unbound: test/unit/test_suit_emit_main_mutate.c tools/suit-emit/main.c \
                                          tools/suit-emit/emit.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2215,6 +2221,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_tier_atecc608a_mutate $(HOST_DIR)/test_image_key \
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
+                    $(HOST_DIR)/test_suit_emit_main_hybrid $(HOST_DIR)/test_image_seal_cli_hybrid \
                     $(HOST_DIR)/test_app_none $(HOST_DIR)/test_app_example \
                     $(HOST_DIR)/test_app_cmd_none $(HOST_DIR)/test_app_cmd_gate \
                     $(HOST_DIR)/test_w5100 $(HOST_DIR)/test_w5500 \
@@ -3582,9 +3589,9 @@ $(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_ate
 # simulator, so the manifests sdk/go/cmd/tfwctl's e2e_ota_manifest_test.go
 # emits carry the vendor and class ids tfwsim-manifest's gate compares.
 $(HOST_DIR)/suit-emit: tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c tools/suit-emit/emit.h \
-                      boards/$(HOST_BOARD)/board_profile.h include/tfw/config.h | $(HOST_DIR)
+                      src/core/suit.h boards/$(HOST_BOARD)/board_profile.h include/tfw/config.h | $(HOST_DIR)
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
-	   -Iinclude -Isrc/crypto -Itools/suit-emit -Iboards/$(HOST_BOARD) \
+	   -Iinclude -Isrc/core -Isrc/crypto -Itools/suit-emit -Iboards/$(HOST_BOARD) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c
 	@echo "built $@"
 
