@@ -66,6 +66,12 @@ void tfw_rp_flash_sector_read(uint32_t off, uint8_t *buf)
     memcpy(buf, (const void *)(uintptr_t)(TFW_RP_XIP_BASE + off), TFW_RP_FLASH_SECTOR);
 }
 
+int tfw_rp_flash_sector_holds(uint32_t off, const uint8_t *buf)
+{
+    return memcmp((const void *)(uintptr_t)(TFW_RP_XIP_BASE + off), buf,
+                  TFW_RP_FLASH_SECTOR) == 0;
+}
+
 tfw_status_t tfw_rp_flash_sector_write(uint32_t off, const uint8_t *buf)
 {
     struct rp_rom_flash rom;

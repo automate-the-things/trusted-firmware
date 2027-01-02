@@ -12,9 +12,15 @@
 #include "emit.h"
 #include "tfw/config.h"
 #include "suit_vectors.h"
+#include "suit_hybrid_vectors.h"
 
 /* Where the signature sits in SUIT_ENVELOPE; test_suit.c pins the offset. */
 #define SIG_OFFSET 57u
+/* The two in SUIT_HYBRID_ENVELOPE; test_suit_hybrid.c pins them. */
+#define HYBRID_SIG_OFFSET    58u
+#define HYBRID_PQ_SIG_OFFSET 137u
+#define HYBRID_PQ_SIG_LEN    1776u
+#define HSS_LMS              (-46)
 
 static const uint8_t vendor[16]   = TFW_SUIT_VENDOR_ID;
 static const uint8_t class_id[16] = TFW_SUIT_CLASS_ID;
@@ -152,6 +158,71 @@ static void test_an_integrated_buffer_too_small_writes_nothing_it_claims(void)
                                      SUIT_POLICY_BODY, sizeof SUIT_POLICY_BODY));
 }
 
+/* ---- a hybrid board's second block -------------------------------------- */
+
+static void test_the_post_quantum_tbs_names_the_boards_algorithm(void)
+{
+    uint8_t out[128], other[sizeof SUIT_HYBRID_TBS_PQ];
+    size_t  n = tfw_suit_emit_tbs_pq(out, sizeof out, SUIT_MANIFEST, sizeof SUIT_MANIFEST, HSS_LMS);
+
+    TEST_ASSERT_EQUAL_size_t(sizeof SUIT_HYBRID_TBS_PQ, n);
+    TEST_ASSERT_EQUAL_MEMORY(SUIT_HYBRID_TBS_PQ, out, sizeof SUIT_HYBRID_TBS_PQ);
+
+    /* Another algorithm changes the protected header's last byte and no other. */
+    memcpy(other, SUIT_HYBRID_TBS_PQ, sizeof other);
+    TEST_ASSERT_EQUAL_HEX8(0x2Du, other[16]);
+    other[16] = 0x30u;
+    n = tfw_suit_emit_tbs_pq(out, sizeof out, SUIT_MANIFEST, sizeof SUIT_MANIFEST, -49);
+    TEST_ASSERT_EQUAL_size_t(sizeof other, n);
+    TEST_ASSERT_EQUAL_MEMORY(other, out, sizeof other);
+
+    /* A classical board's 0 names none, and a short buffer holds none. */
+    TEST_ASSERT_EQUAL_size_t(0u, tfw_suit_emit_tbs_pq(out, sizeof out, SUIT_MANIFEST,
+                                                      sizeof SUIT_MANIFEST, 0));
+    TEST_ASSERT_EQUAL_size_t(0u, tfw_suit_emit_tbs_pq(out, sizeof SUIT_HYBRID_TBS_PQ - 1u,
+                                                      SUIT_MANIFEST, sizeof SUIT_MANIFEST,
+                                                      HSS_LMS));
+}
+
+/* Both signatures cover one SUIT_Digest: behind the protected header, the two
+ * spans are the same empty external data and the same payload. */
+static void test_the_two_tbs_hold_the_same_digest(void)
+{
+    uint8_t es[128], pq[128];
+    size_t  e = tfw_suit_emit_tbs(es, sizeof es, SUIT_MANIFEST, sizeof SUIT_MANIFEST);
+    size_t  p = tfw_suit_emit_tbs_pq(pq, sizeof pq, SUIT_MANIFEST, sizeof SUIT_MANIFEST, HSS_LMS);
+
+    TEST_ASSERT_EQUAL_size_t(16u + 39u, e);
+    TEST_ASSERT_EQUAL_size_t(17u + 39u, p);
+    TEST_ASSERT_EQUAL_MEMORY(&es[16], &pq[17], 39u);
+    TEST_ASSERT_EQUAL_MEMORY(&SUIT_HYBRID_ENVELOPE[10], &pq[20], 36u);
+}
+
+static size_t hybrid(uint8_t *out, size_t cap, int32_t alg, size_t pq_len)
+{
+    return tfw_suit_emit_envelope_hybrid(out, cap, SUIT_MANIFEST, sizeof SUIT_MANIFEST,
+                                         &SUIT_HYBRID_ENVELOPE[HYBRID_SIG_OFFSET], alg,
+                                         &SUIT_HYBRID_ENVELOPE[HYBRID_PQ_SIG_OFFSET], pq_len);
+}
+
+static void test_the_hybrid_envelope_is_the_vectors(void)
+{
+    uint8_t out[sizeof SUIT_HYBRID_ENVELOPE];
+    size_t  n = hybrid(out, sizeof out, HSS_LMS, HYBRID_PQ_SIG_LEN);
+
+    TEST_ASSERT_EQUAL_size_t(sizeof SUIT_HYBRID_ENVELOPE, n);
+    TEST_ASSERT_EQUAL_MEMORY(SUIT_HYBRID_ENVELOPE, out, sizeof SUIT_HYBRID_ENVELOPE);
+}
+
+static void test_a_hybrid_envelope_lacking_a_part_is_not_written(void)
+{
+    uint8_t out[sizeof SUIT_HYBRID_ENVELOPE];
+
+    TEST_ASSERT_EQUAL_size_t(0u, hybrid(out, sizeof out - 1u, HSS_LMS, HYBRID_PQ_SIG_LEN));
+    TEST_ASSERT_EQUAL_size_t(0u, hybrid(out, sizeof out, HSS_LMS, 0u));
+    TEST_ASSERT_EQUAL_size_t(0u, hybrid(out, sizeof out, 0, HYBRID_PQ_SIG_LEN));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -163,5 +234,9 @@ int main(void)
     RUN_TEST(test_the_envelope_is_the_vectors);
     RUN_TEST(test_the_signed_payload_is_the_envelopes_digest_array);
     RUN_TEST(test_wide_heads_are_the_vectors_spliced);
+    RUN_TEST(test_the_post_quantum_tbs_names_the_boards_algorithm);
+    RUN_TEST(test_the_two_tbs_hold_the_same_digest);
+    RUN_TEST(test_the_hybrid_envelope_is_the_vectors);
+    RUN_TEST(test_a_hybrid_envelope_lacking_a_part_is_not_written);
     return UNITY_END();
 }

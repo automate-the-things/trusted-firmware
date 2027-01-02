@@ -93,6 +93,24 @@ class TfmNsLayoutTest(unittest.TestCase):
         self.assertIn('#include "region_defs.h"', src)
         self.assertIn("tfw_layout_NS_DATA_SIZE=NS_DATA_SIZE", src)
 
+    def test_reads_an_stm32_platforms_include_directory(self):
+        include = os.path.join(os.path.dirname(self.part), "include")
+        os.rename(self.part, include)
+        r = self.run_script(self.work)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("-I" + include, self.args())
+        self.assertNotIn("-I" + self.part, self.args())
+
+    def test_two_region_headers_stop(self):
+        include = os.path.join(os.path.dirname(self.part), "include")
+        os.makedirs(include)
+        with open(os.path.join(include, "region_defs.h"), "w") as f:
+            f.write("/* stub */\n")
+        r = self.run_script(self.work)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("two region_defs.h", r.stderr)
+        self.assertEqual(r.stdout, "")
+
     def test_no_bl2_no_definition(self):
         self.write_cache("TFM_PLATFORM:STRING=" + PLATFORM + "\nBL2:BOOL=OFF\n")
         r = self.run_script(self.work)

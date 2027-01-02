@@ -26,6 +26,15 @@ const tfw_port_desc_t tfw_board_ports[TFW_PORT_COUNT] TFW_PROGMEM = {
 #define PICO2W_PIN_I2C 0u
 #endif
 
+/* In the ETH=1 rows GP16-19 are SPI0's MISO, the W5x00's select, SCK and MOSI
+ * (src/hal/cortex-m/rp2350/pl022.c), taken the same way. GP16 offers no PWM
+ * there: an output on it would drive against the chip. */
+#if defined(TFW_CM_SPI)
+#define PICO2W_PIN_SPI TFW_PIN_IN_USE
+#else
+#define PICO2W_PIN_SPI 0u
+#endif
+
 /* The converter inputs and PWM rows exist only in the PERIPH=1 row, the
  * default (board_profile.h); in the PERIPH=0 row every pin is a plain GPIO. */
 #if TFW_FEATURE_PWM
@@ -34,6 +43,13 @@ const tfw_port_desc_t tfw_board_ports[TFW_PORT_COUNT] TFW_PROGMEM = {
 #else
 #define PICO2W_PWM(row) TFW_PWM_NONE
 #define PICO2W_PIN_PWM  0u
+#endif
+#if !defined(TFW_CM_SPI)
+#define PICO2W_GP16_PWM     PICO2W_PWM(7u)
+#define PICO2W_GP16_PIN_PWM PICO2W_PIN_PWM
+#else
+#define PICO2W_GP16_PWM     TFW_PWM_NONE
+#define PICO2W_GP16_PIN_PWM 0u
 #endif
 #if TFW_FEATURE_ANALOG
 #define PICO2W_ADC(ch)  (ch)
@@ -58,10 +74,10 @@ const tfw_pin_desc_t tfw_board_pins[TFW_PIN_COUNT] TFW_PROGMEM = {
 /* 11 GP13 */ { TFW_PB(0u, 13u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
 /* 12 GP14 */ { TFW_PB(0u, 14u), TFW_ADC_NONE, PICO2W_PWM(6u),    TFW_PIN_DIGITAL | PICO2W_PIN_PWM },
 /* 13 GP15 */ { TFW_PB(0u, 15u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
-/* 14 GP16 */ { TFW_PB(0u, 16u), TFW_ADC_NONE, PICO2W_PWM(7u),    TFW_PIN_DIGITAL | PICO2W_PIN_PWM },
-/* 15 GP17 */ { TFW_PB(0u, 17u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
-/* 16 GP18 */ { TFW_PB(0u, 18u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
-/* 17 GP19 */ { TFW_PB(0u, 19u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
+/* 14 GP16 */ { TFW_PB(0u, 16u), TFW_ADC_NONE, PICO2W_GP16_PWM,   TFW_PIN_DIGITAL | PICO2W_GP16_PIN_PWM | PICO2W_PIN_SPI },  /* MISO */
+/* 15 GP17 */ { TFW_PB(0u, 17u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL | PICO2W_PIN_SPI },  /* the W5x00's select */
+/* 16 GP18 */ { TFW_PB(0u, 18u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL | PICO2W_PIN_SPI },  /* SCK */
+/* 17 GP19 */ { TFW_PB(0u, 19u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL | PICO2W_PIN_SPI },  /* MOSI */
 /* 18 GP20 */ { TFW_PB(0u, 20u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
 /* 19 GP21 */ { TFW_PB(0u, 21u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
 /* 20 GP22 */ { TFW_PB(0u, 22u), TFW_ADC_NONE, TFW_PWM_NONE, TFW_PIN_DIGITAL },
@@ -82,7 +98,9 @@ const tfw_pwm_desc_t tfw_board_pwms[TFW_PWM_COUNT] TFW_PROGMEM = {
     { 5u, 0u, 0u, 10u },   /* 4 GP10 */
     { 6u, 0u, 0u, 12u },   /* 5 GP12 */
     { 7u, 0u, 0u, 14u },   /* 6 GP14 */
+#if !defined(TFW_CM_SPI)
     { 0u, 0u, 0u, 16u },   /* 7 GP16 */
+#endif
 };
 #else
 /* EMPTY in the PERIPH=0 row, as on mps2-an505: no PWM slice is driven, and a

@@ -27,10 +27,10 @@ at one commit each:
 | Connector | `zephyrproject-rtos/zephyr` @ `270ee49bd8fe412446d862a56aae16a0e245104d` | `boards/st/stm32h573i_dk/arduino_r3_connector.dtsi` |
 | Pin table | `zephyrproject-rtos/hal_stm32` @ `9dd7ccaefb5df6bf750d4d52cfd4b88eed2d0923` | `dts/st/h5/stm32h573iikxq-pinctrl.dtsi` |
 
-The repositories are on github.com. Outside the lock check, the port has not
-been checked against RM0481 and the datasheet DS14121, so a register's
-behaviour that only they state is **not confirmed** and is named below where
-the port leans on it.
+The repositories are on github.com. Outside the lock check and the hide level,
+the port has not been checked against RM0481 and the datasheet DS14121, so a
+register's behaviour that only they state is **not confirmed** and is named
+below where the port leans on it.
 
 ## The board
 
@@ -143,6 +143,34 @@ arm-none-eabi-gcc 14.2.1:
 tfw-boot stm32h573i-dk flash   8756 / 32768    ram  8516 / 262144 (soft tier, p256-soft)
 ```
 
+That size is of an image with the plain jump, before the hide level below.
+
+**The hide level.** tfw-boot raises it from 1 to 2 before the application's
+first instruction, through a service of ST's, and starts no application when it
+does not rise ([how](../cortex-m/engineering.md#the-stm32h5s-way-to-the-application)).
+It writes no option byte. With the factory's option bytes nothing is hidden
+([what the level gives](../security/fuses-and-lockbits.md#the-stm32h573s-lock-check)).
+
+| | Value | Source |
+|---|---|---|
+| `SBS_HDPLSR`, the level | `0x44000414`; level 1 reads `0x51`, level 2 `0x8A` | RM0481 Rev 6, 14.5.2 and Table 137; CMSIS header: `SBS_BASE_NS`, `SBS_TypeDef` |
+| `SBS` clock | `RCC_APB3ENR` bit 1 | CMSIS header: `RCC_APB3ENR_SBSEN` |
+| `JumpHDPLvl2` | its address is the word at `0x0BF9FB6C`; it takes the vector table's address and an MPU region's number, and returns `0xF5F5F5F5` when it refuses | RM0481 Rev 6, 7.7.1, Tables 83 and 86; CMSIS header: `NSSLIB_PFUNC_BASE`, `NSSLIB_pFunc_TypeDef` |
+| MPU region 0 | `0x08008000` to `0x08027FFF`, read-only and executable, enabled by the service and left on | the register layout: `ARM-software/CMSIS_5` 5.9.0, `core_cm33.h` (`MPU_Type`) |
+
+**No part has run it.** To confirm on a part (#1902):
+
+- That the service is there. RM0481's Table 82 gives it to a part whose `TZEN`
+  is `0xC3`, TrustZone off. With `0xB4` it is not available to user firmware.
+- Whether the service needs the MPU on in `MPU_CTRL` or turns it on itself. It
+  is on at the call, and no source read says which.
+- That the service returns only when it has refused. tfw-boot cannot read the
+  level again once the application runs.
+- That the application runs with region 0 left on.
+
+What the service does at a level other than 1 is not stated either. tfw-boot
+does not call it then.
+
 ## Security facilities
 
 | | | Source |
@@ -196,6 +224,14 @@ TF-M's attestation service and the crypto library's larger configuration, is
 49092 B (47.9 KiB) of flash and 26168 B (25.5 KiB) of RAM; BL2 and the secure
 image with the partition together are 157836 B (154.1 KiB) and 78560 B
 (76.7 KiB). See `docs/cortex-m/engineering.md`.
+
+`make tfm-secure` then builds our application with the Ethernet MAC
+(`ETH_MAC=1`) as TF-M's non-secure image, once the needs in the board's
+`profile.mk` are found granted in TF-M's source ([what TF-M
+grants](../ethernet-transport/engineering.md#what-tf-m-leaves-the-non-secure-image)).
+It holds the image to 131072 B of flash and 65536 B of RAM and signs it with
+the build's development key, as `TFM_WORK/tfw-ns-ETH_MAC=1/tfw_ns_signed.bin`.
+No board has run this image.
 
 ## Bench run
 

@@ -91,6 +91,41 @@ They are three more boots of `boot.bin` ([the wire suite](#the-wire-suite-on-qem
 tfw-boot's region, and `TestQEMUMPUStackGuard` overflows into the stack guard.
 Each reads `PANIC` after the reset and checks CFSR and MMFAR at the HardFault.
 
+## The STM32H5's way to the application
+
+On the STM32H5, `boot/hal/cortex-m/stm32h5/boot_hide.c` takes the place of
+`boot_jump.c` (`BOOT_JUMP_SRCS` in `mk/boot.mk`). It raises the part's hide
+level from 1 to 2 before the application's first instruction. What the level
+protects is in
+[fuses-and-lockbits.md](../security/fuses-and-lockbits.md#the-stm32h573s-lock-check).
+
+tfw-boot cannot raise the level and then jump, because its own code is in the
+flash that the level closes. `tfw_cm_boot_hide_start` does this instead:
+
+1. It reads the level in `SBS_HDPLSR`. Anything but 1 is a refusal.
+2. It turns the UART off and defines MPU region 0: the application's region,
+   read-only and executable, not yet enabled. The MPU is on, with the default
+   map for every other address.
+3. It calls `JumpHDPLvl2`, ST's service in system flash for a part with
+   TrustZone disabled (RM0481 Rev 6, 7.7.1). The service raises the level,
+   enables the region, loads the stack pointer and enters the application's
+   reset handler. It returns only when it refuses.
+
+After a refusal no application starts. tfw-boot clears the handoff block, which
+holds the CDI, and goes to recovery with `TFW_ERR_BAD_STATE`, as it does for an
+image that does not verify. There is no way back to the plain jump.
+
+The region stays enabled while the application runs, because `hal_mpu.c` arms a
+table of the application's own only on `mps2-an500`. So a store to the
+application's own region faults. No code of the application makes one: its
+EEPROM sector is outside the region, and the STM32H5's tfw-boot rows have no
+OTA.
+
+Tests: `boot/hal/cortex-m/stm32h5/test/test_boot_h5_hide.c` (`make boot-test`),
+over a register model, with a stand-in for ST's service. No part and no
+emulator has run it; the board page lists
+[what is not confirmed](../boards/stm32h573i-dk.md#tfw-boot).
+
 ## TF-M on the M33
 
 ADR #15 option (b1) and follow-up F1 (#608). The secure

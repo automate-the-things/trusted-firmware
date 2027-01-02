@@ -269,4 +269,13 @@ var (
 	// ErrAVRSecurityEventMismatch reports a security-event record whose
 	// digest differs from the one the alias certificate carries.
 	ErrAVRSecurityEventMismatch = avr.ErrSecurityEventMismatch
+
+	// ErrAVRDeviceIDKeyMismatch reports an alias certificate whose subject key
+	// is not the DeviceID key that AVRAttestationConfig.DeviceIDKey pins.
+	ErrAVRDeviceIDKeyMismatch = avr.ErrDeviceIDKeyMismatch
+
+	// ErrAVRSecurityEventsUnavailable reports evidence that describes a
+	// security-event record, from a device on a link that cannot carry the
+	// record, when the caller did not ask for the certificate alone.
+	ErrAVRSecurityEventsUnavailable = avr.ErrSecurityEventsUnavailable
 )

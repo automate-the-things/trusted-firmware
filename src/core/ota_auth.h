@@ -10,7 +10,7 @@
 #include "writer.h"
 
 /*
- * OTA_AUTH (#137, CA m502 item 2): the row key's authorization for the next
+ * OTA_AUTH (#137): the row key's authorization for the next
  * OTA_ACTIVATE or OTA_CONFIRM, a COSE_Sign1 ES256 signature, r||s
  * (docs/ota/api.md, "Authorization by the row key"). The application does not
  * verify it; it holds it for the command right after OTA_AUTH, which stores it
@@ -26,7 +26,7 @@ const uint8_t *tfw_ota_auth_take(void);
 
 /* Whether an OTA_AUTH, of any length or signature, has arrived since the last
  * tfw_ota_auth_settle. While an activation is pending, an OTA_ACTIVATE is the
- * retry of that exchange only when none has (m1117 (1)). */
+ * retry of that exchange only when none has. */
 uint8_t tfw_ota_auth_arrived(void);
 
 /* Called by the OTA_ACTIVATE whose activation becomes pending. */

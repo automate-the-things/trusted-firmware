@@ -21,7 +21,7 @@ preference.
   generate `atca_config.h` from `lib/atca_config.h.in`, compile the `calib_*`
   command layer and `atca_iface.c`, `avr-size -t`
 
-## Finding 1 — the licence is incompatible with AGPL-3.0-or-later. This alone decides it.
+## Finding 1 — the licence is incompatible with AGPL-3.0-only. This alone decides it.
 
 `license.txt`, first paragraph:
 
@@ -29,7 +29,7 @@ preference.
 > Software and any derivatives **exclusively with Microchip products**.
 
 That is a field-of-use restriction, and it survives into derivatives. This
-project is offered under AGPL-3.0-or-later or a commercial licence. Under the
+project is offered under AGPL-3.0-only or a commercial licence. Under the
 AGPL grant, §7 permits no further restrictions on the rights it grants: a
 recipient of our firmware must be free to use, modify and redistribute it for
 **any** purpose, including on a part that is not Microchip's. Linking
@@ -97,7 +97,7 @@ uses (`src/crypto/atecc608a/atecc.h`):
 |---|---|
 | `Wake` / `Sleep` | a zero byte written to address 0x00 at 100 kHz holds SDA low past the 60 us the part needs, then tWHI; no bit-banging |
 | `Read` | config zone, serial number, lock state |
-| `Write` | provisioning only, behind `tfwprov --commit`. `PrivWrite` has its opcode in the header and is never sent: `GenKey` makes the DeviceID key inside the element |
+| `Write` | provisioning only, behind `tfwprov --commit`. `PrivWrite` is never sent, and the header has no opcode for it: `GenKey` makes the DeviceID key inside the element |
 | `Lock` | provisioning only, irreversible |
 | `Nonce` + `GenKey` / `Sign` | DeviceID and the attestation signature |
 | `SHA` | HMAC mode: CDI = HMAC(UDS, H(firmware)) without the UDS leaving the element. SHA-256 mode: the hash of an element-tier tfw-boot |

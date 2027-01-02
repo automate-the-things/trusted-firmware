@@ -66,6 +66,13 @@ make integration-test               # stage 3 in the integration image, under co
 secret, never a build argument or a layer; without them `xkms/`'s modules do
 not resolve and the build fails. The `esp32` image needs none.
 
+`OPTEE_JOBS` is the number of parallel jobs of the OP-TEE build, for `make` and
+for Buildroot. By default it is the CPU count, or one job for every 2 GiB of
+memory when that is fewer, and at least 1; the memory is the container's limit
+when it has one, else what the machine has available. Set it lower when the
+compiler is killed for memory or the machine is shared:
+`make <OP-TEE target> OPTEE_JOBS=4`.
+
 On github.com a CI run builds the `esp32` image at most once. Its tag is the
 hash of its inputs (`make -s esp32-hash`). `toolchain-image.yml` publishes it
 from `main`, and Preflight looks for that build. When there is none, the
@@ -109,6 +116,13 @@ that ending is a cache that any run may move. `scripts/reap-stale-ci-stacks.sh`
 removes a run's tags once they are `REAP_IMAGE_MIN_AGE` seconds old and no
 container of the run is left. `CI_IMAGE_RUN_TAG=1` turns this on; the workflows
 set it, a hosted runner ignores it, and a build by hand uses the plain name.
+
+`IMAGE_CLASS` is the trust class of the toolchain, `esp32` and `optee` images,
+empty by default. When set, it ends the image's tag (`<hash>-<class>`) and names
+the cache tag of a registry (`cache-<class>`), so a build of one class never
+replaces an image of another. `ci.yml` sets `main` for a push and `pr` for
+every other event. Leave it empty for a build by hand; set it to name an image
+that CI built.
 
 ## The gate
 
@@ -190,6 +204,15 @@ and `esp32-qemu-test`, the OP-TEE, signature and soak jobs, and `integration` un
 upstream, so they run in `.github/workflows/scans.yml`, never in the CI Gate.
 `CI Gate` is the one required check.
 
+The `tfm-secure` job runs `make tfm-secure BOARD=stm32h573i-dk`. After TF-M's
+own build, that target and `make tfm-secure-dev` build the board's non-secure
+images, the rows `TFM_NS_ROWS` names in its `profile.mk`. First
+`scripts/tfm-ns-needs.py` checks in TF-M's source that the Non-secure side has
+what `TFM_NS_NEEDS` names; one need that is not granted stops the target before
+any row. Each row is then built, held to its size budget and signed by
+`make tfm-ns-image` in `TFM_WORK/tfw-ns-<row>`, never in `TFM_NS_OUT`, which
+holds the image the bench flashes. A board that names no row builds none.
+
 `make help` lists every target.
 
 The scaffold's common names run the targets above and below:
@@ -216,6 +239,13 @@ execute on x86, and counting code that cannot run would make the number mean
 nothing.
 
 `make test-asan` is a separate gate rather than a flag on the first.
+
+`UECC_WORD` is the word size, in bytes, of micro-ecc in the host tests that link
+it. The default is 1, the AVR's, so the tests run the code path an AVR
+`tfw-boot` ships. Set `UECC_WORD=4` to run the path of the Cortex-M builds, or
+`UECC_WORD=` for the word micro-ecc picks for the host, which is faster. Run
+`make clean` first: a changed value does not rebuild the objects. It changes no
+firmware image.
 
 ## Firmware
 

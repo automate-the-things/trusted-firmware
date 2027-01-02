@@ -2,11 +2,11 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The read-modify-write tfw-boot's flash writes go through on the RP2350
- * (rp_flash.h): flash_overlay.h's, over 4 KiB sectors. The bounds check is
- * here.
+ * (rp_flash.h): flash_overlay.h's, over 4 KiB sectors. The bounds check and
+ * the read-back are here.
  *
  * No register and no ROM call here, so the host test links this file as it
- * is and supplies the two sector functions over a RAM flash.
+ * is and supplies the sector functions over a RAM flash.
  */
 
 #include <stddef.h>
@@ -27,8 +27,15 @@ static void read_sector(void *ctx, uint32_t off, uint8_t *buf)
 
 static tfw_status_t write_sector(void *ctx, uint32_t off, const uint8_t *buf)
 {
+    tfw_status_t st = tfw_rp_flash_sector_write(off, buf);
+
     (void)ctx;
-    return tfw_rp_flash_sector_write(off, buf);
+    /* The whole sector, not only the data's span: the erase took the bytes
+     * the write keeps as well. */
+    if (st == TFW_OK && !tfw_rp_flash_sector_holds(off, buf)) {
+        st = TFW_ERR_INTERNAL;
+    }
+    return st;
 }
 
 static const struct tfw_flash_overlay overlay = {

@@ -29,6 +29,28 @@ _Static_assert(TFW_SUIT_PQ_ALG <= -25 && TFW_SUIT_PQ_ALG >= -256,
 static const uint8_t es256_prot[3] = { 0xA1u, 0x01u, 0x26u };   /* {1: -7} */
 static const uint8_t pq_prot[4]    = { 0xA1u, 0x01u, 0x38u, (uint8_t)(-1 - (TFW_SUIT_PQ_ALG)) };
 
+/* The longest envelope this class reads, counted from its encoding: a key id
+ * of the longest length in both blocks, the board's longest second signature,
+ * and a sequence number and an image size of four bytes. A byte or head of
+ * one byte counts as 1. */
+#define BSTR(n)         ((n) + ((n) < 24u ? 1u : (n) < 256u ? 2u : 3u))
+#define UINT32_LONGEST  5u
+#define SUIT_DIGEST     (1u + 1u + BSTR(TFW_SHA256_LEN))               /* [-16, h] */
+#define SIGN1(prot, n)  (1u + 1u + BSTR(sizeof(prot)) + \
+                         1u + 1u + BSTR(TFW_SUIT_KID_MAX) + 1u + BSTR(n))  /* 18([prot, {4: kid}, nil, sig]) */
+#define AUTH            (1u + BSTR(SUIT_DIGEST) + BSTR(SIGN1(es256_prot, TFW_SIG_LEN)) + \
+                         BSTR(SIGN1(pq_prot, TFW_SUIT_PQ_SIG_MAX)))
+#define SHARED          (1u + 1u + 1u + 1u + BSTR(16u) + 1u + BSTR(16u) + \
+                         1u + BSTR(SUIT_DIGEST) + 1u + UINT32_LONGEST)  /* [20, {1: vendor, 2: class, 3: digest, 14: size}] */
+#define COMMON          (1u + 1u + 1u + 1u + BSTR(1u) + 1u + BSTR(SHARED))  /* {2: [[h'00']], 4: shared} */
+#define MANIFEST        (1u + 1u + 1u + 1u + UINT32_LONGEST + 1u + BSTR(COMMON))  /* {1: 1, 2: seq, 3: common} */
+#define ENVELOPE        (2u + 1u + 1u + BSTR(AUTH) + 1u + BSTR(MANIFEST))   /* 107({2: auth, 3: manifest}) */
+
+/* TFW_SUIT_ENVELOPE_LIMIT sizes the buffers from the wire to the stream: a
+ * board whose signature is longer than it allows raises the limit first. */
+_Static_assert(ENVELOPE <= TFW_SUIT_ENVELOPE_LIMIT,
+               "the longest envelope of this board's TFW_SUIT_PQ_SIG_MAX fits TFW_SUIT_ENVELOPE_LIMIT");
+
 /* The head of a COSE_Sign1_Tagged whose protected header is `prot`, and `c`
  * moves past both. A header of another length is another algorithm. */
 static tfw_status_t sign1_of(cur_t *c, const uint8_t *prot, uint8_t prot_len)
