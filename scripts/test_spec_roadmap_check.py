@@ -8,6 +8,7 @@ each in a scratch checkout, so a checker that always prints PASS fails
 Stdlib only; `make scripts-test` discovers it.
 """
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,12 @@ class DocsFolderTests(unittest.TestCase):
 
     def test_folders_with_no_readme_are_refused(self):
         self.refused("missing docs/README.md", ["store"], readme=None)
+
+    def test_each_cross_cutting_folder_exists_and_has_its_reason(self):
+        folders = runpy.run_path(str(ROOT / "scripts" / "spec-roadmap-check.py"))["CROSS_CUTTING"]
+        for folder, reason in folders.items():
+            self.assertTrue((ROOT / "docs" / folder).is_dir(), folder)
+            self.assertTrue(reason.strip(), folder)
 
     def test_this_repository_passes(self):
         r = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "spec-roadmap-check.py"), str(ROOT)],
