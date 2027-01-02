@@ -17,6 +17,7 @@
 #include "unity.h"
 #include "atecc.h"
 #include "atecc608a_model.h"
+#include "emit.h"
 #include "hsslms.h"
 #include "tfw/boot.h"
 #include "tfw/config.h"
@@ -405,6 +406,20 @@ static void test_an_unset_key_of_either_kind_is_refused(void)
     assert_refused(TFW_ERR_CRYPTO, "the ES256 key");
 }
 
+/* The build's own envelope (tools/suit-emit), as make suit-envelope writes it. */
+static void test_the_emitters_hybrid_envelope_reads(void)
+{
+    size_t n;
+
+    memset(env, 0, sizeof env);
+    n = tfw_suit_emit_envelope_hybrid(env, TFW_SUIT_ENVELOPE_MAX, SUIT_MANIFEST, sizeof SUIT_MANIFEST,
+                                      &SUIT_HYBRID_ENVELOPE[ES_SIG_AT], TFW_SUIT_PQ_ALG,
+                                      &SUIT_HYBRID_ENVELOPE[PQ_SIG_AT], PQ_SIG_LEN);
+    TEST_ASSERT_NOT_EQUAL(0u, n);
+    env_len = (uint16_t)n;
+    assert_reads();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -424,5 +439,6 @@ int main(void)
     RUN_TEST(test_a_signature_past_the_boards_longest_is_refused);
     RUN_TEST(test_a_byte_behind_the_second_signature_is_refused);
     RUN_TEST(test_an_unset_key_of_either_kind_is_refused);
+    RUN_TEST(test_the_emitters_hybrid_envelope_reads);
     return UNITY_END();
 }

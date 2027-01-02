@@ -16,6 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "unity.h"
+#include "suit_hybrid_vectors.h"
 
 /* By its path from here: -Isrc would find the firmware's src/main.c first. */
 #define main tfw_image_seal_main
@@ -373,6 +374,37 @@ void test_an_empty_envelope_is_refused_and_writes_nothing(void)
     cli_assert_no_seal_output();
 }
 
+/* The envelope with two signatures goes in whole behind the image, its length
+ * first. Built for a classical board, whose reader refuses one that long, the
+ * sealer refuses it too. */
+void test_a_hybrid_envelope_is_sealed_into_the_stream(void)
+{
+    uint8_t           tbs[TFW_BOOT_TR_SIGNED_LEN];
+    const uint16_t    env_len = (uint16_t)sizeof SUIT_HYBRID_ENVELOPE;
+    const char *const a[] = { "seal", p_img, p_tbs, p_sig, p_stream, p_region, p_env };
+
+    cli_good_tbs(tbs);
+    cli_put(p_env, SUIT_HYBRID_ENVELOPE, env_len);
+    if (TFW_SUIT_PQ_ALG == 0) {
+        TEST_ASSERT_EQUAL_INT(1, cli_run(7, a));
+        TEST_ASSERT_TRUE(cli_said("image.suit is larger than 320 bytes"));
+        cli_assert_no_seal_output();
+        return;
+    }
+    TEST_ASSERT_EQUAL_INT(0, cli_run(7, a));
+    TEST_ASSERT_EQUAL_INT32((long)tfw_seal_stream_len(CLI_IMAGE_LEN, env_len), cli_size(p_stream));
+    (void)cli_read(p_stream, cli_got, sizeof cli_got);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(cli_image, cli_got, CLI_IMAGE_LEN);
+    TEST_ASSERT_EQUAL_HEX8(env_len & 0xFFu, cli_got[CLI_IMAGE_LEN]);
+    TEST_ASSERT_EQUAL_HEX8(env_len >> 8, cli_got[CLI_IMAGE_LEN + 1u]);
+    TEST_ASSERT_EQUAL_MEMORY(SUIT_HYBRID_ENVELOPE, &cli_got[CLI_IMAGE_LEN + 2u], env_len);
+
+    /* One byte past the board's bound is refused. */
+    cli_put(p_env, cli_got, TFW_SUIT_ENVELOPE_MAX + 1u);
+    TEST_ASSERT_EQUAL_INT(1, cli_run(7, a));
+    TEST_ASSERT_TRUE(cli_said("image.suit is larger than 2176 bytes"));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -386,5 +418,6 @@ int main(void)
     RUN_TEST(test_a_span_seal_c_refuses_returns_1_and_writes_nothing);
     RUN_TEST(test_seal_writes_seal_c_s_stream_and_region);
     RUN_TEST(test_an_empty_envelope_is_refused_and_writes_nothing);
+    RUN_TEST(test_a_hybrid_envelope_is_sealed_into_the_stream);
     return UNITY_END();
 }

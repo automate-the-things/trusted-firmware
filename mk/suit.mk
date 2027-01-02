@@ -9,10 +9,11 @@ SUIT_EMIT_SRCS := tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha25
 # own, so two variants never sign one another's .bin.
 SUIT_OUT       := $(REL_DIR)/$(REL_NAME)
 
-$(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
+$(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h src/core/suit.h \
+                  $(BOARD_DIR)/board_profile.h include/tfw/config.h
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
-	   -Iinclude -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
+	   -Iinclude -Isrc/core -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS)
 # The headers it read, written by mk/ccdeps.sh ($(HOST_CC)).
 -include $(SUIT_EMIT_BIN).d
@@ -46,6 +47,8 @@ ifeq ($(ALIAS_V3_OUTER),)
 ifeq ($(words $(sort $(filter suit-tbs image-tbs,$(MAKECMDGOALS)))),2)
 .NOTPARALLEL:
 endif
+# The tool is this board's, so it knows the signature class and make does not ask: a hybrid board's
+# writes the .suit-tbs-pq, a classical board's removes the one an earlier hybrid build left.
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
@@ -53,17 +56,21 @@ suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	  exit 1; \
 	fi
 	@$(SUIT_REL_BIN_LOCKED); \
-	 $(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
+	 $(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs \
+	   $(SUIT_OUT).suit-tbs-pq
 	@echo "  $(SUIT_OUT).suit-manifest"
 	@echo "  $(SUIT_OUT).suit-tbs"
+	@if [ -f "$(SUIT_OUT).suit-tbs-pq" ]; then echo "  $(SUIT_OUT).suit-tbs-pq"; fi
 endif
 
+# SUIT_SIG_PQ=<file> is a hybrid board's second signature, over the .suit-tbs-pq. The tool refuses
+# one that is missing on a hybrid board, and one that is given on a classical board.
 suit-envelope: $(SUIT_EMIT_BIN)
 	@if [ -z "$(SUIT_SIG)" ]; then \
 	  echo "suit-envelope: name go-xkms's signature over $(SUIT_OUT).suit-tbs: SUIT_SIG=<file>"; \
 	  exit 1; \
 	fi
-	@$(SUIT_EMIT_BIN) envelope $(SUIT_OUT).suit-manifest $(SUIT_SIG) $(SUIT_OUT).suit
+	@$(SUIT_EMIT_BIN) envelope $(SUIT_OUT).suit-manifest $(SUIT_SIG) $(SUIT_OUT).suit $(SUIT_SIG_PQ)
 	@echo "  $(SUIT_OUT).suit"
 
 .PHONY: suit-tbs suit-envelope
@@ -137,12 +144,14 @@ $(HOST_DIR)/test_image_seal: test/unit/test_image_seal.c tools/image-seal/seal.c
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) $(UECC_HOST_DEFS) -Itools/image-seal \
 	   -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The sealer's command line, test/unit/test_image_seal_cli.c: main.c as make image-tbs and make image-seal run it, included into the suite (its main renamed), so it is a prerequisite and not linked on its own.
-$(HOST_DIR)/test_image_seal_cli: test/unit/test_image_seal_cli.c tools/image-seal/main.c tools/image-seal/seal.c \
+# The sealer's command line, test/unit/test_image_seal_cli.c: main.c as make image-tbs and make image-seal run it, included into the suite (its main renamed), so it is a prerequisite and not linked on its own. Built twice: for the 2560, and for it as a hybrid board, whose envelope holds two signatures.
+$(HOST_DIR)/test_image_seal_cli_hybrid: IMAGE_SEAL_CLI_CLASS := -DTFW_SUIT_PQ_ALG=-46
+$(HOST_DIR)/test_image_seal_cli $(HOST_DIR)/test_image_seal_cli_hybrid: \
+        test/unit/test_image_seal_cli.c tools/image-seal/main.c tools/image-seal/seal.c \
         boot/boot_policy.c boot/boot_image.c boot/boot_platform.c boot/measure/measure_soft.c \
         boot/verify/verify_p256_soft.c src/crypto/sha256.c src/proto/crc16.c src/proto/crc16_update.c \
         test/mock/boot_hal_mock.c $(BOOT_TEST_DIR)/uecc.o $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) $(UECC_HOST_DEFS) -Itools/image-seal \
+	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) $(IMAGE_SEAL_CLI_CLASS) $(UECC_HOST_DEFS) -Itools/image-seal \
 	   -DTFW_SEAL_STAGE_LEN=TFW_OTA_STORE_STAGE_LEN -Isrc/third_party/micro-ecc $(EXTRA_CFLAGS) -o $@ \
 	   $(filter-out %image-seal/main.c,$^) $(EXTRA_LDFLAGS)
 
