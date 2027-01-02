@@ -625,7 +625,8 @@ class UnderTfm(unittest.TestCase):
         put("work/tf-m/spm/spm.c", "int s;\n")
         put("work/tf-m/spm/spm.h", "#define D 1\n")
         put("work/build/lib/ext/mcuboot-src/boot.h", "#define E 1\n")
-        put("work/build/CMakeCache.txt", "MCUBOOT_IMAGE_VERSION_S:STRING=2.3.1\nOTHER:STRING=x\n")
+        put("work/build/CMakeCache.txt", "MCUBOOT_IMAGE_VERSION_S:STRING=2.3.1\n"
+            "MCUBOOT_IMAGE_VERSION_NS:STRING=0.6.0\nOTHER:STRING=x\n")
         put("work/build/build.ninja",
             "build bin/tfm_s.axf: C_EXECUTABLE_LINKER__tfm_s_MinSizeRel a.o\n"
             "  LINK_FLAGS = -Wl,--gc-sections\n  LINK_LIBRARIES = -lgcc\n")
@@ -725,12 +726,14 @@ class UnderTfm(unittest.TestCase):
         tag = self.secure_tag()
         s, _ = self.sign("s.bin", b"secure" + tag)
         before = self.reference(self.secure_id, "--signed-image", "s=" + s)
-        # The non-secure image's sources and headers, and what the secure
-        # build itself writes, are no input of the secure image.
+        # The non-secure image's sources, headers and version, and what the
+        # secure build itself writes, are no input of the secure image.
         self.put("repo/src/main.c", "int main;\n")
         self.put("repo/src/app.h", "#define C 2\n")
         self.put("repo/include/new.h", "#define F 1\n")
         self.put("work/build/generated/made.c", "int g;\n")
+        self.put("work/build/CMakeCache.txt", "MCUBOOT_IMAGE_VERSION_S:STRING=2.3.1\n"
+                 "MCUBOOT_IMAGE_VERSION_NS:STRING=0.6.1\nOTHER:STRING=y\n")
         self.sign("ns.bin", b"another non-secure")
         self.assertEqual(tag, self.secure_tag())
         self.assertEqual(before, self.reference(self.secure_id, "--signed-image", "s=" + s))
@@ -754,6 +757,16 @@ class UnderTfm(unittest.TestCase):
                 tag = now
         self.commands("-O2")
         self.assertNotEqual(tag, self.secure_tag())
+
+    def test_an_include_the_compile_command_does_not_give_is_refused(self):
+        # Left out, a header could change under the same tag-id.
+        self.put("repo/src/tz/core.h", "#include OTHER\n")
+        err = self.run_tool("--id-header", self.secure_id, "--secure", "--tag-name", "n",
+                            "--version", VERSION, "--identity-env", "TFW_ID",
+                            "--tfm-build", os.path.join(self.dir, "work", "build"),
+                            "--input-root", "tfm=" + os.path.join(self.dir, "work", "tf-m"), rc=2)
+        self.assertIn("includes OTHER, which no -D of its compile command gives", err)
+        self.assertFalse(os.path.exists(self.secure_id))
 
     def test_the_tfm_build_is_taken_only_where_it_means_something(self):
         build = os.path.join(self.dir, "work", "build")
