@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import os
 import pathlib
+import secrets
 import struct
 import sys
 
@@ -85,13 +86,16 @@ def sign(message):
 
 def write_whole(path, data):
     """`data` in the file `path`, or an error and nothing written."""
-    new = pathlib.Path(f"{path}.new")
-    try:
-        new.write_bytes(data)
-        os.replace(new, path)
-    except OSError:
-        new.unlink(missing_ok=True)
-        raise
+    new = pathlib.Path(f"{path}.{secrets.token_hex(8)}")
+    # Opened only if no such file is there, so what is removed below is this run's own.
+    with open(new, "xb") as out:
+        try:
+            out.write(data)
+            out.close()
+            os.replace(new, path)
+        except BaseException:
+            new.unlink(missing_ok=True)
+            raise
 
 
 def main():

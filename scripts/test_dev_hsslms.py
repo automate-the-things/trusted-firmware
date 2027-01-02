@@ -166,6 +166,31 @@ class DevHssLms(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
         self.assertEqual(sorted(self.dir.iterdir()), [self.sig, self.msg])
 
+    def test_a_file_beside_the_output_is_left_as_it_was(self):
+        other = self.dir / f"{self.sig.name}.new"
+        other.write_bytes(b"not this run's")
+        r = run("sign", self.msg, self.sig)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sig.read_bytes(), dev_hsslms.sign(self.msg.read_bytes()))
+        self.assertEqual(other.read_bytes(), b"not this run's")
+        self.assertEqual(sorted(self.dir.iterdir()), sorted([self.msg, self.sig, other]))
+
+    def test_two_writers_of_one_output_do_not_share_a_file(self):
+        # The second writer runs whole while the first is about to take the name.
+        replace, staged = os.replace, []
+
+        def second_writer_first(new, path):
+            staged.append(pathlib.Path(new))
+            if len(staged) == 1:
+                dev_hsslms.write_whole(path, b"second")
+                self.assertEqual(staged[0].read_bytes(), b"first")
+            replace(new, path)
+
+        with mock.patch.object(os, "replace", second_writer_first):
+            dev_hsslms.write_whole(self.sig, b"first")
+        self.assertEqual(self.sig.read_bytes(), b"first")
+        self.assertEqual(sorted(self.dir.iterdir()), sorted([self.msg, self.sig]))
+
 
 if __name__ == "__main__":
     unittest.main()
