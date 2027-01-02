@@ -164,15 +164,17 @@ class Rp2350EthernetRows(unittest.TestCase):
                 self.assertNotIn("-DTFW_CM_SPI=1", var("BOARD_DEFS", *row)[0].split())
 
 
-OTP_WRITE = ("rp_otp_prov.c", "rp_trng.c")
+OTP_WRITE = ("boot/hal/cortex-m/rp2350/rp_otp_prov.c",
+             "boot/hal/cortex-m/rp2350/rp_trng.c",
+             "src/hal/cortex-m/rp2350/prov_uds.c")
 
 
 class Rp2350OtpWrite(unittest.TestCase):
 
     def test_no_row_links_the_otp_write(self):
-        for name in OTP_WRITE:  # a renamed file would pass unseen
-            self.assertTrue(os.path.isfile(
-                os.path.join(REPO, "boot/hal/cortex-m/rp2350", name)), name)
+        for path in OTP_WRITE:  # a renamed file would pass unseen
+            self.assertTrue(os.path.isfile(os.path.join(REPO, path)), path)
+        names = [os.path.basename(p) for p in OTP_WRITE]
         for row in ((), ("I2C=0",), ("PERIPH=0",), ("I2C=0", "PERIPH=0"),
                     ("PROVISION=1",), ("ETH=1",), ("ETH=1", "ETH_CHIP=w5100")):
             for srcs, beside in (("FW_SRCS", "src/hal/cortex-m/rp2350/hal_soc.c"),
@@ -181,7 +183,7 @@ class Rp2350OtpWrite(unittest.TestCase):
                     linked = var(srcs, *row)[0].split()
                     self.assertIn(beside, linked)
                     self.assertEqual(
-                        [s for s in linked if os.path.basename(s) in OTP_WRITE], [])
+                        [s for s in linked if os.path.basename(s) in names], [])
 
 
 def flash(fw_dir, *row, picotool=True):
