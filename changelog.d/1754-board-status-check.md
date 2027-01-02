@@ -7,8 +7,8 @@
 ### Fixed
 
 - **The RP2350 flash write reads back** (row `rp2350`, #1754): a sector that
-  does not read as it was written is `TFW_ERR_INTERNAL`, as on the other
-  Cortex-M ports, so `tfw-boot` no longer takes a lost platform-block or image
+  does not read as it was written is `TFW_ERR_INTERNAL`, as on the
+  STM32H5 and the MCXN947, so `tfw-boot` no longer takes a lost platform-block or image
   write for a good one.
 - **Five row statuses read as `docs/SPEC.md` gives them** (row
   `docs-match-main`, #1754): `device-capabilities`, `device-provisioning` and

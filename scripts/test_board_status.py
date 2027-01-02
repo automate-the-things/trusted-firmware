@@ -55,18 +55,24 @@ def compare(features, page):
                        for number, name, status in rows if status != features[name]]
 
 
+def errors_in(features, pages):
+    """The errors of the pages, a {name: text}: each status that is not the
+    SPEC's, or that no page has a row to compare."""
+    compared, errors = 0, []
+    for name, text in pages.items():
+        count, wrong = compare(features, text)
+        compared += count
+        errors += [f"{name} {e}" for e in wrong]
+    return errors if compared else ["no status table found"]
+
+
 class PagesTests(unittest.TestCase):
     def setUp(self):
         self.features = spec_features((ROOT / "docs" / "SPEC.md").read_text(encoding="utf-8"))
         self.assertTrue(self.features, "docs/SPEC.md has no feature table")
 
     def check(self, pages):
-        compared, errors = 0, []
-        for page in pages:
-            count, wrong = compare(self.features, page.read_text(encoding="utf-8"))
-            compared += count
-            errors += [f"{page.relative_to(ROOT)} {e}" for e in wrong]
-        self.assertGreater(compared, 0, "no status table found")
+        errors = errors_in(self.features, {str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in pages})
         self.assertEqual([], errors, "\n".join(errors))
 
     def test_the_board_pages_give_the_status_of_the_spec(self):
@@ -102,6 +108,12 @@ class CompareTests(unittest.TestCase):
         for page in ("# Board\n\nNo table.\n", "| Name | SPEC |\n|---|---|\n| `store` | planned |\n"):
             with self.subTest(page=page):
                 self.assertEqual((0, []), compare(self.FEATURES, page))
+
+    def test_pages_without_one_status_table_are_an_error(self):
+        plain, board = "# Board\n", self.BOARD + "| `store` | shipped | not run |\n"
+        self.assertEqual(["no status table found"], errors_in(self.FEATURES, {"a.md": plain}))
+        self.assertEqual(["no status table found"], errors_in(self.FEATURES, {}))
+        self.assertEqual([], errors_in(self.FEATURES, {"a.md": plain, "b.md": board}))
 
     def test_a_table_after_the_status_table_is_not_compared(self):
         page = self.BOARD + "| `store` | shipped | not run |\n\n| Name | Value |\n|---|---|\n| `wire` | 4 |\n"
