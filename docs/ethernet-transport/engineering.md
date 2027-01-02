@@ -157,7 +157,9 @@ TF-M decides what of the MAC's hardware it may touch.
 own source in `WORK/tf-m`, the checkout `make tfm-secure` makes, and needs no
 finished build. It prints a line for each need granted. It stops with the
 need's name when the Secure side keeps one, or when the source states it in a
-form the script does not know.
+form the script does not know. `make tfm-secure` and `make tfm-secure-dev` run
+it with the needs in the board's `profile.mk` (`TFM_NS_NEEDS`) before they
+build the `ETH_MAC=1` image.
 
 On the pinned TF-M (`scripts/tfm-pins.sh`):
 
@@ -239,6 +241,9 @@ oscillators, the PLLs, the prescalers and the system clock switch Non-secure
   the pinned source's form: a line per need granted, a refusal by name of one
   the Secure side keeps, the clock BL2's PLL1 values make, and a refusal of
   each form the script does not know.
+- `scripts/test_tfm_ns_rows_mk.py`: `make tfm-secure` and `make tfm-secure-dev`
+  with stand-in tools: the needs before any row, the row's size check and
+  signature in its own directory, and no row for a board that names none.
 - `test_h5_hal_clock_tfm` (`make boot-test`): under `TFM_NS=1` the early hook
   writes the watchdog's reload and `WRHIGHFREQ`, and no RCC, PWR or `LATENCY`
   field.
