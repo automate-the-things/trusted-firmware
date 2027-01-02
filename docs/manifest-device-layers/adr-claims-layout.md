@@ -269,8 +269,9 @@ claim or item used as its standard says.
 
 The version-3 encoder (`src/caps/uccs_v3.c`, under `ALIAS_UCCS_V3=1`) writes
 the layout above without eat_profile, with the widened writer and template
-lengths, and one vector per layer set (`fw`, and `fw`+`app`). An `HSM=1` image's
-set carries submods too, and each layer set has a second vector with them.
+lengths, and one vector per layer set (`fw`, `fw`+`app`, and with `s` under TF-M).
+An `HSM=1` image's set carries submods too, and the sets with no `s` have a second
+vector with them.
 Each DER head around the claims set takes the shortest form for its length, `81`
 or `82`. The mint fills `"fw"`, `"app"`, oemid and hwmodel. An image that links
 no application has no `"app"` entry; an application that supplies no evidence is
@@ -278,7 +279,7 @@ sent as 32 zero bytes. `make coswid-ref` writes the reference CoSWID, with the
 evidence's tag-id. `sdk/go` decodes the set with `DeviceLayers`.
 
 No set carries `"boot"`, because no platform hands the boot stage's hash over.
-eat_profile, `"s"` and the builds version 3 refuses are still to do; see
+eat_profile is still to do; see
 [engineering.md](engineering.md#what-is-left).
 
 ## Open questions (go-xkms#2933)
