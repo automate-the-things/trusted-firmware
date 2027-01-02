@@ -13,7 +13,7 @@ go-trusted-platform attest a device and enroll it into a fleet.
 ## Status
 
 The project has only alpha tags. Any public surface may change until the
-version 1 release candidate
+production release of version 1
 ([what is public](docs/public-surface-stability/engineering.md)).
 
 - **Works today:** the wire protocol, the device capabilities, secure boot,
