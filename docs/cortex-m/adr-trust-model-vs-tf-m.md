@@ -503,7 +503,7 @@ There are two shapes, and only one of them keeps the signing rule.
   different: ST's Secure Manager interface libraries, Nordic's SDK, and NXP's
   EdgeLock firmware and libraries. Each must be checked, at the evaluated
   version, for a field-of-use clause. That is the clause that ruled out
-  CryptoAuthLib (`docs/attestation/cryptoauthlib-evaluation.md`, Finding 1).
+  CryptoAuthLib (`docs/dice-attestation/adr-atecc608-driver.md`, Reason 1).
 - **PSA Certified.** This is the only option that keeps PSA Certified open:
   - A chip vendor certifies a chip together with a specific TF-M version and
     configuration as its PSA RoT (Platform Security Model, DEN 0128 1.1,

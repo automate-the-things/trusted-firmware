@@ -486,9 +486,9 @@ floor that is enforced does not move, and it never moves backwards.
 
 - **No key material crosses the wire, ever.** No command exports a private
   key; the protocol transports evidence, public keys and certificates only.
-- **No CryptoAuthLib.** A minimal purpose-built ATECC608A driver is linked
-  instead — licence-incompatible with this project's AGPL-3.0-or-later, and
-  would not fit regardless. See `../attestation/cryptoauthlib-evaluation.md`.
+- **No CryptoAuthLib.** Its licence is incompatible with this project's
+  AGPL-3.0-or-later, so a minimal purpose-built ATECC608A driver is linked
+  instead. See [`adr-atecc608-driver.md`](adr-atecc608-driver.md).
 - **No end-to-end channel binding.** The gateway's transport security
   terminates at the gateway; the binding covers the device-to-gateway segment
   only. Recorded in the threat model rather than papered over here.
