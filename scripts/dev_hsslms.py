@@ -2,7 +2,7 @@
 """DEVELOPMENT ONLY: an HSS/LMS signer whose seed is public.
 
 The seed is public: it is a literal below, so anyone can sign as this key, and
-a production build refuses its public half. Leaves repeat: the leaf is taken
+no production image may trust its public half. Leaves repeat: the leaf is taken
 from the message's hash, and nothing records which were used. That is harmless
 only because there is no secret to lose: repeating a leaf under a secret seed
 would break the key. Never give this script, or its method, a release key.

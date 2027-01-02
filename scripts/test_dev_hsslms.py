@@ -19,7 +19,7 @@ import dev_hsslms
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "dev_hsslms.py"
 
-# The development key's public half. A production build refuses it.
+# The development key's public half. No production image may trust it.
 PUBLIC_KEY = ("000000010000000500000004646576656c6f706d656e74206f6e6c79"
               "e0ffa4bd36e758468d6bba1d6d900b78051b8b386cea121085382da1590d8eda")
 
