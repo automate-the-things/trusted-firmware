@@ -150,9 +150,9 @@ def plan(boards, matrix_rows, unprovisioned=frozenset()):
     itself a jig image (PROVISION=1) is asked as it stands, once: not as a
     production image, and not again where its board's tier is asked as a jig
     already. So is a row that says PROVISION=0. One that assigns PROVISION
-    twice, or another value, is refused. A plain board and tier is asked as the board defaults it and,
-    where the board names a controller, with ETH=0 and ETH=1 as well.
-    The example application goes on each board's first tier.
+    twice, or another value, is refused. A plain board and tier is asked as
+    the board defaults it and, where the board names a controller, with ETH=0
+    and ETH=1 as well. The example application goes on each board's first tier.
     unprovisioned holds the (board, tier) pairs the build says have no
     provisioning backend (provision-backend prints "none"): their PROVISION=1
     is an $(error), so they are asked as production images only -- which is
