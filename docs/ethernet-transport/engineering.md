@@ -236,15 +236,35 @@ No file of the platform writes `RCC_SECCFGR`, whose reset value leaves the
 oscillators, the PLLs, the prescalers and the system clock switch Non-secure
 (11.8.47).
 
+### The random words under TF-M
+
+The link needs random words for the key of its TCP sequence numbers and for
+the DHCP transaction id. TF-M keeps the RNG for the Secure side, so the
+Non-secure image draws them from TF-M's crypto service. Under `TFM_NS=1`,
+`mk/firmware.mk` links `src/hal/cortex-m/stm32h5/hal_rng_psa.c` where every
+other image links `hal_rng.c`. It answers the same two calls with
+`psa_crypto_init` and `psa_generate_random` and names no RNG or RCC register.
+When the service refuses, the call returns an error and no word, and the
+Ethernet interface stays down.
+
+The calls reach the service through `tfm_crypto_api.c`, which TF-M installs
+with its Non-secure interface and `make tfm-ns-bin` compiles into the image.
+
 ## Tests
 
+- `test_h5_rng_psa` (`make host-test`): under `TFM_NS=1` each random word is
+  the crypto service's own output, and a refusal is an error that leaves the
+  caller's word as it was.
 - `scripts/test_tfm_ns_needs.py`: `scripts/tfm-ns-needs.py` on a checkout in
   the pinned source's form: a line per need granted, a refusal by name of one
   the Secure side keeps, the clock BL2's PLL1 values make, and a refusal of
   each form the script does not know.
 - `scripts/test_tfm_ns_rows_mk.py`: `make tfm-secure` and `make tfm-secure-dev`
   with stand-in tools: the needs before any row, the row's size check and
-  signature in its own directory, and no row for a board that names none.
+  signature in its own directory, and no row for a board that names none. The
+  row links `hal_rng_psa.c` and an image without TF-M `hal_rng.c`, never the
+  other's, and a changed link input of TF-M's, `s_veneers.o` among them, links
+  the image again.
 - `test_h5_hal_clock_tfm` (`make boot-test`): under `TFM_NS=1` the early hook
   writes the watchdog's reload and `WRHIGHFREQ`, and no RCC, PWR or `LATENCY`
   field.
