@@ -99,7 +99,14 @@ static tfw_status_t store_read(uint32_t addr, uint8_t *buf, uint8_t len)
 /* One page of the application region from the staged stream. The stream is
  * the image's `body` bytes followed by its trailer; the region holds the body
  * from its base and the trailer at its end, which on the 2560 is far past the
- * end of STAGE. What lies between is erased. */
+ * end of STAGE. The bytes of this page that are neither are left erased.
+ *
+ * copy() skips the whole pages between the body and the trailer's page, so
+ * they keep what the region held before: bytes of a longer, earlier image,
+ * say. A fall-back copies PREV, which src/core/ota_prev.c filled from the
+ * whole region, those pages included, so it puts older bytes back there. The
+ * measurement does not cover them: it is over the trailer's image_len bytes
+ * from the base (boot_policy.c), and image_len is at most `body`. */
 static tfw_status_t copy_page(uint32_t src, uint32_t a, uint16_t ps, uint32_t body)
 {
     uint32_t     rel = a - TFW_BOOT_APP_BASE;
